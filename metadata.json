@@ -1,0 +1,6 @@
+{
+  "name": "eCourts AI",
+  "description": "AI-powered Indian court case status, cause list, and personal case tracker with full-app Gemini voice and chat control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
