@@ -1,0 +1,79 @@
+name: Build & Publish Android APK Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Restore signing keystore
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Grant Gradle wrapper permissions
+        run: chmod +x gradlew
+
+      - name: Build Android APKs
+        run: ./gradlew assembleRelease assembleDebug --no-daemon
+
+      - name: Prepare release artifacts
+        run: |
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/release/app-release.apk release-artifacts/eCourts-AI-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release-artifacts/eCourts-AI-debug.apk
+
+      - name: Determine release tag
+        id: release_meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+          else
+            TAG="v1.0.0-latest"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: "eCourts AI (${{ steps.release_meta.outputs.tag }})"
+          body: |
+            Automated Android APK build for **eCourts AI**.
+
+            - Download `eCourts-AI-release.apk` to install directly on your Android device.
+          make_latest: true
+          files: |
+            release-artifacts/eCourts-AI-release.apk
+            release-artifacts/eCourts-AI-debug.apk

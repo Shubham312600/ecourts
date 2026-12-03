@@ -1,0 +1,965 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.CaseStatus
+import com.example.data.MyCasesGroupBy
+import com.example.data.MyCasesSubView
+import com.example.data.SavedCase
+import com.example.data.UiState
+import com.example.ui.theme.BurnishedGold
+import com.example.ui.theme.CrimsonDocket
+import com.example.ui.theme.EmeraldGrant
+import com.example.ui.theme.JudicialNavy
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+@Composable
+fun MyCasesScreen(
+    casesState: UiState<List<SavedCase>>,
+    subView: MyCasesSubView,
+    groupBy: MyCasesGroupBy,
+    selectedCalendarDate: LocalDate,
+    displayedMonth: YearMonth,
+    searchQuery: String,
+    selectedIdsForDelete: Set<String>,
+    detailCaseId: String?,
+    onSelectSubView: (MyCasesSubView) -> Unit,
+    onSelectGroupBy: (MyCasesGroupBy) -> Unit,
+    onSelectCalendarDate: (LocalDate) -> Unit,
+    onShiftMonth: (Long) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onToggleDeleteSelection: (String) -> Unit,
+    onDeleteSelected: () -> Unit,
+    onRefreshSync: () -> Unit,
+    onOpenAddCase: (String?) -> Unit,
+    onOpenCaseDetail: (String) -> Unit,
+    onCloseCaseDetail: () -> Unit,
+    onUpdateCase: (SavedCase, String?, String?, CaseStatus, String?) -> Unit,
+    onDeleteSingleCase: (String) -> Unit,
+    onAskAiAboutCase: (SavedCase) -> Unit
+) {
+    val allCases = (casesState as? UiState.Success)?.data.orEmpty()
+    val detailCase = detailCaseId?.let { id -> allCases.firstOrNull { it.id == id } }
+
+    if (detailCase != null) {
+        BackHandler { onCloseCaseDetail() }
+        CaseDetailView(
+            savedCase = detailCase,
+            onBack = onCloseCaseDetail,
+            onSaveUpdate = { date, stage, status, notes ->
+                onUpdateCase(detailCase, date, stage, status, notes)
+            },
+            onDelete = { onDeleteSingleCase(detailCase.id) },
+            onAskAi = { onAskAiAboutCase(detailCase) }
+        )
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Toggle Bar: CALENDAR | MY CASES (matching Screenshots 1 & 3)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SubViewToggleButton(
+                    selected = subView == MyCasesSubView.CALENDAR,
+                    label = "CALENDAR",
+                    icon = Icons.Filled.CalendarMonth,
+                    onClick = { onSelectSubView(MyCasesSubView.CALENDAR) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("my_cases_calendar_toggle")
+                )
+                SubViewToggleButton(
+                    selected = subView == MyCasesSubView.MY_CASES,
+                    label = "MY CASES (${allCases.size})",
+                    icon = Icons.Filled.BusinessCenter,
+                    onClick = { onSelectSubView(MyCasesSubView.MY_CASES) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("my_cases_list_toggle")
+                )
+            }
+
+            when (casesState) {
+                is UiState.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = BurnishedGold)
+                    }
+                }
+
+                is UiState.Error -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = "Cloud Sync Error",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = casesState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is UiState.Success -> {
+                    if (subView == MyCasesSubView.CALENDAR) {
+                        MyCasesCalendarContent(
+                            cases = allCases,
+                            selectedDate = selectedCalendarDate,
+                            displayedMonth = displayedMonth,
+                            onSelectDate = onSelectCalendarDate,
+                            onShiftMonth = onShiftMonth,
+                            onOpenCase = onOpenCaseDetail,
+                            onAddCaseForDate = { date ->
+                                onOpenAddCase(date.format(DateTimeFormatter.ISO_LOCAL_DATE))
+                            }
+                        )
+                    } else {
+                        MyCasesListContent(
+                            cases = allCases,
+                            groupBy = groupBy,
+                            searchQuery = searchQuery,
+                            selectedIdsForDelete = selectedIdsForDelete,
+                            onSelectGroupBy = onSelectGroupBy,
+                            onSearchQueryChange = onSearchQueryChange,
+                            onToggleDeleteSelection = onToggleDeleteSelection,
+                            onDeleteSelected = onDeleteSelected,
+                            onRefreshSync = onRefreshSync,
+                            onOpenCase = onOpenCaseDetail
+                        )
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = {
+                val datePrefill = if (subView == MyCasesSubView.CALENDAR) {
+                    selectedCalendarDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                } else null
+                onOpenAddCase(datePrefill)
+            },
+            containerColor = JudicialNavy,
+            contentColor = BurnishedGold,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .testTag("my_cases_add_fab")
+        ) {
+            Icon(imageVector = Icons.Filled.Add, contentDescription = "Add New Case")
+        }
+    }
+}
+
+@Composable
+private fun SubViewToggleButton(
+    selected: Boolean,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) JudicialNavy else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (selected) BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)) else null,
+        modifier = modifier
+            .height(48.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) BurnishedGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MyCasesCalendarContent(
+    cases: List<SavedCase>,
+    selectedDate: LocalDate,
+    displayedMonth: YearMonth,
+    onSelectDate: (LocalDate) -> Unit,
+    onShiftMonth: (Long) -> Unit,
+    onOpenCase: (String) -> Unit,
+    onAddCaseForDate: (LocalDate) -> Unit
+) {
+    val countsByDate = remember(cases) {
+        cases.mapNotNull { it.parsedNextHearingDate }.groupingBy { it }.eachCount()
+    }
+    val selectedDateCases = remember(cases, selectedDate) {
+        val iso = selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        cases.filter { it.nextHearingDate == iso }
+    }
+    val formattedSelected = selectedDate.format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
+    val monthHeader = "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${displayedMonth.year}"
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Today's Case List | DD-MM-YYYY header (matching Screenshot 1)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (selectedDate == LocalDate.now()) "Today's Case List" else "Selected Date List",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = formattedSelected,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // Interactive Monthly Calendar Card
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    // < Month Year >
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IconButton(
+                            onClick = { onShiftMonth(-1) },
+                            modifier = Modifier.size(48.dp).testTag("calendar_prev_month")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous Month")
+                        }
+                        Text(
+                            text = monthHeader,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        IconButton(
+                            onClick = { onShiftMonth(1) },
+                            modifier = Modifier.size(48.dp).testTag("calendar_next_month")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next Month")
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Sun..Sat labels
+                    val weekdays = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        weekdays.forEach { day ->
+                            Text(
+                                text = day,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (day == "Sun") CrimsonDocket else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    // Calendar Grid
+                    val firstOfMonth = displayedMonth.atDay(1)
+                    val startOffset = firstOfMonth.dayOfWeek.value % 7 // Sunday = 0
+                    val daysInMonth = displayedMonth.lengthOfMonth()
+                    val totalCells = ((startOffset + daysInMonth + 6) / 7) * 7
+
+                    for (week in 0 until (totalCells / 7)) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            for (dow in 0 until 7) {
+                                val cellIndex = week * 7 + dow
+                                val dayNumber = cellIndex - startOffset + 1
+                                if (dayNumber in 1..daysInMonth) {
+                                    val cellDate = displayedMonth.atDay(dayNumber)
+                                    val isSelected = cellDate == selectedDate
+                                    val isToday = cellDate == LocalDate.now()
+                                    val count = countsByDate[cellDate] ?: 0
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                            .padding(2.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                when {
+                                                    isSelected -> JudicialNavy
+                                                    isToday -> MaterialTheme.colorScheme.secondaryContainer
+                                                    else -> Color.Transparent
+                                                }
+                                            )
+                                            .clickable { onSelectDate(cellDate) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = dayNumber.toString(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
+                                            color = when {
+                                                isSelected -> Color.White
+                                                dow == 0 -> CrimsonDocket
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                        if (count > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(2.dp)
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(BurnishedGold),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = count.toString(),
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = JudicialNavy
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cases scheduled on selected date
+        if (selectedDateCases.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No hearings listed for $formattedSelected",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        TextButton(onClick = { onAddCaseForDate(selectedDate) }) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Schedule a Case on This Date")
+                        }
+                    }
+                }
+            }
+        } else {
+            items(selectedDateCases, key = { it.id }) { item ->
+                SavedCaseRowCard(
+                    savedCase = item,
+                    selectable = false,
+                    selected = false,
+                    onToggleSelect = {},
+                    onClick = { onOpenCase(item.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyCasesListContent(
+    cases: List<SavedCase>,
+    groupBy: MyCasesGroupBy,
+    searchQuery: String,
+    selectedIdsForDelete: Set<String>,
+    onSelectGroupBy: (MyCasesGroupBy) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onToggleDeleteSelection: (String) -> Unit,
+    onDeleteSelected: () -> Unit,
+    onRefreshSync: () -> Unit,
+    onOpenCase: (String) -> Unit
+) {
+    val expandedSections = remember { mutableStateMapOf<String, Boolean>() }
+
+    val filtered = remember(cases, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) cases
+        else cases.filter { c ->
+            c.caseNumber.lowercase().contains(q) ||
+                c.title.lowercase().contains(q) ||
+                c.district.lowercase().contains(q) ||
+                c.state.lowercase().contains(q) ||
+                (c.cnrNumber?.lowercase()?.contains(q) == true) ||
+                (c.advocate?.lowercase()?.contains(q) == true)
+        }
+    }
+
+    val grouped: Map<String, List<SavedCase>> = remember(filtered, groupBy) {
+        when (groupBy) {
+            MyCasesGroupBy.DATE_WISE -> {
+                val map = linkedMapOf<String, MutableList<SavedCase>>()
+                filtered.filter { it.nextHearingDate.isNullOrBlank() }.takeIf { it.isNotEmpty() }?.let {
+                    map["Undated Cases"] = it.toMutableList()
+                }
+                filtered.filter { !it.nextHearingDate.isNullOrBlank() }
+                    .groupBy { it.nextHearingDate!! }
+                    .toSortedMap()
+                    .forEach { (dateIso, list) ->
+                        val label = runCatching {
+                            LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE)
+                                .format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
+                        }.getOrDefault(dateIso)
+                        map[label] = list.toMutableList()
+                    }
+                map
+            }
+
+            MyCasesGroupBy.DISTRICT_WISE -> {
+                filtered.groupBy { "${it.district}, ${it.state}" }.toSortedMap()
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Sub-tabs: DATE WISE | DISTRICT WISE (matching Screenshot 3)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                MyCasesGroupBy.DATE_WISE to "DATE WISE",
+                MyCasesGroupBy.DISTRICT_WISE to "DISTRICT WISE"
+            ).forEach { (mode, label) ->
+                val active = mode == groupBy
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelectGroupBy(mode) }
+                        .padding(vertical = 8.dp)
+                        .testTag("group_${mode.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(if (active) BurnishedGold else Color.Transparent)
+                    )
+                }
+            }
+        }
+
+        // Search Row + Search / Trash Delete / Refresh icons (matching Screenshot 3)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("Enter text to search") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("my_cases_search_input")
+            )
+            IconButton(
+                onClick = onDeleteSelected,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("my_cases_delete_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "Delete Selected Cases",
+                    tint = if (selectedIdsForDelete.isNotEmpty()) CrimsonDocket else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onRefreshSync,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("my_cases_refresh_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Refresh Cloud Sync",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        if (grouped.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Filled.BusinessCenter,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(42.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "No saved cases yet",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Tap + to add a case, save from Case Status / Cause List, or ask the AI tab to add one for you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                grouped.forEach { (sectionTitle, sectionCases) ->
+                    val isExpanded = expandedSections[sectionTitle] ?: true
+                    item(key = "header_$sectionTitle") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandedSections[sectionTitle] = !isExpanded }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "$sectionTitle (${sectionCases.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    if (isExpanded) {
+                        items(sectionCases, key = { it.id }) { item ->
+                            SavedCaseRowCard(
+                                savedCase = item,
+                                selectable = true,
+                                selected = selectedIdsForDelete.contains(item.id),
+                                onToggleSelect = { onToggleDeleteSelection(item.id) },
+                                onClick = { onOpenCase(item.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedCaseRowCard(
+    savedCase: SavedCase,
+    selectable: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
+    onClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) CrimsonDocket else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("saved_case_card_${savedCase.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selectable) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelect() }
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = savedCase.caseNumber,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (savedCase.statusEnum == CaseStatus.DISPOSED) {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        }
+                    ) {
+                        Text(
+                            text = savedCase.statusEnum.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = savedCase.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${savedCase.district}, ${savedCase.state} • ${savedCase.nextHearingDate ?: "Undated"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!savedCase.stage.isNullOrBlank()) {
+                    Text(
+                        text = savedCase.stage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EmeraldGrant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaseDetailView(
+    savedCase: SavedCase,
+    onBack: () -> Unit,
+    onSaveUpdate: (String?, String?, CaseStatus, String?) -> Unit,
+    onDelete: () -> Unit,
+    onAskAi: () -> Unit
+) {
+    var nextHearing by remember(savedCase.id) { mutableStateOf(savedCase.nextHearingDate.orEmpty()) }
+    var stage by remember(savedCase.id) { mutableStateOf(savedCase.stage.orEmpty()) }
+    var notes by remember(savedCase.id) { mutableStateOf(savedCase.notes.orEmpty()) }
+    var status by remember(savedCase.id) { mutableStateOf(savedCase.statusEnum) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to My Cases")
+                }
+                Text(
+                    text = savedCase.caseNumber,
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            }
+            OutlinedButton(onClick = onAskAi, shape = RoundedCornerShape(10.dp)) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = BurnishedGold, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("AI Brief")
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(text = savedCase.title, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "${savedCase.tierEnum.label} • ${savedCase.state}, ${savedCase.district}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                savedCase.cnrNumber?.let {
+                    Text(text = "CNR: $it", style = MaterialTheme.typography.labelSmall)
+                }
+                savedCase.courtComplex?.let {
+                    Text(text = "Court Complex: $it", style = MaterialTheme.typography.bodySmall)
+                }
+                savedCase.advocate?.let {
+                    Text(text = "Advocate: $it", style = MaterialTheme.typography.bodySmall)
+                }
+                savedCase.actSection?.let {
+                    Text(text = "Act / Section: $it", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        // Editable Fields
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Update Hearing & Notes", style = MaterialTheme.typography.titleMedium)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CaseStatus.entries.forEach { option ->
+                        val active = status == option
+                        OutlinedButton(
+                            onClick = { status = option },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (active) JudicialNavy else Color.Transparent,
+                                contentColor = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(option.label)
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = nextHearing,
+                    onValueChange = { nextHearing = it },
+                    label = { Text("Next Hearing Date (YYYY-MM-DD)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = stage,
+                    onValueChange = { stage = it },
+                    label = { Text("Stage / Purpose") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Personal Notes") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDocket),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Delete")
+                    }
+                    Button(
+                        onClick = {
+                            onSaveUpdate(
+                                nextHearing.trim().takeIf { it.isNotEmpty() },
+                                stage.trim().takeIf { it.isNotEmpty() },
+                                status,
+                                notes.trim().takeIf { it.isNotEmpty() }
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                        modifier = Modifier.weight(1f).testTag("save_case_detail_button")
+                    ) {
+                        Text("Save Changes")
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,4 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">eCourts AI</string>
+    <string name="app_version_label">App Version : 1.0.0</string>
+    <string name="tier_district_court">DISTRICT COURT</string>
+    <string name="tier_high_court">HIGH COURT</string>
+    <string name="tab_ai">AI Assistant</string>
+    <string name="tab_case_status">Case Status</string>
+    <string name="tab_cause_list">Cause List</string>
+    <string name="tab_my_cases">My Cases</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="auth_headline">Your Judicial Command Center</string>
+    <string name="auth_subtitle">Control case lookups, daily cause lists, hearing calendars, and cloud-synced dockets with natural voice and chat commands.</string>
+    <string name="ai_placeholder">Ask AI to control any court tool or case…</string>
+    <string name="ai_voice_prompt">Speak your eCourts AI command…</string>
+    <string name="case_status_title">Case Status</string>
+    <string name="cause_list_title">Cause List</string>
+    <string name="my_cases_title">My Cases</string>
+    <string name="my_cases_calendar_tab">CALENDAR</string>
+    <string name="my_cases_list_tab">MY CASES</string>
+    <string name="todays_case_list">Today\'s Case List</string>
+    <string name="date_wise">DATE WISE</string>
+    <string name="district_wise">DISTRICT WISE</string>
+    <string name="search_cases_hint">Enter text to search</string>
+    <string name="btn_civil">CIVIL</string>
+    <string name="btn_criminal">CRIMINAL</string>
+    <string name="drawer_import">Import</string>
+    <string name="drawer_export">Export</string>
+    <string name="drawer_settings">Settings</string>
+    <string name="drawer_personalize">Personalize</string>
+    <string name="drawer_locator">Court Complex Locator</string>
+    <string name="drawer_help">Help</string>
+    <string name="drawer_privacy">Privacy Policy</string>
+    <string name="drawer_disclaimer">Disclaimer</string>
+    <string name="drawer_contact">Contact Us</string>
+    <string name="drawer_more">More</string>
 </resources>

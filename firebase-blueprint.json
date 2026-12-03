@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "SavedCase": {
+      "title": "SavedCase",
+      "description": "A user's tracked District Court or High Court legal case synced to cloud storage.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "caseNumber": {
+          "type": "string",
+          "description": "Court case number such as CS/142/2026 or WP(C)/4102/2026."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short case title such as Sharma vs State of NCT Delhi."
+        },
+        "courtTier": {
+          "type": "string",
+          "enum": ["DISTRICT_COURT", "HIGH_COURT"],
+          "description": "Whether the case belongs to a District Court or High Court."
+        },
+        "state": {
+          "type": "string",
+          "description": "Indian State or High Court jurisdiction name."
+        },
+        "district": {
+          "type": "string",
+          "description": "District or High Court Bench name."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "DISPOSED"],
+          "description": "Current disposal status of the case."
+        },
+        "cnrNumber": {
+          "type": "string",
+          "description": "Optional 16-character eCourts Case Number Record (CNR)."
+        },
+        "filingNumber": {
+          "type": "string",
+          "description": "Optional court filing number."
+        },
+        "firNumber": {
+          "type": "string",
+          "description": "Optional FIR number and police station reference."
+        },
+        "caseType": {
+          "type": "string",
+          "description": "Optional case category such as Civil Suit, Criminal Appeal, Writ Petition."
+        },
+        "petitioner": {
+          "type": "string",
+          "description": "Optional petitioner or plaintiff name."
+        },
+        "respondent": {
+          "type": "string",
+          "description": "Optional respondent or defendant name."
+        },
+        "advocate": {
+          "type": "string",
+          "description": "Optional advocate name."
+        },
+        "actSection": {
+          "type": "string",
+          "description": "Optional Act and Section such as IPC 420 / BNS 318."
+        },
+        "courtComplex": {
+          "type": "string",
+          "description": "Optional court complex name."
+        },
+        "courtHall": {
+          "type": "string",
+          "description": "Optional court hall or courtroom number."
+        },
+        "judgeName": {
+          "type": "string",
+          "description": "Optional presiding judge or bench designation."
+        },
+        "nextHearingDate": {
+          "type": "string",
+          "description": "Optional ISO YYYY-MM-DD next hearing date; omitted for undated cases."
+        },
+        "stage": {
+          "type": "string",
+          "description": "Optional procedural stage such as Arguments, Evidence, Admission."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional personal advocate or litigant case notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "caseNumber",
+        "title",
+        "courtTier",
+        "state",
+        "district",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user personalization and app settings stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "defaultCourtTier": {
+          "type": "string",
+          "enum": ["DISTRICT_COURT", "HIGH_COURT"],
+          "description": "Default court tier selected on launch."
+        },
+        "defaultState": {
+          "type": "string",
+          "description": "Preferred default State or High Court."
+        },
+        "defaultDistrict": {
+          "type": "string",
+          "description": "Preferred default District or Bench."
+        },
+        "defaultCourtComplex": {
+          "type": "string",
+          "description": "Preferred default Court Complex."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["SYSTEM", "LIGHT", "DARK"],
+          "description": "Preferred Material 3 theme posture."
+        },
+        "voiceAutoSend": {
+          "type": "boolean",
+          "description": "Whether spoken voice commands automatically submit to the AI controller."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "defaultCourtTier",
+        "themeMode",
+        "voiceAutoSend",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/cases/{caseId}": {
+      "schema": {
+        "$ref": "#/entities/SavedCase"
+      },
+      "description": "Owner-isolated subcollection storing a user's tracked District and High Court cases."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": {
+        "$ref": "#/entities/UserPreferences"
+      },
+      "description": "Owner-isolated subcollection storing user personalization and app settings (document ID 'profile')."
+    }
+  }
+}
