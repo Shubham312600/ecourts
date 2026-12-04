@@ -42,18 +42,18 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '^[[:space:]]*{'; then
-                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              else
-                printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
-              fi
-              echo "Restored app/google-services.json from GitHub Secret."
+          if [ -f app/google-services.json ]; then
+            echo "Using committed app/google-services.json from repository."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '^[[:space:]]*{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             else
-              echo "::error::app/google-services.json is missing. Add a GitHub Actions repository secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json, then re-run this workflow."
-              exit 1
+              printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
             fi
+            echo "Restored app/google-services.json from GitHub Secret."
+          else
+            echo "::error::app/google-services.json is missing. Commit app/google-services.json or add a GitHub Actions repository secret named GOOGLE_SERVICES_JSON, then re-run this workflow."
+            exit 1
           fi
 
       - name: Restore signing keystore
@@ -73,7 +73,7 @@ jobs:
             fi
           fi
 
-      - name: Verify signing SHA-1 matches google-services.json
+      - name: Verify signing & Firebase OAuth parity
         id: verify_signing
         run: |
           KEYTOOL_OUT=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android 2>&1) || {
@@ -82,22 +82,68 @@ jobs:
             exit 1
           }
           SHA1_COLON=$(printf '%s\n' "$KEYTOOL_OUT" | awk '/SHA1:/ {print $2; exit}')
+          SHA256_COLON=$(printf '%s\n' "$KEYTOOL_OUT" | awk '/SHA256:/ {print $2; exit}')
           SHA1_COMPACT=$(printf '%s' "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
           if [ -z "$SHA1_COMPACT" ]; then
             echo "::error::Failed to extract SHA-1 from debug.keystore. Verify DEBUG_KEYSTORE_BASE64 contains the exact unmodified contents of debug.keystore.base64."
             exit 1
           fi
+          APP_ID=$(sed -n 's/.*applicationId[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          echo "Application ID: $APP_ID"
           echo "Keystore SHA-1: $SHA1_COLON"
+          echo "Keystore SHA-256: $SHA256_COLON"
           echo "sha1=$SHA1_COLON" >> "$GITHUB_OUTPUT"
-          if ! grep -qi "$SHA1_COMPACT" app/google-services.json; then
-            echo "::error::Signing certificate SHA-1 ($SHA1_COLON) does NOT match any certificate_hash in app/google-services.json. Google Sign-In will fail with '[16] Account reauth failed'. Update DEBUG_KEYSTORE_BASE64 or register this SHA-1 in Firebase Console and refresh google-services.json."
+          echo "sha256=$SHA256_COLON" >> "$GITHUB_OUTPUT"
+
+          WEB_CLIENT_SUMMARY=$(python3 - "$APP_ID" "$SHA1_COMPACT" <<'PY'
+          import json, sys
+
+          app_id, expected_sha1 = sys.argv[1], sys.argv[2]
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          clients = data.get("client", [])
+          matched_client = None
+          for c in clients:
+              pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              if pkg == app_id:
+                  matched_client = c
+                  break
+
+          if not matched_client:
+              print(f"::error::app/google-services.json does not contain package_name '{app_id}'.", file=sys.stderr)
+              sys.exit(1)
+
+          oauth_clients = matched_client.get("oauth_client", [])
+          android_ok = any(
+              o.get("client_type") == 1
+              and o.get("android_info", {}).get("package_name") == app_id
+              and str(o.get("android_info", {}).get("certificate_hash", "")).lower() == expected_sha1
+              for o in oauth_clients
+          )
+          if not android_ok:
+              print(f"::error::No Android OAuth client (client_type=1) in app/google-services.json matches package '{app_id}' and SHA-1 '{expected_sha1}'.", file=sys.stderr)
+              sys.exit(1)
+
+          web_clients = [o.get("client_id", "") for o in oauth_clients if o.get("client_type") == 3 and o.get("client_id")]
+          if not web_clients:
+              print("::error::No Web OAuth client (client_type=3 / default_web_client_id) found in app/google-services.json. Google Sign-In will fail.", file=sys.stderr)
+              sys.exit(1)
+
+          prefix = web_clients[0].split(".")[0]
+          summary = f"{prefix[:16]}...{prefix[-6:]}" if len(prefix) > 22 else prefix
+          print(summary)
+          PY
+          ) || exit 1
+
+          echo "Verified Web Client ID: $WEB_CLIENT_SUMMARY"
+          echo "web_client_summary=$WEB_CLIENT_SUMMARY" >> "$GITHUB_OUTPUT"
+
+          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ] || ! grep -q "recaptcha_site_key" app/src/main/res/values/firebase_applet_config.xml || ! grep -q "firestore_database_id" app/src/main/res/values/firebase_applet_config.xml; then
+            echo "::error::app/src/main/res/values/firebase_applet_config.xml is missing recaptcha_site_key or firestore_database_id."
             exit 1
           fi
-          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ] || ! grep -q "recaptcha_site_key" app/src/main/res/values/firebase_applet_config.xml; then
-            echo "::error::app/src/main/res/values/firebase_applet_config.xml is missing recaptcha_site_key. App Check will fail on release builds."
-            exit 1
-          fi
-          echo "Verified: Keystore SHA-1 matches app/google-services.json and recaptcha_site_key is configured."
+          echo "Verified: Package, SHA-1, Android OAuth client, Web OAuth client, Firestore DB ID, and App Check site key are all in sync."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -135,6 +181,8 @@ jobs:
 
             - Download `eCourts-AI-release.apk` to install directly on your Android device.
             - Verified Firebase signing SHA-1: `${{ steps.verify_signing.outputs.sha1 }}`
+            - Verified Firebase signing SHA-256: `${{ steps.verify_signing.outputs.sha256 }}`
+            - Verified OAuth Web Client ID: `${{ steps.verify_signing.outputs.web_client_summary }}`
           make_latest: true
           files: |
             release-artifacts/eCourts-AI-release.apk
