@@ -5,31 +5,9 @@ import java.time.format.DateTimeFormatter
 
 object IndianCourtDirectory {
 
-    val districtStates: Map<String, List<String>> = linkedMapOf(
-        "Delhi" to listOf("Central", "New Delhi", "South", "North West", "East"),
-        "Maharashtra" to listOf("Mumbai", "Pune", "Nagpur", "Thane"),
-        "Karnataka" to listOf("Bengaluru Urban", "Mysuru", "Dharwad"),
-        "Tamil Nadu" to listOf("Chennai", "Coimbatore", "Madurai"),
-        "Uttar Pradesh" to listOf("Lucknow", "Gautam Buddha Nagar", "Prayagraj", "Varanasi"),
-        "Gujarat" to listOf("Ahmedabad", "Surat", "Vadodara"),
-        "West Bengal" to listOf("Kolkata", "North 24 Parganas", "Howrah"),
-        "Rajasthan" to listOf("Jaipur", "Jodhpur", "Udaipur"),
-        "Kerala" to listOf("Ernakulam", "Thiruvananthapuram", "Kozhikode"),
-        "Telangana" to listOf("Hyderabad", "Rangareddy")
-    )
+    val districtStates: Map<String, List<String>> = IndiaStatesAndDistricts.statesAndDistricts
 
-    val highCourts: Map<String, List<String>> = linkedMapOf(
-        "High Court of Delhi" to listOf("Principal Bench, New Delhi"),
-        "High Court of Bombay" to listOf("Principal Seat, Mumbai", "Nagpur Bench", "Aurangabad Bench", "Goa Bench"),
-        "High Court of Karnataka" to listOf("Principal Bench, Bengaluru", "Dharwad Bench", "Kalaburagi Bench"),
-        "Madras High Court" to listOf("Principal Seat, Chennai", "Madurai Bench"),
-        "Allahabad High Court" to listOf("Principal Seat, Prayagraj", "Lucknow Bench"),
-        "High Court of Gujarat" to listOf("Principal Seat, Ahmedabad"),
-        "Calcutta High Court" to listOf("Principal Seat, Kolkata", "Jalpaiguri Circuit Bench"),
-        "Rajasthan High Court" to listOf("Principal Seat, Jodhpur", "Jaipur Bench"),
-        "High Court of Kerala" to listOf("Principal Seat, Ernakulam"),
-        "High Court for the State of Telangana" to listOf("Principal Seat, Hyderabad")
-    )
+    val highCourts: Map<String, List<String>> = IndiaStatesAndDistricts.highCourtsAndBenches
 
     val courtComplexes: List<CourtComplexInfo> = listOf(
         CourtComplexInfo(
@@ -78,7 +56,7 @@ object IndianCourtDirectory {
         CourtComplexInfo(
             name = "City Civil & Sessions Court, Fort",
             state = "Maharashtra",
-            district = "Mumbai",
+            district = "Mumbai City",
             courtTier = CourtTier.DISTRICT_COURT,
             address = "Old Secretariat Building, Fort, Mumbai, Maharashtra 400032",
             latitude = 18.9296,
@@ -340,7 +318,7 @@ object IndianCourtDirectory {
             actSection = "Negotiable Instruments Act 1881 - Sec 138",
             courtTier = CourtTier.DISTRICT_COURT,
             state = "Maharashtra",
-            district = "Mumbai",
+            district = "Mumbai City",
             courtComplex = "City Civil & Sessions Court, Fort",
             courtHall = "CR 12 - Commercial Civil Court",
             judgeName = "Smt. Kavita Joshi, Judge",

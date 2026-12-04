@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,10 +29,13 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Balance
@@ -42,6 +48,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppTab
 import com.example.data.CaseStatus
 import com.example.data.CourtTier
+import com.example.data.IndianCourtDirectory
 import com.example.data.SavedCase
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.JudicialNavy
@@ -317,6 +325,8 @@ fun CourtDropdownSelector(
     testTagName: String = "dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val useSearchableDialog = options.size > 8
 
     Box(modifier = modifier) {
         Surface(
@@ -325,7 +335,12 @@ fun CourtDropdownSelector(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { if (options.isNotEmpty()) expanded = true }
+                .clickable {
+                    if (options.isNotEmpty()) {
+                        searchQuery = ""
+                        expanded = true
+                    }
+                }
                 .testTag(testTagName)
         ) {
             Row(
@@ -361,26 +376,135 @@ fun CourtDropdownSelector(
             }
         }
 
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.fillMaxWidth(0.75f)
-        ) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = option,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (option == selectedValue) FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(option)
-                    }
-                )
+        if (!useSearchableDialog) {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.fillMaxWidth(0.75f)
+            ) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (option == selectedValue) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(option)
+                        }
+                    )
+                }
             }
+        } else if (expanded) {
+            val filteredOptions = remember(options, searchQuery) {
+                val q = searchQuery.trim()
+                if (q.isEmpty()) options
+                else options.filter { it.contains(q, ignoreCase = true) }
+            }
+
+            AlertDialog(
+                onDismissRequest = { expanded = false },
+                title = {
+                    Column {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = "${filteredOptions.size} of ${options.size} available",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search ${label.removePrefix("Select ").removePrefix("Default ").trim()}…") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${testTagName}_search_input")
+                        )
+
+                        if (filteredOptions.isEmpty()) {
+                            Text(
+                                text = "No matching entries found.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 16.dp)
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                            ) {
+                                items(filteredOptions, key = { it }) { option ->
+                                    val isSelected = option.equals(selectedValue, ignoreCase = true)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                                else androidx.compose.ui.graphics.Color.Transparent
+                                            )
+                                            .clickable {
+                                                expanded = false
+                                                onSelect(option)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = option,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { expanded = false }) {
+                        Text("Close")
+                    }
+                }
+            )
         }
     }
 }
@@ -395,6 +519,22 @@ fun AddCaseDialog(
     onDismiss: () -> Unit,
     onSave: (SavedCase) -> Unit
 ) {
+    val allStates = remember(defaultTier) { IndianCourtDirectory.statesForTier(defaultTier) }
+    var selectedState by remember(defaultTier, defaultState) {
+        mutableStateOf(
+            defaultState.takeIf { s -> allStates.any { it.equals(s, ignoreCase = true) } }
+                ?: allStates.firstOrNull().orEmpty()
+        )
+    }
+    val allDistricts = remember(defaultTier, selectedState) {
+        IndianCourtDirectory.districtsFor(defaultTier, selectedState)
+    }
+    var selectedDistrict by remember(defaultTier, selectedState, defaultDistrict) {
+        mutableStateOf(
+            defaultDistrict.takeIf { d -> allDistricts.any { it.equals(d, ignoreCase = true) } }
+                ?: allDistricts.firstOrNull().orEmpty()
+        )
+    }
     var caseNumber by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var cnrNumber by remember { mutableStateOf("") }
@@ -422,9 +562,26 @@ fun AddCaseDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "${defaultTier.label} • $defaultState, $defaultDistrict",
+                    text = defaultTier.label,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
+                )
+                CourtDropdownSelector(
+                    label = if (defaultTier == CourtTier.HIGH_COURT) "Select High Court" else "Select State",
+                    selectedValue = selectedState,
+                    options = allStates,
+                    onSelect = { st ->
+                        selectedState = st
+                        selectedDistrict = IndianCourtDirectory.districtsFor(defaultTier, st).firstOrNull().orEmpty()
+                    },
+                    testTagName = "add_case_state_dropdown"
+                )
+                CourtDropdownSelector(
+                    label = if (defaultTier == CourtTier.HIGH_COURT) "Select Bench" else "Select District",
+                    selectedValue = selectedDistrict,
+                    options = allDistricts,
+                    onSelect = { selectedDistrict = it },
+                    testTagName = "add_case_district_dropdown"
                 )
                 OutlinedTextField(
                     value = caseNumber,
@@ -512,14 +669,15 @@ fun AddCaseDialog(
                             caseNumber = caseNumber.trim(),
                             title = title.trim(),
                             courtTier = defaultTier.name,
-                            state = defaultState.ifBlank { "Delhi" },
-                            district = defaultDistrict.ifBlank { "Central" },
+                            state = selectedState.ifBlank { "Delhi" },
+                            district = selectedDistrict.ifBlank { "Central" },
                             status = CaseStatus.PENDING.name,
                             cnrNumber = cnrNumber.trim().takeIf { it.isNotEmpty() },
                             petitioner = petitioner.trim().takeIf { it.isNotEmpty() },
                             respondent = respondent.trim().takeIf { it.isNotEmpty() },
                             advocate = advocate.trim().takeIf { it.isNotEmpty() },
-                            courtComplex = defaultComplex.takeIf { it.isNotBlank() },
+                            courtComplex = defaultComplex.takeIf { it.isNotBlank() && selectedState == defaultState && selectedDistrict == defaultDistrict }
+                                ?: IndianCourtDirectory.complexesFor(defaultTier, selectedState, selectedDistrict).firstOrNull()?.name,
                             nextHearingDate = nextHearingDate.trim().takeIf { it.isNotEmpty() },
                             stage = stage.trim().takeIf { it.isNotEmpty() },
                             notes = notes.trim().takeIf { it.isNotEmpty() }
