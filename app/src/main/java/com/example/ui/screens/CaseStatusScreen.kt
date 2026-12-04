@@ -166,6 +166,7 @@ fun CaseStatusScreen(
     onCaptchaInputChange: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onRefreshLiveJurisdiction: () -> Unit,
+    onRetryDropdownSync: () -> Unit,
     onExecuteSearch: () -> Unit,
     onResetForm: () -> Unit,
     onOpenCaseHistory: (DirectoryCaseRecord) -> Unit,
@@ -312,6 +313,8 @@ fun CaseStatusScreen(
                         options = states,
                         onSelect = onSelectState,
                         isLoading = isLoadingStates,
+                        emptyStatusMessage = liveSyncError ?: "Official eCourts States list has not loaded yet. Tap Retry Live Sync.",
+                        onRetryEmpty = onRefreshLiveJurisdiction,
                         modifier = Modifier.weight(1f),
                         testTagName = "case_status_state_dropdown"
                     )
@@ -321,6 +324,12 @@ fun CaseStatusScreen(
                         options = districts,
                         onSelect = onSelectDistrict,
                         isLoading = isLoadingDistricts,
+                        emptyStatusMessage = when {
+                            selectedState.isBlank() -> "Please select a State first to load its live Districts from official eCourts."
+                            !liveSyncError.isNullOrBlank() -> liveSyncError
+                            else -> "Districts for $selectedState did not load yet. Tap Retry Live Sync."
+                        },
+                        onRetryEmpty = if (selectedState.isNotBlank()) onRetryDropdownSync else null,
                         modifier = Modifier.weight(1f),
                         testTagName = "case_status_district_dropdown"
                     )
@@ -468,6 +477,8 @@ fun CaseStatusScreen(
                                 options = states,
                                 onSelect = onSelectState,
                                 isLoading = isLoadingStates,
+                                emptyStatusMessage = liveSyncError ?: "Official eCourts States list has not loaded yet. Tap Retry Live Sync.",
+                                onRetryEmpty = onRefreshLiveJurisdiction,
                                 modifier = Modifier.weight(1f),
                                 testTagName = "form_state_dropdown"
                             )
@@ -477,6 +488,12 @@ fun CaseStatusScreen(
                                 options = districts,
                                 onSelect = onSelectDistrict,
                                 isLoading = isLoadingDistricts,
+                                emptyStatusMessage = when {
+                                    selectedState.isBlank() -> "Please select a State first to load its live Districts."
+                                    !liveSyncError.isNullOrBlank() -> liveSyncError
+                                    else -> "Districts for $selectedState did not load yet. Tap Retry Live Sync."
+                                },
+                                onRetryEmpty = if (selectedState.isNotBlank()) onRetryDropdownSync else null,
                                 modifier = Modifier.weight(1f),
                                 testTagName = "form_district_dropdown"
                             )
@@ -494,6 +511,13 @@ fun CaseStatusScreen(
                             required = true,
                             alwaysSearchable = true,
                             isLoading = isLoadingComplexes,
+                            emptyStatusMessage = when {
+                                selectedState.isBlank() -> "Please select a State and District first."
+                                selectedDistrict.isBlank() -> "Please select a District first to load its Court Complexes."
+                                !liveSyncError.isNullOrBlank() -> liveSyncError
+                                else -> "Court Complexes for $selectedDistrict did not load yet. Tap Retry Live Sync."
+                            },
+                            onRetryEmpty = if (selectedDistrict.isNotBlank()) onRetryDropdownSync else null,
                             testTagName = "form_court_complex_dropdown"
                         )
                     }

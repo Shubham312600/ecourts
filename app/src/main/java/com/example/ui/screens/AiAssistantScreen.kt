@@ -43,10 +43,13 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -107,8 +111,15 @@ fun AiAssistantScreen(
     isBusy: Boolean,
     voiceAutoSend: Boolean,
     lastAiErrorRaw: String?,
+    activeAiEngineLabel: String,
+    hasPersonalGeminiApiKey: Boolean,
+    maskedPersonalGeminiApiKey: String,
+    isTestingAiConnection: Boolean,
+    aiConnectionTestResult: String?,
     onSendPrompt: (String) -> Unit,
     onNavigateToTab: (AppTab) -> Unit,
+    onTestAiConnection: () -> Unit,
+    onOpenAiSettings: () -> Unit,
     onVoiceError: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -253,12 +264,17 @@ fun AiAssistantScreen(
 
         if (showDiagnosticsDialog) {
             val reportText = buildString {
+                appendLine("AI Engine: $activeAiEngineLabel")
+                appendLine("Personal Gemini Key: $maskedPersonalGeminiApiKey")
                 appendLine("Provider: ${AppCheckDiagnostics.providerLabel}")
                 appendLine("Build Type: ${AppCheckDiagnostics.buildTypeLabel}")
                 appendLine("Package: ${AppCheckDiagnostics.packageName}")
                 appendLine("reCAPTCHA Key: ${AppCheckDiagnostics.siteKeyPrefix}")
                 appendLine("Init Error: ${AppCheckDiagnostics.lastInitError ?: "None"}")
                 appendLine("Last AI Error: ${lastAiErrorRaw ?: "None"}")
+                if (!aiConnectionTestResult.isNullOrBlank()) {
+                    appendLine("Connection Test: $aiConnectionTestResult")
+                }
             }
             AlertDialog(
                 onDismissRequest = { showDiagnosticsDialog = false },
@@ -274,18 +290,54 @@ fun AiAssistantScreen(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        DiagnosticRow("Active AI Engine", activeAiEngineLabel)
+                        DiagnosticRow("Personal Gemini Key", maskedPersonalGeminiApiKey)
                         DiagnosticRow("App Check Provider", AppCheckDiagnostics.providerLabel)
                         DiagnosticRow("Build Variant", AppCheckDiagnostics.buildTypeLabel)
                         DiagnosticRow("Package ID", AppCheckDiagnostics.packageName)
                         DiagnosticRow("reCAPTCHA Site Key", AppCheckDiagnostics.siteKeyPrefix)
                         DiagnosticRow("Init Status", AppCheckDiagnostics.lastInitError ?: "OK")
                         DiagnosticRow("Last AI Request Error", lastAiErrorRaw ?: "None")
+                        if (!aiConnectionTestResult.isNullOrBlank()) {
+                            DiagnosticRow("Connection Test", aiConnectionTestResult)
+                        }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
-                            text = "If Firebase App Check previously hit 'Too many attempts.' on an older APK, clear App Storage once in Android Settings → Apps → eCourts AI → Storage → Clear storage after installing this updated build so the cached backoff timer resets immediately.",
+                            text = "If Firebase App Check rejects your sideloaded APK on this phone, add your free personal Gemini API key in Settings so the AI Command Center connects directly without App Check.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onTestAiConnection,
+                                enabled = !isTestingAiConnection,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (isTestingAiConnection) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("Test AI", maxLines = 1)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    showDiagnosticsDialog = false
+                                    onOpenAiSettings()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = JudicialNavy,
+                                    contentColor = OnJudicialNavy
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (hasPersonalGeminiApiKey) "Edit Key" else "Add Key", maxLines = 1)
+                            }
+                        }
                     }
                 },
                 confirmButton = {
@@ -323,7 +375,8 @@ fun AiAssistantScreen(
                     message = msg,
                     onActionClick = { action ->
                         action.targetTab?.let(onNavigateToTab)
-                    }
+                    },
+                    onOpenAiSettings = onOpenAiSettings
                 )
             }
         }
@@ -477,7 +530,8 @@ fun AiAssistantScreen(
 @Composable
 private fun ChatBubbleItem(
     message: AiChatMessage,
-    onActionClick: (ExecutedAction) -> Unit
+    onActionClick: (ExecutedAction) -> Unit,
+    onOpenAiSettings: () -> Unit
 ) {
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
 
@@ -558,41 +612,66 @@ private fun ChatBubbleItem(
                 } else null,
                 tonalElevation = if (message.isUser) 0.dp else 2.dp
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (message.isError) {
-                        Icon(
-                            imageVector = Icons.Filled.ErrorOutline,
-                            contentDescription = "Error",
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (message.isError) {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = "Error",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (message.isStreaming && message.text.isBlank()) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = BurnishedGold
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Executing command…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = when {
+                                    message.isError -> MaterialTheme.colorScheme.onErrorContainer
+                                    message.isUser -> OnJudicialNavy
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        }
                     }
-                    if (message.isStreaming && message.text.isBlank()) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = BurnishedGold
+
+                    val showKeyShortcut = message.isError && (
+                        message.text.contains("App Check", ignoreCase = true) ||
+                            message.text.contains("token is invalid", ignoreCase = true) ||
+                            message.text.contains("403", ignoreCase = true)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Executing command…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = when {
-                                message.isError -> MaterialTheme.colorScheme.onErrorContainer
-                                message.isUser -> OnJudicialNavy
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                        )
+                    if (showKeyShortcut) {
+                        OutlinedButton(
+                            onClick = onOpenAiSettings,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Add Personal Gemini API Key in Settings", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

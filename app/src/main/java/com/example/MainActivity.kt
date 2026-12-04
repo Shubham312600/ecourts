@@ -50,8 +50,11 @@ import com.example.auth.signOutUser
 import com.example.data.AppTab
 import com.example.data.CasesRepository
 import com.example.data.GroupedCourtItem
+import com.example.data.LocalSettingsStore
 import com.example.data.UiState
 import com.example.firebase.configureAppCheck
+import com.example.network.ECourtsLiveClient
+import com.example.network.ECourtsWebViewBridge
 import com.example.ui.components.AddCaseDialog
 import com.example.ui.components.ECourtsBottomBar
 import com.example.ui.components.ECourtsNavigationRail
@@ -138,9 +141,13 @@ private fun AuthenticatedECourtsApp(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
+                val localSettings = LocalSettingsStore(app)
+                val liveClient = ECourtsLiveClient(webViewBridge = ECourtsWebViewBridge(app))
                 ECourtsViewModel(
                     repository = CasesRepository(db),
-                    currentUserId = currentUserId
+                    currentUserId = currentUserId,
+                    localSettings = localSettings,
+                    liveClient = liveClient
                 )
             }
         }
@@ -322,9 +329,17 @@ private fun AuthenticatedECourtsApp(
                                         selectedDistrict = uiState.selectedDistrict,
                                         liveComplexes = complexLabels,
                                         userEmail = userEmail,
+                                        activeAiEngineLabel = uiState.activeAiEngineLabel,
+                                        hasPersonalGeminiApiKey = uiState.hasPersonalGeminiApiKey,
+                                        maskedPersonalGeminiApiKey = uiState.maskedPersonalGeminiApiKey,
+                                        isTestingAiConnection = uiState.isTestingAiConnection,
+                                        aiConnectionTestResult = uiState.aiConnectionTestResult,
                                         onBack = viewModel::closeDrawerDestination,
                                         onLocatorQueryChange = viewModel::updateLocatorSearchQuery,
                                         onSavePreferences = viewModel::saveUserPreferences,
+                                        onSavePersonalGeminiApiKey = viewModel::savePersonalGeminiApiKey,
+                                        onClearPersonalGeminiApiKey = viewModel::clearPersonalGeminiApiKey,
+                                        onTestAiConnection = viewModel::testAiConnection,
                                         onLaunchImport = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
                                         onLaunchExport = { exportLauncher.launch("ecourts_ai_cases.json") },
                                         onSignOut = performSignOut
@@ -342,8 +357,15 @@ private fun AuthenticatedECourtsApp(
                                             isBusy = uiState.isAiBusy,
                                             voiceAutoSend = preferences.voiceAutoSend,
                                             lastAiErrorRaw = uiState.lastAiErrorRaw,
+                                            activeAiEngineLabel = uiState.activeAiEngineLabel,
+                                            hasPersonalGeminiApiKey = uiState.hasPersonalGeminiApiKey,
+                                            maskedPersonalGeminiApiKey = uiState.maskedPersonalGeminiApiKey,
+                                            isTestingAiConnection = uiState.isTestingAiConnection,
+                                            aiConnectionTestResult = uiState.aiConnectionTestResult,
                                             onSendPrompt = viewModel::sendAiPrompt,
                                             onNavigateToTab = viewModel::selectTab,
+                                            onTestAiConnection = viewModel::testAiConnection,
+                                            onOpenAiSettings = viewModel::openAiSettings,
                                             onVoiceError = viewModel::showMessage
                                         )
 
@@ -409,6 +431,7 @@ private fun AuthenticatedECourtsApp(
                                             onCaptchaInputChange = viewModel::updateCaptchaInput,
                                             onRefreshCaptcha = viewModel::refreshCaptcha,
                                             onRefreshLiveJurisdiction = viewModel::refreshLiveJurisdiction,
+                                            onRetryDropdownSync = viewModel::retryLiveDropdownSync,
                                             onExecuteSearch = { viewModel.executeCaseStatusSearch() },
                                             onResetForm = viewModel::resetCaseStatusForm,
                                             onOpenCaseHistory = viewModel::openCaseHistory,
@@ -449,6 +472,7 @@ private fun AuthenticatedECourtsApp(
                                             onCaptchaInputChange = viewModel::updateCaptchaInput,
                                             onRefreshCaptcha = viewModel::refreshCaptcha,
                                             onRefreshLiveJurisdiction = viewModel::refreshLiveJurisdiction,
+                                            onRetryDropdownSync = viewModel::retryLiveDropdownSync,
                                             onFetchCauseList = { viewModel.fetchCauseList(it) },
                                             onInlineSearchChange = viewModel::updateCauseListInlineSearch,
                                             onOpenCaseHistory = viewModel::openCaseHistory,

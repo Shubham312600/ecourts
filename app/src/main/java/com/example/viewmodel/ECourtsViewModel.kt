@@ -28,6 +28,7 @@ import com.example.data.FirType
 import com.example.data.IndianCourtDirectory
 import com.example.data.InterimOrderEntry
 import com.example.data.LivePortalRequest
+import com.example.data.LocalSettingsStore
 import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
 import com.example.data.PreTrialType
@@ -167,17 +168,31 @@ data class AppUiState(
     ),
     val isAiBusy: Boolean = false,
     val lastAiErrorRaw: String? = null,
+    val hasPersonalGeminiApiKey: Boolean = false,
+    val maskedPersonalGeminiApiKey: String = "Not configured",
+    val activeAiEngineLabel: String = "Firebase AI Logic (App Check)",
+    val isTestingAiConnection: Boolean = false,
+    val aiConnectionTestResult: String? = null,
     val snackbarMessage: String? = null
 )
 
 class ECourtsViewModel(
     private val repository: CasesRepository,
     private val currentUserId: String,
-    private val aiController: AiCourtController = AiCourtController(),
+    private val localSettings: LocalSettingsStore? = null,
+    private val aiController: AiCourtController = AiCourtController(
+        personalApiKeyProvider = { localSettings?.getPersonalGeminiApiKey() }
+    ),
     private val liveClient: ECourtsLiveClient = ECourtsLiveClient()
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(AppUiState())
+    private val _uiState = MutableStateFlow(
+        AppUiState(
+            hasPersonalGeminiApiKey = localSettings?.hasPersonalGeminiApiKey() == true,
+            maskedPersonalGeminiApiKey = localSettings?.getMaskedPersonalGeminiApiKey() ?: "Not configured",
+            activeAiEngineLabel = aiController.activeEngineLabel()
+        )
+    )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
     val casesState: StateFlow<UiState<List<SavedCase>>> = repository.observeCases(currentUserId)
@@ -218,19 +233,24 @@ class ECourtsViewModel(
     private var captchaJob: Job? = null
 
     init {
-        // Immediately sync live States -> Districts -> Complexes -> Judges from official eCourts
+        val initialTier = localSettings?.getLastCourtTier() ?: CourtTier.DISTRICT_COURT
+        val savedJurisdiction = localSettings?.getSavedJurisdiction(initialTier)
+
+        // Immediately sync live States (and cascade saved State -> District -> Complex -> Judge if remembered)
         startLiveBootstrap(
-            tier = CourtTier.DISTRICT_COURT,
-            preferredState = null,
-            preferredDistrict = null,
-            preferredComplex = null
+            tier = initialTier,
+            preferredState = savedJurisdiction?.state?.takeIf { it.isNotBlank() },
+            preferredDistrict = savedJurisdiction?.district?.takeIf { it.isNotBlank() },
+            preferredComplex = savedJurisdiction?.complex?.takeIf { it.isNotBlank() },
+            preferredCourt = savedJurisdiction?.courtHall?.takeIf { it.isNotBlank() }
         )
 
         viewModelScope.launch {
             preferencesState.collect { prefs ->
                 if (!appliedInitialPreferences && prefs.userId.isNotBlank() && prefs.createdAt != null) {
                     appliedInitialPreferences = true
-                    if (!prefs.defaultState.isNullOrBlank() || prefs.tierEnum != _uiState.value.courtTier) {
+                    val hasLocalState = !localSettings?.getSavedJurisdiction(initialTier)?.state.isNullOrBlank()
+                    if (!hasLocalState && !prefs.defaultState.isNullOrBlank()) {
                         startLiveBootstrap(
                             tier = prefs.tierEnum,
                             preferredState = prefs.defaultState,
@@ -241,6 +261,11 @@ class ECourtsViewModel(
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        liveClient.release()
+        super.onCleared()
     }
 
     fun clearSnackbar() {
@@ -277,11 +302,14 @@ class ECourtsViewModel(
     }
 
     fun switchCourtTier(tier: CourtTier) {
+        localSettings?.saveLastCourtTier(tier)
+        val saved = localSettings?.getSavedJurisdiction(tier)
         startLiveBootstrap(
             tier = tier,
-            preferredState = null,
-            preferredDistrict = null,
-            preferredComplex = null
+            preferredState = saved?.state?.takeIf { it.isNotBlank() },
+            preferredDistrict = saved?.district?.takeIf { it.isNotBlank() },
+            preferredComplex = saved?.complex?.takeIf { it.isNotBlank() },
+            preferredCourt = saved?.courtHall?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -292,8 +320,118 @@ class ECourtsViewModel(
             preferredState = st.selectedState.takeIf { it.isNotBlank() },
             preferredDistrict = st.selectedDistrict.takeIf { it.isNotBlank() },
             preferredComplex = st.selectedComplex.takeIf { it.isNotBlank() },
+            preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() },
             forceRefresh = true
         )
+    }
+
+    fun retryLiveDropdownSync() {
+        val st = _uiState.value
+        when {
+            st.liveStates.isEmpty() -> refreshLiveJurisdiction()
+            st.selectedStateCode.isNotBlank() && st.liveDistricts.isEmpty() -> {
+                cascadeJob?.cancel()
+                cascadeJob = viewModelScope.launch {
+                    cascadeFromState(
+                        tier = st.courtTier,
+                        stateCode = st.selectedStateCode,
+                        preferredDistrict = st.selectedDistrict.takeIf { it.isNotBlank() },
+                        preferredComplex = st.selectedComplex.takeIf { it.isNotBlank() },
+                        preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+            st.selectedDistrictCode.isNotBlank() && st.liveComplexes.isEmpty() -> {
+                cascadeJob?.cancel()
+                cascadeJob = viewModelScope.launch {
+                    cascadeFromDistrict(
+                        tier = st.courtTier,
+                        stateCode = st.selectedStateCode,
+                        distCode = st.selectedDistrictCode,
+                        distLabel = st.selectedDistrict,
+                        preferredComplex = st.selectedComplex.takeIf { it.isNotBlank() },
+                        preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+            st.selectedComplexCode.isNotBlank() && st.liveCauseListCourts.isEmpty() -> {
+                cascadeJob?.cancel()
+                cascadeJob = viewModelScope.launch {
+                    cascadeFromComplex(
+                        tier = st.courtTier,
+                        stateCode = st.selectedStateCode,
+                        distCode = st.selectedDistrictCode,
+                        complexCode = st.selectedComplexCode,
+                        preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+            else -> refreshLiveJurisdiction()
+        }
+    }
+
+    fun savePersonalGeminiApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        if (cleaned.isBlank()) {
+            showMessage("Please paste a valid Gemini API key first.")
+            return
+        }
+        localSettings?.savePersonalGeminiApiKey(cleaned)
+        _uiState.update {
+            it.copy(
+                hasPersonalGeminiApiKey = true,
+                maskedPersonalGeminiApiKey = localSettings?.getMaskedPersonalGeminiApiKey() ?: "Configured",
+                activeAiEngineLabel = aiController.activeEngineLabel(),
+                lastAiErrorRaw = null,
+                aiConnectionTestResult = null
+            )
+        }
+        showMessage("Personal Gemini API key saved locally on this device.")
+    }
+
+    fun clearPersonalGeminiApiKey() {
+        localSettings?.clearPersonalGeminiApiKey()
+        _uiState.update {
+            it.copy(
+                hasPersonalGeminiApiKey = false,
+                maskedPersonalGeminiApiKey = "Not configured",
+                activeAiEngineLabel = aiController.activeEngineLabel(),
+                aiConnectionTestResult = null
+            )
+        }
+        showMessage("Removed personal Gemini API key. Switched back to Firebase AI Logic.")
+    }
+
+    fun testAiConnection() {
+        if (_uiState.value.isTestingAiConnection) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingAiConnection = true, aiConnectionTestResult = null) }
+            val result = aiController.testConnection()
+            result
+                .onSuccess { msg ->
+                    _uiState.update {
+                        it.copy(
+                            isTestingAiConnection = false,
+                            aiConnectionTestResult = "OK — $msg",
+                            lastAiErrorRaw = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    val raw = "${err.javaClass.simpleName}: ${err.localizedMessage ?: err.toString()}"
+                    _uiState.update {
+                        it.copy(
+                            isTestingAiConnection = false,
+                            aiConnectionTestResult = "Failed — $raw",
+                            lastAiErrorRaw = raw
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openAiSettings() {
+        openDrawerDestination(DrawerDestination.SETTINGS)
     }
 
     private fun startLiveBootstrap(
@@ -301,6 +439,7 @@ class ECourtsViewModel(
         preferredState: String?,
         preferredDistrict: String?,
         preferredComplex: String?,
+        preferredCourt: String? = null,
         forceRefresh: Boolean = false
     ) {
         cascadeJob?.cancel()
@@ -344,8 +483,13 @@ class ECourtsViewModel(
 
             liveClient.fetchStates(tier, forceRefresh = forceRefresh)
                 .onSuccess { states ->
-                    val chosenState = pickBestOption(states, preferredState)
-                        ?: states.firstOrNull()
+                    // Only auto-select a State if the user has a remembered or explicitly requested State.
+                    // Otherwise let the user pick their State instead of locking onto Andaman & Nicobar.
+                    val chosenState = if (!preferredState.isNullOrBlank()) {
+                        pickBestOption(states, preferredState)
+                    } else {
+                        null
+                    }
                     _uiState.update {
                         it.copy(
                             liveStates = states,
@@ -361,8 +505,12 @@ class ECourtsViewModel(
                             tier = tier,
                             stateCode = chosenState.code,
                             preferredDistrict = preferredDistrict,
-                            preferredComplex = preferredComplex
+                            preferredComplex = preferredComplex,
+                            preferredCourt = preferredCourt
                         )
+                    } else {
+                        // Still load live CAPTCHA so the form is ready as soon as the user picks a State
+                        refreshCaptcha()
                     }
                 }
                 .onFailure { err ->
@@ -381,7 +529,8 @@ class ECourtsViewModel(
         tier: CourtTier,
         stateCode: String,
         preferredDistrict: String? = null,
-        preferredComplex: String? = null
+        preferredComplex: String? = null,
+        preferredCourt: String? = null
     ) {
         _uiState.update {
             it.copy(
@@ -420,16 +569,23 @@ class ECourtsViewModel(
                         isLoadingDistricts = false,
                         selectedDistrict = chosenDist?.label.orEmpty(),
                         selectedDistrictCode = chosenDist?.code.orEmpty(),
-                        lastSyncedTime = currentClockLabel()
+                        lastSyncedTime = currentClockLabel(),
+                        liveSyncError = null
                     )
                 }
                 if (chosenDist != null) {
+                    localSettings?.saveJurisdiction(
+                        tier = tier,
+                        state = _uiState.value.selectedState,
+                        district = chosenDist.label
+                    )
                     cascadeFromDistrict(
                         tier = tier,
                         stateCode = stateCode,
                         distCode = chosenDist.code,
                         distLabel = chosenDist.label,
-                        preferredComplex = preferredComplex
+                        preferredComplex = preferredComplex,
+                        preferredCourt = preferredCourt
                     )
                 }
             }
@@ -449,7 +605,8 @@ class ECourtsViewModel(
         stateCode: String,
         distCode: String,
         distLabel: String,
-        preferredComplex: String? = null
+        preferredComplex: String? = null,
+        preferredCourt: String? = null
     ) {
         _uiState.update {
             it.copy(
@@ -490,11 +647,18 @@ class ECourtsViewModel(
                         isLoadingComplexes = false,
                         selectedComplex = chosenComplex?.label.orEmpty(),
                         selectedComplexCode = chosenComplex?.code.orEmpty(),
-                        lastSyncedTime = currentClockLabel()
+                        lastSyncedTime = currentClockLabel(),
+                        liveSyncError = null
                     )
                 }
                 if (chosenComplex != null) {
-                    cascadeFromComplex(tier, stateCode, distCode, chosenComplex.code)
+                    localSettings?.saveJurisdiction(
+                        tier = tier,
+                        state = _uiState.value.selectedState,
+                        district = distLabel,
+                        complex = chosenComplex.label
+                    )
+                    cascadeFromComplex(tier, stateCode, distCode, chosenComplex.code, preferredCourt = preferredCourt)
                 }
             }
             .onFailure { err ->
@@ -621,8 +785,15 @@ class ECourtsViewModel(
     fun selectStateByLabel(stateLabel: String) {
         val option = _uiState.value.liveStates.firstOrNull { it.label.equals(stateLabel, ignoreCase = true) }
             ?: return
-        if (option.code == _uiState.value.selectedStateCode) return
         val tier = _uiState.value.courtTier
+        if (option.code == _uiState.value.selectedStateCode && _uiState.value.liveDistricts.isNotEmpty()) return
+        localSettings?.saveJurisdiction(
+            tier = tier,
+            state = option.label,
+            district = "",
+            complex = "",
+            courtHall = ""
+        )
         _uiState.update {
             it.copy(
                 selectedState = option.label,
@@ -639,8 +810,15 @@ class ECourtsViewModel(
     fun selectDistrictByLabel(districtLabel: String) {
         val option = _uiState.value.liveDistricts.firstOrNull { it.label.equals(districtLabel, ignoreCase = true) }
             ?: return
-        if (option.code == _uiState.value.selectedDistrictCode) return
         val st = _uiState.value
+        if (option.code == st.selectedDistrictCode && st.liveComplexes.isNotEmpty()) return
+        localSettings?.saveJurisdiction(
+            tier = st.courtTier,
+            state = st.selectedState,
+            district = option.label,
+            complex = "",
+            courtHall = ""
+        )
         _uiState.update {
             it.copy(
                 selectedDistrict = option.label,
@@ -662,8 +840,15 @@ class ECourtsViewModel(
     fun selectComplexByLabel(complexLabel: String) {
         val option = _uiState.value.liveComplexes.firstOrNull { it.label.equals(complexLabel, ignoreCase = true) }
             ?: return
-        if (option.code == _uiState.value.selectedComplexCode) return
         val st = _uiState.value
+        if (option.code == st.selectedComplexCode && st.liveCauseListCourts.isNotEmpty()) return
+        localSettings?.saveJurisdiction(
+            tier = st.courtTier,
+            state = st.selectedState,
+            district = st.selectedDistrict,
+            complex = option.label,
+            courtHall = ""
+        )
         _uiState.update {
             it.copy(
                 selectedComplex = option.label,
@@ -683,12 +868,21 @@ class ECourtsViewModel(
     }
 
     fun selectCauseListCourtByLabel(courtLabel: String) {
-        val option = _uiState.value.liveCauseListCourts.firstOrNull {
+        val st = _uiState.value
+        val option = st.liveCauseListCourts.firstOrNull {
             !it.isHeader && it.label.equals(courtLabel, ignoreCase = true)
         }
+        val finalLabel = option?.label ?: courtLabel
+        localSettings?.saveJurisdiction(
+            tier = st.courtTier,
+            state = st.selectedState,
+            district = st.selectedDistrict,
+            complex = st.selectedComplex,
+            courtHall = finalLabel
+        )
         _uiState.update {
             it.copy(
-                selectedCourtHall = option?.label ?: courtLabel,
+                selectedCourtHall = finalLabel,
                 selectedCourtCode = option?.code.orEmpty(),
                 causeListResults = emptyList(),
                 hasFetchedCauseList = false,

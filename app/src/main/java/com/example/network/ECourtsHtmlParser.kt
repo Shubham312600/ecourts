@@ -62,21 +62,47 @@ object ECourtsHtmlParser {
     fun unescapeInline(raw: String): String =
         unescapeHtml(raw).replace('\n', ' ').replace(Regex("""\s{2,}"""), " ").trim()
 
+    private val APP_TOKEN_QUERY_REGEX = Regex(
+        """[?&]app_token=([a-zA-Z0-9_-]{8,})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val APP_TOKEN_JSON_REGEX = Regex(
+        """"app_token"\s*:\s*"([a-zA-Z0-9_-]{8,})"""",
+        RegexOption.IGNORE_CASE
+    )
+    private val APP_TOKEN_JS_REGEX = Regex(
+        """app_token\s*[:=]\s*["']([a-zA-Z0-9_-]{8,})["']""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun extractAppToken(htmlOrJson: String): String? {
+        fun cleanCandidate(raw: String?): String? {
+            val v = raw?.trim().orEmpty()
+            if (v.length < 6) return null
+            if (v.equals("undefined", true) || v.equals("null", true)) return null
+            return v
+        }
+
         val trimmed = htmlOrJson.trim()
         if (trimmed.startsWith("{")) {
             runCatching {
                 val json = JSONObject(trimmed)
-                val token = json.optString("app_token").trim()
-                if (token.isNotBlank()) return token
+                cleanCandidate(json.optString("app_token"))?.let { return it }
             }
         }
-        val match = APP_TOKEN_INPUT_REGEX.find(htmlOrJson)
-        if (match != null) {
-            return match.groupValues.drop(1).firstOrNull { it.isNotBlank() }?.trim()
+        APP_TOKEN_JSON_REGEX.find(htmlOrJson)?.groupValues?.getOrNull(1)
+            ?.let { cleanCandidate(it) }?.let { return it }
+
+        APP_TOKEN_INPUT_REGEX.find(htmlOrJson)?.let { match ->
+            match.groupValues.drop(1).firstNotNullOfOrNull { cleanCandidate(it) }?.let { return it }
         }
-        val jsMatch = Regex("""app_token\s*[:=]\s*["']([a-zA-Z0-9]{16,})["']""").find(htmlOrJson)
-        return jsMatch?.groupValues?.getOrNull(1)?.trim()
+        APP_TOKEN_JS_REGEX.find(htmlOrJson)?.groupValues?.getOrNull(1)
+            ?.let { cleanCandidate(it) }?.let { return it }
+
+        APP_TOKEN_QUERY_REGEX.find(htmlOrJson)?.groupValues?.getOrNull(1)
+            ?.let { cleanCandidate(it) }?.let { return it }
+
+        return null
     }
 
     fun extractSelectBlockById(html: String, selectId: String): String {

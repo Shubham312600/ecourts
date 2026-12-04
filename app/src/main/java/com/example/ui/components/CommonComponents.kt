@@ -378,9 +378,12 @@ fun SearchableDropdownField(
     alwaysSearchable: Boolean = true,
     showInlineLabel: Boolean = true,
     isLoading: Boolean = false,
+    emptyStatusMessage: String? = null,
+    onRetryEmpty: (() -> Unit)? = null,
     testTagName: String = "searchable_dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var showEmptyDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -399,6 +402,8 @@ fun SearchableDropdownField(
                     if (options.isNotEmpty()) {
                         searchQuery = ""
                         expanded = true
+                    } else {
+                        showEmptyDialog = true
                     }
                 }
                 .testTag(testTagName)
@@ -554,6 +559,43 @@ fun SearchableDropdownField(
             }
         )
     }
+
+    if (showEmptyDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmptyDialog = false },
+            title = { Text(text = label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = emptyStatusMessage
+                        ?: "No live options loaded yet from official eCourts servers. Select the parent field first or tap Retry Live Sync.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                if (onRetryEmpty != null) {
+                    TextButton(
+                        onClick = {
+                            showEmptyDialog = false
+                            onRetryEmpty()
+                        }
+                    ) {
+                        Text("Retry Live Sync")
+                    }
+                } else {
+                    TextButton(onClick = { showEmptyDialog = false }) {
+                        Text("OK")
+                    }
+                }
+            },
+            dismissButton = {
+                if (onRetryEmpty != null) {
+                    TextButton(onClick = { showEmptyDialog = false }) {
+                        Text("Close")
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -566,9 +608,12 @@ fun GroupedCourtDropdownField(
     modifier: Modifier = Modifier,
     required: Boolean = true,
     isLoading: Boolean = false,
+    emptyStatusMessage: String? = null,
+    onRetryEmpty: (() -> Unit)? = null,
     testTagName: String = "grouped_court_dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var showEmptyDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -585,6 +630,8 @@ fun GroupedCourtDropdownField(
                     if (items.isNotEmpty()) {
                         searchQuery = ""
                         expanded = true
+                    } else {
+                        showEmptyDialog = true
                     }
                 }
                 .testTag(testTagName)
@@ -769,6 +816,43 @@ fun GroupedCourtDropdownField(
             confirmButton = {
                 TextButton(onClick = { expanded = false }) {
                     Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showEmptyDialog) {
+        AlertDialog(
+            onDismissRequest = { showEmptyDialog = false },
+            title = { Text(text = label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = emptyStatusMessage
+                        ?: "No live courts or judges loaded yet. Please select a State, District, and Court Complex first, or tap Retry Live Sync.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                if (onRetryEmpty != null) {
+                    TextButton(
+                        onClick = {
+                            showEmptyDialog = false
+                            onRetryEmpty()
+                        }
+                    ) {
+                        Text("Retry Live Sync")
+                    }
+                } else {
+                    TextButton(onClick = { showEmptyDialog = false }) {
+                        Text("OK")
+                    }
+                }
+            },
+            dismissButton = {
+                if (onRetryEmpty != null) {
+                    TextButton(onClick = { showEmptyDialog = false }) {
+                        Text("Close")
+                    }
                 }
             }
         )
@@ -1144,9 +1228,12 @@ fun CourtDropdownSelector(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
+    emptyStatusMessage: String? = null,
+    onRetryEmpty: (() -> Unit)? = null,
     testTagName: String = "dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var showEmptyDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val useSearchableDialog = options.size > 6
 
@@ -1161,6 +1248,8 @@ fun CourtDropdownSelector(
                     if (options.isNotEmpty()) {
                         searchQuery = ""
                         expanded = true
+                    } else {
+                        showEmptyDialog = true
                     }
                 }
                 .testTag(testTagName)
@@ -1340,6 +1429,43 @@ fun CourtDropdownSelector(
                 confirmButton = {
                     TextButton(onClick = { expanded = false }) {
                         Text("Close")
+                    }
+                }
+            )
+        }
+
+        if (showEmptyDialog) {
+            AlertDialog(
+                onDismissRequest = { showEmptyDialog = false },
+                title = { Text(text = label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        text = emptyStatusMessage
+                            ?: "No live entries available yet from official eCourts servers. Select the parent State first or tap Retry Live Sync.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                confirmButton = {
+                    if (onRetryEmpty != null) {
+                        TextButton(
+                            onClick = {
+                                showEmptyDialog = false
+                                onRetryEmpty()
+                            }
+                        ) {
+                            Text("Retry Live Sync")
+                        }
+                    } else {
+                        TextButton(onClick = { showEmptyDialog = false }) {
+                            Text("OK")
+                        }
+                    }
+                },
+                dismissButton = {
+                    if (onRetryEmpty != null) {
+                        TextButton(onClick = { showEmptyDialog = false }) {
+                            Text("Close")
+                        }
                     }
                 }
             )

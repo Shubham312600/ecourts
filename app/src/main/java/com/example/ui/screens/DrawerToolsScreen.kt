@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -43,11 +44,14 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,6 +78,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -220,9 +226,17 @@ fun DrawerToolScreen(
     selectedDistrict: String,
     liveComplexes: List<String>,
     userEmail: String?,
+    activeAiEngineLabel: String,
+    hasPersonalGeminiApiKey: Boolean,
+    maskedPersonalGeminiApiKey: String,
+    isTestingAiConnection: Boolean,
+    aiConnectionTestResult: String?,
     onBack: () -> Unit,
     onLocatorQueryChange: (String) -> Unit,
     onSavePreferences: (UserPreferences) -> Unit,
+    onSavePersonalGeminiApiKey: (String) -> Unit,
+    onClearPersonalGeminiApiKey: () -> Unit,
+    onTestAiConnection: () -> Unit,
     onLaunchImport: () -> Unit,
     onLaunchExport: () -> Unit,
     onSignOut: () -> Unit
@@ -269,7 +283,15 @@ fun DrawerToolScreen(
             DrawerDestination.SETTINGS -> SettingsToolContent(
                 preferences = preferences,
                 userEmail = userEmail,
+                activeAiEngineLabel = activeAiEngineLabel,
+                hasPersonalGeminiApiKey = hasPersonalGeminiApiKey,
+                maskedPersonalGeminiApiKey = maskedPersonalGeminiApiKey,
+                isTestingAiConnection = isTestingAiConnection,
+                aiConnectionTestResult = aiConnectionTestResult,
                 onSavePreferences = onSavePreferences,
+                onSavePersonalGeminiApiKey = onSavePersonalGeminiApiKey,
+                onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
+                onTestAiConnection = onTestAiConnection,
                 onSignOut = onSignOut
             )
             DrawerDestination.PERSONALIZE -> PersonalizeToolContent(
@@ -397,11 +419,22 @@ private fun ExportToolContent(savedCasesCount: Int, onLaunchExport: () -> Unit) 
 private fun SettingsToolContent(
     preferences: UserPreferences,
     userEmail: String?,
+    activeAiEngineLabel: String,
+    hasPersonalGeminiApiKey: Boolean,
+    maskedPersonalGeminiApiKey: String,
+    isTestingAiConnection: Boolean,
+    aiConnectionTestResult: String?,
     onSavePreferences: (UserPreferences) -> Unit,
+    onSavePersonalGeminiApiKey: (String) -> Unit,
+    onClearPersonalGeminiApiKey: () -> Unit,
+    onTestAiConnection: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     var voiceAutoSend by remember(preferences) { mutableStateOf(preferences.voiceAutoSend) }
     var themeMode by remember(preferences) { mutableStateOf(preferences.themeEnum) }
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var showKeyText by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -410,6 +443,163 @@ private fun SettingsToolContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // AI Engine & Optional Personal Gemini API Key Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.Key, contentDescription = null, tint = BurnishedGold, modifier = Modifier.size(20.dp))
+                    Text("AI Engine & Personal Gemini Key", style = MaterialTheme.typography.titleMedium)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Active Engine: $activeAiEngineLabel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Saved Key: $maskedPersonalGeminiApiKey",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Text(
+                    text = "If Firebase App Check rejects your sideloaded APK on this phone, paste your free Google AI Studio Gemini API key below. It stays privately on this device only (never synced or shared).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = apiKeyDraft,
+                    onValueChange = { apiKeyDraft = it },
+                    label = { Text("Personal Gemini API Key (Optional)") },
+                    placeholder = { Text("Paste AIzaSy… key from aistudio.google.com") },
+                    singleLine = true,
+                    visualTransformation = if (showKeyText) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKeyText = !showKeyText }) {
+                            Icon(
+                                imageVector = if (showKeyText) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showKeyText) "Hide key" else "Show key"
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_gemini_api_key_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onSavePersonalGeminiApiKey(apiKeyDraft)
+                            apiKeyDraft = ""
+                        },
+                        enabled = apiKeyDraft.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JudicialNavy,
+                            contentColor = OnJudicialNavy
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .testTag("settings_save_gemini_key_button")
+                    ) {
+                        Text("Save Key")
+                    }
+
+                    OutlinedButton(
+                        onClick = onTestAiConnection,
+                        enabled = !isTestingAiConnection,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .testTag("settings_test_ai_button")
+                    ) {
+                        if (isTestingAiConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text("Test AI")
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey"))
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Get Free Key")
+                    }
+
+                    if (hasPersonalGeminiApiKey) {
+                        OutlinedButton(
+                            onClick = onClearPersonalGeminiApiKey,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDocket),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("settings_clear_gemini_key_button")
+                        ) {
+                            Text("Remove Key")
+                        }
+                    }
+                }
+
+                if (!aiConnectionTestResult.isNullOrBlank()) {
+                    val isOk = aiConnectionTestResult.startsWith("OK")
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isOk) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = aiConnectionTestResult,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isOk) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

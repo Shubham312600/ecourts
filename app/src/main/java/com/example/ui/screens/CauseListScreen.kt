@@ -115,6 +115,7 @@ fun CauseListScreen(
     onCaptchaInputChange: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onRefreshLiveJurisdiction: () -> Unit,
+    onRetryDropdownSync: () -> Unit,
     onFetchCauseList: (CauseListType) -> Unit,
     onInlineSearchChange: (String) -> Unit,
     onOpenCaseHistory: (CauseListEntry) -> Unit,
@@ -287,6 +288,8 @@ fun CauseListScreen(
                     options = states,
                     onSelect = onSelectState,
                     isLoading = isLoadingStates,
+                    emptyStatusMessage = liveSyncError ?: "Official eCourts States list has not loaded yet. Tap Retry Live Sync.",
+                    onRetryEmpty = onRefreshLiveJurisdiction,
                     modifier = Modifier.weight(1f),
                     testTagName = "cause_list_state_dropdown"
                 )
@@ -296,6 +299,12 @@ fun CauseListScreen(
                     options = districts,
                     onSelect = onSelectDistrict,
                     isLoading = isLoadingDistricts,
+                    emptyStatusMessage = when {
+                        selectedState.isBlank() -> "Please select a State first to load its live Districts from official eCourts."
+                        !liveSyncError.isNullOrBlank() -> liveSyncError
+                        else -> "Districts for $selectedState did not load yet. Tap Retry Live Sync."
+                    },
+                    onRetryEmpty = if (selectedState.isNotBlank()) onRetryDropdownSync else null,
                     modifier = Modifier.weight(1f),
                     testTagName = "cause_list_district_dropdown"
                 )
@@ -323,6 +332,13 @@ fun CauseListScreen(
                         required = true,
                         alwaysSearchable = true,
                         isLoading = isLoadingComplexes,
+                        emptyStatusMessage = when {
+                            selectedState.isBlank() -> "Please select a State and District first."
+                            selectedDistrict.isBlank() -> "Please select a District first to load its Court Complexes."
+                            !liveSyncError.isNullOrBlank() -> liveSyncError
+                            else -> "Court Complexes for $selectedDistrict did not load yet. Tap Retry Live Sync."
+                        },
+                        onRetryEmpty = if (selectedDistrict.isNotBlank()) onRetryDropdownSync else null,
                         testTagName = "cause_list_complex_dropdown"
                     )
 
@@ -334,6 +350,12 @@ fun CauseListScreen(
                         onSelect = onSelectCourtHall,
                         required = true,
                         isLoading = isLoadingCourts,
+                        emptyStatusMessage = when {
+                            selectedComplex.isBlank() -> "Please select a Court Complex first to load official live Judges / Courts."
+                            !liveSyncError.isNullOrBlank() -> liveSyncError
+                            else -> "Courts/Judges for $selectedComplex did not load yet. Tap Retry Live Sync."
+                        },
+                        onRetryEmpty = if (selectedComplex.isNotBlank()) onRetryDropdownSync else null,
                         testTagName = "cause_list_court_dropdown"
                     )
 

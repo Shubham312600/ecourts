@@ -25,13 +25,11 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.CookieManager
-import java.net.CookiePolicy
 import java.net.HttpURLConnection
-import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "ECourtsLiveClient"
 
@@ -57,10 +55,12 @@ data class LiveCaseStatusOutcome(
  * per court tier so all dropdown rosters, CAPTCHAs, cause lists, case status queries, case history
  * sheets, and signed PDF orders stay 100% synchronized with live government servers.
  */
-class ECourtsLiveClient {
+class ECourtsLiveClient(
+    private val webViewBridge: ECourtsWebViewBridge? = null
+) {
 
     private class TierSession(val baseUrl: String) {
-        val cookieManager = CookieManager(null, CookiePolicy.ACCEPT_ALL)
+        val cookies = ConcurrentHashMap<String, String>()
         val mutex = Mutex()
         @Volatile
         var appToken: String = ""
@@ -76,6 +76,29 @@ class ECourtsLiveClient {
     private fun sessionFor(tier: CourtTier): TierSession =
         if (tier == CourtTier.HIGH_COURT) hcSession else dcSession
 
+    fun release() {
+        webViewBridge?.destroy()
+    }
+
+    private fun absorbBridgeSession(tier: CourtTier, payload: WebViewDropdownPayload) {
+        val session = sessionFor(tier)
+        if (payload.appToken.isNotBlank()) {
+            session.appToken = payload.appToken
+        }
+        if (payload.cookieHeader.isNotBlank()) {
+            payload.cookieHeader.split(";").forEach { pair ->
+                val idx = pair.indexOf('=')
+                if (idx > 0) {
+                    val name = pair.substring(0, idx).trim()
+                    val value = pair.substring(idx + 1).trim()
+                    if (name.isNotBlank()) {
+                        session.cookies[name] = value
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun fetchStates(tier: CourtTier, forceRefresh: Boolean = false): Result<List<ECourtsOption>> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -83,35 +106,71 @@ class ECourtsLiveClient {
                 if (!forceRefresh && session.bootstrapped && session.cachedStates.isNotEmpty()) {
                     return@runCatching session.cachedStates
                 }
-                bootstrapSession(tier, force = true)
-                val states = session.cachedStates
-                if (states.isEmpty()) {
-                    throw IOException("Official eCourts server returned an empty state list. Please tap Refresh.")
+                var nativeErr: Throwable? = null
+                try {
+                    bootstrapSession(tier, force = true)
+                    if (session.cachedStates.isNotEmpty()) {
+                        return@runCatching session.cachedStates
+                    }
+                } catch (e: Exception) {
+                    nativeErr = e
+                    Log.w(TAG, "Native bootstrap failed for ${tier.label}: ${e.message}")
                 }
-                states
+
+                // Fallback to headless WebView Chromium session
+                val bridge = webViewBridge
+                if (bridge != null) {
+                    val payload = bridge.fetchStates(tier, forceReload = true)
+                    absorbBridgeSession(tier, payload)
+                    if (payload.options.isNotEmpty()) {
+                        session.cachedStates = payload.options
+                        session.bootstrapped = true
+                        return@runCatching payload.options
+                    }
+                }
+                throw nativeErr ?: IOException("Official eCourts server returned an empty state list. Please tap Refresh.")
             }
         }
 
     suspend fun fetchDistricts(tier: CourtTier, stateCode: String): Result<List<ECourtsOption>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                ensureBootstrapped(tier)
-                if (tier == CourtTier.DISTRICT_COURT) {
-                    val body = postDistrictAjax(
-                        endpoint = "?p=casestatus/fillDistrict",
-                        params = mapOf("state_code" to stateCode)
-                    )
-                    val html = extractJsonHtmlField(body, "dist_list", "data_list")
-                    ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
-                } else {
-                    val body = postHighCourtAjax(
-                        params = mapOf(
-                            "action_code" to "fillBench",
-                            "state_code" to stateCode
+                var nativeErr: Throwable? = null
+                try {
+                    ensureBootstrapped(tier)
+                    val list = if (tier == CourtTier.DISTRICT_COURT) {
+                        val body = postDistrictAjax(
+                            endpoint = "?p=casestatus/fillDistrict",
+                            params = mapOf("state_code" to stateCode)
                         )
-                    )
-                    ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
+                        val html = extractDropdownHtmlOrThrow(body, "dist_list", "district_list", "data_list", "con", "html")
+                        ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                    } else {
+                        val body = postHighCourtAjax(
+                            params = mapOf(
+                                "action_code" to "fillBench",
+                                "state_code" to stateCode
+                            )
+                        )
+                        ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
+                    }
+                    if (list.isNotEmpty()) return@runCatching list
+                    nativeErr = IOException("Official eCourts returned 0 districts via direct HTTP.")
+                } catch (e: Exception) {
+                    nativeErr = e
+                    Log.w(TAG, "Native fetchDistricts failed for state=$stateCode: ${e.message}")
                 }
+
+                // Automatic Headless WebView Fallback
+                val bridge = webViewBridge
+                if (bridge != null) {
+                    val payload = bridge.fetchDistricts(tier, stateCode)
+                    absorbBridgeSession(tier, payload)
+                    if (payload.options.isNotEmpty()) {
+                        return@runCatching payload.options
+                    }
+                }
+                throw nativeErr ?: IOException("Could not load districts from official eCourts server. Tap Retry Sync.")
             }
         }
 
@@ -121,8 +180,12 @@ class ECourtsLiveClient {
         distCode: String
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
-            ensureBootstrapped(tier)
-            if (tier == CourtTier.DISTRICT_COURT) {
+            if (tier == CourtTier.HIGH_COURT) {
+                return@runCatching listOf(ECourtsOption(code = distCode, label = "Selected High Court Bench", isHeader = false))
+            }
+            var nativeErr: Throwable? = null
+            try {
+                ensureBootstrapped(tier)
                 val body = postDistrictAjax(
                     endpoint = "?p=casestatus/fillcomplex",
                     params = mapOf(
@@ -130,12 +193,24 @@ class ECourtsLiveClient {
                         "dist_code" to distCode
                     )
                 )
-                val html = extractJsonHtmlField(body, "complex_list", "data_list")
-                ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
-            } else {
-                // High Court portal navigates High Court -> Bench -> Courts/CaseTypes directly.
-                listOf(ECourtsOption(code = distCode, label = "Selected High Court Bench", isHeader = false))
+                val html = extractDropdownHtmlOrThrow(body, "complex_list", "data_list", "con", "html")
+                val list = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                if (list.isNotEmpty()) return@runCatching list
+                nativeErr = IOException("Official eCourts returned 0 court complexes via direct HTTP.")
+            } catch (e: Exception) {
+                nativeErr = e
+                Log.w(TAG, "Native fetchComplexes failed for dist=$distCode: ${e.message}")
             }
+
+            val bridge = webViewBridge
+            if (bridge != null) {
+                val payload = bridge.fetchComplexes(tier, stateCode, distCode)
+                absorbBridgeSession(tier, payload)
+                if (payload.options.isNotEmpty()) {
+                    return@runCatching payload.options
+                }
+            }
+            throw nativeErr ?: IOException("Could not load court complexes from official eCourts server. Tap Retry Sync.")
         }
     }
 
@@ -146,31 +221,70 @@ class ECourtsLiveClient {
         complexRawCode: String
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
-            ensureBootstrapped(tier)
-            if (tier == CourtTier.DISTRICT_COURT) {
-                val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
-                val body = postDistrictAjax(
-                    endpoint = "?p=cause_list/fillCauseList",
-                    params = mapOf(
-                        "state_code" to stateCode,
-                        "dist_code" to distCode,
-                        "court_complex_code" to complexCode,
-                        "est_code" to estCode,
-                        "search_act" to "undefined"
+            var nativeErr: Throwable? = null
+            val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
+            try {
+                ensureBootstrapped(tier)
+                val list = if (tier == CourtTier.DISTRICT_COURT) {
+                    val body = postDistrictAjax(
+                        endpoint = "?p=cause_list/fillCauseList",
+                        params = mapOf(
+                            "state_code" to stateCode,
+                            "dist_code" to distCode,
+                            "court_complex_code" to complexCode,
+                            "est_code" to estCode,
+                            "search_act" to "undefined"
+                        )
                     )
-                )
-                val html = extractJsonHtmlField(body, "cause_list", "court_list", "data_list")
-                ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = true)
-            } else {
-                val body = postHighCourtAjax(
-                    params = mapOf(
-                        "action_code" to "fillCauselist",
-                        "state_code" to stateCode,
-                        "court_code" to distCode
+                    val html = extractDropdownHtmlOrThrow(body, "cause_list", "court_list", "data_list", "con", "html")
+                    ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = true)
+                } else {
+                    val body = postHighCourtAjax(
+                        params = mapOf(
+                            "action_code" to "fillCauselist",
+                            "state_code" to stateCode,
+                            "court_code" to distCode
+                        )
                     )
-                )
-                ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = true)
+                    ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = true)
+                }
+                if (list.any { !it.isHeader }) return@runCatching list
+                nativeErr = IOException("Official eCourts returned 0 courts/judges via direct HTTP.")
+            } catch (e: Exception) {
+                nativeErr = e
+                Log.w(TAG, "Native fetchCauseListCourts failed: ${e.message}")
             }
+
+            val bridge = webViewBridge
+            if (bridge != null) {
+                val payload = if (tier == CourtTier.DISTRICT_COURT) {
+                    bridge.fetchDistrictAjaxViaWebView(
+                        endpoint = "?p=cause_list/fillCauseList",
+                        params = mapOf(
+                            "state_code" to stateCode,
+                            "dist_code" to distCode,
+                            "court_complex_code" to complexCode,
+                            "est_code" to estCode,
+                            "search_act" to "undefined"
+                        ),
+                        includeHeaders = true
+                    )
+                } else {
+                    bridge.fetchHighCourtAjaxViaWebView(
+                        params = mapOf(
+                            "action_code" to "fillCauselist",
+                            "state_code" to stateCode,
+                            "court_code" to distCode
+                        ),
+                        includeHeaders = true
+                    )
+                }
+                absorbBridgeSession(tier, payload)
+                if (payload.options.any { !it.isHeader }) {
+                    return@runCatching payload.options
+                }
+            }
+            throw nativeErr ?: IOException("Could not load courts/judges from official eCourts server.")
         }
     }
 
@@ -181,31 +295,65 @@ class ECourtsLiveClient {
         complexRawCode: String
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
-            ensureBootstrapped(tier)
-            if (tier == CourtTier.DISTRICT_COURT) {
-                val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
-                val body = postDistrictAjax(
-                    endpoint = "?p=casestatus/fillCaseType",
-                    params = mapOf(
-                        "state_code" to stateCode,
-                        "dist_code" to distCode,
-                        "court_complex_code" to complexCode,
-                        "est_code" to estCode,
-                        "search_type" to "c_no"
+            val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
+            try {
+                ensureBootstrapped(tier)
+                val list = if (tier == CourtTier.DISTRICT_COURT) {
+                    val body = postDistrictAjax(
+                        endpoint = "?p=casestatus/fillCaseType",
+                        params = mapOf(
+                            "state_code" to stateCode,
+                            "dist_code" to distCode,
+                            "court_complex_code" to complexCode,
+                            "est_code" to estCode,
+                            "search_type" to "c_no"
+                        )
                     )
-                )
-                val html = extractJsonHtmlField(body, "casetype_list", "case_type_list", "data_list")
-                ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
-            } else {
-                val body = postHighCourtAjax(
-                    params = mapOf(
-                        "action_code" to "fillCaseType",
-                        "state_code" to stateCode,
-                        "court_code" to distCode
+                    val html = extractDropdownHtmlOrThrow(body, "casetype_list", "case_type_list", "data_list", "con")
+                    ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                } else {
+                    val body = postHighCourtAjax(
+                        params = mapOf(
+                            "action_code" to "fillCaseType",
+                            "state_code" to stateCode,
+                            "court_code" to distCode
+                        )
                     )
-                )
-                ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
+                    ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
+                }
+                if (list.isNotEmpty()) return@runCatching list
+            } catch (e: Exception) {
+                Log.w(TAG, "Native fetchCaseTypes failed: ${e.message}")
             }
+
+            val bridge = webViewBridge
+            if (bridge != null) {
+                val payload = if (tier == CourtTier.DISTRICT_COURT) {
+                    bridge.fetchDistrictAjaxViaWebView(
+                        endpoint = "?p=casestatus/fillCaseType",
+                        params = mapOf(
+                            "state_code" to stateCode,
+                            "dist_code" to distCode,
+                            "court_complex_code" to complexCode,
+                            "est_code" to estCode,
+                            "search_type" to "c_no"
+                        ),
+                        includeHeaders = false
+                    )
+                } else {
+                    bridge.fetchHighCourtAjaxViaWebView(
+                        params = mapOf(
+                            "action_code" to "fillCaseType",
+                            "state_code" to stateCode,
+                            "court_code" to distCode
+                        ),
+                        includeHeaders = false
+                    )
+                }
+                absorbBridgeSession(tier, payload)
+                return@runCatching payload.options
+            }
+            emptyList()
         }
     }
 
@@ -217,19 +365,41 @@ class ECourtsLiveClient {
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
             if (tier == CourtTier.HIGH_COURT) return@runCatching emptyList()
-            ensureBootstrapped(tier)
             val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
-            val body = postDistrictAjax(
-                endpoint = "?p=casestatus/fillPoliceStation",
-                params = mapOf(
-                    "state_code" to stateCode,
-                    "dist_code" to distCode,
-                    "court_complex_code" to complexCode,
-                    "est_code" to estCode
+            try {
+                ensureBootstrapped(tier)
+                val body = postDistrictAjax(
+                    endpoint = "?p=casestatus/fillPoliceStation",
+                    params = mapOf(
+                        "state_code" to stateCode,
+                        "dist_code" to distCode,
+                        "court_complex_code" to complexCode,
+                        "est_code" to estCode
+                    )
                 )
-            )
-            val html = extractJsonHtmlField(body, "police_st_list", "police_station_list", "data_list")
-            ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                val html = extractDropdownHtmlOrThrow(body, "police_st_list", "police_station_list", "data_list", "con")
+                val list = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                if (list.isNotEmpty()) return@runCatching list
+            } catch (e: Exception) {
+                Log.w(TAG, "Native fetchPoliceStations failed: ${e.message}")
+            }
+
+            val bridge = webViewBridge
+            if (bridge != null) {
+                val payload = bridge.fetchDistrictAjaxViaWebView(
+                    endpoint = "?p=casestatus/fillPoliceStation",
+                    params = mapOf(
+                        "state_code" to stateCode,
+                        "dist_code" to distCode,
+                        "court_complex_code" to complexCode,
+                        "est_code" to estCode
+                    ),
+                    includeHeaders = false
+                )
+                absorbBridgeSession(tier, payload)
+                return@runCatching payload.options
+            }
+            emptyList()
         }
     }
 
@@ -242,20 +412,43 @@ class ECourtsLiveClient {
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
             if (tier == CourtTier.HIGH_COURT) return@runCatching emptyList()
-            ensureBootstrapped(tier)
             val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
-            val body = postDistrictAjax(
-                endpoint = "?p=casestatus/fillActType",
-                params = mapOf(
-                    "state_code" to stateCode,
-                    "dist_code" to distCode,
-                    "court_complex_code" to complexCode,
-                    "est_code" to estCode,
-                    "search_act" to searchText
+            try {
+                ensureBootstrapped(tier)
+                val body = postDistrictAjax(
+                    endpoint = "?p=casestatus/fillActType",
+                    params = mapOf(
+                        "state_code" to stateCode,
+                        "dist_code" to distCode,
+                        "court_complex_code" to complexCode,
+                        "est_code" to estCode,
+                        "search_act" to searchText
+                    )
                 )
-            )
-            val html = extractJsonHtmlField(body, "act_list", "data_list")
-            ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                val html = extractDropdownHtmlOrThrow(body, "act_list", "data_list", "con")
+                val list = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                if (list.isNotEmpty()) return@runCatching list
+            } catch (e: Exception) {
+                Log.w(TAG, "Native fetchActs failed: ${e.message}")
+            }
+
+            val bridge = webViewBridge
+            if (bridge != null) {
+                val payload = bridge.fetchDistrictAjaxViaWebView(
+                    endpoint = "?p=casestatus/fillActType",
+                    params = mapOf(
+                        "state_code" to stateCode,
+                        "dist_code" to distCode,
+                        "court_complex_code" to complexCode,
+                        "est_code" to estCode,
+                        "search_act" to searchText
+                    ),
+                    includeHeaders = false
+                )
+                absorbBridgeSession(tier, payload)
+                return@runCatching payload.options
+            }
+            emptyList()
         }
     }
 
@@ -692,7 +885,12 @@ class ECourtsLiveClient {
                 "${HC_BASE}main.php"
             }
             val html = executeGetString(session, url)
-            val token = ECourtsHtmlParser.extractAppToken(html)
+            var token = ECourtsHtmlParser.extractAppToken(html)
+            // If cause_list page didn't expose app_token, probe casestatus/index to grab the session token
+            if (tier == CourtTier.DISTRICT_COURT && token.isNullOrBlank()) {
+                val csHtml = runCatching { executeGetString(session, "${DC_BASE}?p=casestatus/index") }.getOrDefault("")
+                token = ECourtsHtmlParser.extractAppToken(csHtml)
+            }
             if (!token.isNullOrBlank()) {
                 session.appToken = token
             }
@@ -703,7 +901,10 @@ class ECourtsLiveClient {
                 session.cachedStates = states
             }
             session.bootstrapped = true
-            Log.d(TAG, "Bootstrapped ${tier.label}: ${states.size} states, tokenPresent=${session.appToken.isNotBlank()}")
+            Log.d(
+                TAG,
+                "Bootstrapped ${tier.label}: ${states.size} states, tokenPresent=${session.appToken.isNotBlank()}, cookies=${session.cookies.keys}"
+            )
         }
     }
 
@@ -758,18 +959,42 @@ class ECourtsLiveClient {
         )
     }
 
-    private fun extractJsonHtmlField(raw: String, vararg keys: String): String {
+    private fun extractDropdownHtmlOrThrow(raw: String, vararg keys: String): String {
         val trimmed = raw.trim()
-        if (!trimmed.startsWith("{")) return raw
-        return runCatching {
-            val json = JSONObject(trimmed)
-            updateTokenFromJson(dcSession, json)
-            for (key in keys) {
-                val value = json.optString(key)
-                if (value.isNotBlank()) return@runCatching value
+        if (trimmed.isBlank()) {
+            throw IOException("Official eCourts returned an empty dropdown response.")
+        }
+        if (!trimmed.startsWith("{")) {
+            val lower = trimmed.lowercase()
+            if ("invalid request" in lower || "session expired" in lower) {
+                throw IOException("eCourts session expired (Invalid Request).")
             }
-            raw
-        }.getOrDefault(raw)
+            return trimmed
+        }
+        val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: return trimmed
+        updateTokenFromJson(dcSession, json)
+
+        for (key in keys) {
+            val value = json.optString(key)
+            if (value.isNotBlank()) return value
+        }
+        // Check any string property that contains <option
+        val keyIter = json.keys()
+        while (keyIter.hasNext()) {
+            val k = keyIter.next()
+            val v = json.optString(k)
+            if (v.contains("<option", ignoreCase = true)) {
+                return v
+            }
+        }
+        val errormsg = json.optString("errormsg").ifBlank { json.optString("error") }.trim()
+        if (errormsg.isNotBlank()) {
+            throw IOException(ECourtsHtmlParser.unescapeInline(errormsg))
+        }
+        if (json.optInt("status", 1) == 0) {
+            throw IOException("eCourts server rejected the dropdown request (status=0).")
+        }
+        return trimmed
     }
 
     private fun unwrapAjaxResponseOrThrow(raw: String, vararg dataKeys: String): String {
@@ -839,11 +1064,11 @@ class ECourtsLiveClient {
             setRequestProperty("Accept", "*/*")
             setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
             setRequestProperty("Referer", session.baseUrl)
-            attachCookies(session, url.toURI(), this)
+            attachCookies(session, this)
         }
         return try {
             val code = conn.responseCode
-            storeCookies(session, url.toURI(), conn)
+            storeCookies(session, conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val data = stream?.use { readAllBytes(it) } ?: ByteArray(0)
             if (code !in 200..299) {
@@ -880,7 +1105,7 @@ class ECourtsLiveClient {
             setRequestProperty("Referer", referer)
             setRequestProperty("Origin", "${targetUrl.protocol}://${targetUrl.host}")
             setRequestProperty("Content-Length", bodyBytes.size.toString())
-            attachCookies(session, targetUrl.toURI(), this)
+            attachCookies(session, this)
         }
 
         return try {
@@ -889,7 +1114,7 @@ class ECourtsLiveClient {
                 out.flush()
             }
             val code = conn.responseCode
-            storeCookies(session, targetUrl.toURI(), conn)
+            storeCookies(session, conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val bytes = stream?.use { readAllBytes(it) } ?: ByteArray(0)
             val text = String(bytes, StandardCharsets.UTF_8)
@@ -902,18 +1127,35 @@ class ECourtsLiveClient {
         }
     }
 
-    private fun attachCookies(session: TierSession, uri: URI, conn: HttpURLConnection) {
-        val cookies = runCatching { session.cookieManager.get(uri, emptyMap()) }.getOrNull()
-        val cookieHeader = cookies?.get("Cookie")?.joinToString("; ")
-        if (!cookieHeader.isNullOrBlank()) {
+    private fun attachCookies(session: TierSession, conn: HttpURLConnection) {
+        if (session.cookies.isEmpty()) return
+        val cookieHeader = session.cookies.entries.joinToString("; ") { (k, v) -> "$k=$v" }
+        if (cookieHeader.isNotBlank()) {
             conn.setRequestProperty("Cookie", cookieHeader)
         }
     }
 
-    private fun storeCookies(session: TierSession, uri: URI, conn: HttpURLConnection) {
+    private fun storeCookies(session: TierSession, conn: HttpURLConnection) {
         runCatching {
-            val headers = conn.headerFields.filterKeys { it != null }
-            session.cookieManager.put(uri, headers)
+            conn.headerFields.forEach { (key, values) ->
+                if (key != null && key.equals("Set-Cookie", ignoreCase = true) && values != null) {
+                    values.forEach { rawCookie ->
+                        val pair = rawCookie.substringBefore(";").trim()
+                        val eqIdx = pair.indexOf('=')
+                        if (eqIdx > 0) {
+                            val name = pair.substring(0, eqIdx).trim()
+                            val value = pair.substring(eqIdx + 1).trim()
+                            if (name.isNotBlank()) {
+                                if (value.equals("deleted", ignoreCase = true)) {
+                                    session.cookies.remove(name)
+                                } else {
+                                    session.cookies[name] = value
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
