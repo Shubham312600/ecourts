@@ -69,6 +69,7 @@ import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.OnJudicialNavy
 
 @Composable
 fun CaseStatusScreen(
@@ -254,7 +255,10 @@ fun CaseStatusScreen(
                         Button(
                             onClick = onExecuteSearch,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = JudicialNavy,
+                                contentColor = OnJudicialNavy
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(54.dp)
@@ -489,7 +493,10 @@ private fun DirectoryCaseResultCard(
                 Button(
                     onClick = onSave,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("save_case_${record.cnrNumber}")
                 ) {

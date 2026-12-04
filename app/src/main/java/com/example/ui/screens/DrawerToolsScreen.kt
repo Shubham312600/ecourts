@@ -88,6 +88,7 @@ import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.JudicialNavyLight
+import com.example.ui.theme.OnJudicialNavy
 
 @Composable
 fun ECourtsDrawerSheet(
@@ -136,7 +137,7 @@ fun ECourtsDrawerSheet(
                         Text(
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = OnJudicialNavy
                         )
                         Text(
                             text = userName?.takeIf { it.isNotBlank() } ?: userEmail ?: "Cloud Synced",
@@ -175,8 +176,8 @@ fun ECourtsDrawerSheet(
                         onClick = { onSelectDestination(dest) },
                         colors = NavigationDrawerItemDefaults.colors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            selectedIconColor = JudicialNavy,
-                            selectedTextColor = JudicialNavy
+                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer
                         ),
                         modifier = Modifier.testTag("drawer_item_${dest.name.lowercase()}")
                     )
@@ -331,7 +332,10 @@ private fun ImportToolContent(onLaunchImport: () -> Unit) {
                 )
                 Button(
                     onClick = onLaunchImport,
-                    colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("import_json_button")
                 ) {
@@ -368,7 +372,10 @@ private fun ExportToolContent(savedCasesCount: Int, onLaunchExport: () -> Unit) 
                 )
                 Button(
                     onClick = onLaunchExport,
-                    colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("export_json_button")
                 ) {
@@ -579,7 +586,10 @@ private fun PersonalizeToolContent(
                             )
                         )
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("save_personalize_button")
                 ) {
@@ -750,7 +760,10 @@ private fun ContactUsContent() {
                         }
                         runCatching { context.startActivity(intent) }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Icon(Icons.Filled.Email, contentDescription = null, tint = BurnishedGold)

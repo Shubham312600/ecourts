@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Mic
@@ -33,6 +39,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,15 +58,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.auth.AuthErrorDetails
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.JudicialNavyLight
+import com.example.ui.theme.OnJudicialNavy
 
 @Composable
 fun AuthScreen(
@@ -71,7 +82,8 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingSession by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorDetails by remember { mutableStateOf<AuthErrorDetails?>(null) }
+    var copiedSha1 by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -129,7 +141,7 @@ fun AuthScreen(
             Text(
                 text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onPrimary
+                color = OnJudicialNavy
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -142,7 +154,7 @@ fun AuthScreen(
             Text(
                 text = stringResource(R.string.auth_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                color = OnJudicialNavy.copy(alpha = 0.88f),
                 textAlign = TextAlign.Center
             )
 
@@ -180,18 +192,60 @@ fun AuthScreen(
                         description = "Your hearing calendar, undated dockets, and notes sync securely to your Google account."
                     )
 
-                    if (errorMessage != null) {
+                    val currentError = errorDetails
+                    if (currentError != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = currentError.message,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                val sha1 = currentError.diagnosticSha1
+                                if (!sha1.isNullOrBlank()) {
+                                    Text(
+                                        text = "Installed APK SHA-1:\n$sha1",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            clipboard?.setPrimaryClip(ClipData.newPlainText("App Signing SHA-1", sha1))
+                                            copiedSha1 = true
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)
+                                        ),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("copy_sha1_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedSha1) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                            contentDescription = "Copy SHA-1",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (copiedSha1) "SHA-1 Copied" else "Copy APK SHA-1",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -199,7 +253,8 @@ fun AuthScreen(
 
                     Button(
                         onClick = {
-                            errorMessage = null
+                            errorDetails = null
+                            copiedSha1 = false
                             isLoading = true
                             onGoogleSignInClicked(
                                 context = context,
@@ -208,26 +263,29 @@ fun AuthScreen(
                                     isLoading = false
                                     onAuthSuccess()
                                 },
-                                onAuthError = { msg ->
+                                onAuthError = { err ->
                                     isLoading = false
-                                    errorMessage = msg
+                                    errorDetails = err
                                 },
                                 scope = scope,
-                                onAuthCancelled = { reason ->
+                                onAuthCancelled = { err ->
                                     isLoading = false
-                                    errorMessage = reason
+                                    errorDetails = err
                                 }
                             )
                         },
                         enabled = !isLoading && !isCheckingSession,
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, BurnishedGold.copy(alpha = 0.6f)),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = JudicialNavy,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            containerColor = JudicialNavyLight,
+                            contentColor = OnJudicialNavy,
+                            disabledContainerColor = JudicialNavy.copy(alpha = 0.7f),
+                            disabledContentColor = OnJudicialNavy.copy(alpha = 0.75f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(54.dp)
                             .testTag("google_sign_in_button")
                     ) {
                         if (isLoading || isCheckingSession) {
@@ -237,7 +295,11 @@ fun AuthScreen(
                                 strokeWidth = 2.5.dp
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(if (isCheckingSession) "Checking session…" else "Signing in…")
+                            Text(
+                                text = if (isCheckingSession) "Checking session…" else "Signing in…",
+                                color = OnJudicialNavy,
+                                style = MaterialTheme.typography.titleMedium
+                            )
                         } else {
                             Icon(
                                 imageVector = Icons.Filled.Login,
@@ -247,6 +309,8 @@ fun AuthScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = stringResource(R.string.sign_in_with_google),
+                                color = OnJudicialNavy,
+                                fontWeight = FontWeight.SemiBold,
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }

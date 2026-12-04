@@ -77,6 +77,7 @@ import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.OnJudicialNavy
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -277,7 +278,7 @@ private fun SubViewToggleButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) OnJudicialNavy else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -953,7 +954,10 @@ private fun CaseDetailView(
                                 notes.trim().takeIf { it.isNotEmpty() }
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JudicialNavy,
+                            contentColor = OnJudicialNavy
+                        ),
                         modifier = Modifier.weight(1f).testTag("save_case_detail_button")
                     ) {
                         Text("Save Changes")

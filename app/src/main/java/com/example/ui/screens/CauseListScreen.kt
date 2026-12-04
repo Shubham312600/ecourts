@@ -53,6 +53,7 @@ import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.OnJudicialNavy
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -247,7 +248,7 @@ fun CauseListScreen(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = JudicialNavy,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                contentColor = OnJudicialNavy
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -261,7 +262,7 @@ fun CauseListScreen(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CrimsonDocket,
-                                contentColor = MaterialTheme.colorScheme.onTertiary
+                                contentColor = OnJudicialNavy
                             ),
                             modifier = Modifier
                                 .weight(1f)

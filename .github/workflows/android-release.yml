@@ -63,16 +63,28 @@ jobs:
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
+              echo "Restored debug.keystore from debug.keystore.base64."
             elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+              echo "Restored debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64."
             else
-              keytool -genkeypair -v -keystore debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-              echo "::warning::Generated fallback debug.keystore; add debug.keystore.base64 to match your registered Firebase SHA-1."
+              echo "::error::Signing keystore missing! Add debug.keystore.base64 to the repo or set GitHub Actions secret DEBUG_KEYSTORE_BASE64 so the APK SHA-1 matches Firebase (generating a random keystore breaks Google Sign-In with [16] Account reauth failed)."
+              exit 1
             fi
           fi
+
+      - name: Verify signing SHA-1 matches google-services.json
+        id: verify_signing
+        run: |
+          SHA1_COLON=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | awk '/SHA1:/ {print $2; exit}')
+          SHA1_COMPACT=$(printf '%s' "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "Keystore SHA-1: $SHA1_COLON"
+          echo "sha1=$SHA1_COLON" >> "$GITHUB_OUTPUT"
+          if ! grep -qi "$SHA1_COMPACT" app/google-services.json; then
+            echo "::error::Signing certificate SHA-1 ($SHA1_COLON) does NOT match any certificate_hash in app/google-services.json. Google Sign-In will fail with '[16] Account reauth failed'. Update DEBUG_KEYSTORE_BASE64 or register this SHA-1 in Firebase Console and refresh google-services.json."
+            exit 1
+          fi
+          echo "Verified: Keystore SHA-1 matches app/google-services.json."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -110,6 +122,7 @@ jobs:
             Automated Android APK build for **eCourts AI**.
 
             - Download `eCourts-AI-release.apk` to install directly on your Android device.
+            - Verified Firebase signing SHA-1: `${{ steps.verify_signing.outputs.sha1 }}`
           make_latest: true
           files: |
             release-artifacts/eCourts-AI-release.apk

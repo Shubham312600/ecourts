@@ -75,6 +75,7 @@ import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.JudicialNavyLight
+import com.example.ui.theme.OnJudicialNavy
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -178,12 +179,12 @@ fun AiAssistantScreen(
                         Text(
                             text = "AI Command Center",
                             style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = OnJudicialNavy
                         )
                         Text(
                             text = "${courtTier.label} • $currentState, $currentDistrict",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
+                            color = OnJudicialNavy.copy(alpha = 0.85f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -488,7 +489,7 @@ private fun ChatBubbleItem(
                             style = MaterialTheme.typography.bodyMedium,
                             color = when {
                                 message.isError -> MaterialTheme.colorScheme.onErrorContainer
-                                message.isUser -> MaterialTheme.colorScheme.onPrimary
+                                message.isUser -> OnJudicialNavy
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
                         )

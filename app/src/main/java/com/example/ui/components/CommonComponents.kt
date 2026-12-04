@@ -80,6 +80,7 @@ import com.example.data.IndianCourtDirectory
 import com.example.data.SavedCase
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.OnJudicialNavy
 
 @Composable
 fun ECourtsTopBar(
@@ -114,14 +115,14 @@ fun ECourtsTopBar(
                 Icon(
                     imageVector = Icons.Filled.Menu,
                     contentDescription = "Open Navigation Drawer",
-                    tint = MaterialTheme.colorScheme.onPrimary
+                    tint = OnJudicialNavy
                 )
             }
 
             // Segmented DISTRICT COURT | HIGH COURT switcher
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f),
+                color = OnJudicialNavy.copy(alpha = 0.12f),
                 border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.35f)),
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
             ) {
@@ -149,7 +150,7 @@ fun ECourtsTopBar(
                                 text = tier.label,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selected) JudicialNavy else MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+                                color = if (selected) JudicialNavy else OnJudicialNavy.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -168,7 +169,7 @@ fun ECourtsTopBar(
                     Icon(
                         imageVector = Icons.Filled.MoreVert,
                         contentDescription = "More Options",
-                        tint = MaterialTheme.colorScheme.onPrimary
+                        tint = OnJudicialNavy
                     )
                 }
 
@@ -259,7 +260,7 @@ fun ECourtsBottomBar(
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = JudicialNavy,
+                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
                     indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -684,7 +685,10 @@ fun AddCaseDialog(
                         )
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = JudicialNavy),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = JudicialNavy,
+                    contentColor = OnJudicialNavy
+                ),
                 modifier = Modifier.testTag("confirm_add_case_button")
             ) {
                 Text("Save Case")

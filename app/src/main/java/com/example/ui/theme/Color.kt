@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 // Modern Legal-Tech Palette: Deep Judicial Navy, Burnished Gold, Crisp Alabaster
 val JudicialNavy = Color(0xFF0F1D3A)
 val JudicialNavyLight = Color(0xFF1D325C)
+val OnJudicialNavy = Color(0xFFF5F7FC)
 val JudicialNavyContainer = Color(0xFFDCE5F7)
 val OnJudicialNavyContainer = Color(0xFF0A162E)
 
