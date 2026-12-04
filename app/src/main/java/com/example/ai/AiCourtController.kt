@@ -69,7 +69,10 @@ data class AiToolCall(
     val caseIdOrNumber: String? = null,
     val drawerTool: String? = null,
     val themeMode: String? = null,
-    val year: String? = null
+    val year: String? = null,
+    val policeStation: String? = null,
+    val preTrialType: String? = null,
+    val underSection: String? = null
 )
 
 data class AiCommandPlan(
@@ -92,7 +95,8 @@ class AiCourtController {
         "syncMyCases",
         "openDrawerTool",
         "locateCourtComplex",
-        "updatePersonalization"
+        "updatePersonalization",
+        "openCaseHistory"
     )
 
     private val toolCallSchema = Schema.obj(
@@ -120,7 +124,7 @@ class AiCourtController {
             "searchMode" to Schema.enumeration(
                 values = listOf(
                     "CASE_NUMBER", "PARTY_NAME", "FILING_NUMBER", "FIR_NUMBER",
-                    "ADVOCATE", "ACT", "CASE_TYPE", "CAVEAT", "CNR_NUMBER"
+                    "ADVOCATE", "ACT", "CASE_TYPE", "CAVEAT", "PRE_TRIAL_APPLICATION", "CNR_NUMBER"
                 ),
                 description = "Case Status search mode."
             ),
@@ -160,14 +164,20 @@ class AiCourtController {
                 values = listOf("SYSTEM", "LIGHT", "DARK"),
                 description = "App theme mode."
             ),
-            "year" to Schema.string(description = "Optional 4-digit year for search.")
+            "year" to Schema.string(description = "Optional 4-digit year for search."),
+            "policeStation" to Schema.string(description = "Police station name for FIR or Pre Trial Application search."),
+            "preTrialType" to Schema.enumeration(
+                values = listOf("REMAND", "BAIL", "APPLICATION"),
+                description = "Pre Trial Application type."
+            ),
+            "underSection" to Schema.string(description = "Section number when searching by Act.")
         ),
         optionalProperties = listOf(
             "courtTier", "tab", "myCasesSubView", "groupBy", "searchMode", "query",
             "state", "district", "courtComplex", "courtName", "date", "listType",
             "caseNumber", "title", "cnrNumber", "petitioner", "respondent", "advocate",
             "caseType", "stage", "status", "notes", "caseIdOrNumber", "drawerTool",
-            "themeMode", "year"
+            "themeMode", "year", "policeStation", "preTrialType", "underSection"
         )
     )
 
@@ -193,8 +203,8 @@ class AiCourtController {
             1. switchCourtTier(courtTier): Switch global top-bar mode between DISTRICT_COURT and HIGH_COURT.
             2. navigateToTab(tab): Jump to AI, CASE_STATUS, CAUSE_LIST, or MY_CASES.
             3. openMyCasesView(myCasesSubView, groupBy?, date?): Open CALENDAR or MY_CASES sub-view, optionally set DATE_WISE or DISTRICT_WISE, or jump to a specific YYYY-MM-DD calendar date.
-            4. searchCaseStatus(searchMode, query, state?, district?, year?, courtTier?): Execute Case Status search using CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, or CNR_NUMBER.
-            5. fetchCauseList(listType, state?, district?, courtComplex?, courtName?, date?, courtTier?): Load CIVIL or CRIMINAL cause list for a court and date.
+            4. searchCaseStatus(searchMode, query, state?, district?, courtComplex?, caseType?, policeStation?, preTrialType?, underSection?, year?, status?, courtTier?): Execute Case Status search across all 10 modes: CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, PRE_TRIAL_APPLICATION, or CNR_NUMBER.
+            5. fetchCauseList(listType, state?, district?, courtComplex?, courtName?, date?, courtTier?): Load CIVIL or CRIMINAL stage-grouped cause list for a court and date.
             6. getMyCases(query?, date?, courtTier?): Inspect/filter the user's cloud-saved cases (e.g. today's hearings, undated cases, or search by party/number).
             7. addCaseToMyCases(caseNumber, title, courtTier?, state?, district?, cnrNumber?, petitioner?, respondent?, advocate?, caseType?, date?, stage?, status?, notes?): Save a new case to the user's cloud Firestore docket (use `date` as nextHearingDate YYYY-MM-DD).
             8. updateCaseDetails(caseIdOrNumber, date?, stage?, status?, notes?): Update an existing saved case's next hearing date, stage, status, or notes.
@@ -203,6 +213,7 @@ class AiCourtController {
             11. openDrawerTool(drawerTool): Open IMPORT, EXPORT, SETTINGS, PERSONALIZE, COURT_COMPLEX_LOCATOR, HELP, PRIVACY_POLICY, DISCLAIMER, CONTACT_US, or MORE.
             12. locateCourtComplex(state?, district?, query?): Find Indian court complexes and open the Court Complex Locator filtered to that query.
             13. updatePersonalization(courtTier?, state?, district?, courtComplex?, themeMode?): Save default court jurisdiction or Light/Dark/System theme to Firestore preferences.
+            14. openCaseHistory(caseIdOrNumber?, cnrNumber?, query?): Open the full 9-section Case History screen (Case Details, Case Status, QR Code, Acts, FIR Details, Hearing History, Interim Orders) for a specific case number, CNR, or party name.
 
             Rules:
             - Always prefer executing real app functions over telling the user to tap manually.
@@ -423,7 +434,10 @@ class AiCourtController {
                         caseIdOrNumber = obj.optString("caseIdOrNumber").takeIf { it.isNotBlank() },
                         drawerTool = obj.optString("drawerTool").takeIf { it.isNotBlank() },
                         themeMode = obj.optString("themeMode").takeIf { it.isNotBlank() },
-                        year = obj.optString("year").takeIf { it.isNotBlank() }
+                        year = obj.optString("year").takeIf { it.isNotBlank() },
+                        policeStation = obj.optString("policeStation").takeIf { it.isNotBlank() },
+                        preTrialType = obj.optString("preTrialType").takeIf { it.isNotBlank() },
+                        underSection = obj.optString("underSection").takeIf { it.isNotBlank() }
                     )
                 )
             }

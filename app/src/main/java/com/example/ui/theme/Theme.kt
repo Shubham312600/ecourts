@@ -7,15 +7,89 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.data.ThemeMode
 
+@Immutable
+data class ECourtsExtendedColors(
+    val cyanAccent: Color,
+    val onCyanAccent: Color,
+    val cyanBannerContainer: Color,
+    val onCyanBanner: Color,
+    val caseLinkBlue: Color,
+    val orderLinkGreen: Color,
+    val resetButtonContainer: Color,
+    val resetButtonContent: Color,
+    val sectionPillBackground: Color,
+    val sectionPillContent: Color,
+    val tableHeaderBackground: Color,
+    val tableHeaderContent: Color,
+    val requiredAsterisk: Color,
+    val isDark: Boolean
+)
+
+val LocalECourtsColors = staticCompositionLocalOf {
+    ECourtsExtendedColors(
+        cyanAccent = ECourtsCyan,
+        onCyanAccent = Color.Black,
+        cyanBannerContainer = ECourtsCyan,
+        onCyanBanner = Color.White,
+        caseLinkBlue = ECourtsCyanDeep,
+        orderLinkGreen = ECourtsLinkGreenLight,
+        resetButtonContainer = ECourtsResetSurfaceLight,
+        resetButtonContent = ECourtsResetContentLight,
+        sectionPillBackground = ECourtsSectionPillLight,
+        sectionPillContent = SlateOnSurfaceVariant,
+        tableHeaderBackground = ECourtsCyanContainerLight,
+        tableHeaderContent = JudicialNavy,
+        requiredAsterisk = ECourtsRequiredRedLight,
+        isDark = false
+    )
+}
+
+private val LightExtendedColors = ECourtsExtendedColors(
+    cyanAccent = ECourtsCyan,
+    onCyanAccent = Color(0xFF00141F),
+    cyanBannerContainer = ECourtsCyan,
+    onCyanBanner = Color.White,
+    caseLinkBlue = Color(0xFF0077B6),
+    orderLinkGreen = ECourtsLinkGreenLight,
+    resetButtonContainer = ECourtsResetSurfaceLight,
+    resetButtonContent = ECourtsResetContentLight,
+    sectionPillBackground = ECourtsSectionPillLight,
+    sectionPillContent = Color(0xFF475569),
+    tableHeaderBackground = Color(0xFFE0F4FD),
+    tableHeaderContent = Color(0xFF0A2540),
+    requiredAsterisk = ECourtsRequiredRedLight,
+    isDark = false
+)
+
+private val DarkExtendedColors = ECourtsExtendedColors(
+    cyanAccent = ECourtsCyanDarkTheme,
+    onCyanAccent = OnECourtsCyanDark,
+    cyanBannerContainer = Color(0xFF0284C7),
+    onCyanBanner = Color.White,
+    caseLinkBlue = Color(0xFF56CCF2),
+    orderLinkGreen = ECourtsLinkGreenDark,
+    resetButtonContainer = ECourtsResetSurfaceDark,
+    resetButtonContent = ECourtsResetContentDark,
+    sectionPillBackground = ECourtsSectionPillDark,
+    sectionPillContent = Color(0xFFCBD5E1),
+    tableHeaderBackground = Color(0xFF16324A),
+    tableHeaderContent = Color(0xFFE0F2FE),
+    requiredAsterisk = ECourtsRequiredRedDark,
+    isDark = true
+)
+
 private val LightColorScheme = lightColorScheme(
-    primary = JudicialNavy,
+    primary = ECourtsCyanDeep,
     onPrimary = Color.White,
-    primaryContainer = JudicialNavyContainer,
-    onPrimaryContainer = OnJudicialNavyContainer,
+    primaryContainer = ECourtsCyanContainerLight,
+    onPrimaryContainer = Color(0xFF00283A),
     secondary = BurnishedGold,
     onSecondary = Color(0xFF1F1602),
     secondaryContainer = BurnishedGoldContainer,
@@ -32,8 +106,8 @@ private val LightColorScheme = lightColorScheme(
     onSurfaceVariant = SlateOnSurfaceVariant,
     surfaceContainerLowest = CrispWhiteSurface,
     surfaceContainerLow = Color(0xFFFAFBFD),
-    surfaceContainer = Color(0xFFF1F4F9),
-    surfaceContainerHigh = Color(0xFFE9EEF6),
+    surfaceContainer = Color(0xFFF1F5F9),
+    surfaceContainerHigh = Color(0xFFE8EFF7),
     outline = HairlineOutline,
     outlineVariant = HairlineOutlineVariant,
     error = CrimsonDocket,
@@ -87,11 +161,14 @@ fun ECourtsAiTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
 
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-        typography = AppTypography,
-        shapes = AppShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalECourtsColors provides extendedColors) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+            typography = AppTypography,
+            shapes = AppShapes,
+            content = content
+        )
+    }
 }

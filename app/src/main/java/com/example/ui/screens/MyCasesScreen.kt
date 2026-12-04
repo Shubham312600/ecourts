@@ -107,7 +107,8 @@ fun MyCasesScreen(
     onCloseCaseDetail: () -> Unit,
     onUpdateCase: (SavedCase, String?, String?, CaseStatus, String?) -> Unit,
     onDeleteSingleCase: (String) -> Unit,
-    onAskAiAboutCase: (SavedCase) -> Unit
+    onAskAiAboutCase: (SavedCase) -> Unit,
+    onOpenFullHistory: (SavedCase) -> Unit
 ) {
     val allCases = (casesState as? UiState.Success)?.data.orEmpty()
     val detailCase = detailCaseId?.let { id -> allCases.firstOrNull { it.id == id } }
@@ -121,7 +122,8 @@ fun MyCasesScreen(
                 onUpdateCase(detailCase, date, stage, status, notes)
             },
             onDelete = { onDeleteSingleCase(detailCase.id) },
-            onAskAi = { onAskAiAboutCase(detailCase) }
+            onAskAi = { onAskAiAboutCase(detailCase) },
+            onOpenFullHistory = { onOpenFullHistory(detailCase) }
         )
         return
     }
@@ -813,7 +815,8 @@ private fun CaseDetailView(
     onBack: () -> Unit,
     onSaveUpdate: (String?, String?, CaseStatus, String?) -> Unit,
     onDelete: () -> Unit,
-    onAskAi: () -> Unit
+    onAskAi: () -> Unit,
+    onOpenFullHistory: () -> Unit
 ) {
     var nextHearing by remember(savedCase.id) { mutableStateOf(savedCase.nextHearingDate.orEmpty()) }
     var stage by remember(savedCase.id) { mutableStateOf(savedCase.stage.orEmpty()) }
@@ -876,6 +879,14 @@ private fun CaseDetailView(
                 }
                 savedCase.actSection?.let {
                     Text(text = "Act / Section: $it", style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = onOpenFullHistory,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("open_full_case_history_button")
+                ) {
+                    Text("View Full 9-Section Case History, Orders & QR")
                 }
             }
         }

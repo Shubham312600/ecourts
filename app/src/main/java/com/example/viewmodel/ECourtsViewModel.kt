@@ -5,22 +5,28 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiCourtController
 import com.example.ai.AiToolCall
+import com.example.data.AdvocateSearchBy
 import com.example.data.AiChatMessage
 import com.example.data.AppTab
+import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
 import com.example.data.CaseStatus
+import com.example.data.CaseStatusFilter
+import com.example.data.CaseStatusSearchParams
 import com.example.data.CasesRepository
 import com.example.data.CauseListEntry
 import com.example.data.CauseListType
+import com.example.data.CaveatSearchType
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DrawerDestination
 import com.example.data.ExecutedAction
+import com.example.data.FirType
 import com.example.data.IndianCourtDirectory
 import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
+import com.example.data.PreTrialType
 import com.example.data.SavedCase
-import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.UserPreferences
 import com.example.data.parseCaseStatus
@@ -52,24 +58,42 @@ data class AppUiState(
     val activeTab: AppTab = AppTab.AI,
     val courtTier: CourtTier = CourtTier.DISTRICT_COURT,
 
-    // Case Status state
-    val caseStatusState: String = "Delhi",
-    val caseStatusDistrict: String = "Central",
+    // Case Status state (All 10 official eCourts lookup modes)
+    val caseStatusState: String = "Haryana",
+    val caseStatusDistrict: String = "Palwal",
+    val caseStatusComplex: String = "District Court, Palwal",
     val activeSearchMode: CaseSearchMode? = null,
     val caseStatusQuery: String = "",
     val caseStatusYear: String = "2026",
+    val selectedCaseType: String = "",
+    val selectedStatusFilter: CaseStatusFilter = CaseStatusFilter.PENDING,
+    val selectedPoliceStation: String = "",
+    val selectedFirType: FirType = FirType.I,
+    val selectedPreTrialType: PreTrialType = PreTrialType.REMAND,
+    val selectedAdvocateSearchBy: AdvocateSearchBy = AdvocateSearchBy.ADVOCATE_NAME,
+    val advocateDateDisplay: String = LocalDate.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy")),
+    val actSearchText: String = "",
+    val selectedActName: String = "",
+    val underSection: String = "",
+    val selectedCaveatSearchType: CaveatSearchType = CaveatSearchType.ANYWHERE,
+    val caveateeText: String = "",
+    val caseStatusValidationError: String? = null,
     val caseStatusResults: List<DirectoryCaseRecord> = emptyList(),
     val hasSearchedCaseStatus: Boolean = false,
 
     // Cause List state
-    val causeListState: String = "Delhi",
-    val causeListDistrict: String = "Central",
-    val causeListComplex: String = "Tis Hazari Courts Complex",
-    val causeListCourtHall: String = "Court 01 - Principal District & Sessions Judge",
+    val causeListState: String = "Haryana",
+    val causeListDistrict: String = "Palwal",
+    val causeListComplex: String = "District Court, Palwal",
+    val causeListCourtHall: String = "1-Raj Gupta-District and Sessions Judge",
     val causeListDateIso: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
     val selectedCauseListType: CauseListType? = null,
     val causeListResults: List<CauseListEntry> = emptyList(),
     val hasFetchedCauseList: Boolean = false,
+    val causeListInlineSearch: String = "",
+
+    // Full 9-Section Case History overlay state
+    val activeCaseHistory: CaseHistoryRecord? = null,
 
     // My Cases state
     val myCasesSubView: MyCasesSubView = MyCasesSubView.CALENDAR,
@@ -91,7 +115,7 @@ data class AppUiState(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI. I can control every screen and function in this app — switch between District & High Court, search Case Status across all 9 modes, pull Civil or Criminal Cause Lists, manage your cloud-synced My Cases, or open Court Complex Locator. Speak or type any command below."
+            text = "Welcome to eCourts AI. I can operate all 10 Case Status lookup modes (including Pre Trial Application & 66 official Case Types), pull stage-grouped Civil/Criminal Cause Lists, open full 9-section Case History with Interim Orders & QR codes, and manage your cloud-synced My Cases. Type or speak any command below."
         )
     ),
     val isAiBusy: Boolean = false,
@@ -167,7 +191,13 @@ class ECourtsViewModel(
     }
 
     fun selectTab(tab: AppTab) {
-        _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
+        _uiState.update {
+            it.copy(
+                activeTab = tab,
+                activeDrawerDestination = null,
+                activeCaseHistory = null
+            )
+        }
     }
 
     fun switchCourtTier(tier: CourtTier) {
@@ -181,13 +211,15 @@ class ECourtsViewModel(
         preferredComplex: String?
     ) {
         val validStates = IndianCourtDirectory.statesForTier(tier)
+        val defaultState = if (tier == CourtTier.DISTRICT_COURT && validStates.contains("Haryana")) "Haryana" else validStates.firstOrNull().orEmpty()
         val state = preferredState?.takeIf { s -> validStates.any { it.equals(s, ignoreCase = true) } }
             ?.let { s -> validStates.first { it.equals(s, ignoreCase = true) } }
-            ?: validStates.firstOrNull().orEmpty()
+            ?: defaultState
         val validDistricts = IndianCourtDirectory.districtsFor(tier, state)
+        val defaultDistrict = if (state.equals("Haryana", true) && validDistricts.contains("Palwal")) "Palwal" else validDistricts.firstOrNull().orEmpty()
         val district = preferredDistrict?.takeIf { d -> validDistricts.any { it.equals(d, ignoreCase = true) } }
             ?.let { d -> validDistricts.first { it.equals(d, ignoreCase = true) } }
-            ?: validDistricts.firstOrNull().orEmpty()
+            ?: defaultDistrict
         val complexes = IndianCourtDirectory.complexesFor(tier, state, district)
         val complex = preferredComplex?.takeIf { c -> complexes.any { it.name.equals(c, ignoreCase = true) } }
             ?.let { c -> complexes.first { it.name.equals(c, ignoreCase = true) } }
@@ -198,6 +230,9 @@ class ECourtsViewModel(
                 courtTier = tier,
                 caseStatusState = state,
                 caseStatusDistrict = district,
+                caseStatusComplex = complex?.name.orEmpty(),
+                selectedPoliceStation = "",
+                caseStatusValidationError = null,
                 caseStatusResults = emptyList(),
                 hasSearchedCaseStatus = false,
                 causeListState = state,
@@ -205,20 +240,25 @@ class ECourtsViewModel(
                 causeListComplex = complex?.name.orEmpty(),
                 causeListCourtHall = complex?.courtHalls?.firstOrNull().orEmpty(),
                 causeListResults = emptyList(),
-                hasFetchedCauseList = false
+                hasFetchedCauseList = false,
+                causeListInlineSearch = ""
             )
         }
     }
 
-    // --- Case Status Actions ---
+    // --- Case Status Actions (All 10 Modes) ---
 
     fun updateCaseStatusState(state: String) {
         val tier = _uiState.value.courtTier
         val district = IndianCourtDirectory.districtsFor(tier, state).firstOrNull().orEmpty()
+        val complex = IndianCourtDirectory.complexesFor(tier, state, district).firstOrNull()?.name.orEmpty()
         _uiState.update {
             it.copy(
                 caseStatusState = state,
                 caseStatusDistrict = district,
+                caseStatusComplex = complex,
+                selectedPoliceStation = "",
+                caseStatusValidationError = null,
                 caseStatusResults = emptyList(),
                 hasSearchedCaseStatus = false
             )
@@ -226,11 +266,25 @@ class ECourtsViewModel(
     }
 
     fun updateCaseStatusDistrict(district: String) {
+        val st = _uiState.value
+        val complex = IndianCourtDirectory.complexesFor(st.courtTier, st.caseStatusState, district).firstOrNull()?.name.orEmpty()
         _uiState.update {
             it.copy(
                 caseStatusDistrict = district,
+                caseStatusComplex = complex,
+                selectedPoliceStation = "",
+                caseStatusValidationError = null,
                 caseStatusResults = emptyList(),
                 hasSearchedCaseStatus = false
+            )
+        }
+    }
+
+    fun updateCaseStatusComplex(complex: String) {
+        _uiState.update {
+            it.copy(
+                caseStatusComplex = complex,
+                caseStatusValidationError = null
             )
         }
     }
@@ -239,6 +293,8 @@ class ECourtsViewModel(
         _uiState.update {
             it.copy(
                 activeSearchMode = mode,
+                caseStatusQuery = "",
+                caseStatusValidationError = null,
                 caseStatusResults = emptyList(),
                 hasSearchedCaseStatus = false
             )
@@ -246,38 +302,192 @@ class ECourtsViewModel(
     }
 
     fun closeCaseSearchMode() {
-        _uiState.update { it.copy(activeSearchMode = null) }
+        _uiState.update { it.copy(activeSearchMode = null, caseStatusValidationError = null) }
     }
 
     fun updateCaseStatusQuery(query: String) {
-        _uiState.update { it.copy(caseStatusQuery = query) }
+        _uiState.update { it.copy(caseStatusQuery = query, caseStatusValidationError = null) }
     }
 
     fun updateCaseStatusYear(year: String) {
-        _uiState.update { it.copy(caseStatusYear = year) }
+        _uiState.update { it.copy(caseStatusYear = year, caseStatusValidationError = null) }
+    }
+
+    fun updateSelectedCaseType(caseType: String) {
+        _uiState.update { it.copy(selectedCaseType = caseType, caseStatusValidationError = null) }
+    }
+
+    fun updateStatusFilter(filter: CaseStatusFilter) {
+        _uiState.update { it.copy(selectedStatusFilter = filter) }
+    }
+
+    fun updateSelectedPoliceStation(ps: String) {
+        _uiState.update { it.copy(selectedPoliceStation = ps, caseStatusValidationError = null) }
+    }
+
+    fun updateSelectedFirType(firType: FirType) {
+        _uiState.update { it.copy(selectedFirType = firType) }
+    }
+
+    fun updateSelectedPreTrialType(preTrialType: PreTrialType) {
+        _uiState.update { it.copy(selectedPreTrialType = preTrialType) }
+    }
+
+    fun updateAdvocateSearchBy(by: AdvocateSearchBy) {
+        _uiState.update { it.copy(selectedAdvocateSearchBy = by, caseStatusQuery = "", caseStatusValidationError = null) }
+    }
+
+    fun updateAdvocateDateDisplay(displayDate: String) {
+        _uiState.update { it.copy(advocateDateDisplay = displayDate, caseStatusValidationError = null) }
+    }
+
+    fun updateActSearchText(text: String) {
+        _uiState.update { it.copy(actSearchText = text) }
+    }
+
+    fun updateSelectedActName(actName: String) {
+        _uiState.update { it.copy(selectedActName = actName, caseStatusValidationError = null) }
+    }
+
+    fun updateUnderSection(section: String) {
+        _uiState.update { it.copy(underSection = section) }
+    }
+
+    fun updateCaveatSearchType(searchType: CaveatSearchType) {
+        _uiState.update { it.copy(selectedCaveatSearchType = searchType) }
+    }
+
+    fun updateCaveateeText(caveatee: String) {
+        _uiState.update { it.copy(caveateeText = caveatee) }
+    }
+
+    fun resetCaseStatusForm() {
+        _uiState.update {
+            it.copy(
+                caseStatusQuery = "",
+                caseStatusYear = "",
+                selectedCaseType = "",
+                selectedStatusFilter = CaseStatusFilter.PENDING,
+                selectedPoliceStation = "",
+                selectedFirType = FirType.I,
+                selectedPreTrialType = PreTrialType.REMAND,
+                selectedAdvocateSearchBy = AdvocateSearchBy.ADVOCATE_NAME,
+                advocateDateDisplay = LocalDate.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy")),
+                actSearchText = "",
+                selectedActName = "",
+                underSection = "",
+                selectedCaveatSearchType = CaveatSearchType.ANYWHERE,
+                caveateeText = "",
+                caseStatusValidationError = null,
+                caseStatusResults = emptyList(),
+                hasSearchedCaseStatus = false
+            )
+        }
+        showMessage("Search form reset.")
     }
 
     fun executeCaseStatusSearch(
         mode: CaseSearchMode = _uiState.value.activeSearchMode ?: CaseSearchMode.CASE_NUMBER,
         query: String = _uiState.value.caseStatusQuery,
-        year: String = _uiState.value.caseStatusYear
+        year: String = _uiState.value.caseStatusYear,
+        skipValidation: Boolean = false
     ): List<DirectoryCaseRecord> {
         val st = _uiState.value
-        val results = IndianCourtDirectory.searchCases(
+        val q = query.trim()
+        val y = year.trim()
+
+        if (!skipValidation) {
+            val errorMsg = when (mode) {
+                CaseSearchMode.CASE_NUMBER -> when {
+                    st.selectedCaseType.isBlank() -> "Please select a Case Type."
+                    q.isBlank() -> "Please enter a Case Number."
+                    y.length != 4 -> "Please enter a valid 4-digit Year."
+                    else -> null
+                }
+                CaseSearchMode.PARTY_NAME -> when {
+                    q.isBlank() -> "Please enter Petitioner or Respondent name."
+                    y.length != 4 -> "Please enter a valid 4-digit Year."
+                    else -> null
+                }
+                CaseSearchMode.FILING_NUMBER -> when {
+                    q.isBlank() -> "Please enter a Filing Number."
+                    y.length != 4 -> "Please enter a valid 4-digit Year."
+                    else -> null
+                }
+                CaseSearchMode.FIR_NUMBER -> when {
+                    st.selectedPoliceStation.isBlank() -> "Please select a Police Station."
+                    y.length != 4 -> "Please enter a valid 4-digit Year."
+                    else -> null
+                }
+                CaseSearchMode.ADVOCATE -> when {
+                    st.selectedAdvocateSearchBy != AdvocateSearchBy.DATE_CASE_LIST && q.isBlank() ->
+                        "Please enter ${st.selectedAdvocateSearchBy.inputLabel}."
+                    else -> null
+                }
+                CaseSearchMode.ACT -> when {
+                    st.selectedActName.isBlank() -> "Please select an Act Type (or type in Search Act and tap SEARCH)."
+                    else -> null
+                }
+                CaseSearchMode.CASE_TYPE -> when {
+                    st.selectedCaseType.isBlank() -> "Please select a Case Type."
+                    y.length != 4 -> "Please enter a valid 4-digit Year."
+                    else -> null
+                }
+                CaseSearchMode.CAVEAT -> when {
+                    q.isBlank() -> "Please enter Caveator name or Caveat number."
+                    else -> null
+                }
+                CaseSearchMode.PRE_TRIAL_APPLICATION -> when {
+                    st.selectedPoliceStation.isBlank() -> "Please select a Police Station."
+                    else -> null
+                }
+                CaseSearchMode.CNR_NUMBER -> when {
+                    q.length < 6 -> "Please enter a valid CNR Number (e.g. HRPL010105672026)."
+                    else -> null
+                }
+            }
+
+            if (errorMsg != null) {
+                _uiState.update { it.copy(caseStatusValidationError = errorMsg) }
+                return emptyList()
+            }
+        }
+
+        val params = CaseStatusSearchParams(
             mode = mode,
-            query = query,
             courtTier = st.courtTier,
             state = st.caseStatusState,
             district = st.caseStatusDistrict,
-            year = year
+            courtComplex = st.caseStatusComplex,
+            query = q,
+            year = y,
+            caseType = st.selectedCaseType,
+            statusFilter = st.selectedStatusFilter,
+            policeStation = st.selectedPoliceStation,
+            firType = st.selectedFirType,
+            preTrialType = st.selectedPreTrialType,
+            advocateSearchBy = st.selectedAdvocateSearchBy,
+            advocateDateIso = st.advocateDateDisplay,
+            actName = st.selectedActName,
+            underSection = st.underSection,
+            caveatSearchType = st.selectedCaveatSearchType,
+            caveatee = st.caveateeText
         )
+
+        val results = IndianCourtDirectory.searchCases(params)
+        val autoOpenHistory = if (mode == CaseSearchMode.CNR_NUMBER && results.size == 1 && !skipValidation) {
+            IndianCourtDirectory.buildCaseHistory(results.first())
+        } else null
+
         _uiState.update {
             it.copy(
                 activeSearchMode = mode,
-                caseStatusQuery = query,
-                caseStatusYear = year,
+                caseStatusQuery = q,
+                caseStatusYear = y,
+                caseStatusValidationError = null,
                 caseStatusResults = results,
-                hasSearchedCaseStatus = true
+                hasSearchedCaseStatus = true,
+                activeCaseHistory = autoOpenHistory ?: it.activeCaseHistory
             )
         }
         return results
@@ -290,32 +500,89 @@ class ECourtsViewModel(
             return
         }
         viewModelScope.launch {
-            val savedCase = SavedCase(
-                userId = currentUserId,
-                caseNumber = record.caseNumber,
-                title = record.title,
-                courtTier = record.courtTier.name,
-                state = record.state,
-                district = record.district,
-                status = record.status.name,
-                cnrNumber = record.cnrNumber,
-                filingNumber = record.filingNumber,
-                firNumber = record.firNumber,
-                caseType = record.caseType,
-                petitioner = record.petitioner,
-                respondent = record.respondent,
-                advocate = record.advocate,
-                actSection = record.actSection,
-                courtComplex = record.courtComplex,
-                courtHall = record.courtHall,
-                judgeName = record.judgeName,
-                nextHearingDate = record.nextHearingDate.takeIf { it.isNotBlank() },
-                stage = record.stage
-            )
+            val savedCase = IndianCourtDirectory.buildCaseHistory(record).toSavedCase(currentUserId)
             repository.addCase(currentUserId, savedCase)
                 .onSuccess { showMessage("Saved ${record.caseNumber} to My Cases.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save case.") }
         }
+    }
+
+    // --- Full 9-Section Case History Navigation & Actions ---
+
+    fun openCaseHistory(record: DirectoryCaseRecord) {
+        _uiState.update {
+            it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(record))
+        }
+    }
+
+    fun openCaseHistory(entry: CauseListEntry) {
+        _uiState.update {
+            it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(entry))
+        }
+    }
+
+    fun openCaseHistory(savedCase: SavedCase) {
+        _uiState.update {
+            it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(savedCase))
+        }
+    }
+
+    fun closeCaseHistory() {
+        _uiState.update { it.copy(activeCaseHistory = null) }
+    }
+
+    fun saveCaseHistoryToMyCases(record: CaseHistoryRecord, notes: String? = null) {
+        val existing = currentCasesList().firstOrNull {
+            (!it.cnrNumber.isNullOrBlank() && it.cnrNumber.equals(record.cnrNumber, ignoreCase = true)) ||
+                it.caseNumber.equals(record.registrationNumber, ignoreCase = true)
+        }
+        viewModelScope.launch {
+            if (existing != null) {
+                if (notes != null && notes != existing.notes) {
+                    repository.updateCase(
+                        userId = currentUserId,
+                        existingCase = existing,
+                        nextHearingDate = existing.nextHearingDate,
+                        stage = existing.stage,
+                        status = existing.statusEnum,
+                        notes = notes
+                    ).onSuccess { showMessage("Updated notes for ${record.registrationNumber}.") }
+                        .onFailure { showMessage(it.localizedMessage ?: "Could not update case notes.") }
+                } else {
+                    showMessage("${record.registrationNumber} is already saved in My Cases.")
+                }
+            } else {
+                repository.addCase(currentUserId, record.toSavedCase(currentUserId, notes))
+                    .onSuccess { showMessage("Added ${record.registrationNumber} to My Cases.") }
+                    .onFailure { showMessage(it.localizedMessage ?: "Failed to save case.") }
+            }
+        }
+    }
+
+    fun openLocatorFromCaseHistory(query: String) {
+        _uiState.update {
+            it.copy(
+                activeCaseHistory = null,
+                locatorSearchQuery = query,
+                activeDrawerDestination = DrawerDestination.COURT_COMPLEX_LOCATOR
+            )
+        }
+    }
+
+    fun askAiAboutCaseHistory(record: CaseHistoryRecord) {
+        val actsBrief = record.acts.joinToString(", ") { "${it.actName} (${it.sections})" }
+        val firBrief = record.firDetails?.let { "FIR ${it.firNumber}/${it.year} at PS ${it.policeStation}" } ?: "Civil/Non-FIR"
+        _uiState.update {
+            it.copy(
+                activeCaseHistory = null,
+                activeTab = AppTab.AI
+            )
+        }
+        sendAiPrompt(
+            "Analyze case ${record.registrationNumber} (${record.title}, CNR ${record.cnrNumber}) in ${record.courtEstablishment}. " +
+                "Stage: ${record.caseStage}, Next Hearing: ${record.nextHearingDate}, Acts: $actsBrief, $firBrief. " +
+                "Give me a crisp hearing preparation checklist and next procedural steps."
+        )
     }
 
     // --- Cause List Actions ---
@@ -331,7 +598,8 @@ class ECourtsViewModel(
                 causeListComplex = complex?.name.orEmpty(),
                 causeListCourtHall = complex?.courtHalls?.firstOrNull().orEmpty(),
                 causeListResults = emptyList(),
-                hasFetchedCauseList = false
+                hasFetchedCauseList = false,
+                causeListInlineSearch = ""
             )
         }
     }
@@ -345,7 +613,8 @@ class ECourtsViewModel(
                 causeListComplex = complex?.name.orEmpty(),
                 causeListCourtHall = complex?.courtHalls?.firstOrNull().orEmpty(),
                 causeListResults = emptyList(),
-                hasFetchedCauseList = false
+                hasFetchedCauseList = false,
+                causeListInlineSearch = ""
             )
         }
     }
@@ -359,7 +628,8 @@ class ECourtsViewModel(
                 causeListComplex = complexName,
                 causeListCourtHall = complex?.courtHalls?.firstOrNull().orEmpty(),
                 causeListResults = emptyList(),
-                hasFetchedCauseList = false
+                hasFetchedCauseList = false,
+                causeListInlineSearch = ""
             )
         }
     }
@@ -369,7 +639,8 @@ class ECourtsViewModel(
             it.copy(
                 causeListCourtHall = courtHall,
                 causeListResults = emptyList(),
-                hasFetchedCauseList = false
+                hasFetchedCauseList = false,
+                causeListInlineSearch = ""
             )
         }
     }
@@ -382,6 +653,16 @@ class ECourtsViewModel(
                 hasFetchedCauseList = false
             )
         }
+    }
+
+    fun updateCauseListInlineSearch(query: String) {
+        _uiState.update { it.copy(causeListInlineSearch = query) }
+    }
+
+    fun refreshCauseList() {
+        val type = _uiState.value.selectedCauseListType ?: CauseListType.CIVIL
+        fetchCauseList(type)
+        showMessage("${type.label} Cause List refreshed.")
     }
 
     fun fetchCauseList(type: CauseListType): List<CauseListEntry> {
@@ -406,26 +687,13 @@ class ECourtsViewModel(
     }
 
     fun saveCauseListEntryToMyCases(entry: CauseListEntry) {
+        val existing = currentCasesList()
+        if (existing.any { it.caseNumber.equals(entry.caseNumber, ignoreCase = true) }) {
+            showMessage("${entry.caseNumber} is already in My Cases.")
+            return
+        }
         viewModelScope.launch {
-            val savedCase = SavedCase(
-                userId = currentUserId,
-                caseNumber = entry.caseNumber,
-                title = entry.title,
-                courtTier = entry.courtTier.name,
-                state = entry.state,
-                district = entry.district,
-                status = CaseStatus.PENDING.name,
-                cnrNumber = entry.cnrNumber,
-                caseType = if (entry.listType == CauseListType.CIVIL) "Civil Matter" else "Criminal Matter",
-                petitioner = entry.petitioner,
-                respondent = entry.respondent,
-                advocate = entry.advocate,
-                courtComplex = entry.courtComplex,
-                courtHall = entry.courtHall,
-                judgeName = entry.judgeName,
-                nextHearingDate = entry.date,
-                stage = entry.stage
-            )
+            val savedCase = IndianCourtDirectory.buildCaseHistory(entry).toSavedCase(currentUserId)
             repository.addCase(currentUserId, savedCase)
                 .onSuccess { showMessage("Added ${entry.caseNumber} to My Cases.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to add case.") }
@@ -553,7 +821,7 @@ class ECourtsViewModel(
     // --- Drawer & Preferences Actions ---
 
     fun openDrawerDestination(destination: DrawerDestination) {
-        _uiState.update { it.copy(activeDrawerDestination = destination) }
+        _uiState.update { it.copy(activeDrawerDestination = destination, activeCaseHistory = null) }
     }
 
     fun closeDrawerDestination() {
@@ -654,12 +922,12 @@ class ECourtsViewModel(
                         "locateCourtComplex",
                         "addCaseToMyCases",
                         "updateCaseDetails",
-                        "deleteCaseFromMyCases"
+                        "deleteCaseFromMyCases",
+                        "openCaseHistory"
                     )
                 }
 
                 val finalReply = if (hasDataHeavyTools && executionLog.isNotBlank()) {
-                    // Show executed actions immediately while streaming the grounded summary
                     updateAiMessage(
                         id = pendingAiId,
                         text = plan.assistantMessage,
@@ -760,7 +1028,7 @@ class ECourtsViewModel(
             Current Date: $todayIso
             Active Court Tier: ${st.courtTier.name}
             Active Tab: ${st.activeTab.name}
-            Selected Case Status Jurisdiction: ${st.caseStatusState} / ${st.caseStatusDistrict}
+            Selected Case Status Jurisdiction: ${st.caseStatusState} / ${st.caseStatusDistrict} / ${st.caseStatusComplex}
             Selected Cause List Jurisdiction: ${st.causeListState} / ${st.causeListDistrict} / ${st.causeListComplex} (${st.causeListDateIso})
             Saved Cases Count: ${cases.size} (Today's Hearings: ${todaysCases.size})
             Saved Cases:
@@ -804,6 +1072,7 @@ class ECourtsViewModel(
                 _uiState.update { st ->
                     st.copy(
                         activeTab = AppTab.MY_CASES,
+                        activeCaseHistory = null,
                         myCasesSubView = sub,
                         myCasesGroupBy = group ?: st.myCasesGroupBy,
                         selectedCalendarDate = parsedDate ?: st.selectedCalendarDate,
@@ -834,33 +1103,85 @@ class ECourtsViewModel(
                 val resolvedDistrict = call.district?.let { d ->
                     validDistricts.firstOrNull { it.contains(d, ignoreCase = true) }
                 } ?: validDistricts.firstOrNull() ?: _uiState.value.caseStatusDistrict
+                val complexes = IndianCourtDirectory.complexesFor(tier, resolvedState, resolvedDistrict)
+                val resolvedComplex = call.courtComplex?.let { c ->
+                    complexes.firstOrNull { it.name.contains(c, ignoreCase = true) }?.name
+                } ?: complexes.firstOrNull()?.name ?: _uiState.value.caseStatusComplex
+
+                val mode = CaseSearchMode.entries.firstOrNull {
+                    it.name.equals(call.searchMode, ignoreCase = true)
+                } ?: CaseSearchMode.PARTY_NAME
+
+                val resolvedCaseType = call.caseType?.let { ct ->
+                    IndianCourtDirectory.caseTypes.firstOrNull { it.contains(ct, ignoreCase = true) } ?: ct
+                }.orEmpty()
+                val resolvedPs = call.policeStation?.let { ps ->
+                    IndianCourtDirectory.policeStationsFor(resolvedState, resolvedDistrict)
+                        .firstOrNull { it.contains(ps, ignoreCase = true) } ?: ps
+                }.orEmpty()
+                val resolvedPreTrial = call.preTrialType?.let { pt ->
+                    PreTrialType.entries.firstOrNull { it.name.equals(pt, ignoreCase = true) }
+                } ?: PreTrialType.BAIL
+                val resolvedStatusFilter = when (call.status?.uppercase()) {
+                    "PENDING" -> CaseStatusFilter.PENDING
+                    "DISPOSED" -> CaseStatusFilter.DISPOSED
+                    else -> CaseStatusFilter.BOTH
+                }
 
                 _uiState.update {
                     it.copy(
                         caseStatusState = resolvedState,
-                        caseStatusDistrict = resolvedDistrict
+                        caseStatusDistrict = resolvedDistrict,
+                        caseStatusComplex = resolvedComplex,
+                        selectedCaseType = resolvedCaseType,
+                        selectedPoliceStation = resolvedPs,
+                        selectedPreTrialType = resolvedPreTrial,
+                        selectedStatusFilter = resolvedStatusFilter,
+                        selectedActName = if (mode == CaseSearchMode.ACT) call.query.orEmpty() else it.selectedActName,
+                        underSection = call.underSection.orEmpty()
                     )
                 }
-                val mode = CaseSearchMode.entries.firstOrNull {
-                    it.name.equals(call.searchMode, ignoreCase = true)
-                } ?: CaseSearchMode.PARTY_NAME
+
                 val results = executeCaseStatusSearch(
                     mode = mode,
                     query = call.query.orEmpty(),
-                    year = call.year.orEmpty()
+                    year = call.year.orEmpty(),
+                    skipValidation = true
                 )
                 val summary = if (results.isEmpty()) {
                     "No matching directory records found for ${mode.title}='${call.query.orEmpty()}'."
                 } else {
-                    "Found ${results.size} case(s) for ${mode.title}='${call.query.orEmpty()}': " +
+                    "Found ${results.size} case(s) for ${mode.title} in $resolvedDistrict: " +
                         results.take(4).joinToString("; ") { "${it.caseNumber} (${it.title}, CNR ${it.cnrNumber}, Next: ${it.nextHearingDate.ifBlank { "Disposed" }})" }
                 }
                 ExecutedAction(
                     toolName = call.functionName,
                     label = "Searched ${mode.title} (${results.size} found)",
-                    detail = "Query: ${call.query.orEmpty().ifBlank { "All" }} • $resolvedState",
+                    detail = "${call.query.orEmpty().ifBlank { resolvedPs.ifBlank { resolvedCaseType.ifBlank { "All" } } }} • $resolvedDistrict",
                     targetTab = AppTab.CASE_STATUS
                 ) to summary
+            }
+
+            "openCaseHistory" -> {
+                val lookup = listOfNotNull(call.cnrNumber, call.caseIdOrNumber, call.caseNumber, call.query)
+                    .firstOrNull { it.isNotBlank() }.orEmpty()
+                val fromSaved = findSavedCase(lookup)?.let { IndianCourtDirectory.buildCaseHistory(it) }
+                val fromDir = IndianCourtDirectory.findCaseHistoryByIdentifier(lookup)
+                val resolved = fromDir ?: fromSaved
+                if (resolved != null) {
+                    _uiState.update { it.copy(activeCaseHistory = resolved, activeDrawerDestination = null) }
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Opened ${resolved.registrationNumber}",
+                        detail = "${resolved.courtEstablishment} • CNR ${resolved.cnrNumber}"
+                    ) to "Opened full 9-section Case History for ${resolved.registrationNumber} (${resolved.title}), Stage: ${resolved.caseStage}, Next Hearing: ${resolved.nextHearingDate}, Interim Orders: ${resolved.interimOrders.size}."
+                } else {
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Case History Not Found",
+                        detail = "No case matched '$lookup'."
+                    ) to "Could not locate case history matching '$lookup'."
+                }
             }
 
             "fetchCauseList" -> {
@@ -892,7 +1213,8 @@ class ECourtsViewModel(
                         causeListDistrict = resolvedDistrict,
                         causeListComplex = resolvedComplex?.name.orEmpty(),
                         causeListCourtHall = resolvedHall,
-                        causeListDateIso = dateIso
+                        causeListDateIso = dateIso,
+                        causeListInlineSearch = ""
                     )
                 }
                 val entries = fetchCauseList(type)
@@ -945,7 +1267,7 @@ class ECourtsViewModel(
                 val district = call.district?.takeIf { it.isNotBlank() } ?: _uiState.value.caseStatusDistrict
                 val caseNum = call.caseNumber?.takeIf { it.isNotBlank() } ?: "CASE/${System.currentTimeMillis() % 10000}/2026"
                 val caseTitle = call.title?.takeIf { it.isNotBlank() }
-                    ?: listOfNotNull(call.petitioner, call.respondent).joinToString(" vs ").ifBlank { "Untitled Matter ($caseNum)" }
+                    ?: listOfNotNull(call.petitioner, call.respondent).joinToString(" Vs ").ifBlank { "Untitled Matter ($caseNum)" }
 
                 val newCase = SavedCase(
                     userId = currentUserId,
@@ -1083,7 +1405,8 @@ class ECourtsViewModel(
                 _uiState.update {
                     it.copy(
                         locatorSearchQuery = filterText,
-                        activeDrawerDestination = DrawerDestination.COURT_COMPLEX_LOCATOR
+                        activeDrawerDestination = DrawerDestination.COURT_COMPLEX_LOCATOR,
+                        activeCaseHistory = null
                     )
                 }
                 val report = if (matches.isEmpty()) {

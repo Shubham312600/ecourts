@@ -17,6 +17,37 @@ enum class CaseStatus(val label: String) {
     DISPOSED("Disposed")
 }
 
+enum class CaseStatusFilter(val label: String) {
+    PENDING("Pending"),
+    DISPOSED("Disposed"),
+    BOTH("Both")
+}
+
+enum class AdvocateSearchBy(val label: String, val inputLabel: String, val placeholder: String) {
+    ADVOCATE_NAME("Advocate Name", "Advocate", "Enter advocate name"),
+    BAR_CODE("Bar Code", "Bar Code", "Enter bar code (e.g. P/1420/2018)"),
+    DATE_CASE_LIST("Date Case List", "Case List Date", "DD-MM-YYYY")
+}
+
+enum class CaveatSearchType(val label: String) {
+    ANYWHERE("Anywhere"),
+    STARTING_WITH("Starting with"),
+    SUBORDINATE_COURT("Subordinate Court"),
+    CAVEAT_NUMBER("Caveat Number")
+}
+
+enum class FirType(val label: String) {
+    I("I"),
+    II("II"),
+    III("III")
+}
+
+enum class PreTrialType(val label: String) {
+    REMAND("Remand"),
+    BAIL("Bail"),
+    APPLICATION("Application")
+}
+
 enum class ThemeMode(val label: String) {
     SYSTEM("System Default"),
     LIGHT("Light"),
@@ -32,18 +63,20 @@ enum class AppTab(val label: String) {
 
 enum class CaseSearchMode(
     val title: String,
+    val formTitle: String,
     val subtitle: String,
     val primaryHint: String
 ) {
-    CASE_NUMBER("Case Number", "Case type, number & year", "e.g., CS/142/2026 or 142"),
-    PARTY_NAME("Party Name", "Petitioner or respondent name", "e.g., Sharma or State"),
-    FILING_NUMBER("Filing Number", "Registration or filing no.", "e.g., FIL/2026/0891"),
-    FIR_NUMBER("FIR Number", "Police station & FIR no.", "e.g., FIR 118/2026"),
-    ADVOCATE("Advocate", "Advocate name or bar code", "e.g., Adv. Meera Nair"),
-    ACT("Act", "Statute, Act & Section", "e.g., IPC 420 / BNS 318"),
-    CASE_TYPE("Case Type", "Civil Suit, Writ, Bail, etc.", "e.g., Writ Petition"),
-    CAVEAT("Caveat", "Caveator or caveat number", "e.g., CAV/44/2026"),
-    CNR_NUMBER("CNR Number", "16-character eCourts CNR", "e.g., DLCT010045122026")
+    CASE_NUMBER("Case Number", "Search by Case Number", "Case type, number & year", "Enter case number"),
+    PARTY_NAME("Party Name", "Search by Party Name", "Petitioner or respondent name", "Enter party name"),
+    FILING_NUMBER("Filing Number", "Search by Filing Number", "Registration or filing no.", "Enter filing number"),
+    FIR_NUMBER("FIR Number", "Search by FIR Number", "Police station & FIR no.", "Enter FIR number"),
+    ADVOCATE("Advocate", "Search by Advocate", "Advocate, Bar Code or Date", "Enter advocate name"),
+    ACT("Act", "Search by Act Type", "Statute, Act & Section", "Search Act"),
+    CASE_TYPE("Case Type", "Search by Case Type", "66 official eCourts types", "Select Case Type"),
+    CAVEAT("Caveat", "Caveat Search", "Caveator, caveatee or no.", "Enter caveator name"),
+    PRE_TRIAL_APPLICATION("Pre Trial Application", "Pre Trial Application", "Remand, Bail or Application", "Enter FIR number"),
+    CNR_NUMBER("CNR Number", "Search by CNR Number", "16-character eCourts CNR", "e.g., HRPL010105672026")
 }
 
 enum class CauseListType(val label: String) {
@@ -140,6 +173,11 @@ data class UserPreferences(
     val themeEnum: ThemeMode get() = parseThemeMode(themeMode)
 }
 
+data class GroupedCourtItem(
+    val label: String,
+    val isHeader: Boolean = false
+)
+
 data class CourtComplexInfo(
     val name: String,
     val state: String,
@@ -148,7 +186,117 @@ data class CourtComplexInfo(
     val address: String,
     val latitude: Double,
     val longitude: Double,
-    val courtHalls: List<String>
+    val courtHalls: List<String>,
+    val groupedCourts: List<GroupedCourtItem> = courtHalls.map { GroupedCourtItem(it, false) }
+)
+
+data class CaseActEntry(
+    val actName: String,
+    val sections: String
+)
+
+data class FirDetails(
+    val policeStation: String,
+    val firNumber: String,
+    val year: String,
+    val firType: String = "I"
+)
+
+data class HearingHistoryEntry(
+    val judge: String,
+    val businessDate: String,
+    val nextHearingDate: String,
+    val purpose: String,
+    val proceedingsSummary: String
+)
+
+data class InterimOrderEntry(
+    val orderNumber: Int,
+    val orderDate: String,
+    val orderTitle: String,
+    val orderText: String
+)
+
+data class CaseHistoryRecord(
+    val courtEstablishment: String,
+    val filingNumber: String,
+    val filingDate: String,
+    val registrationNumber: String,
+    val registrationDate: String,
+    val cnrNumber: String,
+    val firstHearingDate: String,
+    val nextHearingDate: String,
+    val nextHearingDateIso: String,
+    val caseStage: String,
+    val courtNumberAndJudge: String,
+    val lastBusinessDate: String,
+    val lastOrderTitle: String,
+    val petitioners: List<Pair<String, String>>,
+    val respondents: List<Pair<String, String>>,
+    val acts: List<CaseActEntry>,
+    val firDetails: FirDetails?,
+    val history: List<HearingHistoryEntry>,
+    val interimOrders: List<InterimOrderEntry>,
+    val courtTier: CourtTier,
+    val state: String,
+    val district: String,
+    val courtComplex: String,
+    val caseType: String,
+    val status: CaseStatus,
+    val caveatNumber: String? = null
+) {
+    val title: String
+        get() {
+            val pet = petitioners.firstOrNull()?.first ?: "Petitioner"
+            val resp = respondents.firstOrNull()?.first ?: "Respondent"
+            return "$pet Vs $resp"
+        }
+
+    fun toSavedCase(userId: String, notes: String? = null): SavedCase = SavedCase(
+        userId = userId,
+        caseNumber = registrationNumber,
+        title = title,
+        courtTier = courtTier.name,
+        state = state,
+        district = district,
+        status = status.name,
+        cnrNumber = cnrNumber,
+        filingNumber = filingNumber,
+        firNumber = firDetails?.let { "FIR ${it.firNumber}/${it.year} - PS ${it.policeStation}" },
+        caseType = caseType,
+        petitioner = petitioners.firstOrNull()?.first,
+        respondent = respondents.firstOrNull()?.first,
+        advocate = petitioners.firstOrNull()?.second?.takeIf { it.isNotBlank() }
+            ?: respondents.firstOrNull()?.second?.takeIf { it.isNotBlank() },
+        actSection = acts.joinToString("; ") { "${it.actName} (${it.sections})" }.takeIf { it.isNotBlank() },
+        courtComplex = courtComplex,
+        courtHall = courtNumberAndJudge,
+        judgeName = courtNumberAndJudge,
+        nextHearingDate = nextHearingDateIso.takeIf { it.isNotBlank() },
+        stage = caseStage,
+        notes = notes
+    )
+}
+
+data class CaseStatusSearchParams(
+    val mode: CaseSearchMode,
+    val courtTier: CourtTier,
+    val state: String,
+    val district: String,
+    val courtComplex: String = "",
+    val query: String = "",
+    val year: String = "",
+    val caseType: String = "",
+    val statusFilter: CaseStatusFilter = CaseStatusFilter.PENDING,
+    val policeStation: String = "",
+    val firType: FirType = FirType.I,
+    val preTrialType: PreTrialType = PreTrialType.REMAND,
+    val advocateSearchBy: AdvocateSearchBy = AdvocateSearchBy.ADVOCATE_NAME,
+    val advocateDateIso: String = "",
+    val actName: String = "",
+    val underSection: String = "",
+    val caveatSearchType: CaveatSearchType = CaveatSearchType.ANYWHERE,
+    val caveatee: String = ""
 )
 
 data class DirectoryCaseRecord(
@@ -171,7 +319,19 @@ data class DirectoryCaseRecord(
     val nextHearingDate: String,
     val stage: String,
     val status: CaseStatus,
-    val caveatNumber: String? = null
+    val caveatNumber: String? = null,
+    val filingDate: String = "",
+    val registrationDate: String = "",
+    val policeStation: String? = null,
+    val firYear: String? = null,
+    val firType: String? = null,
+    val preTrialType: PreTrialType? = null,
+    val advocateBarCode: String? = null,
+    val respondentAdvocate: String = "",
+    val courtEstablishment: String = "",
+    val acts: List<CaseActEntry> = emptyList(),
+    val history: List<HearingHistoryEntry> = emptyList(),
+    val interimOrders: List<InterimOrderEntry> = emptyList()
 )
 
 data class CauseListEntry(
@@ -190,7 +350,10 @@ data class CauseListEntry(
     val state: String,
     val district: String,
     val courtComplex: String,
-    val courtTier: CourtTier
+    val courtTier: CourtTier,
+    val judgeDesignation: String = "",
+    val stageGroup: String = stage,
+    val caseType: String = ""
 )
 
 data class ExecutedAction(

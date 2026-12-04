@@ -47,6 +47,7 @@ import com.example.ui.components.ECourtsNavigationRail
 import com.example.ui.components.ECourtsTopBar
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CaseHistoryScreen
 import com.example.ui.screens.CaseStatusScreen
 import com.example.ui.screens.CauseListScreen
 import com.example.ui.screens.DrawerToolScreen
@@ -207,6 +208,7 @@ private fun AuthenticatedECourtsApp(
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideScreen = maxWidth >= 600.dp
+                val showChromeNav = uiState.activeDrawerDestination == null && uiState.activeCaseHistory == null
 
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -222,7 +224,7 @@ private fun AuthenticatedECourtsApp(
                         )
                     },
                     bottomBar = {
-                        if (!isWideScreen && uiState.activeDrawerDestination == null) {
+                        if (!isWideScreen && showChromeNav) {
                             ECourtsBottomBar(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
@@ -236,7 +238,7 @@ private fun AuthenticatedECourtsApp(
                             .fillMaxSize()
                             .padding(innerPadding)
                     ) {
-                        if (isWideScreen && uiState.activeDrawerDestination == null) {
+                        if (isWideScreen && showChromeNav) {
                             ECourtsNavigationRail(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
@@ -245,99 +247,157 @@ private fun AuthenticatedECourtsApp(
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            val activeCaseHistory = uiState.activeCaseHistory
                             val activeDrawerDest = uiState.activeDrawerDestination
-                            if (activeDrawerDest != null) {
-                                DrawerToolScreen(
-                                    destination = activeDrawerDest,
-                                    preferences = preferences,
-                                    savedCasesCount = savedCases.size,
-                                    locatorQuery = uiState.locatorSearchQuery,
-                                    userEmail = userEmail,
-                                    onBack = viewModel::closeDrawerDestination,
-                                    onLocatorQueryChange = viewModel::updateLocatorSearchQuery,
-                                    onSavePreferences = viewModel::saveUserPreferences,
-                                    onLaunchImport = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
-                                    onLaunchExport = { exportLauncher.launch("ecourts_ai_cases.json") },
-                                    onSignOut = performSignOut
-                                )
-                            } else {
-                                when (uiState.activeTab) {
-                                    AppTab.AI -> AiAssistantScreen(
-                                        courtTier = uiState.courtTier,
-                                        currentState = uiState.caseStatusState,
-                                        currentDistrict = uiState.caseStatusDistrict,
-                                        savedCases = savedCases,
-                                        messages = uiState.chatMessages,
-                                        isBusy = uiState.isAiBusy,
-                                        voiceAutoSend = preferences.voiceAutoSend,
-                                        onSendPrompt = viewModel::sendAiPrompt,
-                                        onNavigateToTab = viewModel::selectTab,
-                                        onVoiceError = viewModel::showMessage
+                            when {
+                                activeCaseHistory != null -> {
+                                    val matchingSaved = savedCases.firstOrNull {
+                                        (!it.cnrNumber.isNullOrBlank() && it.cnrNumber.equals(activeCaseHistory.cnrNumber, ignoreCase = true)) ||
+                                            it.caseNumber.equals(activeCaseHistory.registrationNumber, ignoreCase = true)
+                                    }
+                                    CaseHistoryScreen(
+                                        record = activeCaseHistory,
+                                        isAlreadySaved = matchingSaved != null,
+                                        existingNotes = matchingSaved?.notes,
+                                        onBack = viewModel::closeCaseHistory,
+                                        onSaveToMyCases = { notes ->
+                                            viewModel.saveCaseHistoryToMyCases(activeCaseHistory, notes)
+                                        },
+                                        onOpenLocator = viewModel::openLocatorFromCaseHistory,
+                                        onAskAiAboutCase = viewModel::askAiAboutCaseHistory,
+                                        onShowMessage = viewModel::showMessage
                                     )
+                                }
 
-                                    AppTab.CASE_STATUS -> CaseStatusScreen(
-                                        courtTier = uiState.courtTier,
-                                        selectedState = uiState.caseStatusState,
-                                        selectedDistrict = uiState.caseStatusDistrict,
-                                        activeSearchMode = uiState.activeSearchMode,
-                                        query = uiState.caseStatusQuery,
-                                        year = uiState.caseStatusYear,
-                                        results = uiState.caseStatusResults,
-                                        hasSearched = uiState.hasSearchedCaseStatus,
-                                        onSelectState = viewModel::updateCaseStatusState,
-                                        onSelectDistrict = viewModel::updateCaseStatusDistrict,
-                                        onOpenMode = viewModel::openCaseSearchMode,
-                                        onCloseMode = viewModel::closeCaseSearchMode,
-                                        onQueryChange = viewModel::updateCaseStatusQuery,
-                                        onYearChange = viewModel::updateCaseStatusYear,
-                                        onExecuteSearch = { viewModel.executeCaseStatusSearch() },
-                                        onSaveCase = viewModel::saveDirectoryCaseToMyCases
+                                activeDrawerDest != null -> {
+                                    DrawerToolScreen(
+                                        destination = activeDrawerDest,
+                                        preferences = preferences,
+                                        savedCasesCount = savedCases.size,
+                                        locatorQuery = uiState.locatorSearchQuery,
+                                        userEmail = userEmail,
+                                        onBack = viewModel::closeDrawerDestination,
+                                        onLocatorQueryChange = viewModel::updateLocatorSearchQuery,
+                                        onSavePreferences = viewModel::saveUserPreferences,
+                                        onLaunchImport = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+                                        onLaunchExport = { exportLauncher.launch("ecourts_ai_cases.json") },
+                                        onSignOut = performSignOut
                                     )
+                                }
 
-                                    AppTab.CAUSE_LIST -> CauseListScreen(
-                                        courtTier = uiState.courtTier,
-                                        selectedState = uiState.causeListState,
-                                        selectedDistrict = uiState.causeListDistrict,
-                                        selectedComplex = uiState.causeListComplex,
-                                        selectedCourtHall = uiState.causeListCourtHall,
-                                        dateIso = uiState.causeListDateIso,
-                                        selectedType = uiState.selectedCauseListType,
-                                        entries = uiState.causeListResults,
-                                        hasFetched = uiState.hasFetchedCauseList,
-                                        onSelectState = viewModel::updateCauseListState,
-                                        onSelectDistrict = viewModel::updateCauseListDistrict,
-                                        onSelectComplex = viewModel::updateCauseListComplex,
-                                        onSelectCourtHall = viewModel::updateCauseListCourtHall,
-                                        onSelectDate = viewModel::updateCauseListDate,
-                                        onFetchCauseList = { viewModel.fetchCauseList(it) },
-                                        onSaveEntry = viewModel::saveCauseListEntryToMyCases,
-                                        onAskAiBrief = viewModel::askAiAboutCauseList
-                                    )
+                                else -> {
+                                    when (uiState.activeTab) {
+                                        AppTab.AI -> AiAssistantScreen(
+                                            courtTier = uiState.courtTier,
+                                            currentState = uiState.caseStatusState,
+                                            currentDistrict = uiState.caseStatusDistrict,
+                                            savedCases = savedCases,
+                                            messages = uiState.chatMessages,
+                                            isBusy = uiState.isAiBusy,
+                                            voiceAutoSend = preferences.voiceAutoSend,
+                                            onSendPrompt = viewModel::sendAiPrompt,
+                                            onNavigateToTab = viewModel::selectTab,
+                                            onVoiceError = viewModel::showMessage
+                                        )
 
-                                    AppTab.MY_CASES -> MyCasesScreen(
-                                        casesState = casesState,
-                                        subView = uiState.myCasesSubView,
-                                        groupBy = uiState.myCasesGroupBy,
-                                        selectedCalendarDate = uiState.selectedCalendarDate,
-                                        displayedMonth = uiState.displayedMonth,
-                                        searchQuery = uiState.myCasesSearchQuery,
-                                        selectedIdsForDelete = uiState.selectedCaseIdsForDelete,
-                                        detailCaseId = uiState.detailCaseId,
-                                        onSelectSubView = viewModel::selectMyCasesSubView,
-                                        onSelectGroupBy = viewModel::selectMyCasesGroupBy,
-                                        onSelectCalendarDate = viewModel::selectCalendarDate,
-                                        onShiftMonth = viewModel::shiftCalendarMonth,
-                                        onSearchQueryChange = viewModel::updateMyCasesSearchQuery,
-                                        onToggleDeleteSelection = viewModel::toggleCaseSelectionForDelete,
-                                        onDeleteSelected = viewModel::deleteSelectedCases,
-                                        onRefreshSync = { viewModel.showMessage("Synced ${savedCases.size} cloud case(s).") },
-                                        onOpenAddCase = viewModel::openAddCaseDialog,
-                                        onOpenCaseDetail = viewModel::openCaseDetail,
-                                        onCloseCaseDetail = viewModel::closeCaseDetail,
-                                        onUpdateCase = viewModel::updateExistingCase,
-                                        onDeleteSingleCase = viewModel::deleteSingleCase,
-                                        onAskAiAboutCase = viewModel::askAiAboutCase
-                                    )
+                                        AppTab.CASE_STATUS -> CaseStatusScreen(
+                                            courtTier = uiState.courtTier,
+                                            selectedState = uiState.caseStatusState,
+                                            selectedDistrict = uiState.caseStatusDistrict,
+                                            selectedComplex = uiState.caseStatusComplex,
+                                            activeSearchMode = uiState.activeSearchMode,
+                                            query = uiState.caseStatusQuery,
+                                            year = uiState.caseStatusYear,
+                                            selectedCaseType = uiState.selectedCaseType,
+                                            selectedStatusFilter = uiState.selectedStatusFilter,
+                                            selectedPoliceStation = uiState.selectedPoliceStation,
+                                            selectedFirType = uiState.selectedFirType,
+                                            selectedPreTrialType = uiState.selectedPreTrialType,
+                                            selectedAdvocateSearchBy = uiState.selectedAdvocateSearchBy,
+                                            advocateDateDisplay = uiState.advocateDateDisplay,
+                                            actSearchText = uiState.actSearchText,
+                                            selectedActName = uiState.selectedActName,
+                                            underSection = uiState.underSection,
+                                            selectedCaveatSearchType = uiState.selectedCaveatSearchType,
+                                            caveateeText = uiState.caveateeText,
+                                            validationError = uiState.caseStatusValidationError,
+                                            results = uiState.caseStatusResults,
+                                            hasSearched = uiState.hasSearchedCaseStatus,
+                                            onSelectState = viewModel::updateCaseStatusState,
+                                            onSelectDistrict = viewModel::updateCaseStatusDistrict,
+                                            onSelectComplex = viewModel::updateCaseStatusComplex,
+                                            onOpenMode = viewModel::openCaseSearchMode,
+                                            onCloseMode = viewModel::closeCaseSearchMode,
+                                            onQueryChange = viewModel::updateCaseStatusQuery,
+                                            onYearChange = viewModel::updateCaseStatusYear,
+                                            onCaseTypeChange = viewModel::updateSelectedCaseType,
+                                            onStatusFilterChange = viewModel::updateStatusFilter,
+                                            onPoliceStationChange = viewModel::updateSelectedPoliceStation,
+                                            onFirTypeChange = viewModel::updateSelectedFirType,
+                                            onPreTrialTypeChange = viewModel::updateSelectedPreTrialType,
+                                            onAdvocateSearchByChange = viewModel::updateAdvocateSearchBy,
+                                            onAdvocateDateChange = viewModel::updateAdvocateDateDisplay,
+                                            onActSearchTextChange = viewModel::updateActSearchText,
+                                            onActNameChange = viewModel::updateSelectedActName,
+                                            onUnderSectionChange = viewModel::updateUnderSection,
+                                            onCaveatSearchTypeChange = viewModel::updateCaveatSearchType,
+                                            onCaveateeChange = viewModel::updateCaveateeText,
+                                            onExecuteSearch = { viewModel.executeCaseStatusSearch() },
+                                            onResetForm = viewModel::resetCaseStatusForm,
+                                            onOpenCaseHistory = viewModel::openCaseHistory,
+                                            onSaveCase = viewModel::saveDirectoryCaseToMyCases
+                                        )
+
+                                        AppTab.CAUSE_LIST -> CauseListScreen(
+                                            courtTier = uiState.courtTier,
+                                            selectedState = uiState.causeListState,
+                                            selectedDistrict = uiState.causeListDistrict,
+                                            selectedComplex = uiState.causeListComplex,
+                                            selectedCourtHall = uiState.causeListCourtHall,
+                                            dateIso = uiState.causeListDateIso,
+                                            selectedType = uiState.selectedCauseListType,
+                                            entries = uiState.causeListResults,
+                                            hasFetched = uiState.hasFetchedCauseList,
+                                            inlineSearchQuery = uiState.causeListInlineSearch,
+                                            onSelectState = viewModel::updateCauseListState,
+                                            onSelectDistrict = viewModel::updateCauseListDistrict,
+                                            onSelectComplex = viewModel::updateCauseListComplex,
+                                            onSelectCourtHall = viewModel::updateCauseListCourtHall,
+                                            onSelectDate = viewModel::updateCauseListDate,
+                                            onFetchCauseList = { viewModel.fetchCauseList(it) },
+                                            onInlineSearchChange = viewModel::updateCauseListInlineSearch,
+                                            onRefreshCauseList = viewModel::refreshCauseList,
+                                            onOpenCaseHistory = viewModel::openCaseHistory,
+                                            onSaveEntry = viewModel::saveCauseListEntryToMyCases,
+                                            onAskAiBrief = viewModel::askAiAboutCauseList
+                                        )
+
+                                        AppTab.MY_CASES -> MyCasesScreen(
+                                            casesState = casesState,
+                                            subView = uiState.myCasesSubView,
+                                            groupBy = uiState.myCasesGroupBy,
+                                            selectedCalendarDate = uiState.selectedCalendarDate,
+                                            displayedMonth = uiState.displayedMonth,
+                                            searchQuery = uiState.myCasesSearchQuery,
+                                            selectedIdsForDelete = uiState.selectedCaseIdsForDelete,
+                                            detailCaseId = uiState.detailCaseId,
+                                            onSelectSubView = viewModel::selectMyCasesSubView,
+                                            onSelectGroupBy = viewModel::selectMyCasesGroupBy,
+                                            onSelectCalendarDate = viewModel::selectCalendarDate,
+                                            onShiftMonth = viewModel::shiftCalendarMonth,
+                                            onSearchQueryChange = viewModel::updateMyCasesSearchQuery,
+                                            onToggleDeleteSelection = viewModel::toggleCaseSelectionForDelete,
+                                            onDeleteSelected = viewModel::deleteSelectedCases,
+                                            onRefreshSync = { viewModel.showMessage("Synced ${savedCases.size} cloud case(s).") },
+                                            onOpenAddCase = viewModel::openAddCaseDialog,
+                                            onOpenCaseDetail = viewModel::openCaseDetail,
+                                            onCloseCaseDetail = viewModel::closeCaseDetail,
+                                            onUpdateCase = viewModel::updateExistingCase,
+                                            onDeleteSingleCase = viewModel::deleteSingleCase,
+                                            onAskAiAboutCase = viewModel::askAiAboutCase,
+                                            onOpenFullHistory = viewModel::openCaseHistory
+                                        )
+                                    }
                                 }
                             }
                         }

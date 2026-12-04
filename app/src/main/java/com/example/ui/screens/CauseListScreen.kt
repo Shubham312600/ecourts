@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,12 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -28,9 +31,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,17 +48,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.CauseListEntry
 import com.example.data.CauseListType
 import com.example.data.CourtTier
+import com.example.data.ECourtsReferenceCatalog
 import com.example.data.IndianCourtDirectory
 import com.example.ui.components.CourtDropdownSelector
+import com.example.ui.components.ECourtsFieldLabel
+import com.example.ui.components.GroupedCourtDropdownField
+import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
-import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
 import java.time.Instant
 import java.time.LocalDate
@@ -71,28 +85,57 @@ fun CauseListScreen(
     selectedType: CauseListType?,
     entries: List<CauseListEntry>,
     hasFetched: Boolean,
+    inlineSearchQuery: String,
     onSelectState: (String) -> Unit,
     onSelectDistrict: (String) -> Unit,
     onSelectComplex: (String) -> Unit,
     onSelectCourtHall: (String) -> Unit,
     onSelectDate: (String) -> Unit,
     onFetchCauseList: (CauseListType) -> Unit,
+    onInlineSearchChange: (String) -> Unit,
+    onRefreshCauseList: () -> Unit,
+    onOpenCaseHistory: (CauseListEntry) -> Unit,
     onSaveEntry: (CauseListEntry) -> Unit,
     onAskAiBrief: () -> Unit
 ) {
+    val ecColors = LocalECourtsColors.current
     val states = IndianCourtDirectory.statesForTier(courtTier)
     val districts = IndianCourtDirectory.districtsFor(courtTier, selectedState)
     val complexes = IndianCourtDirectory.complexesFor(courtTier, selectedState, selectedDistrict)
     val complexNames = complexes.map { it.name }
-    val courtHalls = complexes.firstOrNull { it.name == selectedComplex }?.courtHalls
-        ?: complexes.firstOrNull()?.courtHalls.orEmpty()
+    val groupedCourts = IndianCourtDirectory.groupedCourtsFor(
+        tier = courtTier,
+        state = selectedState,
+        district = selectedDistrict,
+        complexName = selectedComplex
+    )
 
     var showDatePicker by remember { mutableStateOf(false) }
 
     val formattedDisplayDate = runCatching {
         LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE)
-            .format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+            .format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
     }.getOrDefault(dateIso)
+
+    val filteredEntries = remember(entries, inlineSearchQuery) {
+        val q = inlineSearchQuery.trim()
+        if (q.isEmpty()) entries
+        else entries.filter { e ->
+            e.caseNumber.contains(q, ignoreCase = true) ||
+                e.title.contains(q, ignoreCase = true) ||
+                e.advocate.contains(q, ignoreCase = true) ||
+                e.stageGroup.contains(q, ignoreCase = true) ||
+                e.serialNo.toString() == q
+        }
+    }
+
+    val groupedByStage = remember(filteredEntries) {
+        filteredEntries.groupBy { it.stageGroup.ifBlank { it.stage } }
+    }
+
+    val (judgeName, judgeDesignation) = remember(selectedCourtHall) {
+        ECourtsReferenceCatalog.parseJudgeNameAndDesignation(selectedCourtHall)
+    }
 
     if (showDatePicker) {
         val initialMillis = runCatching {
@@ -137,10 +180,11 @@ fun CauseListScreen(
                 Text(
                     text = "Cause List",
                     style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Daily Civil & Criminal court schedules for ${courtTier.label.lowercase().replaceFirstChar { it.uppercase() }}",
+                    text = "Stage-wise Civil & Criminal daily cause list",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -172,10 +216,10 @@ fun CauseListScreen(
             }
         }
 
-        // Court Complex*, Court Names*, Causelist Date*
+        // Court Complex*, Select Court* (Grouped 3-Division), Cause List Date*, CIVIL | CRIMINAL
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
@@ -184,71 +228,71 @@ fun CauseListScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CourtDropdownSelector(
-                        label = "Select Court Complex *",
+                    SearchableDropdownField(
+                        label = "Court Complex",
                         selectedValue = selectedComplex,
+                        placeholder = "Select Court Complex",
                         options = complexNames,
                         onSelect = onSelectComplex,
+                        required = true,
+                        alwaysSearchable = true,
                         testTagName = "cause_list_complex_dropdown"
                     )
-                    CourtDropdownSelector(
-                        label = "Select Court Names *",
+
+                    GroupedCourtDropdownField(
+                        label = "Select court",
                         selectedValue = selectedCourtHall,
-                        options = courtHalls,
+                        placeholder = "Select Court",
+                        items = groupedCourts,
                         onSelect = onSelectCourtHall,
+                        required = true,
                         testTagName = "cause_list_court_dropdown"
                     )
 
-                    // Date Picker field
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showDatePicker = true }
-                            .testTag("cause_list_date_picker")
-                    ) {
-                        Row(
+                    Column {
+                        ECourtsFieldLabel(label = "Cause List Date", required = true)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .clickable { showDatePicker = true }
+                                .testTag("cause_list_date_picker")
                         ) {
-                            Column {
-                                Text(
-                                    text = "Causelist Date *",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Text(
                                     text = formattedDisplayDate,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                Icon(
+                                    imageVector = Icons.Filled.CalendarMonth,
+                                    contentDescription = "Pick Cause List Date",
+                                    tint = ecColors.cyanAccent
+                                )
                             }
-                            Icon(
-                                imageVector = Icons.Filled.CalendarMonth,
-                                contentDescription = "Pick Causelist Date",
-                                tint = BurnishedGold
-                            )
                         }
                     }
 
-                    // Dual CIVIL / CRIMINAL buttons (matching screenshot)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Button(
                             onClick = { onFetchCauseList(CauseListType.CIVIL) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = JudicialNavy,
-                                contentColor = OnJudicialNavy
+                                containerColor = ecColors.cyanAccent,
+                                contentColor = ecColors.onCyanAccent
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -259,7 +303,7 @@ fun CauseListScreen(
                         }
                         Button(
                             onClick = { onFetchCauseList(CauseListType.CRIMINAL) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CrimsonDocket,
                                 contentColor = OnJudicialNavy
@@ -277,135 +321,295 @@ fun CauseListScreen(
         }
 
         if (hasFetched) {
+            // Live inline search bar + Search icon + Refresh icon + AI Brief
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${selectedType?.label ?: ""} Cause List (${entries.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
+                    OutlinedTextField(
+                        value = inlineSearchQuery,
+                        onValueChange = onInlineSearchChange,
+                        placeholder = { Text("Enter text to search") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(8.dp),
+                        trailingIcon = {
+                            if (inlineSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onInlineSearchChange("") }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear filter")
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cause_list_inline_search")
                     )
-                    OutlinedButton(
-                        onClick = onAskAiBrief,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("cause_list_ai_brief_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = BurnishedGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("AI Brief", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
 
-            items(entries, key = { "${it.serialNo}_${it.caseNumber}" }) { entry ->
-                CauseListEntryCard(
-                    entry = entry,
-                    onSave = { onSaveEntry(entry) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CauseListEntryCard(
-    entry: CauseListEntry,
-    onSave: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (entry.listType == CauseListType.CRIMINAL) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        }
+                        color = ecColors.cyanAccent,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable { onInlineSearchChange(inlineSearchQuery.trim()) }
+                            .testTag("cause_list_search_icon_button")
                     ) {
-                        Text(
-                            text = "Sr. #${entry.serialNo}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (entry.listType == CauseListType.CRIMINAL) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            },
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Filter Cause List",
+                                tint = ecColors.onCyanAccent
+                            )
+                        }
                     }
-                    Text(
-                        text = entry.caseNumber,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable(onClick = onRefreshCauseList)
+                            .testTag("cause_list_refresh_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh Cause List",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
-                Text(
-                    text = entry.listType.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (entry.listType == CauseListType.CRIMINAL) CrimsonDocket else BurnishedGold
-                )
             }
 
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Purpose: ${entry.stage}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Advocate: ${entry.advocate}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = onSave,
-                    modifier = Modifier.testTag("save_causelist_${entry.serialNo}")
+            // Centered Court Heading + AI Brief action
+            item {
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.BookmarkAdd,
-                        contentDescription = "Save to My Cases",
-                        tint = BurnishedGold,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add to My Cases", style = MaterialTheme.typography.labelMedium)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = judgeName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = judgeDesignation,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "${if (selectedType == CauseListType.CRIMINAL) "Criminal" else "Civil"} Cases Listed on $formattedDisplayDate",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Showing ${filteredEntries.size} of ${entries.size} case(s) • Tap Case No. for History",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onAskAiBrief,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("cause_list_ai_brief_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = BurnishedGold,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("AI Brief", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tabular Stage-Grouped Cause List (Sr No | Case Number | Party Name | Advocate Name)
+            item {
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Table Header Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(ecColors.tableHeaderBackground)
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Sr\nNo",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ecColors.tableHeaderContent,
+                                modifier = Modifier.weight(0.11f)
+                            )
+                            Text(
+                                text = "Case Number",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ecColors.tableHeaderContent,
+                                modifier = Modifier.weight(0.27f)
+                            )
+                            Text(
+                                text = "Party Name",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ecColors.tableHeaderContent,
+                                modifier = Modifier.weight(0.36f)
+                            )
+                            Text(
+                                text = "Advocate Name",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ecColors.tableHeaderContent,
+                                modifier = Modifier.weight(0.26f)
+                            )
+                        }
+
+                        if (filteredEntries.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No cases match \"$inlineSearchQuery\".",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            groupedByStage.forEach { (stageTitle, stageEntries) ->
+                                // Stage Sub-Header Row (Appearance, Notice, Evidence, Arguments, etc.)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(ecColors.sectionPillBackground)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = stageTitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                stageEntries.forEachIndexed { idx, entry ->
+                                    val rowBg = if (idx % 2 == 0) {
+                                        Color.Transparent
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(rowBg)
+                                            .clickable { onOpenCaseHistory(entry) }
+                                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                                            .testTag("causelist_row_${entry.serialNo}"),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = entry.serialNo.toString(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(0.11f)
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(0.27f)
+                                                .padding(end = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = entry.caseNumber,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ecColors.caseLinkBlue,
+                                                textDecoration = TextDecoration.Underline,
+                                                modifier = Modifier.testTag("causelist_case_link_${entry.serialNo}")
+                                            )
+                                        }
+                                        Text(
+                                            text = entry.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .weight(0.36f)
+                                                .padding(end = 4.dp)
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(0.26f),
+                                            horizontalAlignment = Alignment.Start
+                                        ) {
+                                            Text(
+                                                text = entry.advocate,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clickable { onSaveEntry(entry) }
+                                                    .padding(vertical = 2.dp)
+                                                    .testTag("save_causelist_${entry.serialNo}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.BookmarkAdd,
+                                                    contentDescription = "Save to My Cases",
+                                                    tint = ecColors.orderLinkGreen,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text(
+                                                    text = "Save",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ecColors.orderLinkGreen,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

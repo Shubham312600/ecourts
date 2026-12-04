@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,13 +26,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -58,6 +59,8 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,17 +72,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.data.AppTab
 import com.example.data.CaseStatus
 import com.example.data.CourtTier
+import com.example.data.GroupedCourtItem
 import com.example.data.IndianCourtDirectory
 import com.example.data.SavedCase
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
 
 @Composable
@@ -92,6 +104,7 @@ fun ECourtsTopBar(
     onSignOutClick: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val ecColors = LocalECourtsColors.current
 
     Surface(
         color = JudicialNavy,
@@ -123,7 +136,7 @@ fun ECourtsTopBar(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = OnJudicialNavy.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, ecColors.cyanAccent.copy(alpha = 0.45f)),
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
             ) {
                 Row(
@@ -139,7 +152,7 @@ fun ECourtsTopBar(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(
-                                    if (selected) BurnishedGold else androidx.compose.ui.graphics.Color.Transparent
+                                    if (selected) ecColors.cyanAccent else Color.Transparent
                                 )
                                 .clickable { onSelectCourtTier(tier) }
                                 .padding(vertical = 9.dp, horizontal = 6.dp)
@@ -150,7 +163,7 @@ fun ECourtsTopBar(
                                 text = tier.label,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selected) JudicialNavy else OnJudicialNavy.copy(alpha = 0.85f),
+                                color = if (selected) ecColors.onCyanAccent else OnJudicialNavy.copy(alpha = 0.88f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -213,6 +226,8 @@ fun ECourtsBottomBar(
     savedCasesCount: Int,
     onSelectTab: (AppTab) -> Unit
 ) {
+    val ecColors = LocalECourtsColors.current
+
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 6.dp,
@@ -235,12 +250,13 @@ fun ECourtsBottomBar(
                         BadgedBox(
                             badge = {
                                 Badge(
-                                    containerColor = BurnishedGold,
-                                    contentColor = JudicialNavy
+                                    containerColor = ecColors.cyanAccent,
+                                    contentColor = ecColors.onCyanAccent
                                 ) {
                                     Text(
                                         text = if (savedCasesCount > 99) "99+" else savedCasesCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -256,13 +272,14 @@ fun ECourtsBottomBar(
                         text = if (tab == AppTab.AI) "AI" else tab.label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
                     selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -277,6 +294,8 @@ fun ECourtsNavigationRail(
     savedCasesCount: Int,
     onSelectTab: (AppTab) -> Unit
 ) {
+    val ecColors = LocalECourtsColors.current
+
     NavigationRail(
         containerColor = MaterialTheme.colorScheme.surface
     ) {
@@ -297,10 +316,10 @@ fun ECourtsNavigationRail(
                         BadgedBox(
                             badge = {
                                 Badge(
-                                    containerColor = BurnishedGold,
-                                    contentColor = JudicialNavy
+                                    containerColor = ecColors.cyanAccent,
+                                    contentColor = ecColors.onCyanAccent
                                 ) {
-                                    Text(savedCasesCount.toString())
+                                    Text(savedCasesCount.toString(), fontWeight = FontWeight.Bold)
                                 }
                             }
                         ) {
@@ -317,21 +336,53 @@ fun ECourtsNavigationRail(
 }
 
 @Composable
-fun CourtDropdownSelector(
+fun ECourtsFieldLabel(
+    label: String,
+    required: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val ecColors = LocalECourtsColors.current
+    val annotated = buildAnnotatedString {
+        append(label)
+        if (required) {
+            withStyle(SpanStyle(color = ecColors.requiredAsterisk, fontWeight = FontWeight.Bold)) {
+                append("*")
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun SearchableDropdownField(
     label: String,
     selectedValue: String,
+    placeholder: String,
     options: List<String>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
-    testTagName: String = "dropdown"
+    required: Boolean = true,
+    alwaysSearchable: Boolean = true,
+    showInlineLabel: Boolean = true,
+    testTagName: String = "searchable_dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    val useSearchableDialog = options.size > 8
 
-    Box(modifier = modifier) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (showInlineLabel) {
+            ECourtsFieldLabel(label = label, required = required)
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
@@ -347,7 +398,621 @@ fun CourtDropdownSelector(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = selectedValue.ifBlank { placeholder },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (selectedValue.isBlank()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Select $label",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (expanded) {
+        val filteredOptions = remember(options, searchQuery) {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) options
+            else options.filter { it.contains(q, ignoreCase = true) }
+        }
+
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            title = {
+                Column {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${filteredOptions.size} of ${options.size} available",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (alwaysSearchable || options.size > 4) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${testTagName}_search_input")
+                        )
+                    }
+
+                    if (filteredOptions.isEmpty()) {
+                        Text(
+                            text = "No matching entries found.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 380.dp)
+                        ) {
+                            items(filteredOptions, key = { it }) { option ->
+                                val isSelected = option.equals(selectedValue, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable {
+                                            expanded = false
+                                            onSelect(option)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = option,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { expanded = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun GroupedCourtDropdownField(
+    label: String,
+    selectedValue: String,
+    placeholder: String,
+    items: List<GroupedCourtItem>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    required: Boolean = true,
+    testTagName: String = "grouped_court_dropdown"
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        ECourtsFieldLabel(label = label, required = required)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (items.isNotEmpty()) {
+                        searchQuery = ""
+                        expanded = true
+                    }
+                }
+                .testTag(testTagName)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = selectedValue.ifBlank { placeholder },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (selectedValue.isBlank()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Select $label",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (expanded) {
+        val filteredItems = remember(items, searchQuery) {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) items
+            else {
+                // Keep division headers only when at least one child below them matches
+                val out = mutableListOf<GroupedCourtItem>()
+                var pendingHeader: GroupedCourtItem? = null
+                for (entry in items) {
+                    if (entry.isHeader) {
+                        pendingHeader = entry
+                    } else if (entry.label.contains(q, ignoreCase = true)) {
+                        if (pendingHeader != null) {
+                            out.add(pendingHeader)
+                            pendingHeader = null
+                        }
+                        out.add(entry)
+                    }
+                }
+                out
+            }
+        }
+
+        val selectableCount = filteredItems.count { !it.isHeader }
+
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            title = {
+                Column {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "$selectableCount court(s) available",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search court or judge name") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("${testTagName}_search_input")
+                    )
+
+                    if (filteredItems.isEmpty()) {
+                        Text(
+                            text = "No matching courts found.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 400.dp)
+                        ) {
+                            items(filteredItems, key = { "${it.isHeader}_${it.label}" }) { item ->
+                                if (item.isHeader) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = item.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                } else {
+                                    val isSelected = item.label.equals(selectedValue, ignoreCase = true)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable {
+                                                expanded = false
+                                                onSelect(item.label)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = item.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { expanded = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun <T> ECourtsHorizontalRadioRow(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "radio"
+) {
+    val ecColors = LocalECourtsColors.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSelect(value) }
+                    .padding(end = 6.dp, top = 4.dp, bottom = 4.dp)
+                    .testTag("${testTagPrefix}_${label.lowercase().replace(' ', '_')}")
+            ) {
+                RadioButton(
+                    selected = isSelected,
+                    onClick = { onSelect(value) },
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = ecColors.cyanAccent,
+                        unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun <T> ECourtsVerticalRadioGroup(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "vradio"
+) {
+    val ecColors = LocalECourtsColors.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 2.dp)
+                    .testTag("${testTagPrefix}_${label.lowercase().replace(' ', '_')}")
+            ) {
+                RadioButton(
+                    selected = isSelected,
+                    onClick = { onSelect(value) },
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = ecColors.cyanAccent,
+                        unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ECourtsGoResetRow(
+    onGo: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+    goLabel: String = "GO",
+    resetLabel: String = "RESET"
+) {
+    val ecColors = LocalECourtsColors.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Button(
+            onClick = onGo,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ecColors.cyanAccent,
+                contentColor = ecColors.onCyanAccent
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("form_go_button")
+        ) {
+            Text(
+                text = goLabel,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Button(
+            onClick = onReset,
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ecColors.resetButtonContainer,
+                contentColor = ecColors.resetButtonContent
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("form_reset_button")
+        ) {
+            Text(
+                text = resetLabel,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun CaseQrCodeCanvas(
+    payload: String,
+    modifier: Modifier = Modifier
+) {
+    // Deterministic 25x25 Version-2 style QR matrix with authentic finder/alignment/timing patterns
+    val matrix = remember(payload) { buildDeterministicQrMatrix(payload, 25) }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp,
+        modifier = modifier
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(168.dp)
+                .padding(12.dp)
+        ) {
+            val count = matrix.size
+            val cellW = size.width / count
+            val cellH = size.height / count
+            for (r in 0 until count) {
+                for (c in 0 until count) {
+                    if (matrix[r][c]) {
+                        drawRect(
+                            color = Color.Black,
+                            topLeft = Offset(c * cellW, r * cellH),
+                            size = Size(cellW + 0.5f, cellH + 0.5f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildDeterministicQrMatrix(payload: String, size: Int): Array<BooleanArray> {
+    val grid = Array(size) { BooleanArray(size) }
+    val reserved = Array(size) { BooleanArray(size) }
+
+    fun placeFinder(top: Int, left: Int) {
+        for (r in -1..7) {
+            for (c in -1..7) {
+                val rr = top + r
+                val cc = left + c
+                if (rr in 0 until size && cc in 0 until size) {
+                    reserved[rr][cc] = true
+                    val isBorder = r in 0..6 && c in 0..6 && (r == 0 || r == 6 || c == 0 || c == 6)
+                    val isCenter = r in 2..4 && c in 2..4
+                    grid[rr][cc] = isBorder || isCenter
+                }
+            }
+        }
+    }
+
+    placeFinder(0, 0)
+    placeFinder(0, size - 7)
+    placeFinder(size - 7, 0)
+
+    // Alignment pattern at (size - 9, size - 9) for 25x25
+    val alignTop = size - 9
+    val alignLeft = size - 9
+    for (r in 0..4) {
+        for (c in 0..4) {
+            val rr = alignTop + r
+            val cc = alignLeft + c
+            reserved[rr][cc] = true
+            grid[rr][cc] = (r == 0 || r == 4 || c == 0 || c == 4 || (r == 2 && c == 2))
+        }
+    }
+
+    // Timing patterns
+    for (i in 8 until size - 8) {
+        reserved[6][i] = true
+        grid[6][i] = (i % 2 == 0)
+        reserved[i][6] = true
+        grid[i][6] = (i % 2 == 0)
+    }
+
+    // Deterministic data bits seeded from payload bytes
+    val bytes = payload.ifBlank { "ECOURTS" }.toByteArray()
+    var state = 0x9E3779B9.toInt()
+    for (b in bytes) {
+        state = (state * 31) xor (b.toInt() and 0xFF)
+    }
+    var bitIdx = 0
+    for (r in 0 until size) {
+        for (c in 0 until size) {
+            if (!reserved[r][c]) {
+                val b = bytes[bitIdx % bytes.size].toInt()
+                val mixed = state xor (r * 73856093) xor (c * 19349663) xor (b * 83492791)
+                grid[r][c] = ((mixed ushr (bitIdx % 24)) and 1) == 1
+                bitIdx++
+            }
+        }
+    }
+    return grid
+}
+
+@Composable
+fun CourtDropdownSelector(
+    label: String,
+    selectedValue: String,
+    options: List<String>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagName: String = "dropdown"
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val useSearchableDialog = options.size > 6
+
+    Box(modifier = modifier) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (options.isNotEmpty()) {
+                        searchQuery = ""
+                        expanded = true
+                    }
+                }
+                .testTag(testTagName)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -370,7 +1035,7 @@ fun CourtDropdownSelector(
                     )
                 }
                 Icon(
-                    imageVector = Icons.Filled.ArrowDropDown,
+                    imageVector = Icons.Filled.KeyboardArrowDown,
                     contentDescription = "Select $label",
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -439,7 +1104,7 @@ fun CourtDropdownSelector(
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("${testTagName}_search_input")
@@ -463,10 +1128,10 @@ fun CourtDropdownSelector(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(8.dp))
                                             .background(
-                                                if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                                                else androidx.compose.ui.graphics.Color.Transparent
+                                                if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                else Color.Transparent
                                             )
                                             .clickable {
                                                 expanded = false
@@ -587,14 +1252,14 @@ fun AddCaseDialog(
                 OutlinedTextField(
                     value = caseNumber,
                     onValueChange = { caseNumber = it; validationError = null },
-                    label = { Text("Case Number * (e.g. CS/142/2026)") },
+                    label = { Text("Case Number * (e.g. BA/2835/2026)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("add_case_number_input")
                 )
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it; validationError = null },
-                    label = { Text("Case Title * (e.g. Sharma vs State)") },
+                    label = { Text("Case Title * (e.g. Abhishek Vs State)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("add_case_title_input")
                 )
@@ -670,8 +1335,8 @@ fun AddCaseDialog(
                             caseNumber = caseNumber.trim(),
                             title = title.trim(),
                             courtTier = defaultTier.name,
-                            state = selectedState.ifBlank { "Delhi" },
-                            district = selectedDistrict.ifBlank { "Central" },
+                            state = selectedState.ifBlank { "Haryana" },
+                            district = selectedDistrict.ifBlank { "Palwal" },
                             status = CaseStatus.PENDING.name,
                             cnrNumber = cnrNumber.trim().takeIf { it.isNotEmpty() },
                             petitioner = petitioner.trim().takeIf { it.isNotEmpty() },
