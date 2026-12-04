@@ -105,17 +105,6 @@ private fun installRecaptchaProvider(context: Context) {
         AppCheckDiagnostics.isInstalled = true
         AppCheckDiagnostics.lastWarmupError = null
         Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-
-        // Pre-warm token generation so reCAPTCHA Enterprise client initializes before the user sends a prompt.
-        appCheck.getAppCheckToken(false)
-            .addOnSuccessListener {
-                AppCheckDiagnostics.lastWarmupError = null
-                Log.d(TAG, "App Check token pre-warmed successfully.")
-            }
-            .addOnFailureListener { err ->
-                AppCheckDiagnostics.lastWarmupError = err.localizedMessage ?: err.javaClass.simpleName
-                Log.w(TAG, "App Check pre-warm token fetch failed", err)
-            }
     } else {
         AppCheckDiagnostics.providerLabel = "MissingRecaptchaKey"
         AppCheckDiagnostics.lastWarmupError = "recaptcha_site_key string resource is missing or blank."

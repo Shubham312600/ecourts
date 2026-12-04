@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -60,6 +61,8 @@ import com.example.data.CauseListType
 import com.example.data.CourtTier
 import com.example.data.ECourtsReferenceCatalog
 import com.example.data.IndianCourtDirectory
+import com.example.data.LivePortalRequest
+import com.example.data.LivePortalSection
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.components.ECourtsFieldLabel
 import com.example.ui.components.GroupedCourtDropdownField
@@ -96,7 +99,8 @@ fun CauseListScreen(
     onRefreshCauseList: () -> Unit,
     onOpenCaseHistory: (CauseListEntry) -> Unit,
     onSaveEntry: (CauseListEntry) -> Unit,
-    onAskAiBrief: () -> Unit
+    onAskAiBrief: () -> Unit,
+    onOpenLivePortal: (LivePortalRequest) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
     val states = IndianCourtDirectory.statesForTier(courtTier)
@@ -176,18 +180,50 @@ fun CauseListScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Column {
-                Text(
-                    text = "Cause List",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Stage-wise Civil & Criminal daily cause list",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Cause List",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Stage-wise Civil & Criminal daily cause list",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val section = if (courtTier == CourtTier.HIGH_COURT) {
+                            LivePortalSection.HIGH_COURT
+                        } else {
+                            LivePortalSection.CAUSE_LIST
+                        }
+                        onOpenLivePortal(
+                            LivePortalRequest(
+                                section = section,
+                                queryHint = "$selectedComplex • $judgeName"
+                            )
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("cause_list_live_portal_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OpenInNew,
+                        contentDescription = "Open Official Govt Cause List",
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Live Portal", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
 
@@ -423,7 +459,7 @@ fun CauseListScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Showing ${filteredEntries.size} of ${entries.size} case(s) • Tap Case No. for History",
+                                text = "Showing ${filteredEntries.size} of ${entries.size} case(s)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

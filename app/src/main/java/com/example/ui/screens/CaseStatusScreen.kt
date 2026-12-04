@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -68,7 +66,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,6 +80,8 @@ import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.FirType
 import com.example.data.IndianCourtDirectory
+import com.example.data.LivePortalRequest
+import com.example.data.LivePortalSection
 import com.example.data.PreTrialType
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.components.ECourtsFieldLabel
@@ -146,9 +145,9 @@ fun CaseStatusScreen(
     onExecuteSearch: () -> Unit,
     onResetForm: () -> Unit,
     onOpenCaseHistory: (DirectoryCaseRecord) -> Unit,
-    onSaveCase: (DirectoryCaseRecord) -> Unit
+    onSaveCase: (DirectoryCaseRecord) -> Unit,
+    onOpenLivePortal: (LivePortalRequest) -> Unit
 ) {
-    val context = LocalContext.current
     val ecColors = LocalECourtsColors.current
     val states = IndianCourtDirectory.statesForTier(courtTier)
     val districts = IndianCourtDirectory.districtsFor(courtTier, selectedState)
@@ -232,14 +231,17 @@ fun CaseStatusScreen(
 
                     OutlinedButton(
                         onClick = {
-                            val url = if (courtTier == CourtTier.HIGH_COURT) {
-                                "https://hcservices.ecourts.gov.in/hcservices/"
+                            val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                LivePortalSection.HIGH_COURT
                             } else {
-                                "https://services.ecourts.gov.in/ecourtindia_v6/"
+                                LivePortalSection.CASE_STATUS
                             }
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            }
+                            onOpenLivePortal(
+                                LivePortalRequest(
+                                    section = section,
+                                    queryHint = "$selectedState • $selectedDistrict"
+                                )
+                            )
                         },
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -251,7 +253,7 @@ fun CaseStatusScreen(
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Portal", style = MaterialTheme.typography.labelMedium)
+                        Text("Live Portal", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
@@ -338,17 +340,32 @@ fun CaseStatusScreen(
 
                     TextButton(
                         onClick = {
-                            val url = if (courtTier == CourtTier.HIGH_COURT) {
-                                "https://hcservices.ecourts.gov.in/hcservices/"
+                            val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                LivePortalSection.HIGH_COURT
                             } else {
-                                "https://services.ecourts.gov.in/ecourtindia_v6/"
+                                LivePortalSection.CASE_STATUS
                             }
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            }
+                            val hint = buildLivePortalQueryHint(
+                                mode = activeSearchMode,
+                                query = query,
+                                year = year,
+                                selectedCaseType = selectedCaseType,
+                                selectedPoliceStation = selectedPoliceStation,
+                                selectedActName = selectedActName,
+                                underSection = underSection,
+                                advocateSearchBy = selectedAdvocateSearchBy,
+                                advocateDateDisplay = advocateDateDisplay,
+                                district = selectedDistrict
+                            )
+                            onOpenLivePortal(
+                                LivePortalRequest(
+                                    section = section,
+                                    queryHint = hint
+                                )
+                            )
                         }
                     ) {
-                        Text("Portal", color = MaterialTheme.colorScheme.primary)
+                        Text("Live Portal", color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(3.dp))
                         Icon(
                             imageVector = Icons.Filled.OpenInNew,
@@ -841,26 +858,34 @@ fun CaseStatusScreen(
                     }
                 }
 
-                // Results Section
+                // Results Section — Strictly exact matches only (no unrelated directory records)
+                val liveQueryHint = buildLivePortalQueryHint(
+                    mode = activeSearchMode,
+                    query = query,
+                    year = year,
+                    selectedCaseType = selectedCaseType,
+                    selectedPoliceStation = selectedPoliceStation,
+                    selectedActName = selectedActName,
+                    underSection = underSection,
+                    advocateSearchBy = selectedAdvocateSearchBy,
+                    advocateDateDisplay = advocateDateDisplay,
+                    district = selectedDistrict
+                )
+                val livePortalSection = if (courtTier == CourtTier.HIGH_COURT) {
+                    LivePortalSection.HIGH_COURT
+                } else {
+                    LivePortalSection.CASE_STATUS
+                }
+
                 if (hasSearched) {
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${results.size} Case Record(s) Found",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Tap any case for full History",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "${results.size} Case Record(s) Found",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     if (results.isEmpty()) {
@@ -872,22 +897,57 @@ fun CaseStatusScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    modifier = Modifier.padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Gavel,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(32.dp)
                                     )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text("No matching records found.", style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        text = "Try adjusting filters or tapping RESET.",
+                                        text = "No exact match in saved or verified records",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Fetch live official case status and downloadable court orders directly from eCourts India.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Button(
+                                        onClick = {
+                                            onOpenLivePortal(
+                                                LivePortalRequest(
+                                                    section = livePortalSection,
+                                                    queryHint = liveQueryHint
+                                                )
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ecColors.cyanAccent,
+                                            contentColor = ecColors.onCyanAccent
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("search_live_govt_portal_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Search Live on Official Govt Portal",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -901,33 +961,87 @@ fun CaseStatusScreen(
                         }
                     }
                 } else {
-                    // Quick-access court records for this jurisdiction
-                    val suggestions = IndianCourtDirectory.referenceCases.filter {
-                        it.courtTier == courtTier &&
-                            (selectedState.isBlank() || it.state.equals(selectedState, ignoreCase = true))
-                    }.ifEmpty {
-                        IndianCourtDirectory.referenceCases.filter { it.courtTier == courtTier }.take(4)
-                    }
-
                     item {
-                        Text(
-                            text = "Quick Directory Records (${selectedDistrict.ifBlank { selectedState }})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    items(suggestions.take(4), key = { "sug_${it.cnrNumber}" }) { record ->
-                        DirectoryCaseResultCard(
-                            record = record,
-                            onOpenHistory = { onOpenCaseHistory(record) },
-                            onSave = { onSaveCase(record) }
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Live Government eCourts Integration",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Tap GO to search exact saved/verified records, or open the built-in official eCourts portal to query any live court record and download official PDF orders.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        onOpenLivePortal(
+                                            LivePortalRequest(
+                                                section = livePortalSection,
+                                                queryHint = liveQueryHint
+                                            )
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("presearch_live_govt_portal_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Open Live Govt eCourts Portal")
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun buildLivePortalQueryHint(
+    mode: CaseSearchMode,
+    query: String,
+    year: String,
+    selectedCaseType: String,
+    selectedPoliceStation: String,
+    selectedActName: String,
+    underSection: String,
+    advocateSearchBy: AdvocateSearchBy,
+    advocateDateDisplay: String,
+    district: String
+): String {
+    val q = query.trim()
+    val y = year.trim()
+    val code = selectedCaseType.substringBefore(" -").trim()
+    return when (mode) {
+        CaseSearchMode.CASE_NUMBER -> listOf(code, q, y).filter { it.isNotBlank() }.joinToString("/")
+        CaseSearchMode.CNR_NUMBER -> q
+        CaseSearchMode.PARTY_NAME, CaseSearchMode.FILING_NUMBER, CaseSearchMode.CAVEAT ->
+            listOf(q, y).filter { it.isNotBlank() }.joinToString(" ")
+        CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION ->
+            listOf(selectedPoliceStation.takeIf { it.isNotBlank() }?.let { "PS $it" }.orEmpty(), q.takeIf { it.isNotBlank() }?.let { "FIR $it" }.orEmpty(), y)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+        CaseSearchMode.ADVOCATE -> if (advocateSearchBy == AdvocateSearchBy.DATE_CASE_LIST) advocateDateDisplay else q
+        CaseSearchMode.ACT -> listOf(selectedActName, underSection.trim()).filter { it.isNotBlank() }.joinToString(" Sec ")
+        CaseSearchMode.CASE_TYPE -> listOf(code, y).filter { it.isNotBlank() }.joinToString(" ")
+    }.ifBlank { district }
 }
 
 @Composable

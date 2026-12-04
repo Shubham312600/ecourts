@@ -23,6 +23,7 @@ import com.example.data.DrawerDestination
 import com.example.data.ExecutedAction
 import com.example.data.FirType
 import com.example.data.IndianCourtDirectory
+import com.example.data.LivePortalRequest
 import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
 import com.example.data.PreTrialType
@@ -94,6 +95,9 @@ data class AppUiState(
 
     // Full 9-Section Case History overlay state
     val activeCaseHistory: CaseHistoryRecord? = null,
+
+    // Built-in Live Official Government eCourts Portal overlay state
+    val activeLivePortal: LivePortalRequest? = null,
 
     // My Cases state
     val myCasesSubView: MyCasesSubView = MyCasesSubView.CALENDAR,
@@ -195,9 +199,18 @@ class ECourtsViewModel(
             it.copy(
                 activeTab = tab,
                 activeDrawerDestination = null,
-                activeCaseHistory = null
+                activeCaseHistory = null,
+                activeLivePortal = null
             )
         }
+    }
+
+    fun openLivePortal(request: LivePortalRequest) {
+        _uiState.update { it.copy(activeLivePortal = request) }
+    }
+
+    fun closeLivePortal() {
+        _uiState.update { it.copy(activeLivePortal = null) }
     }
 
     fun switchCourtTier(tier: CourtTier) {
@@ -474,7 +487,10 @@ class ECourtsViewModel(
             caveatee = st.caveateeText
         )
 
-        val results = IndianCourtDirectory.searchCases(params)
+        val results = IndianCourtDirectory.searchCases(
+            params = params,
+            extraSavedCases = currentCasesList()
+        )
         val autoOpenHistory = if (mode == CaseSearchMode.CNR_NUMBER && results.size == 1 && !skipValidation) {
             IndianCourtDirectory.buildCaseHistory(results.first())
         } else null
@@ -821,7 +837,13 @@ class ECourtsViewModel(
     // --- Drawer & Preferences Actions ---
 
     fun openDrawerDestination(destination: DrawerDestination) {
-        _uiState.update { it.copy(activeDrawerDestination = destination, activeCaseHistory = null) }
+        _uiState.update {
+            it.copy(
+                activeDrawerDestination = destination,
+                activeCaseHistory = null,
+                activeLivePortal = null
+            )
+        }
     }
 
     fun closeDrawerDestination() {

@@ -276,25 +276,42 @@ class AiCourtController {
 
     private fun isAppCheckError(e: Exception): Boolean {
         val msg = e.message.orEmpty().lowercase()
-        return "app check" in msg || "appcheck" in msg || "attestation" in msg
+        return "app check" in msg || "appcheck" in msg || "attestation" in msg || "too many attempts" in msg
     }
 
-    private suspend fun refreshAppCheckTokenOrThrow(original: Exception) {
+    private fun isBackoffError(message: String): Boolean {
+        val lower = message.lowercase()
+        return "too many attempts" in lower || "backoff" in lower || "rate limit" in lower
+    }
+
+    private suspend fun ensureAppCheckTokenNonForced(original: Exception) {
         val buildType = if (BuildConfig.DEBUG) "debug" else "release"
         val provider = AppCheckDiagnostics.providerLabel
+        val originalMsg = original.localizedMessage.orEmpty()
+
+        // Never call getAppCheckToken(true) when Firebase App Check is already in backoff,
+        // because forced refreshes extend the exponential backoff window ("Too many attempts.").
+        if (isBackoffError(originalMsg)) {
+            Log.w(TAG, "App Check is in cooldown backoff ($provider / $buildType): $originalMsg")
+            throw IllegalStateException(
+                "AI security verification is temporarily cooling down after repeated requests. Please wait 30–60 seconds and try again.",
+                original
+            )
+        }
+
         try {
             val token = withTimeout(15_000L) {
-                FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+                FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
             }
             if (token.token.isBlank()) {
-                throw IllegalStateException("Firebase App Check returned an empty token ($provider / $buildType).")
+                throw IllegalStateException("App verification returned an empty token ($provider / $buildType).")
             }
-            Log.d(TAG, "Forced App Check token refresh succeeded ($provider / $buildType).")
+            Log.d(TAG, "App Check cached/fresh token acquired ($provider / $buildType).")
         } catch (timeout: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.e(TAG, "App Check token refresh timed out ($provider / $buildType)", timeout)
+            Log.e(TAG, "App Check token retrieval timed out ($provider / $buildType)", timeout)
             throw IllegalStateException(
-                "Firebase App Check timed out ($provider, $buildType build). Check your internet connection and try again.",
+                "AI security verification timed out. Please check your internet connection and try again.",
                 timeout
             )
         } catch (refreshError: CancellationException) {
@@ -304,9 +321,15 @@ class AiCourtController {
                 ?: AppCheckDiagnostics.lastWarmupError
                 ?: original.localizedMessage
                 ?: "Unknown App Check error"
-            Log.e(TAG, "App Check token refresh failed ($provider / $buildType): $underlying", refreshError)
+            Log.e(TAG, "App Check token retrieval failed ($provider / $buildType): $underlying", refreshError)
+            if (isBackoffError(underlying)) {
+                throw IllegalStateException(
+                    "AI security verification is temporarily cooling down. Please wait 30–60 seconds and try again.",
+                    refreshError
+                )
+            }
             throw IllegalStateException(
-                "Firebase App Check failed ($provider, $buildType build): $underlying",
+                "AI security verification failed ($provider, $buildType): $underlying. Please ensure device date/time is set to automatic and try again.",
                 refreshError
             )
         }
@@ -318,7 +341,7 @@ class AiCourtController {
         }
         if (e is ServerException) {
             val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            if ("app check" in message || "too many attempts" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
                 return false
             }
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
@@ -341,19 +364,25 @@ class AiCourtController {
             throw e
         } catch (e: Exception) {
             if (isAppCheckError(e)) {
-                Log.w(TAG, "App Check token rejected; forcing token refresh and retrying primary model once", e)
-                refreshAppCheckTokenOrThrow(e)
+                Log.w(TAG, "App Check error detected; verifying cached token without forced refresh", e)
+                ensureAppCheckTokenNonForced(e)
                 try {
                     return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
                 } catch (retryError: CancellationException) {
                     throw retryError
                 } catch (retryError: Exception) {
                     if (isAppCheckError(retryError)) {
+                        val msg = retryError.localizedMessage.orEmpty()
+                        if (isBackoffError(msg)) {
+                            throw IllegalStateException(
+                                "AI security verification is temporarily cooling down. Please wait 30–60 seconds and try again.",
+                                retryError
+                            )
+                        }
                         val buildType = if (BuildConfig.DEBUG) "debug" else "release"
                         val provider = AppCheckDiagnostics.providerLabel
-                        val warmupHint = AppCheckDiagnostics.lastWarmupError?.let { " ($it)" }.orEmpty()
                         throw IllegalStateException(
-                            "Firebase App Check token rejected ($provider, $buildType build)$warmupHint. Ensure device date/time is automatic and Google Play Services is up to date.",
+                            "AI security verification failed ($provider, $buildType). Ensure device date/time is automatic and Google Play Services is updated.",
                             retryError
                         )
                     }

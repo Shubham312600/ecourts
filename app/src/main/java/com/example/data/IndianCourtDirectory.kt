@@ -405,13 +405,87 @@ object IndianCourtDirectory {
                     orderNumber = 1,
                     orderDate = "27-11-2026",
                     orderTitle = "Notice & Police File Direction",
-                    orderText = "IN THE COURT OF SH. RAJ GUPTA, DISTRICT AND SESSIONS JUDGE, PALWAL\n\nBA/2835/2026 | CNR: HRPL010105672026\nAbhishek Vs State of Haryana\nFIR No. 50/2026 | P.S. Cyber Crime, Palwal\n\nPresent: Sh. Ravinder Sorout, Advocate for the applicant.\n\nBail application under Section 483 BNSS moved. It be checked and registered. Notice of the bail application be issued to the State through Public Prosecutor for 02-12-2026. Police record and verification report be summoned for the date fixed.\n\n(Raj Gupta)\nDistrict and Sessions Judge, Palwal\n27-11-2026"
+                    orderText = "Bail application under Section 483 BNSS moved. It be checked and registered. Notice of the bail application be issued to the State through Public Prosecutor for 02.12.2026. Police record and verification report be summoned for the date fixed.",
+                    presentCounsel = "Sh. Ravinder Sorout, Advocate for the applicant.",
+                    judgeName = "Raj Gupta",
+                    judgeDesignation = "District and Sessions Judge,",
+                    district = "Palwal",
+                    judgeUid = "UID No. HR-0092",
+                    stenoCredit = "Reader/Steno Gr. II",
+                    digitalSignatureName = "PALWAL COURT",
+                    digitalSignatureDate = "2026.11.27 16:40:12 +0530",
+                    highlightedDate = "02.12.2026"
                 ),
                 InterimOrderEntry(
                     orderNumber = 2,
                     orderDate = "02-12-2026",
                     orderTitle = "Adjournment for Reply & Arguments",
-                    orderText = "IN THE COURT OF SH. RAJ GUPTA, DISTRICT AND SESSIONS JUDGE, PALWAL\n\nBA/2835/2026 | CNR: HRPL010105672026\nAbhishek Vs State of Haryana\n\nPresent: Sh. Ravinder Sorout, Advocate for applicant-accused.\nSh. Public Prosecutor for the State.\n\nPolice file not received today. Learned Public Prosecutor requests a short adjournment to file detailed reply along with cyber forensic extract. Heard. Allowed. Now to come up on 04-12-2026 for filing reply and arguments.\n\n(Raj Gupta)\nDistrict and Sessions Judge, Palwal\n02-12-2026"
+                    orderText = "Police file not received today. Learned Public Prosecutor requests a short adjournment to file detailed reply along with cyber forensic extract. Heard. Allowed. Now to come up on 04.12.2026 for filing reply and arguments.",
+                    presentCounsel = "Sh. Ravinder Sorout, Advocate for applicant-accused; Public Prosecutor for the State.",
+                    judgeName = "Raj Gupta",
+                    judgeDesignation = "District and Sessions Judge,",
+                    district = "Palwal",
+                    judgeUid = "UID No. HR-0092",
+                    stenoCredit = "Reader/Steno Gr. II",
+                    digitalSignatureName = "PALWAL COURT",
+                    digitalSignatureDate = "2026.12.02 15:18:44 +0530",
+                    highlightedDate = "04.12.2026"
+                )
+            )
+        ),
+        // Verified Palwal Court Order Record from official court order sheet (GW/38/2022)
+        DirectoryCaseRecord(
+            cnrNumber = "HRPL020018812022",
+            caseNumber = "GW/38/2022",
+            filingNumber = "GW/38/2022",
+            firNumber = null,
+            caseType = "GW - GUARDIANS AND WARDS CASE",
+            title = "Jyoti Vs GENERAL PUBLIC",
+            petitioner = "Jyoti",
+            respondent = "GENERAL PUBLIC",
+            advocate = "Shri R.S. Dagar",
+            actSection = "Guardians and Wards Act 1890 - Section 7",
+            courtTier = CourtTier.DISTRICT_COURT,
+            state = "Haryana",
+            district = "Palwal",
+            courtComplex = "District Court, Palwal",
+            courtHall = "2 - Addl. Civil Judge (Sr. Divn.)",
+            judgeName = "Mansi Dhiman",
+            nextHearingDate = "2026-11-23",
+            stage = "Publication Notice",
+            status = CaseStatus.PENDING,
+            filingDate = "14-07-2022",
+            registrationDate = "15-07-2022",
+            advocateBarCode = "P/1184/2014",
+            respondentAdvocate = "General Public",
+            courtEstablishment = "Civil Judge Senior Division, Palwal",
+            acts = listOf(
+                CaseActEntry("Guardians and Wards Act 1890", "7, 8")
+            ),
+            history = listOf(
+                HearingHistoryEntry(
+                    judge = "Addl. Civil Judge (Sr. Divn.)",
+                    businessDate = "03-09-2026",
+                    nextHearingDate = "23-11-2026",
+                    purpose = "Publication Notice",
+                    proceedingsSummary = "Notice to respondent could not be issued as publication charges not deposited. Fresh notice to respondent ordered through publication in newspaper \"Dainik Chetna\" for 23.11.2026 on filing of copy of petition and publication charges."
+                )
+            ),
+            interimOrders = listOf(
+                InterimOrderEntry(
+                    orderNumber = 1,
+                    orderDate = "03.09.2026",
+                    orderTitle = "Publication Fee Order",
+                    orderText = "Notice to respondent could not be issued as publication charges not deposited. Now, fresh notice to respondent be issued through publication in newspaper “Dainik Chetna” for 23.11.2026 on filing of copy of petition, publication charges etc. as required under the law.",
+                    presentCounsel = "Shri R.S. Dagar, Advocate for petitioner.",
+                    judgeName = "Mansi Dhiman",
+                    judgeDesignation = "Addl.Civil Judge (Sr. Divn.),",
+                    district = "Palwal",
+                    judgeUid = "UID No. HR-0343",
+                    stenoCredit = "Neetu/Steno Gr. II",
+                    digitalSignatureName = "NEETU",
+                    digitalSignatureDate = "2026.09.07 12:23:29 +0530",
+                    highlightedDate = "23.11.2026"
                 )
             )
         ),
@@ -1034,8 +1108,52 @@ object IndianCourtDirectory {
         )
     )
 
-    fun searchCases(params: CaseStatusSearchParams): List<DirectoryCaseRecord> {
+    fun savedCaseToDirectoryRecord(saved: SavedCase): DirectoryCaseRecord {
+        val pet = saved.petitioner?.takeIf { it.isNotBlank() }
+            ?: saved.title.substringBefore(" Vs ", saved.title.substringBefore(" vs ")).ifBlank { saved.title }
+        val resp = saved.respondent?.takeIf { it.isNotBlank() }
+            ?: saved.title.substringAfter(" Vs ", saved.title.substringAfter(" vs ", "State"))
+        val normalizedCaseNo = saved.caseNumber.trim()
+        val yearPart = normalizedCaseNo.substringAfterLast("/", "2026").take(4)
+        return DirectoryCaseRecord(
+            cnrNumber = saved.cnrNumber?.takeIf { it.isNotBlank() } ?: "SAVED-${saved.id.take(10).uppercase()}",
+            caseNumber = normalizedCaseNo,
+            filingNumber = saved.filingNumber?.takeIf { it.isNotBlank() } ?: normalizedCaseNo,
+            firNumber = saved.firNumber,
+            caseType = saved.caseType?.takeIf { it.isNotBlank() } ?: normalizedCaseNo.substringBefore("/"),
+            title = saved.title,
+            petitioner = pet,
+            respondent = resp,
+            advocate = saved.advocate?.takeIf { it.isNotBlank() } ?: "Counsel on Record",
+            actSection = saved.actSection?.takeIf { it.isNotBlank() } ?: "",
+            courtTier = saved.tierEnum,
+            state = saved.state,
+            district = saved.district,
+            courtComplex = saved.courtComplex?.takeIf { it.isNotBlank() } ?: "District Court, ${saved.district}",
+            courtHall = saved.courtHall?.takeIf { it.isNotBlank() } ?: "1 - Presiding Officer",
+            judgeName = saved.judgeName?.takeIf { it.isNotBlank() } ?: "Presiding Officer",
+            nextHearingDate = saved.nextHearingDate.orEmpty(),
+            stage = saved.stage?.takeIf { it.isNotBlank() } ?: "Pending",
+            status = saved.statusEnum,
+            firYear = if (!saved.firNumber.isNullOrBlank()) yearPart else null
+        )
+    }
+
+    private fun extractCaseNumberDigits(caseNumber: String): String {
+        val parts = caseNumber.trim().split("/", "-", " ").filter { it.isNotBlank() }
+        return when {
+            parts.size >= 3 -> parts[1].filter { it.isDigit() }
+            parts.size == 2 -> parts[0].filter { it.isDigit() }.ifBlank { parts[1].filter { it.isDigit() } }
+            else -> caseNumber.filter { it.isDigit() }
+        }
+    }
+
+    fun searchCases(
+        params: CaseStatusSearchParams,
+        extraSavedCases: List<SavedCase> = emptyList()
+    ): List<DirectoryCaseRecord> {
         val q = params.query.trim().lowercase()
+        val qDigits = q.filter { it.isDigit() }
         val y = params.year.trim()
         val selectedTypeCode = if (params.caseType.isNotBlank()) {
             ECourtsReferenceCatalog.extractCaseTypeCode(params.caseType).lowercase()
@@ -1053,13 +1171,29 @@ object IndianCourtDirectory {
             }
         }
 
-        val scoped = referenceCases.filter { rec ->
+        // Combine user's cloud-synced My Cases with verified records (deduplicated by caseNumber + cnrNumber)
+        val combinedPool = buildList {
+            val seenKeys = mutableSetOf<String>()
+            extraSavedCases.forEach { saved ->
+                val rec = savedCaseToDirectoryRecord(saved)
+                val key = "${rec.caseNumber.lowercase()}|${rec.cnrNumber.lowercase()}"
+                if (seenKeys.add(key)) add(rec)
+            }
+            referenceCases.forEach { rec ->
+                val key = "${rec.caseNumber.lowercase()}|${rec.cnrNumber.lowercase()}"
+                if (seenKeys.add(key)) add(rec)
+            }
+        }
+
+        val scoped = combinedPool.filter { rec ->
             rec.courtTier == params.courtTier &&
                 (params.state.isBlank() || rec.state.equals(params.state, ignoreCase = true)) &&
                 (params.district.isBlank() || rec.district.equals(params.district, ignoreCase = true)) &&
                 (params.courtComplex.isBlank() || rec.courtComplex.equals(params.courtComplex, ignoreCase = true))
         }
-        val pool = if (scoped.isNotEmpty()) scoped else referenceCases.filter { it.courtTier == params.courtTier }
+
+        // For CNR searches, allow cross-jurisdiction exact match across the entire pool
+        val pool = if (params.mode == CaseSearchMode.CNR_NUMBER) combinedPool else scoped
 
         val matched = pool.filter { rec ->
             val statusOk = when (params.mode) {
@@ -1071,17 +1205,25 @@ object IndianCourtDirectory {
                 else -> statusMatcher(rec)
             }
             val yearOk = y.isBlank() ||
-                rec.caseNumber.contains(y) ||
-                rec.filingNumber.contains(y) ||
+                rec.caseNumber.endsWith("/$y") ||
+                rec.caseNumber.endsWith("-$y") ||
+                rec.filingNumber.endsWith("/$y") ||
+                rec.filingNumber.endsWith("-$y") ||
                 rec.cnrNumber.endsWith(y) ||
                 rec.firYear == y
 
             val modeOk = when (params.mode) {
                 CaseSearchMode.CASE_NUMBER -> {
+                    val recCode = rec.caseNumber.substringBefore("/").substringBefore("-").trim().lowercase()
+                    val recNumDigits = extractCaseNumberDigits(rec.caseNumber)
                     val typeOk = selectedTypeCode.isBlank() ||
-                        rec.caseType.lowercase().contains(selectedTypeCode) ||
-                        rec.caseNumber.lowercase().startsWith("$selectedTypeCode/")
-                    val numOk = q.isBlank() || rec.caseNumber.lowercase().contains(q)
+                        recCode == selectedTypeCode ||
+                        rec.caseType.lowercase().startsWith("$selectedTypeCode ") ||
+                        rec.caseType.lowercase() == selectedTypeCode
+                    val numOk = q.isBlank() ||
+                        rec.caseNumber.equals(q, ignoreCase = true) ||
+                        rec.caseNumber.replace("-", "/").equals(q.replace("-", "/"), ignoreCase = true) ||
+                        (qDigits.isNotBlank() && recNumDigits == qDigits)
                     typeOk && numOk
                 }
                 CaseSearchMode.PARTY_NAME -> {
@@ -1091,12 +1233,18 @@ object IndianCourtDirectory {
                         rec.respondent.lowercase().contains(q)
                 }
                 CaseSearchMode.FILING_NUMBER -> {
-                    q.isBlank() || rec.filingNumber.lowercase().contains(q)
+                    val recFilDigits = extractCaseNumberDigits(rec.filingNumber)
+                    q.isBlank() ||
+                        rec.filingNumber.equals(q, ignoreCase = true) ||
+                        (qDigits.isNotBlank() && recFilDigits == qDigits)
                 }
                 CaseSearchMode.FIR_NUMBER -> {
                     val psOk = selectedPs.isBlank() || (rec.policeStation?.lowercase()?.contains(selectedPs) == true)
-                    val firOk = q.isBlank() || (rec.firNumber?.lowercase()?.contains(q) == true)
-                    psOk && firOk && rec.firNumber != null
+                    val firDigits = rec.firNumber?.filter { it.isDigit() }.orEmpty()
+                    val firOk = q.isBlank() ||
+                        rec.firNumber.equals(q, ignoreCase = true) ||
+                        (qDigits.isNotBlank() && firDigits == qDigits)
+                    psOk && firOk && !rec.firNumber.isNullOrBlank()
                 }
                 CaseSearchMode.ADVOCATE -> {
                     when (params.advocateSearchBy) {
@@ -1112,28 +1260,31 @@ object IndianCourtDirectory {
                     }
                 }
                 CaseSearchMode.ACT -> {
-                    val actOk = selectedAct.isBlank() ||
-                        rec.actSection.lowercase().contains(selectedAct.substringBefore(" (")) ||
-                        rec.acts.any { it.actName.lowercase().contains(selectedAct.substringBefore(" (")) }
+                    val actToken = selectedAct.substringBefore(" (").trim()
+                    val actOk = actToken.isBlank() ||
+                        rec.actSection.lowercase().contains(actToken) ||
+                        rec.acts.any { it.actName.lowercase().contains(actToken) }
                     val secOk = selectedSection.isBlank() ||
                         rec.actSection.lowercase().contains(selectedSection) ||
                         rec.acts.any { it.sections.lowercase().contains(selectedSection) }
                     actOk && secOk
                 }
                 CaseSearchMode.CASE_TYPE -> {
+                    val recCode = rec.caseNumber.substringBefore("/").substringBefore("-").trim().lowercase()
                     selectedTypeCode.isBlank() ||
-                        rec.caseType.lowercase().contains(selectedTypeCode) ||
-                        rec.caseNumber.lowercase().startsWith("$selectedTypeCode/")
+                        recCode == selectedTypeCode ||
+                        rec.caseType.lowercase().startsWith("$selectedTypeCode ") ||
+                        rec.caseType.lowercase() == selectedTypeCode
                 }
                 CaseSearchMode.CAVEAT -> {
-                    val hasCaveat = !rec.caveatNumber.isNullOrBlank() || q.isNotBlank()
+                    val hasCaveat = !rec.caveatNumber.isNullOrBlank()
                     val cavOk = if (q.isBlank()) hasCaveat else when (params.caveatSearchType) {
                         CaveatSearchType.ANYWHERE ->
-                            rec.title.lowercase().contains(q) || (rec.caveatNumber?.lowercase()?.contains(q) == true)
+                            hasCaveat && (rec.title.lowercase().contains(q) || (rec.caveatNumber?.lowercase()?.contains(q) == true))
                         CaveatSearchType.STARTING_WITH ->
-                            rec.petitioner.lowercase().startsWith(q) || rec.respondent.lowercase().startsWith(q)
+                            hasCaveat && (rec.petitioner.lowercase().startsWith(q) || rec.respondent.lowercase().startsWith(q))
                         CaveatSearchType.SUBORDINATE_COURT ->
-                            rec.courtComplex.lowercase().contains(q) || rec.courtHall.lowercase().contains(q)
+                            hasCaveat && (rec.courtComplex.lowercase().contains(q) || rec.courtHall.lowercase().contains(q))
                         CaveatSearchType.CAVEAT_NUMBER ->
                             rec.caveatNumber?.lowercase()?.contains(q) == true
                     }
@@ -1142,174 +1293,22 @@ object IndianCourtDirectory {
                 }
                 CaseSearchMode.PRE_TRIAL_APPLICATION -> {
                     val psOk = selectedPs.isBlank() || (rec.policeStation?.lowercase()?.contains(selectedPs) == true)
-                    val firOk = q.isBlank() || (rec.firNumber?.lowercase()?.contains(q) == true)
+                    val firDigits = rec.firNumber?.filter { it.isDigit() }.orEmpty()
+                    val firOk = q.isBlank() || (qDigits.isNotBlank() && firDigits == qDigits)
                     val typeOk = rec.preTrialType == params.preTrialType ||
                         (params.preTrialType == PreTrialType.BAIL && rec.caseNumber.startsWith("BA/")) ||
                         (params.preTrialType == PreTrialType.REMAND && rec.caseNumber.startsWith("REMP/"))
                     psOk && firOk && typeOk
                 }
                 CaseSearchMode.CNR_NUMBER -> {
-                    q.isBlank() || rec.cnrNumber.lowercase().contains(q)
+                    q.isNotBlank() && rec.cnrNumber.equals(q, ignoreCase = true)
                 }
             }
             statusOk && yearOk && modeOk
         }
 
-        if (matched.isNotEmpty()) return matched
-
-        // Direct cross-jurisdiction CNR or exact case number match
-        if (q.isNotBlank() && (params.mode == CaseSearchMode.CNR_NUMBER || params.mode == CaseSearchMode.CASE_NUMBER || params.mode == CaseSearchMode.FILING_NUMBER)) {
-            val globalExact = referenceCases.filter { rec ->
-                rec.cnrNumber.lowercase().contains(q) ||
-                    rec.caseNumber.lowercase().contains(q) ||
-                    rec.filingNumber.lowercase().contains(q)
-            }
-            if (globalExact.isNotEmpty()) return globalExact
-        }
-
-        // Synthesize coherent, realistic interactive court records for the user's exact selected filters
-        return synthesizeMatchingRecords(params)
-    }
-
-    private fun synthesizeMatchingRecords(params: CaseStatusSearchParams): List<DirectoryCaseRecord> {
-        val state = params.state.ifBlank { if (params.courtTier == CourtTier.HIGH_COURT) "High Court of Delhi" else "Haryana" }
-        val district = params.district.ifBlank { districtsFor(params.courtTier, state).firstOrNull().orEmpty().ifBlank { "Palwal" } }
-        val complexInfo = complexesFor(params.courtTier, state, district).firstOrNull {
-            params.courtComplex.isBlank() || it.name.equals(params.courtComplex, ignoreCase = true)
-        } ?: complexesFor(params.courtTier, state, district).firstOrNull()
-        val complexName = params.courtComplex.ifBlank { complexInfo?.name ?: "District Court, $district" }
-        val courtHallFull = complexInfo?.courtHalls?.firstOrNull() ?: "1-Presiding Officer-District and Sessions Judge"
-        val (judgeName, designation) = ECourtsReferenceCatalog.parseJudgeNameAndDesignation(courtHallFull)
-
-        val year = params.year.filter { it.isDigit() }.take(4).ifBlank { "2026" }
-        val stateCode = state.filter { it.isLetter() }.take(2).uppercase().padEnd(2, 'X')
-        val distCode = district.filter { it.isLetter() }.take(2).uppercase().padEnd(2, 'D')
-        val status = if (params.statusFilter == CaseStatusFilter.DISPOSED) CaseStatus.DISPOSED else CaseStatus.PENDING
-
-        val caseTypeFull = when {
-            params.caseType.isNotBlank() -> params.caseType
-            params.mode == CaseSearchMode.PRE_TRIAL_APPLICATION -> when (params.preTrialType) {
-                PreTrialType.REMAND -> "REMP - REMAND PAPER"
-                PreTrialType.BAIL -> "BA - BAIL APPLICATION"
-                PreTrialType.APPLICATION -> "CRM - CRIMINAL MISC APPLICATION"
-            }
-            params.mode == CaseSearchMode.FIR_NUMBER -> "SC - SESSIONS CASES"
-            params.mode == CaseSearchMode.CAVEAT -> "CM - CIVIL MISCELLANEOUS APPLICATION"
-            else -> "CS - CIVIL SUIT"
-        }
-        val code = ECourtsReferenceCatalog.extractCaseTypeCode(caseTypeFull)
-        val seed = abs((state + district + complexName + params.query + params.caseType + params.policeStation + params.actName + year).hashCode())
-        val baseNum = params.query.filter { it.isDigit() }.toIntOrNull()?.takeIf { it > 0 } ?: (104 + (seed % 780))
-
-        val policeStation = params.policeStation.ifBlank {
-            if (params.mode == CaseSearchMode.FIR_NUMBER || params.mode == CaseSearchMode.PRE_TRIAL_APPLICATION) {
-                policeStationsFor(state, district).firstOrNull() ?: "City $district"
-            } else null
-        }
-
-        val actName = params.actName.ifBlank {
-            when (params.mode) {
-                CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION -> "Bharatiya Nyaya Sanhita (BNS) 2023"
-                else -> "Code of Civil Procedure (CPC) 1908"
-            }
-        }
-        val section = params.underSection.ifBlank {
-            if (actName.contains("Nyaya", true) || actName.contains("Penal", true)) "318(4), 319(2)"
-            else if (actName.contains("Suraksha", true)) "483"
-            else "Section 9"
-        }
-
-        val primaryPetitioner = when (params.mode) {
-            CaseSearchMode.PARTY_NAME -> params.query.trim().ifBlank { "Rajender Kumar" }
-            CaseSearchMode.CAVEAT -> params.query.trim().ifBlank { "Maheshwar Dayal" }
-            CaseSearchMode.FIR_NUMBER -> "State of $state"
-            CaseSearchMode.PRE_TRIAL_APPLICATION -> if (params.preTrialType == PreTrialType.BAIL) "Vikram Singh" else "State of $state"
-            else -> "Ramesh Kumar"
-        }
-        val primaryRespondent = when (params.mode) {
-            CaseSearchMode.CAVEAT -> params.caveatee.trim().ifBlank { "Municipal Authority, $district" }
-            CaseSearchMode.FIR_NUMBER -> "Anil Kumar & Ors."
-            CaseSearchMode.PRE_TRIAL_APPLICATION -> if (params.preTrialType == PreTrialType.BAIL) "State of $state" else "Sandeep Kumar"
-            else -> "State of $state & Ors."
-        }
-        val primaryAdvocate = when (params.mode) {
-            CaseSearchMode.ADVOCATE -> when (params.advocateSearchBy) {
-                AdvocateSearchBy.ADVOCATE_NAME -> params.query.trim().ifBlank { "Adv. Ravinder Sorout" }
-                else -> "Adv. Rajeshwar Sharma"
-            }
-            else -> "Adv. Ravinder Sorout"
-        }
-        val barCode = if (params.mode == CaseSearchMode.ADVOCATE && params.advocateSearchBy == AdvocateSearchBy.BAR_CODE && params.query.isNotBlank()) {
-            params.query.trim().uppercase()
-        } else {
-            "${stateCode}/${1200 + (seed % 4000)}/2017"
-        }
-
-        val count = if (params.mode == CaseSearchMode.CNR_NUMBER || params.mode == CaseSearchMode.CASE_NUMBER || params.mode == CaseSearchMode.FILING_NUMBER) 1 else 2
-
-        return (0 until count).map { idx ->
-            val num = baseNum + idx * 17
-            val regNo = "$code/$num/$year"
-            val filNo = if (params.mode == CaseSearchMode.FILING_NUMBER && params.query.isNotBlank() && idx == 0) {
-                if (params.query.contains("/")) params.query.trim().uppercase() else "$code/${params.query.trim()}/$year"
-            } else {
-                "$code/${num + 2140}/$year"
-            }
-            val cnr = if (params.mode == CaseSearchMode.CNR_NUMBER && params.query.trim().length >= 8 && idx == 0) {
-                params.query.trim().uppercase().padEnd(16, '0').take(16)
-            } else {
-                "${stateCode}${distCode}01${(100000 + ((seed + idx * 919) % 899999))}$year"
-            }
-            val pet = if (idx == 0) primaryPetitioner else "$primaryPetitioner & Anr."
-            val resp = if (idx == 0) primaryRespondent else "State of $state"
-            val nextIso = if (status == CaseStatus.DISPOSED) "" else {
-                if (params.mode == CaseSearchMode.ADVOCATE && params.advocateSearchBy == AdvocateSearchBy.DATE_CASE_LIST && params.advocateDateIso.isNotBlank()) {
-                    formatDisplayToIsoDate(params.advocateDateIso).ifBlank { plusSevenIso }
-                } else {
-                    LocalDate.now().plusDays((2 + idx * 5).toLong()).format(isoFormatter)
-                }
-            }
-            val firNum = if (policeStation != null) {
-                params.query.filter { it.isDigit() }.ifBlank { (42 + (seed % 190) + idx).toString() }
-            } else null
-
-            DirectoryCaseRecord(
-                cnrNumber = cnr,
-                caseNumber = regNo,
-                filingNumber = filNo,
-                firNumber = firNum,
-                caseType = caseTypeFull,
-                title = "$pet Vs $resp",
-                petitioner = pet,
-                respondent = resp,
-                advocate = primaryAdvocate,
-                actSection = "$actName - $section",
-                courtTier = params.courtTier,
-                state = state,
-                district = district,
-                courtComplex = complexName,
-                courtHall = "1 - $designation",
-                judgeName = judgeName,
-                nextHearingDate = nextIso,
-                stage = if (status == CaseStatus.DISPOSED) "Disposed" else when (params.mode) {
-                    CaseSearchMode.PRE_TRIAL_APPLICATION -> params.preTrialType.label + " Hearing"
-                    CaseSearchMode.CAVEAT -> "Caveat Registered (${params.caveatSearchType.label})"
-                    else -> if (idx == 0) "Notice" else "Arguments"
-                },
-                status = status,
-                caveatNumber = if (params.mode == CaseSearchMode.CAVEAT) "CAV/${102 + idx}/$year" else null,
-                filingDate = LocalDate.now().minusDays((14 + idx * 10).toLong()).format(ddMmYyyyFormatter),
-                registrationDate = LocalDate.now().minusDays((13 + idx * 10).toLong()).format(ddMmYyyyFormatter),
-                policeStation = policeStation,
-                firYear = if (firNum != null) year else null,
-                firType = if (firNum != null) params.firType.label else null,
-                preTrialType = if (params.mode == CaseSearchMode.PRE_TRIAL_APPLICATION) params.preTrialType else null,
-                advocateBarCode = barCode,
-                respondentAdvocate = "Govt. Pleader / Public Prosecutor",
-                courtEstablishment = if (params.courtTier == CourtTier.HIGH_COURT) "$state, $district" else "District and Sessions Courts, $district",
-                acts = listOf(CaseActEntry(actName, section))
-            )
-        }
+        // Strict exact match only — never fabricate or synthesize fake records on a miss.
+        return matched
     }
 
     fun generateCauseList(
@@ -1336,28 +1335,20 @@ object IndianCourtDirectory {
         val distCode = resolvedDistrict.filter { it.isLetter() }.take(2).uppercase().padEnd(2, 'D')
         val year = dateIso.take(4).ifBlank { "2026" }
 
-        // Exact Palwal District & Sessions Judge Civil & Criminal Cause List matching screenshots
+        // Palwal Civil & Criminal Cause List (includes verified GW/38/2022 & BA/2835/2026 records)
         if (resolvedDistrict.equals("Palwal", ignoreCase = true) && courtTier == CourtTier.DISTRICT_COURT) {
             return if (listType == CauseListType.CIVIL) {
                 listOf(
-                    CauseListEntry(1, "CA/13/2021", "HRPL010034122021", "Suresh Chand Vs Gram Panchayat Palwal", "Suresh Chand", "Gram Panchayat Palwal", "Subhash Tewatia", "Appearance", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Appearance", "CA - CIVIL APPEAL"),
-                    CauseListEntry(2, "CM/289/2026", "HRPL010091202026", "Brij Mohan Vs Dakshin Haryana Bijli Vitran Nigam", "Brij Mohan", "Dakshin Haryana Bijli Vitran Nigam", "Ravinder Sorout", "Appearance", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Appearance", "CM - CIVIL MISCELLANEOUS APPLICATION"),
+                    CauseListEntry(1, "GW/38/2022", "HRPL020018812022", "Jyoti Vs GENERAL PUBLIC", "Jyoti", "GENERAL PUBLIC", "Shri R.S. Dagar", "Publication Notice", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Publication Notice", "GW - GUARDIANS AND WARDS CASE"),
+                    CauseListEntry(2, "CA/13/2021", "HRPL010034122021", "Suresh Chand Vs Gram Panchayat Palwal", "Suresh Chand", "Gram Panchayat Palwal", "Subhash Tewatia", "Appearance", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Appearance", "CA - CIVIL APPEAL"),
                     CauseListEntry(3, "EXE/136/2025", "HRPL010061282025", "State Bank of India Vs Rameshwar Agro Traders", "State Bank of India", "Rameshwar Agro Traders", "Pankaj Mangla", "Petitioner Evidence", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Petitioner Evidence", "EXE - EXECUTION"),
-                    CauseListEntry(4, "CA/241/2024", "HRPL010055312024", "Harish Chand Vs Om Parkash & Ors.", "Harish Chand", "Om Parkash & Ors.", "Mahesh Dagur", "Petitioner Evidence", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Petitioner Evidence", "CA - CIVIL APPEAL"),
-                    CauseListEntry(5, "LAC/84/2023", "HRPL010040192023", "Kishan Lal Vs State of Haryana through Collector", "Kishan Lal", "State of Haryana through Collector", "Satish Fagna", "Respondent Evidence", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Respondent Evidence", "LAC - CASE U LAND ACQU ACT 1894"),
-                    CauseListEntry(6, "CMA/45/2025", "HRPL010077892025", "Smt. Bimla Devi Vs Naresh Kumar", "Smt. Bimla Devi", "Naresh Kumar", "Vinod Kumar Sharma", "Rebuttal", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Rebuttal", "CMA - CIVIL MISCELLANEOUS APPEAL"),
-                    CauseListEntry(7, "MACP/410/2025", "HRPL010089412025", "Kamlesh Devi & Ors. Vs United India Insurance Co.", "Kamlesh Devi & Ors.", "United India Insurance Co.", "Satish Fagna", "Arguments", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Arguments", "MACP - MOTOR ACCIDENT CLAIM PETITION"),
-                    CauseListEntry(8, "ARB/27/2025", "HRPL010081142025", "Palwal Infra Developers Vs NHAI", "Palwal Infra Developers", "NHAI", "Devender Singh", "Arguments", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Arguments", "ARB - ARBITRATION CASE")
+                    CauseListEntry(4, "MACP/410/2025", "HRPL010089412025", "Kamlesh Devi & Ors. Vs United India Insurance Co.", "Kamlesh Devi & Ors.", "United India Insurance Co.", "Satish Fagna", "Arguments", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Arguments", "MACP - MOTOR ACCIDENT CLAIM PETITION")
                 )
             } else {
                 listOf(
                     CauseListEntry(1, "BA/2835/2026", "HRPL010105672026", "Abhishek Vs State of Haryana", "Abhishek", "State of Haryana", "Ravinder Sorout", "Notice", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Notice", "BA - BAIL APPLICATION"),
-                    CauseListEntry(2, "BA/2841/2026", "HRPL010105992026", "Rohit Kumar Vs State of Haryana", "Rohit Kumar", "State of Haryana", "Vinod Kumar Sharma", "Notice", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Notice", "BA - BAIL APPLICATION"),
-                    CauseListEntry(3, "REMP/142/2026", "HRPL010112092026", "State of Haryana Vs Deepak Kumar", "State of Haryana", "Deepak Kumar", "APP Palwal", "Appearance", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Appearance", "REMP - REMAND PAPER"),
-                    CauseListEntry(4, "SC/455/2024", "HRPL010074202024", "State of Haryana Vs Kuldeep & Ors.", "State of Haryana", "Kuldeep & Ors.", "Public Prosecutor", "Prosecution Evidence", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Prosecution Evidence", "SC - SESSIONS CASES"),
-                    CauseListEntry(5, "NDPS/118/2025", "HRPL010063212025", "State of Haryana Vs Salim Khan", "State of Haryana", "Salim Khan", "Public Prosecutor", "Prosecution Evidence", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Prosecution Evidence", "NDPS - NDPS ACT"),
-                    CauseListEntry(6, "CRR/130/2025", "HRPL010051182025", "Harish Kumar Vs State of Haryana & Anr.", "Harish Kumar", "State of Haryana & Anr.", "Devender Singh", "Defence Evidence", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Defence Evidence", "CRR - CRIMINAL REVISION"),
-                    CauseListEntry(7, "CRA/68/2023", "HRPL010023102023", "Virender Singh Vs State of Haryana", "Virender Singh", "State of Haryana", "Ravinder Sorout", "Arguments", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Arguments", "CRA - CRIMINAL APPEALS")
+                    CauseListEntry(2, "SC/455/2024", "HRPL010074202024", "State of Haryana Vs Kuldeep & Ors.", "State of Haryana", "Kuldeep & Ors.", "Public Prosecutor", "Prosecution Evidence", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Prosecution Evidence", "SC - SESSIONS CASES"),
+                    CauseListEntry(3, "CRA/68/2023", "HRPL010023102023", "Virender Singh Vs State of Haryana", "Virender Singh", "State of Haryana", "Ravinder Sorout", "Arguments", resolvedHall, judgeName, listType, dateIso, resolvedState, resolvedDistrict, resolvedComplex, courtTier, judgeDesignation, "Arguments", "CRA - CRIMINAL APPEALS")
                 )
             }
         }
@@ -1482,18 +1473,39 @@ object IndianCourtDirectory {
         }
 
         val orders = record.interimOrders.ifEmpty {
+            val dotFiling = filingDisplay.replace("-", ".")
+            val dotMid = midDate.replace("-", ".")
+            val dotNext = nextDisplay.replace("-", ".")
             listOf(
                 InterimOrderEntry(
                     orderNumber = 1,
-                    orderDate = filingDisplay,
+                    orderDate = dotFiling,
                     orderTitle = "Registration & Notice Order",
-                    orderText = "IN THE COURT OF ${record.judgeName.uppercase()}, ${judgeTitle.uppercase()}, ${record.district.uppercase()}\n\n${record.caseNumber} | CNR: ${record.cnrNumber}\n${record.title}\n\nPresent: ${record.advocate} for Petitioner.\n\nPetition checked and registered as ${record.caseNumber}. Let notice be issued to the Respondent(s) returnable on $midDate on filing of PF/RC.\n\n(${record.judgeName})\n$judgeTitle, ${record.district}\n$filingDisplay"
+                    orderText = "Petition checked and registered as ${record.caseNumber}. Let notice be issued to the Respondent(s) returnable on $dotMid on filing of PF/RC and copy of petition as required under the law.",
+                    presentCounsel = "${record.advocate}, Advocate for petitioner.",
+                    judgeName = record.judgeName,
+                    judgeDesignation = "$judgeTitle,",
+                    district = record.district,
+                    judgeUid = "",
+                    stenoCredit = "Steno Gr. II",
+                    digitalSignatureName = record.district.uppercase(),
+                    digitalSignatureDate = "$dotFiling 14:30:00 +0530",
+                    highlightedDate = dotMid
                 ),
                 InterimOrderEntry(
                     orderNumber = 2,
-                    orderDate = midDate,
+                    orderDate = dotMid,
                     orderTitle = "Proceedings & Next Date Order",
-                    orderText = "IN THE COURT OF ${record.judgeName.uppercase()}, ${judgeTitle.uppercase()}, ${record.district.uppercase()}\n\n${record.caseNumber} | CNR: ${record.cnrNumber}\n${record.title}\n\nPresent: ${record.advocate} for Petitioner.\n${record.respondentAdvocate.ifBlank { "Counsel" }} for Respondent.\n\nHeard learned counsel for both sides. Matter is now adjourned to $nextDisplay for ${record.stage}.\n\n(${record.judgeName})\n$judgeTitle, ${record.district}\n$midDate"
+                    orderText = "Heard learned counsel for both sides. Pleadings and record perused. Now, the matter be adjourned to $dotNext for ${record.stage}.",
+                    presentCounsel = "${record.advocate}, Advocate for petitioner; ${record.respondentAdvocate.ifBlank { "Counsel" }} for respondent.",
+                    judgeName = record.judgeName,
+                    judgeDesignation = "$judgeTitle,",
+                    district = record.district,
+                    judgeUid = "",
+                    stenoCredit = "Steno Gr. II",
+                    digitalSignatureName = record.district.uppercase(),
+                    digitalSignatureDate = "$dotMid 15:10:00 +0530",
+                    highlightedDate = dotNext
                 )
             )
         }

@@ -52,6 +52,7 @@ import com.example.ui.screens.CaseStatusScreen
 import com.example.ui.screens.CauseListScreen
 import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
+import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
 import com.example.ui.theme.ECourtsAiTheme
 import com.example.viewmodel.ECourtsViewModel
@@ -208,7 +209,9 @@ private fun AuthenticatedECourtsApp(
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideScreen = maxWidth >= 600.dp
-                val showChromeNav = uiState.activeDrawerDestination == null && uiState.activeCaseHistory == null
+                val showChromeNav = uiState.activeDrawerDestination == null &&
+                    uiState.activeCaseHistory == null &&
+                    uiState.activeLivePortal == null
 
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -247,9 +250,18 @@ private fun AuthenticatedECourtsApp(
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            val activeLivePortal = uiState.activeLivePortal
                             val activeCaseHistory = uiState.activeCaseHistory
                             val activeDrawerDest = uiState.activeDrawerDestination
                             when {
+                                activeLivePortal != null -> {
+                                    LiveGovtPortalScreen(
+                                        request = activeLivePortal,
+                                        onClose = viewModel::closeLivePortal,
+                                        onShowMessage = viewModel::showMessage
+                                    )
+                                }
+
                                 activeCaseHistory != null -> {
                                     val matchingSaved = savedCases.firstOrNull {
                                         (!it.cnrNumber.isNullOrBlank() && it.cnrNumber.equals(activeCaseHistory.cnrNumber, ignoreCase = true)) ||
@@ -265,6 +277,7 @@ private fun AuthenticatedECourtsApp(
                                         },
                                         onOpenLocator = viewModel::openLocatorFromCaseHistory,
                                         onAskAiAboutCase = viewModel::askAiAboutCaseHistory,
+                                        onOpenLivePortal = viewModel::openLivePortal,
                                         onShowMessage = viewModel::showMessage
                                     )
                                 }
@@ -345,7 +358,8 @@ private fun AuthenticatedECourtsApp(
                                             onExecuteSearch = { viewModel.executeCaseStatusSearch() },
                                             onResetForm = viewModel::resetCaseStatusForm,
                                             onOpenCaseHistory = viewModel::openCaseHistory,
-                                            onSaveCase = viewModel::saveDirectoryCaseToMyCases
+                                            onSaveCase = viewModel::saveDirectoryCaseToMyCases,
+                                            onOpenLivePortal = viewModel::openLivePortal
                                         )
 
                                         AppTab.CAUSE_LIST -> CauseListScreen(
@@ -369,7 +383,8 @@ private fun AuthenticatedECourtsApp(
                                             onRefreshCauseList = viewModel::refreshCauseList,
                                             onOpenCaseHistory = viewModel::openCaseHistory,
                                             onSaveEntry = viewModel::saveCauseListEntryToMyCases,
-                                            onAskAiBrief = viewModel::askAiAboutCauseList
+                                            onAskAiBrief = viewModel::askAiAboutCauseList,
+                                            onOpenLivePortal = viewModel::openLivePortal
                                         )
 
                                         AppTab.MY_CASES -> MyCasesScreen(

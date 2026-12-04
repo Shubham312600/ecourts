@@ -107,6 +107,21 @@ enum class DrawerDestination(val title: String) {
     MORE("More")
 }
 
+enum class LivePortalSection(val label: String, val url: String) {
+    CASE_STATUS("Case Status", "https://services.ecourts.gov.in/ecourtindia_v6/?p=casestatus/index"),
+    CAUSE_LIST("Cause List", "https://services.ecourts.gov.in/ecourtindia_v6/?p=cause_list/index"),
+    COURT_ORDERS("Court Orders", "https://services.ecourts.gov.in/ecourtindia_v6/?p=courtorder/index"),
+    HIGH_COURT("High Court", "https://hcservices.ecourts.gov.in/hcservices/"),
+    PALWAL_COURT("Palwal Court", "https://palwal.dcourts.gov.in/")
+}
+
+data class LivePortalRequest(
+    val section: LivePortalSection,
+    val url: String = section.url,
+    val title: String = "Official eCourts Portal — ${section.label}",
+    val queryHint: String? = null
+)
+
 fun parseCourtTier(raw: String?): CourtTier =
     CourtTier.entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
         ?: CourtTier.DISTRICT_COURT
@@ -214,7 +229,16 @@ data class InterimOrderEntry(
     val orderNumber: Int,
     val orderDate: String,
     val orderTitle: String,
-    val orderText: String
+    val orderText: String,
+    val presentCounsel: String = "",
+    val judgeName: String = "",
+    val judgeDesignation: String = "",
+    val district: String = "",
+    val judgeUid: String = "",
+    val stenoCredit: String = "",
+    val digitalSignatureName: String = "",
+    val digitalSignatureDate: String = "",
+    val highlightedDate: String = ""
 )
 
 data class CaseHistoryRecord(

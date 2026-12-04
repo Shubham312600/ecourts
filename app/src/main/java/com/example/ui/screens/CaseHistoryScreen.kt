@@ -31,10 +31,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.LocationOn
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,23 +61,39 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.CaseHistoryRecord
 import com.example.data.HearingHistoryEntry
 import com.example.data.InterimOrderEntry
+import com.example.data.LivePortalRequest
+import com.example.data.LivePortalSection
+import com.example.pdf.CourtOrderPdfExporter
+import com.example.pdf.SavedPdfResult
 import com.example.ui.components.CaseQrCodeCanvas
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.LocalECourtsColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val ALL_SECTION_KEYS = listOf(
     "case_details",
@@ -95,9 +116,11 @@ fun CaseHistoryScreen(
     onSaveToMyCases: (notes: String?) -> Unit,
     onOpenLocator: (courtQuery: String) -> Unit,
     onAskAiAboutCase: (CaseHistoryRecord) -> Unit,
+    onOpenLivePortal: (LivePortalRequest) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ecColors = LocalECourtsColors.current
 
     BackHandler { onBack() }
@@ -682,6 +705,39 @@ fun CaseHistoryScreen(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                             }
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onOpenLivePortal(
+                                        LivePortalRequest(
+                                            section = LivePortalSection.COURT_ORDERS,
+                                            queryHint = record.cnrNumber
+                                        )
+                                    )
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("interim_orders_live_portal_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Download Live Order from Govt Portal",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -690,74 +746,461 @@ fun CaseHistoryScreen(
         }
     }
 
-    // Modal 1: Full Interim Order Sheet Viewer
+    // Modal 1: Official White A4 Legal Court Order Sheet Viewer + Real PDF Export
     activeOrderDialog?.let { order ->
-        AlertDialog(
+        var savedPdf by remember(order.orderNumber, order.orderDate) { mutableStateOf<SavedPdfResult?>(null) }
+        var isExportingPdf by remember(order.orderNumber, order.orderDate) { mutableStateOf(false) }
+
+        val formattedCaseNo = record.registrationNumber.replace("/", "-")
+        val presentCounsel = order.presentCounsel.ifBlank {
+            val adv = record.petitioners.firstOrNull()?.second?.takeIf { it.isNotBlank() } ?: "Counsel"
+            "$adv, Advocate for petitioner."
+        }
+        val resolvedJudgeName = order.judgeName.ifBlank {
+            record.courtNumberAndJudge.substringAfter("-").substringBefore("-").trim().ifBlank { "Presiding Officer" }
+        }
+        val resolvedDesignation = order.judgeDesignation.ifBlank {
+            record.courtNumberAndJudge.substringAfter(" - ", "Judicial Officer").trim()
+        }
+        val resolvedDistrict = order.district.ifBlank { record.district }
+        val displayOrderDate = order.orderDate.replace("-", ".")
+        val resolvedSteno = order.stenoCredit.ifBlank { "Steno Gr. II" }
+        val resolvedSigName = order.digitalSignatureName.ifBlank { resolvedDistrict.uppercase() }
+        val resolvedSigDate = order.digitalSignatureDate.ifBlank { "$displayOrderDate 12:00:00 +0530" }
+
+        fun exportAndOptionally(action: ((SavedPdfResult) -> Unit)? = null) {
+            val existing = savedPdf
+            if (existing != null && action != null) {
+                action(existing)
+                return
+            }
+            scope.launch {
+                isExportingPdf = true
+                val res = withContext(Dispatchers.IO) {
+                    CourtOrderPdfExporter.exportOrderPdf(context, record, order)
+                }
+                isExportingPdf = false
+                res.onSuccess { pdf ->
+                    savedPdf = pdf
+                    onShowMessage("PDF saved to ${pdf.displayLocation}")
+                    action?.invoke(pdf)
+                }.onFailure { err ->
+                    onShowMessage("Could not generate PDF: ${err.localizedMessage ?: "unknown error"}")
+                }
+            }
+        }
+
+        Dialog(
             onDismissRequest = { activeOrderDialog = null },
-            title = {
-                Column {
-                    Text(
-                        text = "Interim Order #${order.orderNumber}",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${order.orderDate} • ${order.orderTitle}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            },
-            text = {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = order.orderText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 20.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Viewer Top Bar
+                    Row(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Court Order Sheet #${order.orderNumber}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${order.orderTitle} • $displayOrderDate",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { activeOrderDialog = null },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("order_sheet_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close Order Sheet"
+                            )
+                        }
+                    }
+
+                    // Authentic White Legal A4 Paper Sheet (Crisp White Paper + Black Serif Typography)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState())
-                    )
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(
-                        onClick = {
-                            copyToClipboard(context, "Order #${order.orderNumber}", order.orderText)
-                            onShowMessage("Order text copied to clipboard.")
+                            .padding(12.dp)
+                    ) {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(4.dp),
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, Color(0xFFD0D5DD)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("white_a4_order_sheet")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 22.dp, vertical = 26.dp)
+                            ) {
+                                // Top Row: CNR No (Left) & CASE No (Right)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = "CNR No:${record.cnrNumber}",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF111111),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "CASE No:$formattedCaseNo",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF111111),
+                                        textAlign = TextAlign.End
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Centered Bold Case Title
+                                Text(
+                                    text = record.title,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF111111),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Spacer(modifier = Modifier.height(20.dp))
+
+                                // Present: Counsel Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = "Present:",
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF111111),
+                                        modifier = Modifier.width(74.dp)
+                                    )
+                                    Text(
+                                        text = presentCounsel,
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 13.sp,
+                                        lineHeight = 20.sp,
+                                        color = Color(0xFF111111),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(22.dp))
+
+                                // Indented Order Body with Bold Highlighted Hearing Date
+                                val bodyAnnotated = remember(order.orderText, order.highlightedDate) {
+                                    val fullText = "          ${order.orderText.trim()}"
+                                    val hl = order.highlightedDate.trim()
+                                    val idx = if (hl.isNotEmpty()) fullText.indexOf(hl) else -1
+                                    buildAnnotatedString {
+                                        if (idx >= 0) {
+                                            append(fullText.substring(0, idx))
+                                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                                append(fullText.substring(idx, idx + hl.length))
+                                            }
+                                            append(fullText.substring(idx + hl.length))
+                                        } else {
+                                            append(fullText)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = bodyAnnotated,
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 13.sp,
+                                    lineHeight = 22.sp,
+                                    color = Color(0xFF111111),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Spacer(modifier = Modifier.height(28.dp))
+
+                                // Right-aligned Judicial Officer Signature Block
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.Start,
+                                        modifier = Modifier.width(190.dp)
+                                    ) {
+                                        Text(
+                                            text = "($resolvedJudgeName)",
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF111111)
+                                        )
+                                        Text(
+                                            text = resolvedDesignation,
+                                            fontFamily = FontFamily.Serif,
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFF111111)
+                                        )
+                                        if (resolvedDistrict.isNotBlank()) {
+                                            Text(
+                                                text = resolvedDistrict,
+                                                fontFamily = FontFamily.Serif,
+                                                fontSize = 11.5.sp,
+                                                color = Color(0xFF111111)
+                                            )
+                                        }
+                                        if (order.judgeUid.isNotBlank()) {
+                                            Text(
+                                                text = order.judgeUid,
+                                                fontFamily = FontFamily.Serif,
+                                                fontSize = 11.5.sp,
+                                                color = Color(0xFF111111)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                // Bold Date of Order
+                                Text(
+                                    text = "Date of Order: $displayOrderDate",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = Color(0xFF111111)
+                                )
+
+                                Spacer(modifier = Modifier.height(22.dp))
+
+                                // Stenographer Credit
+                                Text(
+                                    text = resolvedSteno,
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF111111)
+                                )
+
+                                Spacer(modifier = Modifier.height(34.dp))
+
+                                // Bottom-left Digital Signature Stamp matching official eCourts PDF
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = resolvedSigName,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF444444)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Digitally signed by $resolvedSigName",
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 7.sp,
+                                            lineHeight = 9.sp,
+                                            color = Color(0xFF555555)
+                                        )
+                                        Text(
+                                            text = "Date: $resolvedSigDate",
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 7.sp,
+                                            lineHeight = 9.sp,
+                                            color = Color(0xFF555555)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Copy")
-                    }
-                    TextButton(
-                        onClick = {
-                            shareText(context, "${record.registrationNumber} - Order #${order.orderNumber}", order.orderText)
+
+                        // Saved confirmation strip
+                        savedPdf?.let { pdf ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = ecColors.orderLinkGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Saved to ${pdf.displayLocation}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
                         }
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Share")
                     }
-                    Button(
-                        onClick = { activeOrderDialog = null },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ecColors.cyanAccent,
-                            contentColor = ecColors.onCyanAccent
-                        )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Action Bar: Download PDF | Open PDF | Share PDF | Official Govt Portal
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Close", fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { exportAndOptionally(null) },
+                                enabled = !isExportingPdf,
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ecColors.cyanAccent,
+                                    contentColor = ecColors.onCyanAccent
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("order_sheet_download_pdf_button")
+                            ) {
+                                if (isExportingPdf) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ecColors.onCyanAccent
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (savedPdf != null) "Save Again" else "Download PDF",
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    exportAndOptionally { pdf ->
+                                        if (!CourtOrderPdfExporter.openPdf(context, pdf.shareUri)) {
+                                            onShowMessage("No PDF viewer app found on this device.")
+                                        }
+                                    }
+                                },
+                                enabled = !isExportingPdf,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("order_sheet_open_pdf_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureAsPdf,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open PDF", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    exportAndOptionally { pdf ->
+                                        CourtOrderPdfExporter.sharePdf(
+                                            context,
+                                            pdf.shareUri,
+                                            "${record.registrationNumber} - Order #${order.orderNumber}"
+                                        )
+                                    }
+                                },
+                                enabled = !isExportingPdf,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("order_sheet_share_pdf_button")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Share PDF", style = MaterialTheme.typography.labelSmall)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    activeOrderDialog = null
+                                    onOpenLivePortal(
+                                        LivePortalRequest(
+                                            section = LivePortalSection.COURT_ORDERS,
+                                            queryHint = record.cnrNumber
+                                        )
+                                    )
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("order_sheet_govt_portal_button")
+                            ) {
+                                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Official Portal", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
             }
-        )
+        }
     }
 
     // Modal 2: Daily Business Date Proceedings Viewer

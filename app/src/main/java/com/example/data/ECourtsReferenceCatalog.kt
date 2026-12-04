@@ -242,7 +242,7 @@ object ECourtsReferenceCatalog {
         )
     }
 
-    // Exact 3-division grouped courts for District Court, Palwal from screenshots
+    // Exact 3-division official grouped courts for District Court, Palwal matching eCourts Services directory
     val palwalDistrictCourtGrouped: List<GroupedCourtItem> = listOf(
         GroupedCourtItem("--------District and Session Court, Palwal--------", isHeader = true),
         GroupedCourtItem("1-Raj Gupta-District and Sessions Judge"),
@@ -253,27 +253,27 @@ object ECourtsReferenceCatalog {
         GroupedCourtItem("15-Sh. Prateek Jain-Additional District and Sessions Judge"),
         GroupedCourtItem("21-Sh. Hem Raj Mittal-Additional District and Sessions Judge"),
         GroupedCourtItem("--------Civil Judge Senior Division, Palwal--------", isHeader = true),
-        GroupedCourtItem("2-Sh. Pardeep Choudhry-Civil Judge (Sr. Divn.)"),
-        GroupedCourtItem("3-Ms. Kavita Kamboj-Addl. Civil Judge (Sr. Divn.)"),
-        GroupedCourtItem("8-Sh. Harish Sabharwal-Civil Judge (Jr. Divn.)"),
-        GroupedCourtItem("10-Ms. Manpreet Kaur-Civil Judge (Jr. Divn.)"),
-        GroupedCourtItem("11-Ms. Pratibha-Civil Judge (Jr. Divn.)"),
-        GroupedCourtItem("12-Ms. Jyoti-Civil Judge (Jr. Divn.)"),
-        GroupedCourtItem("16-Sh. Anuj Kumar-Civil Judge (Jr. Divn.)"),
-        GroupedCourtItem("17-Ms. Kanika-Civil Judge (Jr. Divn.)"),
-        GroupedCourtItem("18-Sh. Sumit Garg-Civil Judge (Jr. Divn.)"),
-        GroupedCourtItem("19-Ms. Ritika-Civil Judge (Jr. Divn.)"),
+        GroupedCourtItem("1-Ms. Anjali Jain-Civil Judge (Senior Division)"),
+        GroupedCourtItem("2-Ms.Mansi Dhiman-Additional Civil Judge (Senior Division)"),
+        GroupedCourtItem("4-Ms. Aakriti Verma-Civil Judge (Junior Division)"),
+        GroupedCourtItem("10-Ms.Sakshi Saini-Civil Judge (Junior Division)"),
+        GroupedCourtItem("11-Ms.Seema-Additional Civil Judge (Senior Division)"),
+        GroupedCourtItem("16-Sh.Chanderkant Yadav-Civil Judge (Junior Division)"),
+        GroupedCourtItem("18-Sh. Devansh Kumar Singh-Civil Judge (Junior Division)"),
+        GroupedCourtItem("19-Ms. Bipasha Khatana-Civil Judge (Junior Division)"),
+        GroupedCourtItem("20-Ms. Shashi Himshikha-Civil Judge (Junior Division)"),
+        GroupedCourtItem("22-Ms. Divya Kalia-Civil Judge (Junior Division)"),
         GroupedCourtItem("--------Chief Judicial Magistrate, Palwal--------", isHeader = true),
-        GroupedCourtItem("4-Sh. Amit Gautam-Chief Judicial Magistrate"),
-        GroupedCourtItem("7-Sh. Pardeep Choudhry-Addl. Chief Judicial Magistrate"),
-        GroupedCourtItem("9-Ms. Kavita Kamboj-Sub Divisional Judicial Magistrate"),
-        GroupedCourtItem("20-Sh. Harish Sabharwal-Judicial Magistrate Ist Class"),
-        GroupedCourtItem("22-Ms. Manpreet Kaur-Judicial Magistrate Ist Class"),
-        GroupedCourtItem("23-Ms. Pratibha-Judicial Magistrate Ist Class"),
-        GroupedCourtItem("24-Ms. Jyoti-Judicial Magistrate Ist Class"),
-        GroupedCourtItem("25-Sh. Anuj Kumar-Judicial Magistrate Ist Class"),
-        GroupedCourtItem("26-Ms. Kanika-Judicial Magistrate Ist Class"),
-        GroupedCourtItem("27-Sh. Sumit Garg-Judicial Magistrate Ist Class")
+        GroupedCourtItem("1-Ms. Anjali Jain-Additional Chief Judicial Magistrate"),
+        GroupedCourtItem("2-Ms.Mansi Dhiman-Chief Judicial Magistrate"),
+        GroupedCourtItem("4-Ms. Aakriti Verma-Judicial Magistrate - Ist Class"),
+        GroupedCourtItem("10-Ms.Sakshi Saini-Judicial Magistrate - Ist Class"),
+        GroupedCourtItem("11-Ms.Seema-Principal Magistrate Juvenile Justice Board"),
+        GroupedCourtItem("16-Sh.Chanderkant Yadav-Judicial Magistrate - Ist Class"),
+        GroupedCourtItem("18-Sh. Devansh Kumar Singh-Judicial Magistrate - Ist Class"),
+        GroupedCourtItem("19-Ms. Bipasha Khatana-Judicial Magistrate - Ist Class"),
+        GroupedCourtItem("20-Ms. Shashi Himshikha-Judicial Magistrate - Ist Class"),
+        GroupedCourtItem("22-Ms. Divya Kalia-Judicial Magistrate - Ist Class")
     )
 
     val hodalComplexGrouped: List<GroupedCourtItem> = listOf(
