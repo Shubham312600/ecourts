@@ -1,6 +1,8 @@
 package com.example.ai
 
 import android.util.Log
+import com.example.BuildConfig
+import com.example.firebase.AppCheckDiagnostics
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -13,10 +15,12 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
@@ -259,6 +263,44 @@ class AiCourtController {
         createSummarizerModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
+    private fun isAppCheckError(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return "app check" in msg || "appcheck" in msg || "attestation" in msg
+    }
+
+    private suspend fun refreshAppCheckTokenOrThrow(original: Exception) {
+        val buildType = if (BuildConfig.DEBUG) "debug" else "release"
+        val provider = AppCheckDiagnostics.providerLabel
+        try {
+            val token = withTimeout(15_000L) {
+                FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+            }
+            if (token.token.isBlank()) {
+                throw IllegalStateException("Firebase App Check returned an empty token ($provider / $buildType).")
+            }
+            Log.d(TAG, "Forced App Check token refresh succeeded ($provider / $buildType).")
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.e(TAG, "App Check token refresh timed out ($provider / $buildType)", timeout)
+            throw IllegalStateException(
+                "Firebase App Check timed out ($provider, $buildType build). Check your internet connection and try again.",
+                timeout
+            )
+        } catch (refreshError: CancellationException) {
+            throw refreshError
+        } catch (refreshError: Exception) {
+            val underlying = refreshError.localizedMessage
+                ?: AppCheckDiagnostics.lastWarmupError
+                ?: original.localizedMessage
+                ?: "Unknown App Check error"
+            Log.e(TAG, "App Check token refresh failed ($provider / $buildType): $underlying", refreshError)
+            throw IllegalStateException(
+                "Firebase App Check failed ($provider, $buildType build): $underlying",
+                refreshError
+            )
+        }
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
@@ -287,6 +329,26 @@ class AiCourtController {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isAppCheckError(e)) {
+                Log.w(TAG, "App Check token rejected; forcing token refresh and retrying primary model once", e)
+                refreshAppCheckTokenOrThrow(e)
+                try {
+                    return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+                } catch (retryError: CancellationException) {
+                    throw retryError
+                } catch (retryError: Exception) {
+                    if (isAppCheckError(retryError)) {
+                        val buildType = if (BuildConfig.DEBUG) "debug" else "release"
+                        val provider = AppCheckDiagnostics.providerLabel
+                        val warmupHint = AppCheckDiagnostics.lastWarmupError?.let { " ($it)" }.orEmpty()
+                        throw IllegalStateException(
+                            "Firebase App Check token rejected ($provider, $buildType build)$warmupHint. Ensure device date/time is automatic and Google Play Services is up to date.",
+                            retryError
+                        )
+                    }
+                    throw retryError
+                }
+            }
             if (!isTransientAiFailure(e)) {
                 throw e
             }
