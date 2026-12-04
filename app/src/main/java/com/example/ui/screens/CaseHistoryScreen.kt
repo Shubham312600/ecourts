@@ -117,6 +117,7 @@ fun CaseHistoryScreen(
     onOpenLocator: (courtQuery: String) -> Unit,
     onAskAiAboutCase: (CaseHistoryRecord) -> Unit,
     onOpenLivePortal: (LivePortalRequest) -> Unit,
+    onDownloadOrderPdf: suspend (CaseHistoryRecord, InterimOrderEntry) -> Result<SavedPdfResult>,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -315,23 +316,31 @@ fun CaseHistoryScreen(
                     KeyValueTableRow("Next Hearing Date", record.nextHearingDate)
                     KeyValueTableRow("Case Stage", record.caseStage)
                     KeyValueTableRow("Court Number and Judge", record.courtNumberAndJudge)
-                    KeyValueLinkRow(
-                        label = "Last Order",
-                        linkText = "Copy of order",
-                        onClick = {
-                            activeOrderDialog = record.interimOrders.lastOrNull()
-                        },
-                        testTagName = "case_status_copy_of_order_link"
-                    )
-                    KeyValueLinkRow(
-                        label = "Last Business Date",
-                        linkText = record.lastBusinessDate,
-                        onClick = {
-                            activeBusinessDialog = record.history.lastOrNull()
-                        },
-                        showDivider = false,
-                        testTagName = "case_status_last_business_date_link"
-                    )
+                    if (record.interimOrders.isNotEmpty()) {
+                        KeyValueLinkRow(
+                            label = "Last Order",
+                            linkText = "Copy of order",
+                            onClick = {
+                                activeOrderDialog = record.interimOrders.lastOrNull()
+                            },
+                            testTagName = "case_status_copy_of_order_link"
+                        )
+                    } else {
+                        KeyValueTableRow("Last Order", "Not uploaded yet")
+                    }
+                    if (record.history.isNotEmpty()) {
+                        KeyValueLinkRow(
+                            label = "Last Business Date",
+                            linkText = record.lastBusinessDate.ifBlank { record.history.last().businessDate },
+                            onClick = {
+                                activeBusinessDialog = record.history.lastOrNull()
+                            },
+                            showDivider = false,
+                            testTagName = "case_status_last_business_date_link"
+                        )
+                    } else {
+                        KeyValueTableRow("Last Business Date", record.lastBusinessDate.ifBlank { "-" }, showDivider = false)
+                    }
                 }
             }
 
@@ -482,29 +491,38 @@ fun CaseHistoryScreen(
                             )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        record.acts.forEachIndexed { idx, act ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = act.actName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                        if (record.acts.isEmpty()) {
+                            Text(
+                                text = "No Acts listed on eCourts for this case.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            )
+                        } else {
+                            record.acts.forEachIndexed { idx, act ->
+                                Row(
                                     modifier = Modifier
-                                        .weight(0.55f)
-                                        .padding(end = 8.dp)
-                                )
-                                Text(
-                                    text = act.sections,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(0.45f)
-                                )
-                            }
-                            if (idx < record.acts.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = act.actName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .weight(0.55f)
+                                            .padding(end = 8.dp)
+                                    )
+                                    Text(
+                                        text = act.sections,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.45f)
+                                    )
+                                }
+                                if (idx < record.acts.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                }
                             }
                         }
                     }
@@ -584,46 +602,55 @@ fun CaseHistoryScreen(
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        record.history.forEachIndexed { idx, h ->
-                            Row(
-                                modifier = Modifier
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Text(
-                                    text = h.judge,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                        if (record.history.isEmpty()) {
+                            Text(
+                                text = "No hearing history rows returned yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            )
+                        } else {
+                            record.history.forEachIndexed { idx, h ->
+                                Row(
                                     modifier = Modifier
-                                        .width(155.dp)
-                                        .padding(end = 8.dp)
-                                )
-                                Text(
-                                    text = h.businessDate,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ecColors.orderLinkGreen,
-                                    textDecoration = TextDecoration.Underline,
-                                    modifier = Modifier
-                                        .width(105.dp)
-                                        .clickable { activeBusinessDialog = h }
-                                        .testTag("history_business_date_$idx")
-                                )
-                                Text(
-                                    text = h.nextHearingDate,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.width(110.dp)
-                                )
-                                Text(
-                                    text = h.purpose,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.width(140.dp)
-                                )
-                            }
-                            if (idx < record.history.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = h.judge,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .width(155.dp)
+                                            .padding(end = 8.dp)
+                                    )
+                                    Text(
+                                        text = h.businessDate,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ecColors.orderLinkGreen,
+                                        textDecoration = TextDecoration.Underline,
+                                        modifier = Modifier
+                                            .width(105.dp)
+                                            .clickable { activeBusinessDialog = h }
+                                            .testTag("history_business_date_$idx")
+                                    )
+                                    Text(
+                                        text = h.nextHearingDate,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.width(110.dp)
+                                    )
+                                    Text(
+                                        text = h.purpose,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.width(140.dp)
+                                    )
+                                }
+                                if (idx < record.history.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                }
                             }
                         }
                     }
@@ -669,40 +696,49 @@ fun CaseHistoryScreen(
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        record.interimOrders.forEachIndexed { idx, order ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { activeOrderDialog = order }
-                                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = order.orderNumber.toString(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(0.28f)
-                                )
-                                Text(
-                                    text = order.orderDate,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(0.42f)
-                                )
-                                Text(
-                                    text = "ORDER",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ecColors.orderLinkGreen,
-                                    textDecoration = TextDecoration.Underline,
-                                    textAlign = TextAlign.End,
+                        if (record.interimOrders.isEmpty()) {
+                            Text(
+                                text = "No interim orders uploaded on eCourts for this case yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            )
+                        } else {
+                            record.interimOrders.forEachIndexed { idx, order ->
+                                Row(
                                     modifier = Modifier
-                                        .weight(0.30f)
-                                        .testTag("interim_order_link_${order.orderNumber}")
-                                )
-                            }
-                            if (idx < record.interimOrders.lastIndex) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                        .fillMaxWidth()
+                                        .clickable { activeOrderDialog = order }
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = order.orderNumber.toString(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.28f)
+                                    )
+                                    Text(
+                                        text = order.orderDate,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.42f)
+                                    )
+                                    Text(
+                                        text = if (!order.livePdfUrl.isNullOrBlank() || order.livePdfParams.isNotEmpty()) "PDF ORDER" else "ORDER",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ecColors.orderLinkGreen,
+                                        textDecoration = TextDecoration.Underline,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier
+                                            .weight(0.30f)
+                                            .testTag("interim_order_link_${order.orderNumber}")
+                                    )
+                                }
+                                if (idx < record.interimOrders.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                }
                             }
                         }
 
@@ -746,7 +782,7 @@ fun CaseHistoryScreen(
         }
     }
 
-    // Modal 1: Official White A4 Legal Court Order Sheet Viewer + Real PDF Export
+    // Modal 1: Official White A4 Legal Court Order Sheet Viewer + Real Govt/A4 PDF Download
     activeOrderDialog?.let { order ->
         var savedPdf by remember(order.orderNumber, order.orderDate) { mutableStateOf<SavedPdfResult?>(null) }
         var isExportingPdf by remember(order.orderNumber, order.orderDate) { mutableStateOf(false) }
@@ -776,16 +812,14 @@ fun CaseHistoryScreen(
             }
             scope.launch {
                 isExportingPdf = true
-                val res = withContext(Dispatchers.IO) {
-                    CourtOrderPdfExporter.exportOrderPdf(context, record, order)
-                }
+                val res = onDownloadOrderPdf(record, order)
                 isExportingPdf = false
                 res.onSuccess { pdf ->
                     savedPdf = pdf
                     onShowMessage("PDF saved to ${pdf.displayLocation}")
                     action?.invoke(pdf)
                 }.onFailure { err ->
-                    onShowMessage("Could not generate PDF: ${err.localizedMessage ?: "unknown error"}")
+                    onShowMessage("Could not download PDF: ${err.localizedMessage ?: "unknown error"}")
                 }
             }
         }

@@ -73,7 +73,7 @@ enum class CaseSearchMode(
     FIR_NUMBER("FIR Number", "Search by FIR Number", "Police station & FIR no.", "Enter FIR number"),
     ADVOCATE("Advocate", "Search by Advocate", "Advocate, Bar Code or Date", "Enter advocate name"),
     ACT("Act", "Search by Act Type", "Statute, Act & Section", "Search Act"),
-    CASE_TYPE("Case Type", "Search by Case Type", "66 official eCourts types", "Select Case Type"),
+    CASE_TYPE("Case Type", "Search by Case Type", "Live court case types", "Select Case Type"),
     CAVEAT("Caveat", "Caveat Search", "Caveator, caveatee or no.", "Enter caveator name"),
     PRE_TRIAL_APPLICATION("Pre Trial Application", "Pre Trial Application", "Remand, Bail or Application", "Enter FIR number"),
     CNR_NUMBER("CNR Number", "Search by CNR Number", "16-character eCourts CNR", "e.g., HRPL010105672026")
@@ -112,7 +112,7 @@ enum class LivePortalSection(val label: String, val url: String) {
     CAUSE_LIST("Cause List", "https://services.ecourts.gov.in/ecourtindia_v6/?p=cause_list/index"),
     COURT_ORDERS("Court Orders", "https://services.ecourts.gov.in/ecourtindia_v6/?p=courtorder/index"),
     HIGH_COURT("High Court", "https://hcservices.ecourts.gov.in/hcservices/"),
-    PALWAL_COURT("Palwal Court", "https://palwal.dcourts.gov.in/")
+    OFFICIAL_HOME("eCourts India", "https://services.ecourts.gov.in/ecourtindia_v6/")
 }
 
 data class LivePortalRequest(
@@ -120,6 +120,33 @@ data class LivePortalRequest(
     val url: String = section.url,
     val title: String = "Official eCourts Portal — ${section.label}",
     val queryHint: String? = null
+)
+
+/**
+ * Live dropdown option fetched directly from official eCourts India servers.
+ */
+data class ECourtsOption(
+    val code: String,
+    val label: String,
+    val isHeader: Boolean = false
+)
+
+/**
+ * Parameters extracted from official eCourts `viewHistory(...)` links so tapping any
+ * live Cause List or Case Status row loads the real 9-section Case History from eCourts.
+ */
+data class LiveCaseHistoryArgs(
+    val tier: CourtTier,
+    val stateCode: String,
+    val distCode: String,
+    val courtComplexCode: String,
+    val courtCode: String,
+    val caseNo: String,
+    val cino: String,
+    val hideParty: String = "",
+    val searchFlag: String = "CScaseNumber",
+    val searchBy: String = "",
+    val nationalCourtCode: String = ""
 )
 
 fun parseCourtTier(raw: String?): CourtTier =
@@ -190,7 +217,8 @@ data class UserPreferences(
 
 data class GroupedCourtItem(
     val label: String,
-    val isHeader: Boolean = false
+    val isHeader: Boolean = false,
+    val code: String = ""
 )
 
 data class CourtComplexInfo(
@@ -199,9 +227,9 @@ data class CourtComplexInfo(
     val district: String,
     val courtTier: CourtTier,
     val address: String,
-    val latitude: Double,
-    val longitude: Double,
-    val courtHalls: List<String>,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val courtHalls: List<String> = emptyList(),
     val groupedCourts: List<GroupedCourtItem> = courtHalls.map { GroupedCourtItem(it, false) }
 )
 
@@ -238,7 +266,9 @@ data class InterimOrderEntry(
     val stenoCredit: String = "",
     val digitalSignatureName: String = "",
     val digitalSignatureDate: String = "",
-    val highlightedDate: String = ""
+    val highlightedDate: String = "",
+    val livePdfUrl: String? = null,
+    val livePdfParams: Map<String, String> = emptyMap()
 )
 
 data class CaseHistoryRecord(
@@ -355,7 +385,8 @@ data class DirectoryCaseRecord(
     val courtEstablishment: String = "",
     val acts: List<CaseActEntry> = emptyList(),
     val history: List<HearingHistoryEntry> = emptyList(),
-    val interimOrders: List<InterimOrderEntry> = emptyList()
+    val interimOrders: List<InterimOrderEntry> = emptyList(),
+    val liveHistoryArgs: LiveCaseHistoryArgs? = null
 )
 
 data class CauseListEntry(
@@ -377,7 +408,10 @@ data class CauseListEntry(
     val courtTier: CourtTier,
     val judgeDesignation: String = "",
     val stageGroup: String = stage,
-    val caseType: String = ""
+    val caseType: String = "",
+    val nextDateUnderCaseNo: String = "",
+    val respondentAdvocate: String = "",
+    val liveHistoryArgs: LiveCaseHistoryArgs? = null
 )
 
 data class ExecutedAction(

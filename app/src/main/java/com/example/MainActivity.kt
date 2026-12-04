@@ -6,17 +6,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,7 +35,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -39,6 +49,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutUser
 import com.example.data.AppTab
 import com.example.data.CasesRepository
+import com.example.data.GroupedCourtItem
 import com.example.data.UiState
 import com.example.firebase.configureAppCheck
 import com.example.ui.components.AddCaseDialog
@@ -143,6 +154,18 @@ private fun AuthenticatedECourtsApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val stateLabels = remember(uiState.liveStates) { uiState.liveStates.map { it.label } }
+    val districtLabels = remember(uiState.liveDistricts) { uiState.liveDistricts.map { it.label } }
+    val complexLabels = remember(uiState.liveComplexes) { uiState.liveComplexes.map { it.label } }
+    val groupedCourts = remember(uiState.liveCauseListCourts) {
+        uiState.liveCauseListCourts.map {
+            GroupedCourtItem(label = it.label, isHeader = it.isHeader, code = it.code)
+        }
+    }
+    val caseTypeLabels = remember(uiState.liveCaseTypes) { uiState.liveCaseTypes.map { it.label } }
+    val policeStationLabels = remember(uiState.livePoliceStations) { uiState.livePoliceStations.map { it.label } }
+    val actLabels = remember(uiState.liveActs) { uiState.liveActs.map { it.label } }
+
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
         if (!msg.isNullOrBlank()) {
@@ -222,7 +245,10 @@ private fun AuthenticatedECourtsApp(
                             onOpenDrawer = { scope.launch { drawerState.open() } },
                             onSelectCourtTier = viewModel::switchCourtTier,
                             onAddCaseClick = { viewModel.openAddCaseDialog() },
-                            onSyncClick = { viewModel.showMessage("Cloud sync active (${savedCases.size} cases).") },
+                            onSyncClick = {
+                                viewModel.refreshLiveJurisdiction()
+                                viewModel.showMessage("Syncing live eCourts data & cloud cases (${savedCases.size})…")
+                            },
                             onSignOutClick = performSignOut
                         )
                     },
@@ -278,6 +304,9 @@ private fun AuthenticatedECourtsApp(
                                         onOpenLocator = viewModel::openLocatorFromCaseHistory,
                                         onAskAiAboutCase = viewModel::askAiAboutCaseHistory,
                                         onOpenLivePortal = viewModel::openLivePortal,
+                                        onDownloadOrderPdf = { rec, order ->
+                                            viewModel.downloadOrderPdf(context, rec, order)
+                                        },
                                         onShowMessage = viewModel::showMessage
                                     )
                                 }
@@ -288,6 +317,10 @@ private fun AuthenticatedECourtsApp(
                                         preferences = preferences,
                                         savedCasesCount = savedCases.size,
                                         locatorQuery = uiState.locatorSearchQuery,
+                                        courtTier = uiState.courtTier,
+                                        selectedState = uiState.selectedState,
+                                        selectedDistrict = uiState.selectedDistrict,
+                                        liveComplexes = complexLabels,
                                         userEmail = userEmail,
                                         onBack = viewModel::closeDrawerDestination,
                                         onLocatorQueryChange = viewModel::updateLocatorSearchQuery,
@@ -302,12 +335,13 @@ private fun AuthenticatedECourtsApp(
                                     when (uiState.activeTab) {
                                         AppTab.AI -> AiAssistantScreen(
                                             courtTier = uiState.courtTier,
-                                            currentState = uiState.caseStatusState,
-                                            currentDistrict = uiState.caseStatusDistrict,
+                                            currentState = uiState.selectedState,
+                                            currentDistrict = uiState.selectedDistrict,
                                             savedCases = savedCases,
                                             messages = uiState.chatMessages,
                                             isBusy = uiState.isAiBusy,
                                             voiceAutoSend = preferences.voiceAutoSend,
+                                            lastAiErrorRaw = uiState.lastAiErrorRaw,
                                             onSendPrompt = viewModel::sendAiPrompt,
                                             onNavigateToTab = viewModel::selectTab,
                                             onVoiceError = viewModel::showMessage
@@ -315,9 +349,15 @@ private fun AuthenticatedECourtsApp(
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(
                                             courtTier = uiState.courtTier,
-                                            selectedState = uiState.caseStatusState,
-                                            selectedDistrict = uiState.caseStatusDistrict,
-                                            selectedComplex = uiState.caseStatusComplex,
+                                            states = stateLabels,
+                                            districts = districtLabels,
+                                            complexes = complexLabels,
+                                            caseTypes = caseTypeLabels,
+                                            policeStations = policeStationLabels,
+                                            acts = actLabels,
+                                            selectedState = uiState.selectedState,
+                                            selectedDistrict = uiState.selectedDistrict,
+                                            selectedComplex = uiState.selectedComplex,
                                             activeSearchMode = uiState.activeSearchMode,
                                             query = uiState.caseStatusQuery,
                                             year = uiState.caseStatusYear,
@@ -334,11 +374,21 @@ private fun AuthenticatedECourtsApp(
                                             selectedCaveatSearchType = uiState.selectedCaveatSearchType,
                                             caveateeText = uiState.caveateeText,
                                             validationError = uiState.caseStatusValidationError,
+                                            liveSyncError = uiState.liveSyncError,
+                                            lastSyncedTime = uiState.lastSyncedTime,
+                                            isLoadingStates = uiState.isLoadingStates,
+                                            isLoadingDistricts = uiState.isLoadingDistricts,
+                                            isLoadingComplexes = uiState.isLoadingComplexes,
+                                            isLoadingComplexMetadata = uiState.isLoadingComplexMetadata,
+                                            isSubmitting = uiState.isSubmittingCaseStatus,
+                                            captchaBitmap = uiState.captchaBitmap,
+                                            captchaInput = uiState.captchaInput,
+                                            isLoadingCaptcha = uiState.isLoadingCaptcha,
                                             results = uiState.caseStatusResults,
                                             hasSearched = uiState.hasSearchedCaseStatus,
-                                            onSelectState = viewModel::updateCaseStatusState,
-                                            onSelectDistrict = viewModel::updateCaseStatusDistrict,
-                                            onSelectComplex = viewModel::updateCaseStatusComplex,
+                                            onSelectState = viewModel::selectStateByLabel,
+                                            onSelectDistrict = viewModel::selectDistrictByLabel,
+                                            onSelectComplex = viewModel::selectComplexByLabel,
                                             onOpenMode = viewModel::openCaseSearchMode,
                                             onCloseMode = viewModel::closeCaseSearchMode,
                                             onQueryChange = viewModel::updateCaseStatusQuery,
@@ -351,10 +401,14 @@ private fun AuthenticatedECourtsApp(
                                             onAdvocateSearchByChange = viewModel::updateAdvocateSearchBy,
                                             onAdvocateDateChange = viewModel::updateAdvocateDateDisplay,
                                             onActSearchTextChange = viewModel::updateActSearchText,
+                                            onSearchLiveActs = viewModel::searchLiveActs,
                                             onActNameChange = viewModel::updateSelectedActName,
                                             onUnderSectionChange = viewModel::updateUnderSection,
                                             onCaveatSearchTypeChange = viewModel::updateCaveatSearchType,
                                             onCaveateeChange = viewModel::updateCaveateeText,
+                                            onCaptchaInputChange = viewModel::updateCaptchaInput,
+                                            onRefreshCaptcha = viewModel::refreshCaptcha,
+                                            onRefreshLiveJurisdiction = viewModel::refreshLiveJurisdiction,
                                             onExecuteSearch = { viewModel.executeCaseStatusSearch() },
                                             onResetForm = viewModel::resetCaseStatusForm,
                                             onOpenCaseHistory = viewModel::openCaseHistory,
@@ -364,23 +418,39 @@ private fun AuthenticatedECourtsApp(
 
                                         AppTab.CAUSE_LIST -> CauseListScreen(
                                             courtTier = uiState.courtTier,
-                                            selectedState = uiState.causeListState,
-                                            selectedDistrict = uiState.causeListDistrict,
-                                            selectedComplex = uiState.causeListComplex,
-                                            selectedCourtHall = uiState.causeListCourtHall,
+                                            states = stateLabels,
+                                            districts = districtLabels,
+                                            complexes = complexLabels,
+                                            groupedCourts = groupedCourts,
+                                            selectedState = uiState.selectedState,
+                                            selectedDistrict = uiState.selectedDistrict,
+                                            selectedComplex = uiState.selectedComplex,
+                                            selectedCourtHall = uiState.selectedCourtHall,
                                             dateIso = uiState.causeListDateIso,
                                             selectedType = uiState.selectedCauseListType,
                                             entries = uiState.causeListResults,
                                             hasFetched = uiState.hasFetchedCauseList,
                                             inlineSearchQuery = uiState.causeListInlineSearch,
-                                            onSelectState = viewModel::updateCauseListState,
-                                            onSelectDistrict = viewModel::updateCauseListDistrict,
-                                            onSelectComplex = viewModel::updateCauseListComplex,
-                                            onSelectCourtHall = viewModel::updateCauseListCourtHall,
+                                            isLoadingStates = uiState.isLoadingStates,
+                                            isLoadingDistricts = uiState.isLoadingDistricts,
+                                            isLoadingComplexes = uiState.isLoadingComplexes,
+                                            isLoadingCourts = uiState.isLoadingCourts,
+                                            isSubmitting = uiState.isSubmittingCauseList,
+                                            captchaBitmap = uiState.captchaBitmap,
+                                            captchaInput = uiState.captchaInput,
+                                            isLoadingCaptcha = uiState.isLoadingCaptcha,
+                                            liveSyncError = uiState.liveSyncError,
+                                            lastSyncedTime = uiState.lastSyncedTime,
+                                            onSelectState = viewModel::selectStateByLabel,
+                                            onSelectDistrict = viewModel::selectDistrictByLabel,
+                                            onSelectComplex = viewModel::selectComplexByLabel,
+                                            onSelectCourtHall = viewModel::selectCauseListCourtByLabel,
                                             onSelectDate = viewModel::updateCauseListDate,
+                                            onCaptchaInputChange = viewModel::updateCaptchaInput,
+                                            onRefreshCaptcha = viewModel::refreshCaptcha,
+                                            onRefreshLiveJurisdiction = viewModel::refreshLiveJurisdiction,
                                             onFetchCauseList = { viewModel.fetchCauseList(it) },
                                             onInlineSearchChange = viewModel::updateCauseListInlineSearch,
-                                            onRefreshCauseList = viewModel::refreshCauseList,
                                             onOpenCaseHistory = viewModel::openCaseHistory,
                                             onSaveEntry = viewModel::saveCauseListEntryToMyCases,
                                             onAskAiBrief = viewModel::askAiAboutCauseList,
@@ -415,6 +485,34 @@ private fun AuthenticatedECourtsApp(
                                     }
                                 }
                             }
+
+                            if (uiState.isLoadingCaseHistory) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.35f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        tonalElevation = 6.dp
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            CircularProgressIndicator()
+                                            Text(
+                                                text = "Fetching live 9-section Case History…",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -424,9 +522,11 @@ private fun AuthenticatedECourtsApp(
         if (uiState.showAddCaseDialog) {
             AddCaseDialog(
                 defaultTier = uiState.courtTier,
-                defaultState = uiState.caseStatusState,
-                defaultDistrict = uiState.caseStatusDistrict,
-                defaultComplex = uiState.causeListComplex,
+                defaultState = uiState.selectedState,
+                defaultDistrict = uiState.selectedDistrict,
+                defaultComplex = uiState.selectedComplex,
+                liveStates = stateLabels,
+                liveDistricts = districtLabels,
                 prefillDateIso = uiState.addCasePrefillDate,
                 onDismiss = viewModel::closeAddCaseDialog,
                 onSave = viewModel::createManualCase

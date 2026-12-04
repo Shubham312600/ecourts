@@ -77,7 +77,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.CourtComplexInfo
 import com.example.data.CourtTier
 import com.example.data.DrawerDestination
 import com.example.data.IndianCourtDirectory
@@ -216,6 +215,10 @@ fun DrawerToolScreen(
     preferences: UserPreferences,
     savedCasesCount: Int,
     locatorQuery: String,
+    courtTier: CourtTier,
+    selectedState: String,
+    selectedDistrict: String,
+    liveComplexes: List<String>,
     userEmail: String?,
     onBack: () -> Unit,
     onLocatorQueryChange: (String) -> Unit,
@@ -275,13 +278,17 @@ fun DrawerToolScreen(
             )
             DrawerDestination.COURT_COMPLEX_LOCATOR -> CourtLocatorContent(
                 query = locatorQuery,
+                courtTier = courtTier,
+                selectedState = selectedState,
+                selectedDistrict = selectedDistrict,
+                liveComplexes = liveComplexes,
                 onQueryChange = onLocatorQueryChange
             )
             DrawerDestination.HELP -> InfoCardContent(
                 title = "How to Command eCourts AI",
                 paragraphs = listOf(
-                    "eCourts AI replaces the traditional static home screen with a full-app AI Command Center powered by Gemini via Firebase AI Logic.",
-                    "Try saying or typing commands such as: \"Switch to High Court\", \"Check today's civil cause list for Delhi Tis Hazari\", \"Search case status by party name Sharma\", \"Add case CS/501/2026 for 2026-12-15\", or \"Locate Bombay High Court\".",
+                    "eCourts AI connects directly to official Indian Government eCourts servers to synchronize States, Districts, Court Complexes, live Judge rosters, daily Civil & Criminal Cause Lists, Case Status, Case History, and signed PDF orders.",
+                    "Use the AI Command Center to say or type commands such as: \"Switch to High Court\", \"Prepare today's civil cause list\", \"Show my cases scheduled for today\", or \"Add a new case\".",
                     "Tap any executed action card inside the chat stream to jump directly to the updated screen, or use the bottom navigation tabs manually anytime."
                 )
             )
@@ -297,7 +304,7 @@ fun DrawerToolScreen(
                 title = "Legal Disclaimer",
                 paragraphs = listOf(
                     "eCourts AI is an independent legal productivity and case-tracking companion application and is not affiliated with, endorsed by, or officially operated by the eCommittee, Supreme Court of India, or any government judiciary body.",
-                    "The built-in court directory provides structured Indian District and High Court references for fast tracking and AI workflow testing. Always verify official court orders, certified copies, and live CAPTCHA-protected status directly on services.ecourts.gov.in or the respective High Court portal."
+                    "Jurisdiction rosters, cause lists, case status records, and court orders are fetched live from official eCourts India portals (services.ecourts.gov.in and hcservices.ecourts.gov.in) on your behalf. Always verify certified copies and final orders directly with the respective Court Registry."
                 )
             )
             DrawerDestination.CONTACT_US -> ContactUsContent()
@@ -498,18 +505,23 @@ private fun PersonalizeToolContent(
 ) {
     var tier by remember(preferences) { mutableStateOf(preferences.tierEnum) }
     var state by remember(preferences) {
-        mutableStateOf(preferences.defaultState?.takeIf { it.isNotBlank() } ?: IndianCourtDirectory.statesForTier(tier).first())
+        mutableStateOf(
+            preferences.defaultState?.takeIf { it.isNotBlank() }
+                ?: IndianCourtDirectory.fallbackStatesForTier(tier).firstOrNull().orEmpty()
+        )
     }
     var district by remember(preferences) {
-        mutableStateOf(preferences.defaultDistrict?.takeIf { it.isNotBlank() } ?: IndianCourtDirectory.districtsFor(tier, state).firstOrNull().orEmpty())
+        mutableStateOf(
+            preferences.defaultDistrict?.takeIf { it.isNotBlank() }
+                ?: IndianCourtDirectory.fallbackDistrictsFor(tier, state).firstOrNull().orEmpty()
+        )
     }
     var complex by remember(preferences) {
-        mutableStateOf(preferences.defaultCourtComplex?.takeIf { it.isNotBlank() } ?: IndianCourtDirectory.complexesFor(tier, state, district).firstOrNull()?.name.orEmpty())
+        mutableStateOf(preferences.defaultCourtComplex.orEmpty())
     }
 
-    val states = IndianCourtDirectory.statesForTier(tier)
-    val districts = IndianCourtDirectory.districtsFor(tier, state)
-    val complexes = IndianCourtDirectory.complexesFor(tier, state, district).map { it.name }
+    val states = remember(tier) { IndianCourtDirectory.fallbackStatesForTier(tier) }
+    val districts = remember(tier, state) { IndianCourtDirectory.fallbackDistrictsFor(tier, state) }
 
     Column(
         modifier = Modifier
@@ -528,15 +540,20 @@ private fun PersonalizeToolContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Default Court Jurisdiction", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "When the app launches, it automatically syncs live rosters from official eCourts India for your preferred jurisdiction.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CourtTier.entries.forEach { t ->
                         val active = t == tier
                         OutlinedButton(
                             onClick = {
                                 tier = t
-                                state = IndianCourtDirectory.statesForTier(t).first()
-                                district = IndianCourtDirectory.districtsFor(t, state).firstOrNull().orEmpty()
-                                complex = IndianCourtDirectory.complexesFor(t, state, district).firstOrNull()?.name.orEmpty()
+                                state = IndianCourtDirectory.fallbackStatesForTier(t).firstOrNull().orEmpty()
+                                district = IndianCourtDirectory.fallbackDistrictsFor(t, state).firstOrNull().orEmpty()
+                                complex = ""
                             },
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = if (active) JudicialNavy else androidx.compose.ui.graphics.Color.Transparent,
@@ -555,8 +572,8 @@ private fun PersonalizeToolContent(
                     options = states,
                     onSelect = { s ->
                         state = s
-                        district = IndianCourtDirectory.districtsFor(tier, s).firstOrNull().orEmpty()
-                        complex = IndianCourtDirectory.complexesFor(tier, s, district).firstOrNull()?.name.orEmpty()
+                        district = IndianCourtDirectory.fallbackDistrictsFor(tier, s).firstOrNull().orEmpty()
+                        complex = ""
                     }
                 )
                 CourtDropdownSelector(
@@ -565,14 +582,17 @@ private fun PersonalizeToolContent(
                     options = districts,
                     onSelect = { d ->
                         district = d
-                        complex = IndianCourtDirectory.complexesFor(tier, state, d).firstOrNull()?.name.orEmpty()
+                        complex = ""
                     }
                 )
-                CourtDropdownSelector(
-                    label = "Default Court Complex",
-                    selectedValue = complex,
-                    options = complexes,
-                    onSelect = { complex = it }
+                OutlinedTextField(
+                    value = complex,
+                    onValueChange = { complex = it },
+                    label = { Text("Preferred Court Complex (Optional)") },
+                    placeholder = { Text("Leave blank to auto-pick first live complex") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 Button(
@@ -582,7 +602,7 @@ private fun PersonalizeToolContent(
                                 defaultCourtTier = tier.name,
                                 defaultState = state,
                                 defaultDistrict = district,
-                                defaultCourtComplex = complex
+                                defaultCourtComplex = complex.trim().takeIf { it.isNotEmpty() }
                             )
                         )
                     },
@@ -603,10 +623,18 @@ private fun PersonalizeToolContent(
 @Composable
 private fun CourtLocatorContent(
     query: String,
+    courtTier: CourtTier,
+    selectedState: String,
+    selectedDistrict: String,
+    liveComplexes: List<String>,
     onQueryChange: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val results = remember(query) { IndianCourtDirectory.locateComplexes(query = query) }
+    val filteredComplexes = remember(query, liveComplexes) {
+        val q = query.trim()
+        if (q.isEmpty()) liveComplexes
+        else liveComplexes.filter { it.contains(q, ignoreCase = true) }
+    }
 
     Column(
         modifier = Modifier
@@ -624,28 +652,92 @@ private fun CourtLocatorContent(
             modifier = Modifier.fillMaxWidth().testTag("locator_search_input")
         )
 
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
-        ) {
-            items(results, key = { "${it.state}_${it.name}" }) { complex ->
-                CourtComplexCard(
-                    complex = complex,
-                    onNavigate = {
-                        val geoUri = Uri.parse("geo:${complex.latitude},${complex.longitude}?q=${Uri.encode(complex.name + ", " + complex.address)}")
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, geoUri))
+        if (query.trim().isNotEmpty()) {
+            Button(
+                onClick = {
+                    val mapQuery = "${query.trim()} Court Complex India"
+                    val geoUri = Uri.parse("geo:0,0?q=${Uri.encode(mapQuery)}")
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = JudicialNavy,
+                    contentColor = OnJudicialNavy
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("locator_direct_maps_button")
+            ) {
+                Icon(Icons.Filled.Navigation, contentDescription = null, tint = BurnishedGold, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Search \"${query.trim()}\" in Google Maps")
+            }
+        }
+
+        Text(
+            text = if (selectedDistrict.isNotBlank()) {
+                "Live Synced Complexes • $selectedDistrict, $selectedState (${filteredComplexes.size})"
+            } else {
+                "Live Synced Court Complexes (${filteredComplexes.size})"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+
+        if (filteredComplexes.isEmpty()) {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "No matching complex in currently synced district.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Select any State & District in Case Status or Cause List to sync its live complexes, or tap the button above to search directly in Google Maps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                items(filteredComplexes, key = { it }) { complexName ->
+                    LiveCourtComplexCard(
+                        complexName = complexName,
+                        courtTier = courtTier,
+                        state = selectedState,
+                        district = selectedDistrict,
+                        onNavigate = {
+                            val searchTerm = listOf(complexName, selectedDistrict, selectedState, "India")
+                                .filter { it.isNotBlank() }
+                                .joinToString(", ")
+                            val geoUri = Uri.parse("geo:0,0?q=${Uri.encode(searchTerm)}")
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, geoUri))
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CourtComplexCard(
-    complex: CourtComplexInfo,
+private fun LiveCourtComplexCard(
+    complexName: String,
+    courtTier: CourtTier,
+    state: String,
+    district: String,
     onNavigate: () -> Unit
 ) {
     Card(
@@ -658,30 +750,23 @@ private fun CourtComplexCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer
             ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Text(
-                        text = complex.courtTier.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
                 Text(
-                    text = "${complex.courtHalls.size} Court Halls",
+                    text = courtTier.label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
-            Text(text = complex.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(text = complex.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = complexName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                text = listOf(district, state).filter { it.isNotBlank() }.joinToString(", "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             OutlinedButton(
                 onClick = onNavigate,
                 shape = RoundedCornerShape(10.dp),

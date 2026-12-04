@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -26,22 +29,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -50,18 +59,23 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,6 +85,7 @@ import com.example.data.AppTab
 import com.example.data.CourtTier
 import com.example.data.ExecutedAction
 import com.example.data.SavedCase
+import com.example.firebase.AppCheckDiagnostics
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
@@ -91,23 +106,28 @@ fun AiAssistantScreen(
     messages: List<AiChatMessage>,
     isBusy: Boolean,
     voiceAutoSend: Boolean,
+    lastAiErrorRaw: String?,
     onSendPrompt: (String) -> Unit,
     onNavigateToTab: (AppTab) -> Unit,
     onVoiceError: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
     val todaysCount = savedCases.count { it.nextHearingDate == todayIso }
+    val jurisdictionLabel = listOf(currentState, currentDistrict).filter { it.isNotBlank() }.joinToString(", ")
+        .ifBlank { "Syncing live…" }
 
     val quickCommands = listOf(
         QuickCommand("Today's Hearings", "Show my cases scheduled for today ($todayIso) and open the calendar"),
-        QuickCommand("Civil Cause List", "Fetch today's civil cause list for $currentState $currentDistrict and summarize it"),
-        QuickCommand("Search Party Sharma", "Search case status by party name Sharma"),
+        QuickCommand("Prepare Civil Cause List", "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim()),
+        QuickCommand("Live Case Search", "Open live Case Status search by Case Number"),
         QuickCommand("Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}", "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}"),
-        QuickCommand("Add New Case", "Add a new civil suit CS/512/2026 titled Verma vs Metro Infra in $currentState $currentDistrict with next hearing on ${LocalDate.now().plusDays(5).format(DateTimeFormatter.ISO_LOCAL_DATE)}"),
-        QuickCommand("Court Locator", "Locate court complexes in $currentState"),
+        QuickCommand("Add New Case", "Add a new case to My Cases for ${LocalDate.now().plusDays(5).format(DateTimeFormatter.ISO_LOCAL_DATE)}"),
+        QuickCommand("Court Locator", "Open Court Complex Locator"),
         QuickCommand("Export My Cases", "Open the Export tool so I can back up my cases")
     )
 
@@ -182,7 +202,7 @@ fun AiAssistantScreen(
                             color = OnJudicialNavy
                         )
                         Text(
-                            text = "${courtTier.label} • $currentState, $currentDistrict",
+                            text = "${courtTier.label} • $jurisdictionLabel",
                             style = MaterialTheme.typography.bodySmall,
                             color = OnJudicialNavy.copy(alpha = 0.85f),
                             maxLines = 1,
@@ -191,22 +211,102 @@ fun AiAssistantScreen(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = BurnishedGold.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .clickable { onNavigateToTab(AppTab.MY_CASES) }
-                        .testTag("ai_today_hearings_pill")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "$todaysCount Today",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BurnishedGold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    IconButton(
+                        onClick = { showDiagnosticsDialog = true },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("ai_diagnostics_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = "AI & App Check Diagnostics",
+                            tint = if (lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                OnJudicialNavy.copy(alpha = 0.9f)
+                            }
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = BurnishedGold.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .clickable { onNavigateToTab(AppTab.MY_CASES) }
+                            .testTag("ai_today_hearings_pill")
+                    ) {
+                        Text(
+                            text = "$todaysCount Today",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BurnishedGold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
+        }
+
+        if (showDiagnosticsDialog) {
+            val reportText = buildString {
+                appendLine("Provider: ${AppCheckDiagnostics.providerLabel}")
+                appendLine("Build Type: ${AppCheckDiagnostics.buildTypeLabel}")
+                appendLine("Package: ${AppCheckDiagnostics.packageName}")
+                appendLine("reCAPTCHA Key: ${AppCheckDiagnostics.siteKeyPrefix}")
+                appendLine("Init Error: ${AppCheckDiagnostics.lastInitError ?: "None"}")
+                appendLine("Last AI Error: ${lastAiErrorRaw ?: "None"}")
+            }
+            AlertDialog(
+                onDismissRequest = { showDiagnosticsDialog = false },
+                title = {
+                    Text(
+                        text = "AI & App Check Diagnostics",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DiagnosticRow("App Check Provider", AppCheckDiagnostics.providerLabel)
+                        DiagnosticRow("Build Variant", AppCheckDiagnostics.buildTypeLabel)
+                        DiagnosticRow("Package ID", AppCheckDiagnostics.packageName)
+                        DiagnosticRow("reCAPTCHA Site Key", AppCheckDiagnostics.siteKeyPrefix)
+                        DiagnosticRow("Init Status", AppCheckDiagnostics.lastInitError ?: "OK")
+                        DiagnosticRow("Last AI Request Error", lastAiErrorRaw ?: "None")
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "If Firebase App Check previously hit 'Too many attempts.' on an older APK, clear App Storage once in Android Settings → Apps → eCourts AI → Storage → Clear storage after installing this updated build so the cached backoff timer resets immediately.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("eCourts AI Diagnostics", reportText))
+                            onVoiceError("Copied AI Diagnostics report.")
+                        }
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiagnosticsDialog = false }) {
+                        Text("Close")
+                    }
+                }
+            )
         }
 
         // Chat Stream
@@ -497,5 +597,23 @@ private fun ChatBubbleItem(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DiagnosticRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }

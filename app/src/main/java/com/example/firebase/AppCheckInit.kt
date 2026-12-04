@@ -2,7 +2,6 @@ package com.example.firebase
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
 import com.example.R
@@ -17,8 +16,6 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
-private const val HARNESS_PREFS_NAME = "ecourts_appcheck_state"
-private const val KEY_INJECTED_DEBUG_TOKEN = "has_injected_debug_token"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 object AppCheckDiagnostics {
@@ -27,7 +24,19 @@ object AppCheckDiagnostics {
         internal set
 
     @Volatile
-    var lastWarmupError: String? = null
+    var siteKeyPrefix: String = "Not loaded"
+        internal set
+
+    @Volatile
+    var packageName: String = BuildConfig.APPLICATION_ID
+        internal set
+
+    @Volatile
+    var buildTypeLabel: String = if (BuildConfig.DEBUG) "debug" else "release"
+        internal set
+
+    @Volatile
+    var lastInitError: String? = null
         internal set
 
     @Volatile
@@ -36,15 +45,16 @@ object AppCheckDiagnostics {
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
+        AppCheckDiagnostics.packageName = context.packageName
+        AppCheckDiagnostics.buildTypeLabel = if (BuildConfig.DEBUG) "debug" else "release"
+
         // 1. Ensure FirebaseApp is initialized
         if (FirebaseApp.getApps(context).isEmpty()) {
             FirebaseApp.initializeApp(context)
         }
 
         val debugToken = if (BuildConfig.DEBUG) intent?.getStringExtra(DEBUG_TOKEN_EXTRA) else null
-        val harnessPrefs = context.getSharedPreferences(HARNESS_PREFS_NAME, Context.MODE_PRIVATE)
 
-        // Avoid tearing down an already-initialized provider on Activity recreation unless a new debug token arrives.
         if (AppCheckDiagnostics.isInstalled && debugToken.isNullOrEmpty()) {
             return
         }
@@ -61,54 +71,44 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
-                harnessPrefs.edit()
-                    .putBoolean(KEY_INJECTED_DEBUG_TOKEN, true)
-                    .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
                 Log.w(TAG, "No debug token found in Intent extra.")
             }
 
-            val hasInjectedToken = !debugToken.isNullOrEmpty() ||
-                harnessPrefs.getBoolean(KEY_INJECTED_DEBUG_TOKEN, false)
-
-            // Use DebugAppCheckProviderFactory on emulators or whenever the harness injected a debug token.
-            // If a debug APK is sideloaded directly onto a physical phone without an injected debug token,
-            // fall back to reCAPTCHA Enterprise so Firebase AI Logic does not reject an unregistered random UUID.
-            if (hasInjectedToken || isEmulator()) {
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
-                )
-                AppCheckDiagnostics.providerLabel = "DebugAppCheckProvider"
-                AppCheckDiagnostics.isInstalled = true
-                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-            } else {
-                installRecaptchaProvider(context)
-            }
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                DebugAppCheckProviderFactory.getInstance()
+            )
+            AppCheckDiagnostics.providerLabel = "DebugAppCheckProvider"
+            AppCheckDiagnostics.siteKeyPrefix = "Debug Token"
+            AppCheckDiagnostics.lastInitError = null
+            AppCheckDiagnostics.isInstalled = true
+            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
-            installRecaptchaProvider(context)
+            val siteKey = resolveRecaptchaSiteKey(context)
+            if (!siteKey.isNullOrBlank()) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                )
+                AppCheckDiagnostics.providerLabel = "RecaptchaEnterprise"
+                AppCheckDiagnostics.siteKeyPrefix = if (siteKey.length > 10) {
+                    "${siteKey.take(10)}…"
+                } else {
+                    siteKey
+                }
+                AppCheckDiagnostics.lastInitError = null
+                AppCheckDiagnostics.isInstalled = true
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+            } else {
+                AppCheckDiagnostics.providerLabel = "MissingRecaptchaKey"
+                AppCheckDiagnostics.siteKeyPrefix = "Missing"
+                AppCheckDiagnostics.lastInitError = "recaptcha_site_key string resource is missing or blank."
+                Log.e(TAG, "recaptcha_site_key string resource not found or blank in package.")
+            }
         }
     } catch (e: Exception) {
-        AppCheckDiagnostics.lastWarmupError = e.localizedMessage ?: e.javaClass.simpleName
+        AppCheckDiagnostics.lastInitError = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "init error"}"
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
-    }
-}
-
-private fun installRecaptchaProvider(context: Context) {
-    val siteKey = resolveRecaptchaSiteKey(context)
-    if (!siteKey.isNullOrBlank()) {
-        val appCheck = FirebaseAppCheck.getInstance()
-        appCheck.installAppCheckProviderFactory(
-            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-        )
-        AppCheckDiagnostics.providerLabel = "RecaptchaEnterprise"
-        AppCheckDiagnostics.isInstalled = true
-        AppCheckDiagnostics.lastWarmupError = null
-        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-    } else {
-        AppCheckDiagnostics.providerLabel = "MissingRecaptchaKey"
-        AppCheckDiagnostics.lastWarmupError = "recaptcha_site_key string resource is missing or blank."
-        Log.e(TAG, "recaptcha_site_key string resource not found or blank in package.")
     }
 }
 
@@ -125,31 +125,4 @@ private fun resolveRecaptchaSiteKey(context: Context): String? {
     return runCatching { context.getString(R.string.recaptcha_site_key).trim() }
         .getOrNull()
         ?.takeIf { it.isNotBlank() }
-}
-
-private fun isEmulator(): Boolean {
-    val fingerprint = Build.FINGERPRINT.lowercase()
-    val model = Build.MODEL.lowercase()
-    val product = Build.PRODUCT.lowercase()
-    val hardware = Build.HARDWARE.lowercase()
-    val manufacturer = Build.MANUFACTURER.lowercase()
-    val brand = Build.BRAND.lowercase()
-    val device = Build.DEVICE.lowercase()
-    return fingerprint.startsWith("generic") ||
-        fingerprint.startsWith("unknown") ||
-        fingerprint.contains("emulator") ||
-        model.contains("google_sdk") ||
-        model.contains("emulator") ||
-        model.contains("android sdk built for") ||
-        model.contains("cuttlefish") ||
-        manufacturer.contains("genymotion") ||
-        hardware.contains("goldfish") ||
-        hardware.contains("ranchu") ||
-        hardware.contains("cutf") ||
-        product.contains("sdk") ||
-        product.contains("emulator") ||
-        product.contains("simulator") ||
-        product.contains("cf_") ||
-        product.contains("aosp_") ||
-        (brand.startsWith("generic") && device.startsWith("generic"))
 }

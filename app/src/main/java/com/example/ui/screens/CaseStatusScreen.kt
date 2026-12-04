@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -39,12 +40,14 @@ import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,6 +91,7 @@ import com.example.ui.components.ECourtsFieldLabel
 import com.example.ui.components.ECourtsGoResetRow
 import com.example.ui.components.ECourtsHorizontalRadioRow
 import com.example.ui.components.ECourtsVerticalRadioGroup
+import com.example.ui.components.LiveCaptchaCard
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.JudicialNavy
@@ -102,6 +106,12 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun CaseStatusScreen(
     courtTier: CourtTier,
+    states: List<String>,
+    districts: List<String>,
+    complexes: List<String>,
+    caseTypes: List<String>,
+    policeStations: List<String>,
+    acts: List<String>,
     selectedState: String,
     selectedDistrict: String,
     selectedComplex: String,
@@ -121,6 +131,16 @@ fun CaseStatusScreen(
     selectedCaveatSearchType: CaveatSearchType,
     caveateeText: String,
     validationError: String?,
+    liveSyncError: String?,
+    lastSyncedTime: String?,
+    isLoadingStates: Boolean,
+    isLoadingDistricts: Boolean,
+    isLoadingComplexes: Boolean,
+    isLoadingComplexMetadata: Boolean,
+    isSubmitting: Boolean,
+    captchaBitmap: Bitmap?,
+    captchaInput: String,
+    isLoadingCaptcha: Boolean,
     results: List<DirectoryCaseRecord>,
     hasSearched: Boolean,
     onSelectState: (String) -> Unit,
@@ -138,10 +158,14 @@ fun CaseStatusScreen(
     onAdvocateSearchByChange: (AdvocateSearchBy) -> Unit,
     onAdvocateDateChange: (String) -> Unit,
     onActSearchTextChange: (String) -> Unit,
+    onSearchLiveActs: (String) -> Unit,
     onActNameChange: (String) -> Unit,
     onUnderSectionChange: (String) -> Unit,
     onCaveatSearchTypeChange: (CaveatSearchType) -> Unit,
     onCaveateeChange: (String) -> Unit,
+    onCaptchaInputChange: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onRefreshLiveJurisdiction: () -> Unit,
     onExecuteSearch: () -> Unit,
     onResetForm: () -> Unit,
     onOpenCaseHistory: (DirectoryCaseRecord) -> Unit,
@@ -149,20 +173,7 @@ fun CaseStatusScreen(
     onOpenLivePortal: (LivePortalRequest) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    val states = IndianCourtDirectory.statesForTier(courtTier)
-    val districts = IndianCourtDirectory.districtsFor(courtTier, selectedState)
-    val complexes = IndianCourtDirectory.complexesFor(courtTier, selectedState, selectedDistrict)
-    val complexNames = complexes.map { it.name }
-    val policeStations = remember(selectedState, selectedDistrict) {
-        IndianCourtDirectory.policeStationsFor(selectedState, selectedDistrict)
-    }
-
-    var appliedActFilter by remember(activeSearchMode) { mutableStateOf("") }
-    val filteredActs = remember(appliedActFilter) {
-        val q = appliedActFilter.trim()
-        if (q.isEmpty()) IndianCourtDirectory.commonActs
-        else IndianCourtDirectory.commonActs.filter { it.contains(q, ignoreCase = true) }
-    }
+    val isAnySyncing = isLoadingStates || isLoadingDistricts || isLoadingComplexes || isLoadingComplexMetadata
 
     var showAdvocateDatePicker by remember { mutableStateOf(false) }
 
@@ -223,37 +234,69 @@ fun CaseStatusScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "10 lookup modes for ${courtTier.label.lowercase().replaceFirstChar { it.uppercase() }}",
+                            text = if (isAnySyncing) {
+                                "Syncing live from eCourts India…"
+                            } else if (!lastSyncedTime.isNullOrBlank()) {
+                                "Live Govt Sync • $lastSyncedTime"
+                            } else {
+                                "10 live lookup modes for ${courtTier.label.lowercase().replaceFirstChar { it.uppercase() }}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isAnySyncing) MaterialTheme.colorScheme.primary else ecColors.orderLinkGreen
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                LivePortalSection.HIGH_COURT
-                            } else {
-                                LivePortalSection.CASE_STATUS
-                            }
-                            onOpenLivePortal(
-                                LivePortalRequest(
-                                    section = section,
-                                    queryHint = "$selectedState • $selectedDistrict"
-                                )
-                            )
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("official_portal_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = "Open Official eCourts Portal",
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Live Portal", style = MaterialTheme.typography.labelMedium)
+                        IconButton(
+                            onClick = onRefreshLiveJurisdiction,
+                            enabled = !isAnySyncing,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("case_status_sync_button")
+                        ) {
+                            if (isAnySyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Sync,
+                                    contentDescription = "Re-sync Live Courts",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                    LivePortalSection.HIGH_COURT
+                                } else {
+                                    LivePortalSection.CASE_STATUS
+                                }
+                                onOpenLivePortal(
+                                    LivePortalRequest(
+                                        section = section,
+                                        queryHint = "$selectedState • $selectedDistrict"
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("official_portal_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = "Open Official eCourts Portal",
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Portal", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 
@@ -268,6 +311,7 @@ fun CaseStatusScreen(
                         selectedValue = selectedState,
                         options = states,
                         onSelect = onSelectState,
+                        isLoading = isLoadingStates,
                         modifier = Modifier.weight(1f),
                         testTagName = "case_status_state_dropdown"
                     )
@@ -276,9 +320,37 @@ fun CaseStatusScreen(
                         selectedValue = selectedDistrict,
                         options = districts,
                         onSelect = onSelectDistrict,
+                        isLoading = isLoadingDistricts,
                         modifier = Modifier.weight(1f),
                         testTagName = "case_status_district_dropdown"
                     )
+                }
+
+                if (!liveSyncError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = liveSyncError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onRefreshLiveJurisdiction) {
+                                Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -395,6 +467,7 @@ fun CaseStatusScreen(
                                 selectedValue = selectedState,
                                 options = states,
                                 onSelect = onSelectState,
+                                isLoading = isLoadingStates,
                                 modifier = Modifier.weight(1f),
                                 testTagName = "form_state_dropdown"
                             )
@@ -403,6 +476,7 @@ fun CaseStatusScreen(
                                 selectedValue = selectedDistrict,
                                 options = districts,
                                 onSelect = onSelectDistrict,
+                                isLoading = isLoadingDistricts,
                                 modifier = Modifier.weight(1f),
                                 testTagName = "form_district_dropdown"
                             )
@@ -415,10 +489,11 @@ fun CaseStatusScreen(
                             label = "Court Complex",
                             selectedValue = selectedComplex,
                             placeholder = "Select Court Complex",
-                            options = complexNames,
+                            options = complexes,
                             onSelect = onSelectComplex,
                             required = true,
                             alwaysSearchable = true,
+                            isLoading = isLoadingComplexes,
                             testTagName = "form_court_complex_dropdown"
                         )
                     }
@@ -433,10 +508,11 @@ fun CaseStatusScreen(
                                     label = "Case Type",
                                     selectedValue = selectedCaseType,
                                     placeholder = "Select Case Type",
-                                    options = IndianCourtDirectory.caseTypes,
+                                    options = caseTypes,
                                     onSelect = onCaseTypeChange,
                                     required = true,
                                     alwaysSearchable = true,
+                                    isLoading = isLoadingComplexMetadata,
                                     testTagName = "case_number_type_dropdown"
                                 )
                                 ECourtsLabeledTextField(
@@ -517,6 +593,7 @@ fun CaseStatusScreen(
                                     onSelect = onPoliceStationChange,
                                     required = true,
                                     alwaysSearchable = true,
+                                    isLoading = isLoadingComplexMetadata,
                                     testTagName = "fir_police_station_dropdown"
                                 )
                                 ECourtsLabeledTextField(
@@ -623,7 +700,7 @@ fun CaseStatusScreen(
                             }
 
                             CaseSearchMode.ACT -> {
-                                // Search Act input + working inline SEARCH button
+                                // Live Search Act input + SEARCH button fetching live Acts from eCourts
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ECourtsFieldLabel(label = "Search Act", required = false)
                                     Row(
@@ -634,7 +711,7 @@ fun CaseStatusScreen(
                                         OutlinedTextField(
                                             value = actSearchText,
                                             onValueChange = onActSearchTextChange,
-                                            placeholder = { Text("Search Act") },
+                                            placeholder = { Text("Type Act keyword (e.g. IPC, BNS, NI)") },
                                             singleLine = true,
                                             shape = RoundedCornerShape(8.dp),
                                             modifier = Modifier
@@ -642,15 +719,7 @@ fun CaseStatusScreen(
                                                 .testTag("act_filter_input")
                                         )
                                         Button(
-                                            onClick = {
-                                                appliedActFilter = actSearchText.trim()
-                                                val firstMatch = IndianCourtDirectory.commonActs.firstOrNull {
-                                                    appliedActFilter.isNotBlank() && it.contains(appliedActFilter, ignoreCase = true)
-                                                }
-                                                if (firstMatch != null) {
-                                                    onActNameChange(firstMatch)
-                                                }
-                                            },
+                                            onClick = { onSearchLiveActs(actSearchText.trim()) },
                                             shape = RoundedCornerShape(8.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = ecColors.cyanAccent,
@@ -663,9 +732,9 @@ fun CaseStatusScreen(
                                             Text("SEARCH", fontWeight = FontWeight.Bold)
                                         }
                                     }
-                                    if (appliedActFilter.isNotBlank()) {
+                                    if (acts.isNotEmpty()) {
                                         Text(
-                                            text = "Filtered Acts matching \"$appliedActFilter\" (${filteredActs.size} found)",
+                                            text = "${acts.size} live Act(s) synced from eCourts",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
@@ -676,7 +745,7 @@ fun CaseStatusScreen(
                                     label = "Search by Act Type",
                                     selectedValue = selectedActName,
                                     placeholder = "Select Act Type",
-                                    options = if (filteredActs.isNotEmpty()) filteredActs else IndianCourtDirectory.commonActs,
+                                    options = acts,
                                     onSelect = onActNameChange,
                                     required = true,
                                     alwaysSearchable = true,
@@ -708,10 +777,11 @@ fun CaseStatusScreen(
                                     label = "Case Type",
                                     selectedValue = selectedCaseType,
                                     placeholder = "Case Type",
-                                    options = IndianCourtDirectory.caseTypes,
+                                    options = caseTypes,
                                     onSelect = onCaseTypeChange,
                                     required = true,
                                     alwaysSearchable = true,
+                                    isLoading = isLoadingComplexMetadata,
                                     testTagName = "case_type_only_dropdown"
                                 )
                                 ECourtsLabeledTextField(
@@ -831,6 +901,15 @@ fun CaseStatusScreen(
                             }
                         }
 
+                        LiveCaptchaCard(
+                            captchaBitmap = captchaBitmap,
+                            captchaInput = captchaInput,
+                            isLoadingCaptcha = isLoadingCaptcha,
+                            onCaptchaInputChange = onCaptchaInputChange,
+                            onRefreshCaptcha = onRefreshCaptcha,
+                            testTagPrefix = "case_status_captcha"
+                        )
+
                         if (!validationError.isNullOrBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -850,10 +929,8 @@ fun CaseStatusScreen(
 
                         ECourtsGoResetRow(
                             onGo = onExecuteSearch,
-                            onReset = {
-                                appliedActFilter = ""
-                                onResetForm()
-                            }
+                            onReset = onResetForm,
+                            isLoading = isSubmitting
                         )
                     }
                 }
@@ -908,13 +985,13 @@ fun CaseStatusScreen(
                                         modifier = Modifier.size(32.dp)
                                     )
                                     Text(
-                                        text = "No exact match in saved or verified records",
+                                        text = "No matching records returned by eCourts",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Fetch live official case status and downloadable court orders directly from eCourts India.",
+                                        text = "Verify your case details or open the embedded official eCourts web portal directly.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -952,7 +1029,7 @@ fun CaseStatusScreen(
                             }
                         }
                     } else {
-                        items(results, key = { "${it.cnrNumber}_${it.caseNumber}" }) { record ->
+                        items(results, key = { "${it.cnrNumber}_${it.caseNumber}_${it.title}" }) { record ->
                             DirectoryCaseResultCard(
                                 record = record,
                                 onOpenHistory = { onOpenCaseHistory(record) },
@@ -973,13 +1050,13 @@ fun CaseStatusScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Live Government eCourts Integration",
+                                    text = "Live Government eCourts Search",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Tap GO to search exact saved/verified records, or open the built-in official eCourts portal to query any live court record and download official PDF orders.",
+                                    text = "Enter your query and the live CAPTCHA above, then tap GO to fetch real-time case records directly from official Indian Government eCourts servers.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

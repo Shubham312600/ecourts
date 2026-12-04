@@ -1,7 +1,9 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,8 +38,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material.icons.outlined.BusinessCenter
@@ -47,6 +51,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +80,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -370,6 +377,7 @@ fun SearchableDropdownField(
     required: Boolean = true,
     alwaysSearchable: Boolean = true,
     showInlineLabel: Boolean = true,
+    isLoading: Boolean = false,
     testTagName: String = "searchable_dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -387,7 +395,7 @@ fun SearchableDropdownField(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
+                .clickable(enabled = !isLoading) {
                     if (options.isNotEmpty()) {
                         searchQuery = ""
                         expanded = true
@@ -403,9 +411,13 @@ fun SearchableDropdownField(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = selectedValue.ifBlank { placeholder },
+                    text = when {
+                        isLoading -> "Syncing live…"
+                        selectedValue.isNotBlank() -> selectedValue
+                        else -> placeholder
+                    },
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (selectedValue.isBlank()) {
+                    color = if (selectedValue.isBlank() || isLoading) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     } else {
                         MaterialTheme.colorScheme.onSurface
@@ -414,11 +426,19 @@ fun SearchableDropdownField(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = "Select $label",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Select $label",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -545,6 +565,7 @@ fun GroupedCourtDropdownField(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     required: Boolean = true,
+    isLoading: Boolean = false,
     testTagName: String = "grouped_court_dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -560,7 +581,7 @@ fun GroupedCourtDropdownField(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
+                .clickable(enabled = !isLoading) {
                     if (items.isNotEmpty()) {
                         searchQuery = ""
                         expanded = true
@@ -576,9 +597,13 @@ fun GroupedCourtDropdownField(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = selectedValue.ifBlank { placeholder },
+                    text = when {
+                        isLoading -> "Syncing live judge roster…"
+                        selectedValue.isNotBlank() -> selectedValue
+                        else -> placeholder
+                    },
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (selectedValue.isBlank()) {
+                    color = if (selectedValue.isBlank() || isLoading) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     } else {
                         MaterialTheme.colorScheme.onSurface
@@ -587,11 +612,19 @@ fun GroupedCourtDropdownField(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = "Select $label",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Select $label",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -834,7 +867,8 @@ fun ECourtsGoResetRow(
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
     goLabel: String = "GO",
-    resetLabel: String = "RESET"
+    resetLabel: String = "RESET",
+    isLoading: Boolean = false
 ) {
     val ecColors = LocalECourtsColors.current
     Row(
@@ -843,6 +877,7 @@ fun ECourtsGoResetRow(
     ) {
         Button(
             onClick = onGo,
+            enabled = !isLoading,
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = ecColors.cyanAccent,
@@ -853,14 +888,23 @@ fun ECourtsGoResetRow(
                 .height(48.dp)
                 .testTag("form_go_button")
         ) {
-            Text(
-                text = goLabel,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = ecColors.onCyanAccent
+                )
+            } else {
+                Text(
+                    text = goLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
         Button(
             onClick = onReset,
+            enabled = !isLoading,
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = ecColors.resetButtonContainer,
@@ -875,6 +919,117 @@ fun ECourtsGoResetRow(
                 text = resetLabel,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun LiveCaptchaCard(
+    captchaBitmap: Bitmap?,
+    captchaInput: String,
+    isLoadingCaptcha: Boolean,
+    onCaptchaInputChange: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "live_captcha"
+) {
+    val ecColors = LocalECourtsColors.current
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VerifiedUser,
+                    contentDescription = null,
+                    tint = ecColors.orderLinkGreen,
+                    modifier = Modifier.size(16.dp)
+                )
+                ECourtsFieldLabel(label = "Live Govt CAPTCHA Verification", required = true)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        when {
+                            isLoadingCaptcha -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    color = JudicialNavy
+                                )
+                            }
+                            captchaBitmap != null -> {
+                                Image(
+                                    bitmap = captchaBitmap.asImageBitmap(),
+                                    contentDescription = "Official eCourts Live CAPTCHA",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = "Tap refresh to load CAPTCHA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF475467)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clickable(enabled = !isLoadingCaptcha, onClick = onRefreshCaptcha)
+                        .testTag("${testTagPrefix}_refresh_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh CAPTCHA",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = captchaInput,
+                onValueChange = onCaptchaInputChange,
+                placeholder = { Text("Enter the CAPTCHA characters shown above") },
+                singleLine = true,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_input")
             )
         }
     }
@@ -988,6 +1143,7 @@ fun CourtDropdownSelector(
     options: List<String>,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
     testTagName: String = "dropdown"
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -1001,7 +1157,7 @@ fun CourtDropdownSelector(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
+                .clickable(enabled = !isLoading) {
                     if (options.isNotEmpty()) {
                         searchQuery = ""
                         expanded = true
@@ -1026,19 +1182,35 @@ fun CourtDropdownSelector(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = selectedValue.ifBlank { label },
+                        text = when {
+                            isLoading -> "Syncing live…"
+                            selectedValue.isNotBlank() -> selectedValue
+                            else -> label
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (isLoading || selectedValue.isBlank()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = "Select $label",
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Select $label",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 
@@ -1181,26 +1353,35 @@ fun AddCaseDialog(
     defaultState: String,
     defaultDistrict: String,
     defaultComplex: String,
+    liveStates: List<String> = emptyList(),
+    liveDistricts: List<String> = emptyList(),
     prefillDateIso: String?,
     onDismiss: () -> Unit,
     onSave: (SavedCase) -> Unit
 ) {
-    val allStates = remember(defaultTier) { IndianCourtDirectory.statesForTier(defaultTier) }
-    var selectedState by remember(defaultTier, defaultState) {
+    val allStates = remember(defaultTier, liveStates) {
+        liveStates.ifEmpty { IndianCourtDirectory.fallbackStatesForTier(defaultTier) }
+    }
+    var selectedState by remember(defaultTier, defaultState, allStates) {
         mutableStateOf(
             defaultState.takeIf { s -> allStates.any { it.equals(s, ignoreCase = true) } }
                 ?: allStates.firstOrNull().orEmpty()
         )
     }
-    val allDistricts = remember(defaultTier, selectedState) {
-        IndianCourtDirectory.districtsFor(defaultTier, selectedState)
+    val allDistricts = remember(defaultTier, selectedState, liveDistricts, defaultState) {
+        if (selectedState.equals(defaultState, ignoreCase = true) && liveDistricts.isNotEmpty()) {
+            liveDistricts
+        } else {
+            IndianCourtDirectory.fallbackDistrictsFor(defaultTier, selectedState)
+        }
     }
-    var selectedDistrict by remember(defaultTier, selectedState, defaultDistrict) {
+    var selectedDistrict by remember(defaultTier, selectedState, defaultDistrict, allDistricts) {
         mutableStateOf(
             defaultDistrict.takeIf { d -> allDistricts.any { it.equals(d, ignoreCase = true) } }
                 ?: allDistricts.firstOrNull().orEmpty()
         )
     }
+    var courtComplexText by remember(defaultComplex) { mutableStateOf(defaultComplex) }
     var caseNumber by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var cnrNumber by remember { mutableStateOf("") }
@@ -1238,7 +1419,7 @@ fun AddCaseDialog(
                     options = allStates,
                     onSelect = { st ->
                         selectedState = st
-                        selectedDistrict = IndianCourtDirectory.districtsFor(defaultTier, st).firstOrNull().orEmpty()
+                        selectedDistrict = IndianCourtDirectory.fallbackDistrictsFor(defaultTier, st).firstOrNull().orEmpty()
                     },
                     testTagName = "add_case_state_dropdown"
                 )
@@ -1250,6 +1431,13 @@ fun AddCaseDialog(
                     testTagName = "add_case_district_dropdown"
                 )
                 OutlinedTextField(
+                    value = courtComplexText,
+                    onValueChange = { courtComplexText = it },
+                    label = { Text("Court Complex (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
                     value = caseNumber,
                     onValueChange = { caseNumber = it; validationError = null },
                     label = { Text("Case Number * (e.g. BA/2835/2026)") },
@@ -1259,7 +1447,7 @@ fun AddCaseDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it; validationError = null },
-                    label = { Text("Case Title * (e.g. Abhishek Vs State)") },
+                    label = { Text("Case Title * (e.g. Petitioner Vs Respondent)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("add_case_title_input")
                 )
@@ -1335,15 +1523,14 @@ fun AddCaseDialog(
                             caseNumber = caseNumber.trim(),
                             title = title.trim(),
                             courtTier = defaultTier.name,
-                            state = selectedState.ifBlank { "Haryana" },
-                            district = selectedDistrict.ifBlank { "Palwal" },
+                            state = selectedState.ifBlank { defaultState.ifBlank { "India" } },
+                            district = selectedDistrict.ifBlank { defaultDistrict },
                             status = CaseStatus.PENDING.name,
                             cnrNumber = cnrNumber.trim().takeIf { it.isNotEmpty() },
                             petitioner = petitioner.trim().takeIf { it.isNotEmpty() },
                             respondent = respondent.trim().takeIf { it.isNotEmpty() },
                             advocate = advocate.trim().takeIf { it.isNotEmpty() },
-                            courtComplex = defaultComplex.takeIf { it.isNotBlank() && selectedState == defaultState && selectedDistrict == defaultDistrict }
-                                ?: IndianCourtDirectory.complexesFor(defaultTier, selectedState, selectedDistrict).firstOrNull()?.name,
+                            courtComplex = courtComplexText.trim().takeIf { it.isNotEmpty() },
                             nextHearingDate = nextHearingDate.trim().takeIf { it.isNotEmpty() },
                             stage = stage.trim().takeIf { it.isNotEmpty() },
                             notes = notes.trim().takeIf { it.isNotEmpty() }

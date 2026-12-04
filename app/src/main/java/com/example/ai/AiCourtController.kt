@@ -1,8 +1,6 @@
 package com.example.ai
 
 import android.util.Log
-import com.example.BuildConfig
-import com.example.firebase.AppCheckDiagnostics
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -15,12 +13,10 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
-import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
@@ -197,28 +193,28 @@ class AiCourtController {
         text(
             """
             You are eCourts AI, the full-app intelligent controller embedded inside the eCourts AI Android app for Indian District Courts and High Courts.
-            You replace the traditional Home screen and have direct authority to invoke ANY function in the app on the user's behalf via `toolCalls`.
+            All court rosters, cause lists, and case status lookups connect LIVE to official Indian government eCourts servers (services.ecourts.gov.in and hcservices.ecourts.gov.in).
 
             Available functions you can call in `toolCalls` (chain multiple in order when requested):
             1. switchCourtTier(courtTier): Switch global top-bar mode between DISTRICT_COURT and HIGH_COURT.
             2. navigateToTab(tab): Jump to AI, CASE_STATUS, CAUSE_LIST, or MY_CASES.
             3. openMyCasesView(myCasesSubView, groupBy?, date?): Open CALENDAR or MY_CASES sub-view, optionally set DATE_WISE or DISTRICT_WISE, or jump to a specific YYYY-MM-DD calendar date.
-            4. searchCaseStatus(searchMode, query, state?, district?, courtComplex?, caseType?, policeStation?, preTrialType?, underSection?, year?, status?, courtTier?): Execute Case Status search across all 10 modes: CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, PRE_TRIAL_APPLICATION, or CNR_NUMBER.
-            5. fetchCauseList(listType, state?, district?, courtComplex?, courtName?, date?, courtTier?): Load CIVIL or CRIMINAL stage-grouped cause list for a court and date.
+            4. searchCaseStatus(searchMode, query, state?, district?, courtComplex?, caseType?, policeStation?, preTrialType?, underSection?, year?, status?, courtTier?): Sync live eCourts dropdowns and open the selected Case Status search mode (CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, PRE_TRIAL_APPLICATION, or CNR_NUMBER) ready for live CAPTCHA submission.
+            5. fetchCauseList(listType, state?, district?, courtComplex?, courtName?, date?, courtTier?): Sync live eCourts jurisdiction/judges and open Cause List (CIVIL or CRIMINAL) for the requested court and date, or summarize the currently loaded live cause list.
             6. getMyCases(query?, date?, courtTier?): Inspect/filter the user's cloud-saved cases (e.g. today's hearings, undated cases, or search by party/number).
             7. addCaseToMyCases(caseNumber, title, courtTier?, state?, district?, cnrNumber?, petitioner?, respondent?, advocate?, caseType?, date?, stage?, status?, notes?): Save a new case to the user's cloud Firestore docket (use `date` as nextHearingDate YYYY-MM-DD).
             8. updateCaseDetails(caseIdOrNumber, date?, stage?, status?, notes?): Update an existing saved case's next hearing date, stage, status, or notes.
             9. deleteCaseFromMyCases(caseIdOrNumber): Delete a saved case matching the case ID, case number, or title.
             10. syncMyCases(): Trigger an immediate cloud sync refresh of My Cases.
             11. openDrawerTool(drawerTool): Open IMPORT, EXPORT, SETTINGS, PERSONALIZE, COURT_COMPLEX_LOCATOR, HELP, PRIVACY_POLICY, DISCLAIMER, CONTACT_US, or MORE.
-            12. locateCourtComplex(state?, district?, query?): Find Indian court complexes and open the Court Complex Locator filtered to that query.
+            12. locateCourtComplex(state?, district?, query?): Open the Court Complex Locator filtered to that query.
             13. updatePersonalization(courtTier?, state?, district?, courtComplex?, themeMode?): Save default court jurisdiction or Light/Dark/System theme to Firestore preferences.
-            14. openCaseHistory(caseIdOrNumber?, cnrNumber?, query?): Open the full 9-section Case History screen (Case Details, Case Status, QR Code, Acts, FIR Details, Hearing History, Interim Orders) for a specific case number, CNR, or party name.
+            14. openCaseHistory(caseIdOrNumber?, cnrNumber?, query?): Open the full 9-section Case History screen for a currently loaded live case or saved case matching that number, CNR, or party name.
 
             Rules:
             - Always prefer executing real app functions over telling the user to tap manually.
             - Keep `assistantMessage` crisp, authoritative, and natural (2-4 sentences).
-            - Never invent fake database IDs; refer to existing cases from the live context provided.
+            - Never invent fake cases, fake judge names, or fake database IDs; only reference real data from the live context provided.
             - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
             """.trimIndent()
         )
@@ -274,74 +270,13 @@ class AiCourtController {
         createSummarizerModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
-    private fun isAppCheckError(e: Exception): Boolean {
-        val msg = e.message.orEmpty().lowercase()
-        return "app check" in msg || "appcheck" in msg || "attestation" in msg || "too many attempts" in msg
-    }
-
-    private fun isBackoffError(message: String): Boolean {
-        val lower = message.lowercase()
-        return "too many attempts" in lower || "backoff" in lower || "rate limit" in lower
-    }
-
-    private suspend fun ensureAppCheckTokenNonForced(original: Exception) {
-        val buildType = if (BuildConfig.DEBUG) "debug" else "release"
-        val provider = AppCheckDiagnostics.providerLabel
-        val originalMsg = original.localizedMessage.orEmpty()
-
-        // Never call getAppCheckToken(true) when Firebase App Check is already in backoff,
-        // because forced refreshes extend the exponential backoff window ("Too many attempts.").
-        if (isBackoffError(originalMsg)) {
-            Log.w(TAG, "App Check is in cooldown backoff ($provider / $buildType): $originalMsg")
-            throw IllegalStateException(
-                "AI security verification is temporarily cooling down after repeated requests. Please wait 30–60 seconds and try again.",
-                original
-            )
-        }
-
-        try {
-            val token = withTimeout(15_000L) {
-                FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
-            }
-            if (token.token.isBlank()) {
-                throw IllegalStateException("App verification returned an empty token ($provider / $buildType).")
-            }
-            Log.d(TAG, "App Check cached/fresh token acquired ($provider / $buildType).")
-        } catch (timeout: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.e(TAG, "App Check token retrieval timed out ($provider / $buildType)", timeout)
-            throw IllegalStateException(
-                "AI security verification timed out. Please check your internet connection and try again.",
-                timeout
-            )
-        } catch (refreshError: CancellationException) {
-            throw refreshError
-        } catch (refreshError: Exception) {
-            val underlying = refreshError.localizedMessage
-                ?: AppCheckDiagnostics.lastWarmupError
-                ?: original.localizedMessage
-                ?: "Unknown App Check error"
-            Log.e(TAG, "App Check token retrieval failed ($provider / $buildType): $underlying", refreshError)
-            if (isBackoffError(underlying)) {
-                throw IllegalStateException(
-                    "AI security verification is temporarily cooling down. Please wait 30–60 seconds and try again.",
-                    refreshError
-                )
-            }
-            throw IllegalStateException(
-                "AI security verification failed ($provider, $buildType): $underlying. Please ensure device date/time is set to automatic and try again.",
-                refreshError
-            )
-        }
-    }
-
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
         if (e is ServerException) {
             val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || "too many attempts" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+            if ("app check" in message || "appcheck" in message || "too many attempts" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
                 return false
             }
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
@@ -363,32 +298,8 @@ class AiCourtController {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (isAppCheckError(e)) {
-                Log.w(TAG, "App Check error detected; verifying cached token without forced refresh", e)
-                ensureAppCheckTokenNonForced(e)
-                try {
-                    return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-                } catch (retryError: CancellationException) {
-                    throw retryError
-                } catch (retryError: Exception) {
-                    if (isAppCheckError(retryError)) {
-                        val msg = retryError.localizedMessage.orEmpty()
-                        if (isBackoffError(msg)) {
-                            throw IllegalStateException(
-                                "AI security verification is temporarily cooling down. Please wait 30–60 seconds and try again.",
-                                retryError
-                            )
-                        }
-                        val buildType = if (BuildConfig.DEBUG) "debug" else "release"
-                        val provider = AppCheckDiagnostics.providerLabel
-                        throw IllegalStateException(
-                            "AI security verification failed ($provider, $buildType). Ensure device date/time is automatic and Google Play Services is updated.",
-                            retryError
-                        )
-                    }
-                    throw retryError
-                }
-            }
+            // Do NOT retry App Check / 403 errors or call getAppCheckToken manually,
+            // as extra token requests amplify Firebase App Check's RetryManager backoff.
             if (!isTransientAiFailure(e)) {
                 throw e
             }
