@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -45,9 +47,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,8 +104,11 @@ fun InlineAiCaseLookupCard(
     onSelectDistrict: (String) -> Unit,
     onSelectComplex: (String) -> Unit,
     onConfirmCourt: () -> Unit,
+    onEditCourt: () -> Unit,
     onUpdateQuery: (String) -> Unit,
     onUpdateYear: (String) -> Unit,
+    onUpdateUnderSection: (String) -> Unit,
+    onUpdateCaveatee: (String) -> Unit,
     onUpdateStatusFilter: (CaseStatusFilter) -> Unit,
     onUpdateCaseType: (String) -> Unit,
     onUpdatePoliceStation: (String) -> Unit,
@@ -109,6 +119,11 @@ fun InlineAiCaseLookupCard(
     onSubmit: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val primaryFocusRequester = remember(pending.messageId) { FocusRequester() }
+    val yearFocusRequester = remember(pending.messageId) { FocusRequester() }
+    val secondaryFocusRequester = remember(pending.messageId) { FocusRequester() }
+    val captchaFocusRequester = remember(pending.messageId) { FocusRequester() }
+
     val summaryChips = buildList {
         if (pending.query.isNotBlank()) {
             val label = when (pending.mode) {
@@ -151,6 +166,15 @@ fun InlineAiCaseLookupCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val courtSubtitle = if (pending.mode == CaseSearchMode.CNR_NUMBER) {
+                "16-char CNR • Direct Govt Lookup"
+            } else {
+                listOf(currentState, currentDistrict, currentComplex)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" • ")
+                    .ifBlank { "Select State, District & Court Complex" }
+            }
+
             // Header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -183,21 +207,15 @@ fun InlineAiCaseLookupCard(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        val courtSubtitle = if (pending.mode == CaseSearchMode.CNR_NUMBER) {
-                            "16-char CNR • Direct Govt Lookup"
-                        } else {
-                            listOf(currentState, currentDistrict, currentComplex)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" • ")
-                                .ifBlank { "Select State, District & Court Complex" }
+                        if (pending.mode == CaseSearchMode.CNR_NUMBER || pending.step != AiLookupStep.AWAITING_CAPTCHA) {
+                            Text(
+                                text = courtSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        Text(
-                            text = courtSubtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
                 IconButton(
@@ -216,8 +234,63 @@ fun InlineAiCaseLookupCard(
                 }
             }
 
-            // Auto-filled fields summary chips
-            if (summaryChips.isNotEmpty()) {
+            // Editable Court Banner during AWAITING_CAPTCHA for non-CNR lookups
+            if (pending.mode != CaseSearchMode.CNR_NUMBER && pending.step == AiLookupStep.AWAITING_CAPTCHA) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountBalance,
+                            contentDescription = "Selected Court",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = courtSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onEditCourt,
+                            enabled = !pending.isSubmitting,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("ai_edit_court_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit Court",
+                                tint = BurnishedGold,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Edit",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BurnishedGold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Show summary chips only while confirming court or syncing; during AWAITING_CAPTCHA all fields stay directly editable below
+            if (summaryChips.isNotEmpty() && pending.step != AiLookupStep.AWAITING_CAPTCHA) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -390,34 +463,103 @@ fun InlineAiCaseLookupCard(
                         else -> Unit
                     }
 
-                    // Show editable primary input if AI didn't receive it or for quick adjustment when empty
-                    val needsPrimaryQuery = pending.mode != CaseSearchMode.ACT &&
-                        pending.mode != CaseSearchMode.CASE_TYPE &&
-                        pending.query.isBlank()
-                    if (needsPrimaryQuery) {
-                        OutlinedTextField(
-                            value = pending.query,
-                            onValueChange = onUpdateQuery,
-                            label = { Text(pending.mode.title) },
-                            placeholder = { Text(pending.mode.primaryHint) },
-                            singleLine = true,
-                            enabled = !pending.isSubmitting,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ai_lookup_query_input")
-                        )
-                    }
-
-                    val needsYearInput = pending.mode in setOf(
+                    // Always-visible editable search fields (never collapse while typing)
+                    val showPrimaryQuery = pending.mode != CaseSearchMode.ACT &&
+                        pending.mode != CaseSearchMode.CASE_TYPE
+                    val showYearInput = pending.mode in setOf(
                         CaseSearchMode.CASE_NUMBER,
                         CaseSearchMode.PARTY_NAME,
                         CaseSearchMode.FILING_NUMBER,
                         CaseSearchMode.FIR_NUMBER,
                         CaseSearchMode.CASE_TYPE,
                         CaseSearchMode.PRE_TRIAL_APPLICATION
-                    ) && pending.year.isBlank()
-                    if (needsYearInput) {
+                    )
+                    val showUnderSectionInput = pending.mode == CaseSearchMode.ACT
+                    val showCaveateeInput = pending.mode == CaseSearchMode.CAVEAT
+
+                    if (showPrimaryQuery) {
+                        val primaryLabel = when (pending.mode) {
+                            CaseSearchMode.CNR_NUMBER -> "16-Char CNR Number"
+                            CaseSearchMode.CASE_NUMBER -> "Case Number"
+                            CaseSearchMode.PARTY_NAME -> "Party Name"
+                            CaseSearchMode.FILING_NUMBER -> "Filing Number"
+                            CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION -> "FIR Number"
+                            CaseSearchMode.ADVOCATE -> pending.advocateSearchBy.inputLabel
+                            CaseSearchMode.CAVEAT -> "Caveator Name"
+                            else -> pending.mode.title
+                        }
+                        val primaryKeyboardType = when (pending.mode) {
+                            CaseSearchMode.CASE_NUMBER,
+                            CaseSearchMode.FILING_NUMBER,
+                            CaseSearchMode.FIR_NUMBER,
+                            CaseSearchMode.PRE_TRIAL_APPLICATION -> KeyboardType.Number
+                            else -> KeyboardType.Text
+                        }
+                        val primaryCapitalization = when (pending.mode) {
+                            CaseSearchMode.CNR_NUMBER -> KeyboardCapitalization.Characters
+                            CaseSearchMode.PARTY_NAME,
+                            CaseSearchMode.ADVOCATE,
+                            CaseSearchMode.CAVEAT -> KeyboardCapitalization.Words
+                            else -> KeyboardCapitalization.None
+                        }
+                        val nextAfterPrimary = when {
+                            showYearInput -> yearFocusRequester
+                            showCaveateeInput -> secondaryFocusRequester
+                            else -> captchaFocusRequester
+                        }
+
+                        OutlinedTextField(
+                            value = pending.query,
+                            onValueChange = { raw ->
+                                val cleaned = if (pending.mode == CaseSearchMode.CNR_NUMBER) {
+                                    raw.uppercase().filter { it.isLetterOrDigit() }.take(16)
+                                } else {
+                                    raw
+                                }
+                                onUpdateQuery(cleaned)
+                            },
+                            label = { Text(primaryLabel) },
+                            placeholder = { Text(pending.mode.primaryHint) },
+                            singleLine = true,
+                            enabled = !pending.isSubmitting,
+                            textStyle = if (pending.mode == CaseSearchMode.CNR_NUMBER) {
+                                MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            trailingIcon = if (pending.query.isNotEmpty() && !pending.isSubmitting) {
+                                {
+                                    IconButton(
+                                        onClick = { onUpdateQuery("") },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("ai_clear_query_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear $primaryLabel",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = primaryKeyboardType,
+                                capitalization = primaryCapitalization,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { runCatching { nextAfterPrimary.requestFocus() } }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(primaryFocusRequester)
+                                .testTag("ai_lookup_query_input")
+                        )
+                    }
+
+                    if (showYearInput) {
                         OutlinedTextField(
                             value = pending.year,
                             onValueChange = { value -> onUpdateYear(value.filter { it.isDigit() }.take(4)) },
@@ -425,11 +567,113 @@ fun InlineAiCaseLookupCard(
                             placeholder = { Text("e.g., 2025") },
                             singleLine = true,
                             enabled = !pending.isSubmitting,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(10.dp),
+                            trailingIcon = if (pending.year.isNotEmpty() && !pending.isSubmitting) {
+                                {
+                                    IconButton(
+                                        onClick = { onUpdateYear("") },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("ai_clear_year_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear Year",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { runCatching { captchaFocusRequester.requestFocus() } }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRequester(yearFocusRequester)
                                 .testTag("ai_lookup_year_input")
+                        )
+                    }
+
+                    if (showUnderSectionInput) {
+                        OutlinedTextField(
+                            value = pending.underSection,
+                            onValueChange = onUpdateUnderSection,
+                            label = { Text("Under Section (Optional)") },
+                            placeholder = { Text("e.g., 302, 420, 138") },
+                            singleLine = true,
+                            enabled = !pending.isSubmitting,
+                            trailingIcon = if (pending.underSection.isNotEmpty() && !pending.isSubmitting) {
+                                {
+                                    IconButton(
+                                        onClick = { onUpdateUnderSection("") },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("ai_clear_under_section_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear Under Section",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { runCatching { captchaFocusRequester.requestFocus() } }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(secondaryFocusRequester)
+                                .testTag("ai_lookup_under_section_input")
+                        )
+                    }
+
+                    if (showCaveateeInput) {
+                        OutlinedTextField(
+                            value = pending.caveateeText,
+                            onValueChange = onUpdateCaveatee,
+                            label = { Text("Caveatee Name (Optional)") },
+                            placeholder = { Text("Enter caveatee party name") },
+                            singleLine = true,
+                            enabled = !pending.isSubmitting,
+                            trailingIcon = if (pending.caveateeText.isNotEmpty() && !pending.isSubmitting) {
+                                {
+                                    IconButton(
+                                        onClick = { onUpdateCaveatee("") },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("ai_clear_caveatee_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear Caveatee Name",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { runCatching { captchaFocusRequester.requestFocus() } }
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(secondaryFocusRequester)
+                                .testTag("ai_lookup_caveatee_input")
                         )
                     }
 
@@ -585,6 +829,22 @@ fun InlineAiCaseLookupCard(
                         placeholder = { Text("Type CAPTCHA characters shown above") },
                         singleLine = true,
                         enabled = !pending.isSubmitting && !isSyncingOrRecovering,
+                        trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {
+                            {
+                                IconButton(
+                                    onClick = { onCaptchaInputChange("") },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("ai_clear_captcha_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear CAPTCHA",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else null,
                         shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(
@@ -596,6 +856,7 @@ fun InlineAiCaseLookupCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(captchaFocusRequester)
                             .testTag("ai_inline_captcha_input")
                     )
 

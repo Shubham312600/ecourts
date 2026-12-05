@@ -1843,6 +1843,18 @@ class ECourtsViewModel(
         }
     }
 
+    fun updateAiLookupUnderSection(value: String) {
+        _uiState.update { st ->
+            st.copy(pendingAiLookup = st.pendingAiLookup?.copy(underSection = value, errorMessage = null))
+        }
+    }
+
+    fun updateAiLookupCaveatee(value: String) {
+        _uiState.update { st ->
+            st.copy(pendingAiLookup = st.pendingAiLookup?.copy(caveateeText = value, errorMessage = null))
+        }
+    }
+
     fun updateAiLookupStatusFilter(filter: CaseStatusFilter) {
         _uiState.update { st ->
             st.copy(pendingAiLookup = st.pendingAiLookup?.copy(statusFilter = filter, errorMessage = null))
@@ -1891,6 +1903,28 @@ class ECourtsViewModel(
                 pendingAiLookup = st.pendingAiLookup?.copy(
                     actName = label,
                     actCode = code,
+                    errorMessage = null
+                )
+            )
+        }
+    }
+
+    fun editAiLookupCourt() {
+        val pending = _uiState.value.pendingAiLookup ?: return
+        if (pending.mode == CaseSearchMode.CNR_NUMBER || pending.isSubmitting) return
+        cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
+        aiLookupSyncJob?.cancel()
+        _uiState.update { st ->
+            st.copy(
+                captchaBitmap = null,
+                isLoadingCaptcha = false,
+                aiCaptchaInput = "",
+                pendingAiLookup = pending.copy(
+                    step = AiLookupStep.AWAITING_COURT_CONFIRMATION,
+                    syncState = AiSessionSyncState.IDLE,
+                    syncStatusLabel = "",
                     errorMessage = null
                 )
             )
