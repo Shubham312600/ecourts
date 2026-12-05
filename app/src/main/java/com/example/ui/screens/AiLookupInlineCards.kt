@@ -1047,8 +1047,14 @@ fun AiCaseSearchResultsCardView(
         grouped.entries.map { it.key to it.value.toList() }
     }
 
-    // Confirmed UX: Grouped by court establishment, tap to expand (collapsed by default)
-    val expandedMap = remember(card.records) { mutableStateMapOf<String, Boolean>() }
+    // Auto-expand when there is a single establishment or <= 6 total cases so Case Details & Order buttons appear right away
+    val expandedMap = remember(card.records, groupedByEstablishment) {
+        mutableStateMapOf<String, Boolean>().apply {
+            if (groupedByEstablishment.size == 1 || card.records.size <= 6) {
+                groupedByEstablishment.forEach { (est, _) -> put(est, true) }
+            }
+        }
+    }
     val showAllInGroupMap = remember(card.records) { mutableStateMapOf<String, Boolean>() }
     val allExpanded = groupedByEstablishment.isNotEmpty() &&
         groupedByEstablishment.all { (est, _) -> expandedMap[est] == true }

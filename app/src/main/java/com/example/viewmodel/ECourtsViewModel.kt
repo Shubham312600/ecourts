@@ -105,6 +105,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -2515,109 +2516,154 @@ class ECourtsViewModel(
             )
         }
 
-        val latest = _uiState.value
-        val stateCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedStateCode
-        val distCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedDistrictCode
-        val complexCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedComplexCode
+        try {
+            withTimeout(38_000L) {
+                val latest = _uiState.value
+                val stateCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedStateCode
+                val distCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedDistrictCode
+                val complexCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedComplexCode
 
-        // 1. Align (or reset on recovery) the exact target route, bind State -> District -> Complex (`set_data`),
-        //    and activate the target search mode tab pane BEFORE fetching the CAPTCHA
-        liveClient.prepareAiLookupSession(
-            tier = latest.courtTier,
-            route = targetRoute,
-            stateCode = stateCode,
-            distCode = distCode,
-            complexRawCode = complexCode,
-            forceReset = forceSessionReset,
-            mode = pending.mode
-        )
+                if (pending.mode != CaseSearchMode.CNR_NUMBER &&
+                    (stateCode.isBlank() || distCode.isBlank() ||
+                        (latest.courtTier == CourtTier.DISTRICT_COURT && complexCode.isBlank()))
+                ) {
+                    if (latest.liveStates.isEmpty()) {
+                        val states = liveClient.fetchStates(latest.courtTier, forceRefresh = false).getOrDefault(emptyList())
+                        _uiState.update { it.copy(liveStates = states, isLoadingStates = false) }
+                    }
+                    _uiState.update { st ->
+                        st.copy(
+                            isLoadingCaptcha = false,
+                            pendingAiLookup = (st.pendingAiLookup ?: pending).copy(
+                                step = AiLookupStep.AWAITING_COURT_CONFIRMATION,
+                                syncState = AiSessionSyncState.IDLE,
+                                syncStatusLabel = "",
+                                isSubmitting = false,
+                                errorMessage = "Select your State, District, and Court Complex below, then tap Confirm Court & Load CAPTCHA."
+                            )
+                        )
+                    }
+                    return@withTimeout
+                }
 
-        // 2. Load mode-specific dropdowns if needed (never skipping court-session bind above)
-        if (pending.mode != CaseSearchMode.CNR_NUMBER &&
-            stateCode.isNotBlank() &&
-            distCode.isNotBlank() &&
-            complexCode.isNotBlank()
-        ) {
-            if (pending.mode == CaseSearchMode.ACT && pending.actName.isNotBlank()) {
-                _uiState.update { it.copy(isLoadingComplexMetadata = true) }
-                val acts = liveClient.fetchActs(
+                // 1. Align (or reset on recovery) the exact target route, bind State -> District -> Complex (`set_data`),
+                //    and activate the target search mode tab pane BEFORE fetching the CAPTCHA
+                liveClient.prepareAiLookupSession(
                     tier = latest.courtTier,
+                    route = targetRoute,
                     stateCode = stateCode,
                     distCode = distCode,
                     complexRawCode = complexCode,
-                    searchText = pending.actName.trim()
-                ).getOrDefault(emptyList())
-                _uiState.update {
-                    it.copy(
-                        liveActs = acts.ifEmpty { it.liveActs },
-                        isLoadingComplexMetadata = false
+                    forceReset = forceSessionReset,
+                    mode = pending.mode
+                )
+
+                // 2. Load mode-specific dropdowns if needed (never skipping court-session bind above)
+                if (pending.mode != CaseSearchMode.CNR_NUMBER &&
+                    stateCode.isNotBlank() &&
+                    distCode.isNotBlank() &&
+                    complexCode.isNotBlank()
+                ) {
+                    if (pending.mode == CaseSearchMode.ACT && pending.actName.isNotBlank()) {
+                        _uiState.update { it.copy(isLoadingComplexMetadata = true) }
+                        val acts = liveClient.fetchActs(
+                            tier = latest.courtTier,
+                            stateCode = stateCode,
+                            distCode = distCode,
+                            complexRawCode = complexCode,
+                            searchText = pending.actName.trim()
+                        ).getOrDefault(emptyList())
+                        _uiState.update {
+                            it.copy(
+                                liveActs = acts.ifEmpty { it.liveActs },
+                                isLoadingComplexMetadata = false
+                            )
+                        }
+                    }
+                    loadCaseStatusModeDropdownsOnDemand(
+                        tier = latest.courtTier,
+                        stateCode = stateCode,
+                        distCode = distCode,
+                        complexCode = complexCode,
+                        mode = pending.mode
+                    )
+                    // Ensure any XHR triggered while loading dropdowns has finished rotating app_token
+                    liveClient.waitForAiSessionIdle(latest.courtTier, targetRoute)
+                }
+
+                val afterSync = _uiState.value
+                val matchedCaseType = if (pending.mode == CaseSearchMode.CASE_NUMBER || pending.mode == CaseSearchMode.CASE_TYPE) {
+                    pickBestOption(afterSync.liveCaseTypes, pending.caseType)
+                        ?: afterSync.liveCaseTypes.firstOrNull { it.code == pending.caseTypeCode && it.code.isNotBlank() }
+                } else null
+
+                val matchedPoliceStation = if (pending.mode == CaseSearchMode.FIR_NUMBER || pending.mode == CaseSearchMode.PRE_TRIAL_APPLICATION) {
+                    pickBestOption(afterSync.livePoliceStations, pending.policeStation)
+                        ?: afterSync.livePoliceStations.firstOrNull { it.code == pending.policeStationCode && it.code.isNotBlank() }
+                } else null
+
+                val matchedAct = if (pending.mode == CaseSearchMode.ACT) {
+                    pickBestOption(afterSync.liveActs, pending.actName)
+                        ?: afterSync.liveActs.firstOrNull()
+                } else null
+
+                // 3. Synchronously fetch a brand-new official CAPTCHA bound to this settled session & token
+                val captchaResult = liveClient.fetchCaptchaBitmap(afterSync.courtTier, preferredRoute = targetRoute)
+                val bmp = captchaResult.getOrNull()
+                val captchaErr = captchaResult.exceptionOrNull()?.localizedMessage
+
+                _uiState.update { st ->
+                    val current = st.pendingAiLookup ?: return@update st.copy(
+                        captchaBitmap = bmp ?: st.captchaBitmap,
+                        isLoadingCaptcha = false
+                    )
+                    st.copy(
+                        captchaBitmap = bmp,
+                        isLoadingCaptcha = false,
+                        selectedCaseType = matchedCaseType?.label ?: st.selectedCaseType,
+                        selectedCaseTypeCode = matchedCaseType?.code ?: st.selectedCaseTypeCode,
+                        selectedPoliceStation = matchedPoliceStation?.label ?: st.selectedPoliceStation,
+                        selectedPoliceStationCode = matchedPoliceStation?.code ?: st.selectedPoliceStationCode,
+                        selectedActName = matchedAct?.label ?: st.selectedActName,
+                        selectedActCode = matchedAct?.code ?: st.selectedActCode,
+                        pendingAiLookup = current.copy(
+                            step = AiLookupStep.AWAITING_CAPTCHA,
+                            syncState = if (bmp != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
+                            syncStatusLabel = if (bmp != null) {
+                                buildAiSyncedBadgeLabel(afterSync.courtTier)
+                            } else {
+                                "CAPTCHA unavailable — tap Refresh"
+                            },
+                            caseType = matchedCaseType?.label ?: current.caseType,
+                            caseTypeCode = matchedCaseType?.code ?: current.caseTypeCode,
+                            policeStation = matchedPoliceStation?.label ?: current.policeStation,
+                            policeStationCode = matchedPoliceStation?.code ?: current.policeStationCode,
+                            actName = matchedAct?.label ?: current.actName,
+                            actCode = matchedAct?.code ?: current.actCode,
+                            isSubmitting = false,
+                            errorMessage = postSyncNotice ?: captchaErr?.let { "Could not load live CAPTCHA: $it" }
+                        )
                     )
                 }
             }
-            loadCaseStatusModeDropdownsOnDemand(
-                tier = latest.courtTier,
-                stateCode = stateCode,
-                distCode = distCode,
-                complexCode = complexCode,
-                mode = pending.mode
-            )
-            // Ensure any XHR triggered while loading dropdowns has finished rotating app_token
-            liveClient.waitForAiSessionIdle(latest.courtTier, targetRoute)
-        }
-
-        val afterSync = _uiState.value
-        val matchedCaseType = if (pending.mode == CaseSearchMode.CASE_NUMBER || pending.mode == CaseSearchMode.CASE_TYPE) {
-            pickBestOption(afterSync.liveCaseTypes, pending.caseType)
-                ?: afterSync.liveCaseTypes.firstOrNull { it.code == pending.caseTypeCode && it.code.isNotBlank() }
-        } else null
-
-        val matchedPoliceStation = if (pending.mode == CaseSearchMode.FIR_NUMBER || pending.mode == CaseSearchMode.PRE_TRIAL_APPLICATION) {
-            pickBestOption(afterSync.livePoliceStations, pending.policeStation)
-                ?: afterSync.livePoliceStations.firstOrNull { it.code == pending.policeStationCode && it.code.isNotBlank() }
-        } else null
-
-        val matchedAct = if (pending.mode == CaseSearchMode.ACT) {
-            pickBestOption(afterSync.liveActs, pending.actName)
-                ?: afterSync.liveActs.firstOrNull()
-        } else null
-
-        // 3. Synchronously fetch a brand-new official CAPTCHA bound to this settled session & token
-        val captchaResult = liveClient.fetchCaptchaBitmap(afterSync.courtTier, preferredRoute = targetRoute)
-        val bmp = captchaResult.getOrNull()
-        val captchaErr = captchaResult.exceptionOrNull()?.localizedMessage
-
-        _uiState.update { st ->
-            val current = st.pendingAiLookup ?: return@update st.copy(
-                captchaBitmap = bmp ?: st.captchaBitmap,
-                isLoadingCaptcha = false
-            )
-            st.copy(
-                captchaBitmap = bmp,
-                isLoadingCaptcha = false,
-                selectedCaseType = matchedCaseType?.label ?: st.selectedCaseType,
-                selectedCaseTypeCode = matchedCaseType?.code ?: st.selectedCaseTypeCode,
-                selectedPoliceStation = matchedPoliceStation?.label ?: st.selectedPoliceStation,
-                selectedPoliceStationCode = matchedPoliceStation?.code ?: st.selectedPoliceStationCode,
-                selectedActName = matchedAct?.label ?: st.selectedActName,
-                selectedActCode = matchedAct?.code ?: st.selectedActCode,
-                pendingAiLookup = current.copy(
-                    step = AiLookupStep.AWAITING_CAPTCHA,
-                    syncState = if (bmp != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
-                    syncStatusLabel = if (bmp != null) {
-                        buildAiSyncedBadgeLabel(afterSync.courtTier)
-                    } else {
-                        "CAPTCHA unavailable — tap Refresh"
-                    },
-                    caseType = matchedCaseType?.label ?: current.caseType,
-                    caseTypeCode = matchedCaseType?.code ?: current.caseTypeCode,
-                    policeStation = matchedPoliceStation?.label ?: current.policeStation,
-                    policeStationCode = matchedPoliceStation?.code ?: current.policeStationCode,
-                    actName = matchedAct?.label ?: current.actName,
-                    actCode = matchedAct?.code ?: current.actCode,
-                    isSubmitting = false,
-                    errorMessage = postSyncNotice ?: captchaErr?.let { "Could not load live CAPTCHA: $it" }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "AI lookup dropdown/CAPTCHA sync failed or timed out", e)
+            _uiState.update { st ->
+                val current = st.pendingAiLookup ?: return@update st.copy(isLoadingCaptcha = false, isLoadingComplexMetadata = false)
+                st.copy(
+                    isLoadingCaptcha = false,
+                    isLoadingComplexMetadata = false,
+                    pendingAiLookup = current.copy(
+                        step = AiLookupStep.AWAITING_CAPTCHA,
+                        syncState = AiSessionSyncState.IDLE,
+                        syncStatusLabel = "Sync timed out — tap Refresh",
+                        isSubmitting = false,
+                        errorMessage = "eCourts portal took too long to respond (${e.localizedMessage ?: "timeout"}). Tap the Refresh button above to reload CAPTCHA."
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -2769,27 +2815,47 @@ class ECourtsViewModel(
         val appContext = context.applicationContext
         viewModelScope.launch {
             _uiState.update { it.copy(isAiBusy = true) }
-            val historyResult = fetchFullCaseHistoryForAi(record)
-            historyResult.onSuccess { fullHistory ->
-                presentFetchedCaseAndOrderInChat(
-                    context = appContext,
-                    fullHistory = fullHistory,
-                    wantsOrderExplanation = true,
-                    requestedOrderHint = null
-                )
-            }.onFailure { err ->
-                Log.w(TAG, "Full live case history fetch failed for ${record.caseNumber}", err)
+            try {
+                val historyResult = fetchFullCaseHistoryForAi(record)
+                historyResult.onSuccess { fullHistory ->
+                    presentFetchedCaseAndOrderInChat(
+                        context = appContext,
+                        fullHistory = fullHistory,
+                        wantsOrderExplanation = true,
+                        requestedOrderHint = null
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "Full live case history fetch failed for ${record.caseNumber}", err)
+                    _uiState.update { current ->
+                        current.copy(
+                            isAiBusy = false,
+                            chatMessages = current.chatMessages + AiChatMessage(
+                                id = UUID.randomUUID().toString(),
+                                isUser = false,
+                                text = "Could not load full live Case History & court orders from eCourts for ${record.caseNumber} (${err.localizedMessage ?: "server busy"}). Please tap Case Details or Order & Explain on the card above to try again.",
+                                isError = true
+                            )
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Unexpected error explaining order from AI result", e)
                 _uiState.update { current ->
                     current.copy(
                         isAiBusy = false,
                         chatMessages = current.chatMessages + AiChatMessage(
                             id = UUID.randomUUID().toString(),
                             isUser = false,
-                            text = "Could not load full live Case History & court orders from eCourts for ${record.caseNumber} (${err.localizedMessage ?: "server busy"}). Please tap Case Details or Order & Explain on the card above to try again.",
+                            text = "Could not load order details for ${record.caseNumber}: ${e.localizedMessage ?: e.javaClass.simpleName}. Please try again.",
                             isError = true
                         )
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isAiBusy = false) }
+                persistCurrentChatSession()
             }
         }
     }
@@ -2928,68 +2994,98 @@ class ECourtsViewModel(
                     pendingAiLookup = pending.copy(isSubmitting = true, errorMessage = null)
                 )
             }
-            val params = CaseStatusSearchParams(
-                mode = mode,
-                courtTier = pending.courtTier,
-                state = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedState,
-                district = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedDistrict,
-                courtComplex = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplex,
-                query = q,
-                year = y,
-                caseType = pending.caseType,
-                statusFilter = pending.statusFilter,
-                policeStation = pending.policeStation,
-                firType = pending.firType,
-                preTrialType = pending.preTrialType,
-                advocateSearchBy = pending.advocateSearchBy,
-                advocateDateIso = pending.advocateDateDisplay,
-                actName = pending.actName,
-                underSection = pending.underSection,
-                caveatSearchType = pending.caveatSearchType,
-                caveatee = pending.caveateeText
-            )
-            liveClient.submitCaseStatus(
-                params = params,
-                stateCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedStateCode,
-                distCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedDistrictCode,
-                complexRawCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplexCode,
-                caseTypeCode = pending.caseTypeCode,
-                policeStationCode = pending.policeStationCode,
-                actCode = pending.actCode,
-                captchaCode = captcha,
-                useNativeCaseStatusForAi = true
-            ).onSuccess { outcome ->
-                _uiState.update {
-                    it.copy(
-                        pendingAiLookup = null,
-                        aiCaptchaInput = "",
-                        caseStatusResults = outcome.records.ifEmpty { it.caseStatusResults },
-                        lastSyncedTime = currentClockLabel()
-                    )
-                }
-
-                // 1) Direct Case History returned (e.g., CNR search) OR single matching record
-                if (outcome.directHistory != null || outcome.records.size == 1) {
-                    val historyResult: Result<CaseHistoryRecord> = if (outcome.directHistory != null) {
-                        Result.success(outcome.directHistory)
-                    } else {
-                        fetchFullCaseHistoryForAi(outcome.records.first())
-                    }
-                    historyResult.onSuccess { fullHistory ->
-                        cacheFetchedHistory(fullHistory, extraKey = if (mode == CaseSearchMode.CNR_NUMBER) q else null)
-                        presentFetchedCaseAndOrderInChat(
-                            context = appContext,
-                            fullHistory = fullHistory,
-                            wantsOrderExplanation = pending.wantsOrderExplanation,
-                            requestedOrderHint = pending.requestedOrderHint
+            try {
+                val params = CaseStatusSearchParams(
+                    mode = mode,
+                    courtTier = pending.courtTier,
+                    state = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedState,
+                    district = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedDistrict,
+                    courtComplex = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplex,
+                    query = q,
+                    year = y,
+                    caseType = pending.caseType,
+                    statusFilter = pending.statusFilter,
+                    policeStation = pending.policeStation,
+                    firType = pending.firType,
+                    preTrialType = pending.preTrialType,
+                    advocateSearchBy = pending.advocateSearchBy,
+                    advocateDateIso = pending.advocateDateDisplay,
+                    actName = pending.actName,
+                    underSection = pending.underSection,
+                    caveatSearchType = pending.caveatSearchType,
+                    caveatee = pending.caveateeText
+                )
+                liveClient.submitCaseStatus(
+                    params = params,
+                    stateCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedStateCode,
+                    distCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedDistrictCode,
+                    complexRawCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplexCode,
+                    caseTypeCode = pending.caseTypeCode,
+                    policeStationCode = pending.policeStationCode,
+                    actCode = pending.actCode,
+                    captchaCode = captcha,
+                    useNativeCaseStatusForAi = true
+                ).onSuccess { outcome ->
+                    _uiState.update {
+                        it.copy(
+                            pendingAiLookup = null,
+                            aiCaptchaInput = "",
+                            caseStatusResults = outcome.records.ifEmpty { it.caseStatusResults },
+                            lastSyncedTime = currentClockLabel()
                         )
-                    }.onFailure { err ->
-                        val single = outcome.records.first()
+                    }
+
+                    // 1) Direct Case History returned (e.g., CNR search) OR single matching record
+                    if (outcome.directHistory != null || outcome.records.size == 1) {
+                        val historyResult: Result<CaseHistoryRecord> = if (outcome.directHistory != null) {
+                            Result.success(outcome.directHistory)
+                        } else {
+                            fetchFullCaseHistoryForAi(outcome.records.first())
+                        }
+                        historyResult.onSuccess { fullHistory ->
+                            cacheFetchedHistory(fullHistory, extraKey = if (mode == CaseSearchMode.CNR_NUMBER) q else null)
+                            presentFetchedCaseAndOrderInChat(
+                                context = appContext,
+                                fullHistory = fullHistory,
+                                wantsOrderExplanation = pending.wantsOrderExplanation,
+                                requestedOrderHint = pending.requestedOrderHint
+                            )
+                        }.onFailure { err ->
+                            val single = outcome.records.first()
+                            val courtLabel = listOf(st.selectedComplex, st.selectedDistrict, st.selectedState)
+                                .filter { it.isNotBlank() }
+                                .joinToString(", ")
+                            val summaryLine = buildAiLookupParamSummary(pending)
+                            val fallbackCard = AiCaseSearchResultsCard(
+                                modeTitle = mode.title,
+                                summaryText = summaryLine,
+                                courtLabel = courtLabel.ifBlank { pending.courtTier.label },
+                                records = outcome.records
+                            )
+                            _uiState.update { current ->
+                                current.copy(
+                                    isAiBusy = false,
+                                    chatMessages = current.chatMessages + AiChatMessage(
+                                        id = UUID.randomUUID().toString(),
+                                        isUser = false,
+                                        text = "Found ${single.caseNumber} (${single.title}), but eCourts did not return its full Case History & Orders on the first attempt (${err.localizedMessage ?: "server busy"}). Tap Case Details or Order & Explain below to load its full history and orders.",
+                                        searchResultsCard = fallbackCard
+                                    )
+                                )
+                            }
+                        }
+                        return@onSuccess
+                    }
+
+                    // 2) Multiple matching cases -> clickable case cards right inside AI chat!
+                    // Keep the live eCourts session untouched (do NOT call refreshCaptcha here) so
+                    // tapping any case card executes viewHistory(...) cleanly without extra CAPTCHA.
+                    if (outcome.records.size > 1) {
                         val courtLabel = listOf(st.selectedComplex, st.selectedDistrict, st.selectedState)
                             .filter { it.isNotBlank() }
                             .joinToString(", ")
                         val summaryLine = buildAiLookupParamSummary(pending)
-                        val fallbackCard = AiCaseSearchResultsCard(
+                        val resultsCard = AiCaseSearchResultsCard(
                             modeTitle = mode.title,
                             summaryText = summaryLine,
                             courtLabel = courtLabel.ifBlank { pending.courtTier.label },
@@ -3001,110 +3097,98 @@ class ECourtsViewModel(
                                 chatMessages = current.chatMessages + AiChatMessage(
                                     id = UUID.randomUUID().toString(),
                                     isUser = false,
-                                    text = "Found ${single.caseNumber} (${single.title}), but eCourts did not return its full Case History & Orders on the first attempt (${err.localizedMessage ?: "server busy"}). Tap Case Details or Order & Explain below to load its full history and orders.",
-                                    searchResultsCard = fallbackCard
+                                    text = "Found ${outcome.records.size} live case(s) for ${mode.title} ($summaryLine). Tap any case below to view its full live Case Summary & 11-section Details, or download & explain its court orders — no extra CAPTCHA needed!",
+                                    actions = listOf(
+                                        ExecutedAction(
+                                            toolName = "lookupCaseAndOrderInChat",
+                                            label = "Found ${outcome.records.size} Matching Cases",
+                                            detail = "${mode.title} • ${courtLabel.ifBlank { pending.courtTier.label }}"
+                                        )
+                                    ),
+                                    searchResultsCard = resultsCard
                                 )
                             )
                         }
+                        return@onSuccess
                     }
-                    return@onSuccess
-                }
 
-                // 2) Multiple matching cases -> clickable case cards right inside AI chat!
-                // Keep the live eCourts session untouched (do NOT call refreshCaptcha here) so
-                // tapping any case card executes viewHistory(...) cleanly without extra CAPTCHA.
-                if (outcome.records.size > 1) {
-                    val courtLabel = listOf(st.selectedComplex, st.selectedDistrict, st.selectedState)
-                        .filter { it.isNotBlank() }
-                        .joinToString(", ")
-                    val summaryLine = buildAiLookupParamSummary(pending)
-                    val resultsCard = AiCaseSearchResultsCard(
-                        modeTitle = mode.title,
-                        summaryText = summaryLine,
-                        courtLabel = courtLabel.ifBlank { pending.courtTier.label },
-                        records = outcome.records
-                    )
+                    // 3) Zero matches found
                     _uiState.update { current ->
                         current.copy(
                             isAiBusy = false,
                             chatMessages = current.chatMessages + AiChatMessage(
                                 id = UUID.randomUUID().toString(),
                                 isUser = false,
-                                text = "Found ${outcome.records.size} live case(s) for ${mode.title} ($summaryLine). Tap any case below to view its full live Case Summary & 11-section Details, or download & explain its court orders — no extra CAPTCHA needed!",
-                                actions = listOf(
-                                    ExecutedAction(
-                                        toolName = "lookupCaseAndOrderInChat",
-                                        label = "Found ${outcome.records.size} Matching Cases",
-                                        detail = "${mode.title} • ${courtLabel.ifBlank { pending.courtTier.label }}"
-                                    )
-                                ),
-                                searchResultsCard = resultsCard
+                                text = "No live cases matched your ${mode.title} search (${buildAiLookupParamSummary(pending)}). Try checking the spelling, year, or Pending/Disposed/Both filter and ask me again."
                             )
                         )
                     }
-                    return@onSuccess
-                }
+                    refreshCaptcha(targetRoute)
+                }.onFailure { err ->
+                    Log.w(TAG, "Inline AI ${mode.title} lookup failed", err)
+                    val rawErrMsg = err.localizedMessage.orEmpty()
+                    val isSessionReset = err is ECourtsSessionResetException ||
+                        rawErrMsg.contains("token reset", ignoreCase = true) ||
+                        rawErrMsg.contains("session expired", ignoreCase = true) ||
+                        rawErrMsg.contains("invalid request", ignoreCase = true)
 
-                // 3) Zero matches found
+                    if (isSessionReset) {
+                        // Auto-resync confirmed court session (`set_data`) + wait for token quiescence + fresh CAPTCHA
+                        syncModeDropdownsAndCaptchaForAiLookup(
+                            pending = pending,
+                            forceSessionReset = true,
+                            postSyncNotice = "Court session & token re-synced automatically. Please enter the fresh CAPTCHA above and submit."
+                        )
+                    } else {
+                        _uiState.update { current ->
+                            current.copy(
+                                isAiBusy = false,
+                                aiCaptchaInput = "",
+                                isLoadingCaptcha = true,
+                                pendingAiLookup = pending.copy(
+                                    isSubmitting = false,
+                                    syncState = AiSessionSyncState.SYNCING_SESSION,
+                                    syncStatusLabel = "Refreshing bound CAPTCHA…",
+                                    errorMessage = rawErrMsg.ifBlank {
+                                        "CAPTCHA or eCourts lookup failed. Please enter the refreshed CAPTCHA."
+                                    }
+                                )
+                            )
+                        }
+                        val freshCaptcha = liveClient.fetchCaptchaBitmap(st.courtTier, preferredRoute = targetRoute).getOrNull()
+                        _uiState.update { current ->
+                            current.copy(
+                                captchaBitmap = freshCaptcha ?: current.captchaBitmap,
+                                isLoadingCaptcha = false,
+                                pendingAiLookup = current.pendingAiLookup?.copy(
+                                    syncState = if (freshCaptcha != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
+                                    syncStatusLabel = if (freshCaptcha != null) {
+                                        buildAiSyncedBadgeLabel(st.courtTier)
+                                    } else {
+                                        "Tap Refresh to reload CAPTCHA"
+                                    }
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Unexpected error during inline AI lookup submit", e)
                 _uiState.update { current ->
                     current.copy(
                         isAiBusy = false,
-                        chatMessages = current.chatMessages + AiChatMessage(
-                            id = UUID.randomUUID().toString(),
-                            isUser = false,
-                            text = "No live cases matched your ${mode.title} search (${buildAiLookupParamSummary(pending)}). Try checking the spelling, year, or Pending/Disposed/Both filter and ask me again."
+                        isLoadingCaptcha = false,
+                        pendingAiLookup = current.pendingAiLookup?.copy(
+                            isSubmitting = false,
+                            errorMessage = "Lookup error: ${e.localizedMessage ?: e.javaClass.simpleName}. Tap Refresh and try again."
                         )
                     )
                 }
-                refreshCaptcha(targetRoute)
-            }.onFailure { err ->
-                Log.w(TAG, "Inline AI ${mode.title} lookup failed", err)
-                val rawErrMsg = err.localizedMessage.orEmpty()
-                val isSessionReset = err is ECourtsSessionResetException ||
-                    rawErrMsg.contains("token reset", ignoreCase = true) ||
-                    rawErrMsg.contains("session expired", ignoreCase = true) ||
-                    rawErrMsg.contains("invalid request", ignoreCase = true)
-
-                if (isSessionReset) {
-                    // Auto-resync confirmed court session (`set_data`) + wait for token quiescence + fresh CAPTCHA
-                    syncModeDropdownsAndCaptchaForAiLookup(
-                        pending = pending,
-                        forceSessionReset = true,
-                        postSyncNotice = "Court session & token re-synced automatically. Please enter the fresh CAPTCHA above and submit."
-                    )
-                    _uiState.update { it.copy(isAiBusy = false) }
-                } else {
-                    _uiState.update { current ->
-                        current.copy(
-                            isAiBusy = false,
-                            aiCaptchaInput = "",
-                            isLoadingCaptcha = true,
-                            pendingAiLookup = pending.copy(
-                                isSubmitting = false,
-                                syncState = AiSessionSyncState.SYNCING_SESSION,
-                                syncStatusLabel = "Refreshing bound CAPTCHA…",
-                                errorMessage = rawErrMsg.ifBlank {
-                                    "CAPTCHA or eCourts lookup failed. Please enter the refreshed CAPTCHA."
-                                }
-                            )
-                        )
-                    }
-                    val freshCaptcha = liveClient.fetchCaptchaBitmap(st.courtTier, preferredRoute = targetRoute).getOrNull()
-                    _uiState.update { current ->
-                        current.copy(
-                            captchaBitmap = freshCaptcha ?: current.captchaBitmap,
-                            isLoadingCaptcha = false,
-                            pendingAiLookup = current.pendingAiLookup?.copy(
-                                syncState = if (freshCaptcha != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
-                                syncStatusLabel = if (freshCaptcha != null) {
-                                    buildAiSyncedBadgeLabel(st.courtTier)
-                                } else {
-                                    "Tap Refresh to reload CAPTCHA"
-                                }
-                            )
-                        )
-                    }
-                }
+            } finally {
+                _uiState.update { it.copy(isAiBusy = false) }
+                persistCurrentChatSession()
             }
         }
     }
@@ -5104,14 +5188,18 @@ class ECourtsViewModel(
                 // Direct instant shortcut when user provides a 16-char CNR number
                 val cnrInPrompt = Regex("\\b[A-Za-z]{4}[0-9A-Za-z]{12}\\b").find(prompt)?.value?.uppercase()
                 val wantsCnrLookup = cnrInPrompt != null && !prompt.contains("drive", ignoreCase = true) && (
-                    prompt.contains("order", ignoreCase = true) ||
+                    prompt.trim().equals(cnrInPrompt, ignoreCase = true) ||
+                        prompt.contains("order", ignoreCase = true) ||
                         prompt.contains("copy", ignoreCase = true) ||
                         prompt.contains("pdf", ignoreCase = true) ||
                         prompt.contains("explain", ignoreCase = true) ||
                         prompt.contains("detail", ignoreCase = true) ||
                         prompt.contains("status", ignoreCase = true) ||
                         prompt.contains("case", ignoreCase = true) ||
-                        prompt.contains("cnr", ignoreCase = true)
+                        prompt.contains("cnr", ignoreCase = true) ||
+                        prompt.contains("find", ignoreCase = true) ||
+                        prompt.contains("search", ignoreCase = true) ||
+                        prompt.contains("check", ignoreCase = true)
                     )
 
                 if (wantsCnrLookup && cnrInPrompt != null) {
@@ -5141,7 +5229,97 @@ class ECourtsViewModel(
                     return@launch
                 }
 
+                // Direct instant shortcut when user sends a composite Case Number like "MACP/289/2025" or "details of MACP/289/2025"
+                val compositeDirectMatch = Regex("\\b([A-Za-z][A-Za-z0-9._-]{1,12})\\s*[/\\-]\\s*(\\d{1,7})\\s*[/\\-]\\s*(19\\d{2}|20\\d{2})\\b")
+                    .find(prompt)
+                val isBareOrLookupCaseNumber = compositeDirectMatch != null &&
+                    !isLegalDraftingPrompt(prompt) &&
+                    !prompt.contains("drive", ignoreCase = true) &&
+                    !prompt.contains("reminder", ignoreCase = true) &&
+                    !prompt.contains("add to my cases", ignoreCase = true) &&
+                    !prompt.contains("save case", ignoreCase = true) &&
+                    !prompt.contains("delete", ignoreCase = true) &&
+                    (prompt.trim().length <= 28 ||
+                        prompt.contains("detail", ignoreCase = true) ||
+                        prompt.contains("order", ignoreCase = true) ||
+                        prompt.contains("status", ignoreCase = true) ||
+                        prompt.contains("search", ignoreCase = true) ||
+                        prompt.contains("find", ignoreCase = true) ||
+                        prompt.contains("check", ignoreCase = true) ||
+                        prompt.contains("get", ignoreCase = true) ||
+                        prompt.contains("show", ignoreCase = true))
+
+                if (isBareOrLookupCaseNumber && compositeDirectMatch != null) {
+                    val directCaseCall = AiToolCall(
+                        functionName = "lookupCaseAndOrderInChat",
+                        searchMode = CaseSearchMode.CASE_NUMBER.name,
+                        caseType = compositeDirectMatch.groupValues[1].uppercase(),
+                        caseNumber = compositeDirectMatch.groupValues[2],
+                        year = compositeDirectMatch.groupValues[3],
+                        query = prompt,
+                        wantsOrder = true,
+                        courtTier = if (prompt.contains("high court", ignoreCase = true)) {
+                            CourtTier.HIGH_COURT.name
+                        } else {
+                            _uiState.value.courtTier.name
+                        }
+                    )
+                    val (actionBadge, reportLine) = executeAiToolCall(directCaseCall, pendingAiId, prompt, context)
+                    updateAiMessage(
+                        id = pendingAiId,
+                        text = reportLine,
+                        actions = listOf(actionBadge),
+                        isStreaming = false,
+                        isError = false
+                    )
+                    _uiState.update { it.copy(lastAiErrorRaw = null) }
+                    conversationHistory.add(content("user") { text(prompt) })
+                    conversationHistory.add(content("model") { text(reportLine) })
+                    return@launch
+                }
+
                 val contextSummary = buildLiveContextSummary()
+
+                // Direct non-JSON streaming path for legal applications, samples, petitions, notices, and drafting prompts
+                if (isLegalDraftingPrompt(prompt)) {
+                    updateAiMessage(
+                        id = pendingAiId,
+                        text = "Drafting your complete legal application…",
+                        actions = emptyList(),
+                        isStreaming = true,
+                        isError = false
+                    )
+                    val drafted = aiController.streamFullLegalResponse(
+                        userPrompt = prompt,
+                        liveContextSummary = contextSummary,
+                        recentHistory = conversationHistory.takeLast(8),
+                        onPartialText = { partial ->
+                            updateAiMessage(
+                                id = pendingAiId,
+                                text = partial,
+                                actions = emptyList(),
+                                isStreaming = true,
+                                isError = false
+                            )
+                        }
+                    ).ifBlank { "Unable to draft the document right now. Please try again." }
+
+                    updateAiMessage(
+                        id = pendingAiId,
+                        text = drafted,
+                        actions = emptyList(),
+                        isStreaming = false,
+                        isError = false
+                    )
+                    _uiState.update { it.copy(lastAiErrorRaw = null) }
+                    conversationHistory.add(content("user") { text(prompt) })
+                    conversationHistory.add(content("model") { text(drafted.take(3500)) })
+                    if (conversationHistory.size > 16) {
+                        conversationHistory.subList(0, conversationHistory.size - 16).clear()
+                    }
+                    return@launch
+                }
+
                 val plan = aiController.planActions(
                     userPrompt = prompt,
                     liveContextSummary = contextSummary,
@@ -5222,6 +5400,30 @@ class ECourtsViewModel(
                     streamed.ifBlank { plan.assistantMessage }
                 } else if (triggeredInlineLookup) {
                     executionLog.toString().trim().ifBlank { plan.assistantMessage }
+                } else if (plan.toolCalls.isEmpty() && isIncompleteDraftStub(plan.assistantMessage)) {
+                    // Safety net: if JSON planner emitted only an intro sentence ("Here is a sample draft...") without the body, stream the complete document!
+                    updateAiMessage(
+                        id = pendingAiId,
+                        text = plan.assistantMessage + "\n\nGenerating full formatted document…",
+                        actions = emptyList(),
+                        isStreaming = true,
+                        isError = false
+                    )
+                    val expanded = aiController.streamFullLegalResponse(
+                        userPrompt = prompt,
+                        liveContextSummary = contextSummary,
+                        recentHistory = conversationHistory.takeLast(8),
+                        onPartialText = { partial ->
+                            updateAiMessage(
+                                id = pendingAiId,
+                                text = partial,
+                                actions = emptyList(),
+                                isStreaming = true,
+                                isError = false
+                            )
+                        }
+                    )
+                    expanded.ifBlank { plan.assistantMessage }
                 } else {
                     plan.assistantMessage
                 }
@@ -5236,7 +5438,7 @@ class ECourtsViewModel(
                 _uiState.update { it.copy(lastAiErrorRaw = null) }
 
                 conversationHistory.add(content("user") { text(prompt) })
-                conversationHistory.add(content("model") { text(finalReply) })
+                conversationHistory.add(content("model") { text(finalReply.take(3500)) })
                 if (conversationHistory.size > 16) {
                     conversationHistory.subList(0, conversationHistory.size - 16).clear()
                 }
@@ -5578,30 +5780,46 @@ class ECourtsViewModel(
                     }
                 )
             }
-            syncModeDropdownsAndCaptchaForAiLookup(pending)
+            aiLookupSyncJob = viewModelScope.launch {
+                syncModeDropdownsAndCaptchaForAiLookup(pending)
+            }
             return ExecutedAction(
                 toolName = call.functionName,
                 label = "Auto-Filled CNR $cleanedQuery",
                 detail = "Enter CAPTCHA below to fetch full details & order"
-            ) to "I've auto-filled CNR $cleanedQuery for you. Just enter the live official eCourts CAPTCHA below and tap Fetch Order & Explain — I will fetch the complete live case details, download the official court order PDF, and explain it in simple English."
+            ) to "I've auto-filled CNR $cleanedQuery for you. Enter the live official eCourts CAPTCHA in the card below and tap Fetch Order & Explain — I will fetch the complete live case details, download the official court order PDF, and explain it in simple English."
         }
 
-        // All other 9 official eCourts modes use the explicitly requested court OR auto-use the active court directly!
+        // All other 9 official eCourts modes use the explicitly requested court, currently active court, or saved court directly!
+        val savedJurisdiction = localSettings?.getSavedJurisdiction(targetTier)
         val userSpecifiedJurisdiction = !call.state.isNullOrBlank() ||
             !call.district.isNullOrBlank() ||
             !call.courtComplex.isNullOrBlank()
-        val hasActiveCourt = st.courtTier == targetTier &&
+        val hasActiveCodes = st.courtTier == targetTier &&
             st.selectedStateCode.isNotBlank() &&
             st.selectedDistrictCode.isNotBlank() &&
             (targetTier == CourtTier.HIGH_COURT || st.selectedComplexCode.isNotBlank())
 
-        val canProceedDirectlyToCaptcha = userSpecifiedJurisdiction || hasActiveCourt
+        val preferredState = call.state?.takeIf { it.isNotBlank() }
+            ?: st.selectedState.takeIf { st.courtTier == targetTier && it.isNotBlank() }
+            ?: savedJurisdiction?.state?.takeIf { it.isNotBlank() }
+        val preferredDistrict = call.district?.takeIf { it.isNotBlank() }
+            ?: st.selectedDistrict.takeIf { st.courtTier == targetTier && it.isNotBlank() }
+            ?: savedJurisdiction?.district?.takeIf { it.isNotBlank() }
+        val preferredComplex = call.courtComplex?.takeIf { it.isNotBlank() }
+            ?: st.selectedComplex.takeIf { st.courtTier == targetTier && it.isNotBlank() }
+            ?: savedJurisdiction?.complex?.takeIf { it.isNotBlank() }
+
+        val hasKnownCourtName = !preferredState.isNullOrBlank() && !preferredDistrict.isNullOrBlank()
+        val canProceedDirectlyToCaptcha = userSpecifiedJurisdiction || hasActiveCodes || hasKnownCourtName
 
         val initialPending = AiPendingCaseLookup(
             messageId = pendingMessageId,
             mode = resolvedMode,
             courtTier = targetTier,
             step = if (canProceedDirectlyToCaptcha) AiLookupStep.SYNCING_DROPDOWNS else AiLookupStep.AWAITING_COURT_CONFIRMATION,
+            syncState = if (canProceedDirectlyToCaptcha) AiSessionSyncState.SYNCING_SESSION else AiSessionSyncState.IDLE,
+            syncStatusLabel = if (canProceedDirectlyToCaptcha) "Syncing court session & live CAPTCHA…" else "",
             query = cleanedQuery,
             year = resolvedYear,
             caseType = extractedCaseType,
@@ -5628,42 +5846,91 @@ class ECourtsViewModel(
         }
 
         if (!canProceedDirectlyToCaptcha) {
+            if (st.liveStates.isEmpty() || st.courtTier != targetTier) {
+                startLiveBootstrap(
+                    tier = targetTier,
+                    preferredState = null,
+                    preferredDistrict = null,
+                    preferredComplex = null
+                )
+            }
             val paramSummary = buildAiLookupParamSummary(initialPending)
             return ExecutedAction(
                 toolName = call.functionName,
                 label = "Select Court for ${resolvedMode.title}",
                 detail = paramSummary
-            ) to "I've auto-filled your ${resolvedMode.title} details ($paramSummary). Please select your State, District, and Court Complex below so I can load the live eCourts CAPTCHA."
+            ) to "I've auto-filled your ${resolvedMode.title} details ($paramSummary). Select your State, District, and Court Complex in the card below and tap Confirm Court & Load CAPTCHA."
         }
 
-        // Sync requested jurisdiction (if specified) or reuse active court, then bind session + tab + dropdowns + CAPTCHA directly
+        // Non-blocking background sync: immediately show the inline lookup card & release Send button while hydrating court + CAPTCHA
         cascadeJob?.cancel()
         modePrepJob?.cancel()
         captchaJob?.cancel()
         aiLookupSyncJob?.cancel()
-        if (userSpecifiedJurisdiction) {
-            syncRequestedJurisdictionForAi(
-                tier = targetTier,
-                requestedState = call.state,
-                requestedDistrict = call.district,
-                requestedComplex = call.courtComplex
-            )
+        aiLookupSyncJob = viewModelScope.launch {
+            if (userSpecifiedJurisdiction || !hasActiveCodes) {
+                syncRequestedJurisdictionForAi(
+                    tier = targetTier,
+                    requestedState = preferredState,
+                    requestedDistrict = preferredDistrict,
+                    requestedComplex = preferredComplex
+                )
+            }
+            syncModeDropdownsAndCaptchaForAiLookup(initialPending)
         }
-        syncModeDropdownsAndCaptchaForAiLookup(initialPending)
 
-        val synced = _uiState.value
-        val courtSummary = listOf(synced.selectedComplex, synced.selectedDistrict, synced.selectedState)
+        val courtSummary = listOfNotNull(preferredComplex, preferredDistrict, preferredState)
             .filter { it.isNotBlank() }
             .joinToString(", ")
             .ifBlank { targetTier.label }
-        val finalPending = synced.pendingAiLookup ?: initialPending
-        val paramSummary = buildAiLookupParamSummary(finalPending)
+        val paramSummary = buildAiLookupParamSummary(initialPending)
 
         return ExecutedAction(
             toolName = call.functionName,
             label = "Auto-Filled ${resolvedMode.title} Search",
             detail = "$courtSummary • $paramSummary"
-        ) to "I've auto-filled your ${resolvedMode.title} search ($paramSummary) for $courtSummary. Just enter the live eCourts CAPTCHA below (tap Edit anytime to change court or fields) to view full case details and simple-English order explanations."
+        ) to "I've auto-filled your ${resolvedMode.title} search ($paramSummary) for $courtSummary. Enter the live eCourts CAPTCHA in the card below (tap Edit anytime to change court or fields) to view full case details and simple-English order explanations."
+    }
+
+    private fun isLegalDraftingPrompt(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val hasAppActionIntent = listOf(
+            "google drive", "save to drive", "upload to drive", "rename folder",
+            "reminder", "alarm", "cause list", "holiday", "my cases", "case status",
+            "switch to high court", "switch to district court", "open tab", "chat history",
+            "cnr ", "order copy", "fetch order", "download order"
+        ).any { it in lower }
+        if (hasAppActionIntent) return false
+
+        val hasDraftVerb = Regex(
+            "\\b(create|draft|write|prepare|generate|make|give me|provide|compose|sample|format|template|polish|improve|rewrite)\\b"
+        ).containsMatchIn(lower)
+        val hasLegalDocNoun = Regex(
+            "\\b(application|petition|plaint|written statement|affidavit|notice|legal notice|vakalatnama|bail|lr application|legal representative|adjournment|injunction|caveat|synopsis|rejoinder|reply|complaint|appeal|revision|review|memo|undertaking|bond|compromise|deed|agreement|will|power of attorney|poa|challan|summons|prayer|draft|pleading|suit)\\b"
+        ).containsMatchIn(lower)
+
+        return hasDraftVerb && hasLegalDocNoun
+    }
+
+    private fun isIncompleteDraftStub(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.length >= 520) return false
+        val lower = trimmed.lowercase()
+        val looksLikeIntroOnly = lower.startsWith("here is a") ||
+            lower.startsWith("here's a") ||
+            lower.startsWith("below is a") ||
+            lower.startsWith("certainly, here is") ||
+            lower.startsWith("sure, here is") ||
+            lower.contains("here is a standard") ||
+            lower.contains("here is a sample") ||
+            lower.contains("here is a draft") ||
+            lower.contains("professionally formatted") ||
+            lower.contains("following is a draft")
+        val hasRealDocStructure = trimmed.contains("IN THE COURT", ignoreCase = true) ||
+            trimmed.contains("PRAYER", ignoreCase = true) ||
+            trimmed.contains("SHOWETH", ignoreCase = true) ||
+            trimmed.count { it == '\n' } >= 5
+        return looksLikeIntroOnly && !hasRealDocStructure
     }
 
     private suspend fun syncRequestedJurisdictionForAi(

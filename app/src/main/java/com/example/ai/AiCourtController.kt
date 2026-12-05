@@ -210,13 +210,32 @@ class AiCourtController(
         - Whenever the user wants to add, check, list, edit, complete (check off), or delete a reminder/task on any date or time, ALWAYS call `addReminder`, `listReminders`, `toggleReminderComplete`, `updateReminder`, or `deleteReminder` with exact ISO `YYYY-MM-DD` dates computed from Current Date in `[LIVE APP CONTEXT]`.
         - Whenever the user asks about previous AI chats ("what did we talk about earlier", "show my chat history", "open my previous chat about...", "start a new chat"), ALWAYS call `listChatHistory`, `readChatSession`, `openChatSession`, or `startNewChat`!
         - Whenever the user asks to make a `.docx`, save case details/order to Google Drive, or rename a Drive folder with the case title, ALWAYS call `saveCaseToGoogleDrive` or `renameDriveFolder` directly!
-        - Keep `assistantMessage` crisp, authoritative, and natural (2-3 sentences).
+        - Keep `assistantMessage` concise (2-3 sentences) ONLY when invoking app toolCalls.
+        - CRITICAL FOR LEGAL DRAFTING & DETAILED LEGAL QUESTIONS: When `toolCalls` is empty and the user asks to create, draft, write, sample, format, or polish ANY legal application, petition, LR (Legal Representative) application, bail plea, legal notice, written statement, affidavit, Vakalatnama, adjournment application, synopsis, legal brief, or asks a detailed legal question, you MUST output the COMPLETE, FULL, READY-TO-FILE Indian court document or complete detailed explanation directly inside `assistantMessage` (with proper Court Heading, Case No., Cause Title, Application Title under exact CPC/CrPC/BNSS/Order/Rule/Section, numbered paragraphs, Prayer clause, Place/Date/Applicant/Advocate signature block, and Verification where appropriate). NEVER reply with only an introductory sentence like "Here is a sample draft..." without writing out the entire application text!
         - Never invent fake cases, fake reminders, fake past chats, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
     """.trimIndent()
 
+    private val legalDrafterSystemPromptText = """
+        You are eCourts AI, a senior Indian High Court and District Court legal drafting assistant.
+        When the user asks to draft, create, write, sample, format, or polish any legal application, petition, LR (Legal Representative) application, bail application, adjournment application, legal notice, written statement, affidavit, Vakalatnama, synopsis, or asks a detailed Indian legal question:
+        1. Output the COMPLETE, FULL, READY-TO-FILE document or full explanation immediately. NEVER stop at an intro sentence.
+        2. Use authentic Indian court formatting:
+           - IN THE COURT OF [DESIGNATION / COURT NAME] AT [PLACE]
+           - Case No. / Suit No. / Misc. Application No. placeholder
+           - Cause Title (Plaintiff/Petitioner/Applicant Vs. Defendant/Respondent)
+           - Exact Application Heading with statutory provision (e.g., APPLICATION UNDER ORDER XXII RULE 3 / RULE 4 READ WITH SECTION 151 CPC...)
+           - "MOST RESPECTFULLY SHOWETH:" followed by clear numbered paragraphs (1., 2., 3., ...)
+           - "PRAYER" clause with sub-clauses (a), (b), (c)
+           - Place, Date, Applicant / Through Counsel signature block
+           - "VERIFICATION" block where legally required
+        3. Use clear square-bracket placeholders like [Name of Deceased Party], [Date of Death], [Court Name] for facts the user has not supplied, and auto-fill any real case/court details already present in `[LIVE APP CONTEXT]` when relevant.
+        4. Write clean, readable plain text with clear section headings and spacing (avoid raw markdown code fences or JSON).
+        5. End with a single short line: "Note: Review and verify all dates, statutory provisions, and court fees before filing."
+    """.trimIndent()
+
     private val summarizerSystemPromptText =
-        "You are eCourts AI. Summarize the executed app actions and real data results clearly and concisely for an advocate or litigant. Never fabricate facts not present in the tool results. Keep it crisp, structured, and under 120 words."
+        "You are eCourts AI. Summarize the executed app actions and real data results clearly and concisely for an advocate or litigant. Never fabricate facts not present in the tool results. Keep it crisp, structured, and easy to scan."
 
     private val orderExplainerSystemPromptText = """
         You are eCourts AI, a clear and trustworthy Indian legal assistant helping litigants and advocates understand official court orders.
@@ -367,16 +386,17 @@ class AiCourtController(
     private val commandPlanSchema = Schema.obj(
         properties = mapOf(
             "assistantMessage" to Schema.string(
-                description = "Concise, helpful legal-assistant response explaining what actions are being taken or answering the user's question."
+                description = "Helpful legal-assistant response. Keep brief (2-3 sentences) when invoking toolCalls; when drafting a legal application, notice, petition, sample, or detailed answer with empty toolCalls, include the COMPLETE full document text."
             ),
             "toolCalls" to Schema.array(
                 items = toolCallSchema,
-                description = "Ordered list of app functions to execute immediately. Empty array only if purely conversational."
+                description = "Ordered list of app functions to execute immediately. Empty array only if purely conversational or legal drafting."
             )
         )
     )
 
     private val plannerSystemInstruction: Content = content { text(plannerSystemPromptText) }
+    private val legalDrafterSystemInstruction: Content = content { text(legalDrafterSystemPromptText) }
     private val summarizerSystemInstruction: Content = content { text(summarizerSystemPromptText) }
     private val orderExplainerSystemInstruction: Content = content { text(orderExplainerSystemPromptText) }
     private val documentAnalyzerSystemInstruction: Content = content { text(documentAnalyzerSystemPromptText) }
@@ -384,7 +404,7 @@ class AiCourtController(
     private fun plannerConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = commandPlanSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = 8192
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -425,11 +445,31 @@ class AiCourtController(
         createSummarizerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
     }
 
+    private fun createLegalDrafterModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                maxOutputTokens = 8192
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = legalDrafterSystemInstruction
+        )
+
+    private val primaryLegalDrafterModel: GenerativeModel by lazy {
+        createLegalDrafterModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
+    }
+
+    private val fallbackLegalDrafterModel: GenerativeModel by lazy {
+        createLegalDrafterModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
+    }
+
     private fun createOrderExplainerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
-                maxOutputTokens = 2048
+                maxOutputTokens = 4096
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -449,7 +489,7 @@ class AiCourtController(
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
-                maxOutputTokens = 3072
+                maxOutputTokens = 4096
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -574,6 +614,106 @@ class AiCourtController(
                 }
             }
             accumulated.toString()
+        }
+    }
+
+    /**
+     * Generates a complete, court-ready Indian legal application, petition, notice, affidavit,
+     * sample draft, or comprehensive legal answer without JSON-schema truncation.
+     * Streams directly to chat on Firebase AI Logic and supports Personal Gemini API keys.
+     */
+    suspend fun streamFullLegalResponse(
+        userPrompt: String,
+        liveContextSummary: String,
+        recentHistory: List<Content>,
+        onPartialText: (String) -> Unit
+    ): String {
+        val fullPrompt = """
+            [LIVE APP CONTEXT]
+            $liveContextSummary
+
+            [USER REQUEST]
+            $userPrompt
+
+            Provide the COMPLETE, FULL, READY-TO-FILE legal document or full structured answer directly below. Do not stop at an introductory sentence.
+        """.trimIndent()
+
+        val personalKey = personalApiKeyProvider()?.trim().orEmpty()
+        if (personalKey.isNotBlank()) {
+            val text = draftLegalResponseWithPersonalApiKey(
+                apiKey = personalKey,
+                fullPrompt = fullPrompt,
+                recentHistory = recentHistory
+            )
+            if (text.isNotBlank()) {
+                onPartialText(text)
+            }
+            return text
+        }
+
+        return runWithFallback(primaryLegalDrafterModel, fallbackLegalDrafterModel) { model ->
+            val chat = model.startChat(history = recentHistory.takeLast(8))
+            val accumulated = StringBuilder()
+            chat.sendMessageStream(fullPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onPartialText(accumulated.toString())
+                }
+            }
+            accumulated.toString().trim()
+        }
+    }
+
+    private suspend fun draftLegalResponseWithPersonalApiKey(
+        apiKey: String,
+        fullPrompt: String,
+        recentHistory: List<Content>
+    ): String {
+        val contentsArray = JSONArray()
+        recentHistory.takeLast(8).forEach { msg ->
+            val text = msg.parts.filterIsInstance<TextPart>().joinToString("\n") { it.text }.trim()
+            if (text.isNotBlank()) {
+                val role = if (msg.role == "model") "model" else "user"
+                contentsArray.put(
+                    JSONObject()
+                        .put("role", role)
+                        .put("parts", JSONArray().put(JSONObject().put("text", text)))
+                )
+            }
+        }
+        contentsArray.put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", fullPrompt)))
+        )
+
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = legalDrafterSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+                throw e
+            }
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = legalDrafterSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
         }
     }
 
@@ -954,7 +1094,7 @@ class AiCourtController(
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstructionText)))
             )
             put("contents", contentsArray)
-            val genCfg = JSONObject().put("maxOutputTokens", 4096)
+            val genCfg = JSONObject().put("maxOutputTokens", 8192)
             if (jsonResponseSchema != null) {
                 genCfg.put("responseMimeType", "application/json")
                 genCfg.put("responseSchema", jsonResponseSchema)
@@ -1093,7 +1233,10 @@ class AiCourtController(
             .put(
                 "properties",
                 JSONObject()
-                    .put("assistantMessage", stringSchema("Concise legal-assistant reply."))
+                    .put(
+                        "assistantMessage",
+                        stringSchema("Helpful legal-assistant reply. Brief when calling tools; COMPLETE full court-ready draft/answer when drafting an application, petition, notice, or answering a legal question with empty toolCalls.")
+                    )
                     .put(
                         "toolCalls",
                         JSONObject()
