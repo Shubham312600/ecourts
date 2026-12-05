@@ -32,8 +32,10 @@ private const val TAG = "AiCourtController"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val DIRECT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val DIRECT_PRIMARY_MODEL = "gemini-2.5-flash"
-private const val DIRECT_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+private const val DIRECT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+private const val DIRECT_FALLBACK_MODEL = "gemini-3.8-flash"
+private const val FIREBASE_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+private const val FIREBASE_FALLBACK_MODEL = "gemini-4-hydrogen"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -96,7 +98,7 @@ class AiCourtController(
         return if (key.isNotBlank()) {
             "Personal Gemini API Key ($DIRECT_PRIMARY_MODEL)"
         } else {
-            "Firebase AI Logic (App Check)"
+            "Firebase AI Logic ($FIREBASE_PRIMARY_MODEL)"
         }
     }
 
@@ -255,16 +257,16 @@ class AiCourtController(
 
     private val primaryPlannerModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = plannerConfig(ThinkingLevel.LOW),
+            modelName = FIREBASE_PRIMARY_MODEL,
+            generationConfig = plannerConfig(ThinkingLevel.MINIMAL),
             systemInstruction = plannerSystemInstruction
         )
     }
 
     private val fallbackPlannerModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = plannerConfig(ThinkingLevel.MINIMAL),
+            modelName = FIREBASE_FALLBACK_MODEL,
+            generationConfig = plannerConfig(ThinkingLevel.LOW),
             systemInstruction = plannerSystemInstruction
         )
     }
@@ -281,11 +283,11 @@ class AiCourtController(
         )
 
     private val primarySummarizerModel: GenerativeModel by lazy {
-        createSummarizerModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+        createSummarizerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
     }
 
     private val fallbackSummarizerModel: GenerativeModel by lazy {
-        createSummarizerModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
+        createSummarizerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -424,7 +426,7 @@ class AiCourtController(
                 primarySummarizerModel.generateContent("Reply with OK.")
             }
             val text = response.text.orEmpty().trim().ifBlank { "OK" }
-            "Connected via Firebase AI Logic: ${text.take(60)}"
+            "Connected via Firebase AI Logic ($FIREBASE_PRIMARY_MODEL): ${text.take(60)}"
         }
     }
 

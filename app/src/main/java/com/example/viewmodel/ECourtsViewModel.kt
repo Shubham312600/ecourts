@@ -170,7 +170,7 @@ data class AppUiState(
     val lastAiErrorRaw: String? = null,
     val hasPersonalGeminiApiKey: Boolean = false,
     val maskedPersonalGeminiApiKey: String = "Not configured",
-    val activeAiEngineLabel: String = "Firebase AI Logic (App Check)",
+    val activeAiEngineLabel: String = "Firebase AI Logic (gemini-3.5-flash-lite)",
     val isTestingAiConnection: Boolean = false,
     val aiConnectionTestResult: String? = null,
     val snackbarMessage: String? = null
@@ -287,7 +287,8 @@ class ECourtsViewModel(
         }
         if ((tab == AppTab.CAUSE_LIST || tab == AppTab.CASE_STATUS) &&
             _uiState.value.captchaBitmap == null &&
-            !_uiState.value.isLoadingCaptcha
+            !_uiState.value.isLoadingCaptcha &&
+            cascadeJob?.isActive != true
         ) {
             refreshCaptcha()
         }
@@ -700,23 +701,8 @@ class ECourtsViewModel(
             )
         }
 
-        // Fetch Cause List Courts/Judges, Case Types, Police Stations, and CAPTCHA in parallel
-        val courtsDeferred = viewModelScope.async {
-            liveClient.fetchCauseListCourts(tier, stateCode, distCode, complexCode)
-        }
-        val caseTypesDeferred = viewModelScope.async {
-            liveClient.fetchCaseTypes(tier, stateCode, distCode, complexCode)
-        }
-        val policeStationsDeferred = viewModelScope.async {
-            liveClient.fetchPoliceStations(tier, stateCode, distCode, complexCode)
-        }
-
-        refreshCaptcha()
-
-        val courtsResult = courtsDeferred.await()
-        val caseTypes = caseTypesDeferred.await().getOrDefault(emptyList())
-        val policeStations = policeStationsDeferred.await().getOrDefault(emptyList())
-
+        // Execute strictly sequentially so eCourts' single-use rotating app_token never collides
+        val courtsResult = liveClient.fetchCauseListCourts(tier, stateCode, distCode, complexCode)
         courtsResult
             .onSuccess { courts ->
                 val selectableCourts = courts.filterNot { it.isHeader }
@@ -725,12 +711,9 @@ class ECourtsViewModel(
                 _uiState.update {
                     it.copy(
                         liveCauseListCourts = courts,
-                        liveCaseTypes = caseTypes,
-                        livePoliceStations = policeStations,
                         selectedCourtHall = chosenCourt?.label.orEmpty(),
                         selectedCourtCode = chosenCourt?.code.orEmpty(),
                         isLoadingCourts = false,
-                        isLoadingComplexMetadata = false,
                         lastSyncedTime = currentClockLabel(),
                         liveSyncError = null
                     )
@@ -740,14 +723,28 @@ class ECourtsViewModel(
                 Log.e(TAG, "Live court/judge roster sync failed", err)
                 _uiState.update {
                     it.copy(
-                        liveCaseTypes = caseTypes,
-                        livePoliceStations = policeStations,
                         isLoadingCourts = false,
-                        isLoadingComplexMetadata = false,
                         liveSyncError = "Failed to load court/judge names: ${err.localizedMessage ?: "Network error"}"
                     )
                 }
             }
+
+        val caseTypes = liveClient.fetchCaseTypes(tier, stateCode, distCode, complexCode)
+            .getOrDefault(emptyList())
+        val policeStations = liveClient.fetchPoliceStations(tier, stateCode, distCode, complexCode)
+            .getOrDefault(emptyList())
+
+        _uiState.update {
+            it.copy(
+                liveCaseTypes = caseTypes,
+                livePoliceStations = policeStations,
+                isLoadingComplexMetadata = false,
+                lastSyncedTime = currentClockLabel()
+            )
+        }
+
+        // Load live CAPTCHA LAST inside the same settled session so cookie + app_token stay in lockstep
+        refreshCaptcha()
     }
 
     fun updateCaptchaInput(input: String) {
@@ -903,7 +900,10 @@ class ECourtsViewModel(
                 hasSearchedCaseStatus = false
             )
         }
-        if (_uiState.value.captchaBitmap == null && !_uiState.value.isLoadingCaptcha) {
+        if (_uiState.value.captchaBitmap == null &&
+            !_uiState.value.isLoadingCaptcha &&
+            cascadeJob?.isActive != true
+        ) {
             refreshCaptcha()
         }
         if (mode == CaseSearchMode.ACT && _uiState.value.liveActs.isEmpty()) {
