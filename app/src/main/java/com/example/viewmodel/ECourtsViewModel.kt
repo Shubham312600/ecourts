@@ -14,6 +14,7 @@ import com.example.data.AiLookupStep
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiOrderOfferItem
 import com.example.data.AiPendingCaseLookup
+import com.example.data.AiSessionSyncState
 import com.example.data.AppTab
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
@@ -46,6 +47,7 @@ import com.example.data.parseThemeMode
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsPortalRoute
 import com.example.network.ECourtsSessionDiagnostics
+import com.example.network.ECourtsSessionResetException
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
 import com.google.firebase.ai.type.Content
@@ -243,6 +245,7 @@ class ECourtsViewModel(
     private var cascadeJob: Job? = null
     private var captchaJob: Job? = null
     private var modePrepJob: Job? = null
+    private var aiLookupSyncJob: Job? = null
     private var loadedCaseTypesComplexKey: String = ""
     private var loadedPoliceStationsComplexKey: String = ""
 
@@ -300,6 +303,7 @@ class ECourtsViewModel(
         val st = _uiState.value
         if (st.courtTier == CourtTier.HIGH_COURT) return ECourtsPortalRoute.HIGH_COURT_MAIN
         return when (st.activeTab) {
+            AppTab.AI -> st.pendingAiLookup?.let { routeForAiLookup(it) } ?: ECourtsPortalRoute.DISTRICT_CAUSE_LIST
             AppTab.CASE_STATUS -> if (st.activeSearchMode == CaseSearchMode.CNR_NUMBER) {
                 ECourtsPortalRoute.DISTRICT_CNR_HOME
             } else {
@@ -640,7 +644,9 @@ class ECourtsViewModel(
             )
         }
 
-        liveClient.fetchDistricts(tier, stateCode)
+        val aiRouteOverride = _uiState.value.takeIf { it.activeTab == AppTab.AI }
+            ?.pendingAiLookup?.let { routeForAiLookup(it) }
+        liveClient.fetchDistricts(tier, stateCode, preferredRoute = aiRouteOverride)
             .onSuccess { districts ->
                 val chosenDist = pickBestOption(districts, preferredDistrict)
                     ?: districts.firstOrNull()
@@ -713,7 +719,9 @@ class ECourtsViewModel(
             )
         }
 
-        liveClient.fetchComplexes(tier, stateCode, distCode)
+        val aiRouteOverride = _uiState.value.takeIf { it.activeTab == AppTab.AI }
+            ?.pendingAiLookup?.let { routeForAiLookup(it) }
+        liveClient.fetchComplexes(tier, stateCode, distCode, preferredRoute = aiRouteOverride)
             .onSuccess { rawComplexes ->
                 val complexes = if (tier == CourtTier.HIGH_COURT) {
                     listOf(ECourtsOption(code = distCode, label = distLabel, isHeader = false))
@@ -785,6 +793,19 @@ class ECourtsViewModel(
         loadedPoliceStationsComplexKey = ""
 
         val currentState = _uiState.value
+        // When an AI Command Center lookup is active, keep the browser session locked to the AI
+        // lookup's route and NEVER kick off Cause List judge-roster fetches or Cause List CAPTCHAs.
+        if (currentState.activeTab == AppTab.AI && currentState.pendingAiLookup != null) {
+            _uiState.update {
+                it.copy(
+                    isLoadingCourts = false,
+                    isLoadingComplexMetadata = false,
+                    lastSyncedTime = currentClockLabel()
+                )
+            }
+            return
+        }
+
         val activeMode = if (currentState.activeTab == AppTab.CASE_STATUS) currentState.activeSearchMode else null
 
         if (activeMode != null && activeMode != CaseSearchMode.CNR_NUMBER) {
@@ -1879,7 +1900,9 @@ class ECourtsViewModel(
     fun confirmAiLookupCourt() {
         val st = _uiState.value
         val pending = st.pendingAiLookup ?: return
-        if (st.selectedStateCode.isBlank() || st.selectedDistrictCode.isBlank() || st.selectedComplexCode.isBlank()) {
+        if (st.selectedStateCode.isBlank() || st.selectedDistrictCode.isBlank() ||
+            (st.courtTier == CourtTier.DISTRICT_COURT && st.selectedComplexCode.isBlank())
+        ) {
             _uiState.update {
                 it.copy(
                     pendingAiLookup = pending.copy(
@@ -1889,7 +1912,11 @@ class ECourtsViewModel(
             }
             return
         }
-        viewModelScope.launch {
+        cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
+        aiLookupSyncJob?.cancel()
+        aiLookupSyncJob = viewModelScope.launch {
             syncModeDropdownsAndCaptchaForAiLookup(pending)
         }
     }
@@ -1898,35 +1925,79 @@ class ECourtsViewModel(
         val pending = _uiState.value.pendingAiLookup ?: return
         loadedCaseTypesComplexKey = ""
         loadedPoliceStationsComplexKey = ""
-        viewModelScope.launch {
-            syncModeDropdownsAndCaptchaForAiLookup(pending)
+        cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
+        aiLookupSyncJob?.cancel()
+        aiLookupSyncJob = viewModelScope.launch {
+            syncModeDropdownsAndCaptchaForAiLookup(pending, forceSessionReset = true)
         }
     }
 
-    private suspend fun syncModeDropdownsAndCaptchaForAiLookup(pending: AiPendingCaseLookup) {
+    private fun buildAiSyncedBadgeLabel(tier: CourtTier): String {
+        val diag = _uiState.value.sessionDiagnostics
+        return if (tier == CourtTier.HIGH_COURT) {
+            "Session Synced • Cookie Ready"
+        } else {
+            val prefix = diag.tokenPrefix.takeIf { it.isNotBlank() && it != "None" }
+            if (prefix != null) "Session Synced • Token Ready ($prefix)" else "Session Synced • Token Ready"
+        }
+    }
+
+    private suspend fun syncModeDropdownsAndCaptchaForAiLookup(
+        pending: AiPendingCaseLookup,
+        forceSessionReset: Boolean = false,
+        postSyncNotice: String? = null
+    ) {
         val targetRoute = routeForAiLookup(pending)
+        captchaJob?.cancel()
         _uiState.update {
             it.copy(
-                pendingAiLookup = it.pendingAiLookup?.copy(
-                    step = AiLookupStep.SYNCING_DROPDOWNS,
+                captchaBitmap = null,
+                isLoadingCaptcha = true,
+                aiCaptchaInput = "",
+                pendingAiLookup = (it.pendingAiLookup ?: pending).copy(
+                    step = if (forceSessionReset) AiLookupStep.AWAITING_CAPTCHA else AiLookupStep.SYNCING_DROPDOWNS,
+                    syncState = if (forceSessionReset) AiSessionSyncState.RECOVERING_SESSION else AiSessionSyncState.SYNCING_SESSION,
+                    syncStatusLabel = if (forceSessionReset) {
+                        "Re-syncing court session & token…"
+                    } else {
+                        "Syncing court session & live token…"
+                    },
+                    isSubmitting = false,
                     errorMessage = null
                 )
             )
         }
-        liveClient.alignRoute(targetRoute)
+
         val latest = _uiState.value
+        val stateCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedStateCode
+        val distCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedDistrictCode
+        val complexCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedComplexCode
+
+        // 1. Align (or reset on recovery) the exact target route AND bind State -> District -> Complex (`set_data`)
+        liveClient.prepareAiLookupSession(
+            tier = latest.courtTier,
+            route = targetRoute,
+            stateCode = stateCode,
+            distCode = distCode,
+            complexRawCode = complexCode,
+            forceReset = forceSessionReset
+        )
+
+        // 2. Load mode-specific dropdowns if needed (never skipping court-session bind above)
         if (pending.mode != CaseSearchMode.CNR_NUMBER &&
-            latest.selectedStateCode.isNotBlank() &&
-            latest.selectedDistrictCode.isNotBlank() &&
-            latest.selectedComplexCode.isNotBlank()
+            stateCode.isNotBlank() &&
+            distCode.isNotBlank() &&
+            complexCode.isNotBlank()
         ) {
             if (pending.mode == CaseSearchMode.ACT && pending.actName.isNotBlank()) {
                 _uiState.update { it.copy(isLoadingComplexMetadata = true) }
                 val acts = liveClient.fetchActs(
                     tier = latest.courtTier,
-                    stateCode = latest.selectedStateCode,
-                    distCode = latest.selectedDistrictCode,
-                    complexRawCode = latest.selectedComplexCode,
+                    stateCode = stateCode,
+                    distCode = distCode,
+                    complexRawCode = complexCode,
                     searchText = pending.actName.trim()
                 ).getOrDefault(emptyList())
                 _uiState.update {
@@ -1938,11 +2009,13 @@ class ECourtsViewModel(
             }
             loadCaseStatusModeDropdownsOnDemand(
                 tier = latest.courtTier,
-                stateCode = latest.selectedStateCode,
-                distCode = latest.selectedDistrictCode,
-                complexCode = latest.selectedComplexCode,
+                stateCode = stateCode,
+                distCode = distCode,
+                complexCode = complexCode,
                 mode = pending.mode
             )
+            // Ensure any XHR triggered while loading dropdowns has finished rotating app_token
+            liveClient.waitForAiSessionIdle(latest.courtTier, targetRoute)
         }
 
         val afterSync = _uiState.value
@@ -1961,9 +2034,19 @@ class ECourtsViewModel(
                 ?: afterSync.liveActs.firstOrNull()
         } else null
 
+        // 3. Synchronously fetch a brand-new official CAPTCHA bound to this settled session & token
+        val captchaResult = liveClient.fetchCaptchaBitmap(afterSync.courtTier, preferredRoute = targetRoute)
+        val bmp = captchaResult.getOrNull()
+        val captchaErr = captchaResult.exceptionOrNull()?.localizedMessage
+
         _uiState.update { st ->
-            val current = st.pendingAiLookup ?: return@update st
+            val current = st.pendingAiLookup ?: return@update st.copy(
+                captchaBitmap = bmp ?: st.captchaBitmap,
+                isLoadingCaptcha = false
+            )
             st.copy(
+                captchaBitmap = bmp,
+                isLoadingCaptcha = false,
                 selectedCaseType = matchedCaseType?.label ?: st.selectedCaseType,
                 selectedCaseTypeCode = matchedCaseType?.code ?: st.selectedCaseTypeCode,
                 selectedPoliceStation = matchedPoliceStation?.label ?: st.selectedPoliceStation,
@@ -1972,36 +2055,67 @@ class ECourtsViewModel(
                 selectedActCode = matchedAct?.code ?: st.selectedActCode,
                 pendingAiLookup = current.copy(
                     step = AiLookupStep.AWAITING_CAPTCHA,
+                    syncState = if (bmp != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
+                    syncStatusLabel = if (bmp != null) {
+                        buildAiSyncedBadgeLabel(afterSync.courtTier)
+                    } else {
+                        "CAPTCHA unavailable — tap Refresh"
+                    },
                     caseType = matchedCaseType?.label ?: current.caseType,
                     caseTypeCode = matchedCaseType?.code ?: current.caseTypeCode,
                     policeStation = matchedPoliceStation?.label ?: current.policeStation,
                     policeStationCode = matchedPoliceStation?.code ?: current.policeStationCode,
                     actName = matchedAct?.label ?: current.actName,
                     actCode = matchedAct?.code ?: current.actCode,
-                    errorMessage = null
+                    isSubmitting = false,
+                    errorMessage = postSyncNotice ?: captchaErr?.let { "Could not load live CAPTCHA: $it" }
                 )
             )
         }
-        refreshCaptcha(targetRoute)
     }
 
     fun refreshAiLookupCaptcha() {
-        val pending = _uiState.value.pendingAiLookup
-        val route = if (pending != null) {
-            routeForAiLookup(pending)
-        } else {
-            ECourtsPortalRoute.DISTRICT_CNR_HOME
+        val st = _uiState.value
+        val pending = st.pendingAiLookup ?: return
+        val route = routeForAiLookup(pending)
+        captchaJob?.cancel()
+        aiLookupSyncJob?.cancel()
+        aiLookupSyncJob = viewModelScope.launch {
+            _uiState.update { current ->
+                current.copy(
+                    aiCaptchaInput = "",
+                    isLoadingCaptcha = true,
+                    pendingAiLookup = current.pendingAiLookup?.copy(
+                        syncState = AiSessionSyncState.SYNCING_SESSION,
+                        syncStatusLabel = "Refreshing bound CAPTCHA…",
+                        errorMessage = null
+                    )
+                )
+            }
+            liveClient.waitForAiSessionIdle(st.courtTier, route)
+            val result = liveClient.fetchCaptchaBitmap(st.courtTier, preferredRoute = route)
+            val bmp = result.getOrNull()
+            val errMsg = result.exceptionOrNull()?.localizedMessage
+            _uiState.update { current ->
+                current.copy(
+                    captchaBitmap = bmp ?: current.captchaBitmap,
+                    isLoadingCaptcha = false,
+                    pendingAiLookup = current.pendingAiLookup?.copy(
+                        syncState = if (bmp != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
+                        syncStatusLabel = if (bmp != null) {
+                            buildAiSyncedBadgeLabel(st.courtTier)
+                        } else {
+                            "CAPTCHA refresh failed — tap Refresh"
+                        },
+                        errorMessage = errMsg?.let { "Could not refresh CAPTCHA: $it" }
+                    )
+                )
+            }
         }
-        _uiState.update { st ->
-            st.copy(
-                aiCaptchaInput = "",
-                pendingAiLookup = st.pendingAiLookup?.copy(errorMessage = null)
-            )
-        }
-        refreshCaptcha(route)
     }
 
     fun cancelAiLookup() {
+        aiLookupSyncJob?.cancel()
         _uiState.update { it.copy(pendingAiLookup = null, aiCaptchaInput = "") }
     }
 
@@ -2219,7 +2333,8 @@ class ECourtsViewModel(
                 caseTypeCode = pending.caseTypeCode,
                 policeStationCode = pending.policeStationCode,
                 actCode = pending.actCode,
-                captchaCode = captcha
+                captchaCode = captcha,
+                useNativeCaseStatusForAi = true
             ).onSuccess { outcome ->
                 _uiState.update {
                     it.copy(
@@ -2310,17 +2425,52 @@ class ECourtsViewModel(
                 refreshCaptcha(targetRoute)
             }.onFailure { err ->
                 Log.w(TAG, "Inline AI ${mode.title} lookup failed", err)
-                _uiState.update { current ->
-                    current.copy(
-                        isAiBusy = false,
-                        aiCaptchaInput = "",
-                        pendingAiLookup = pending.copy(
-                            isSubmitting = false,
-                            errorMessage = err.localizedMessage ?: "CAPTCHA or eCourts lookup failed. Please enter the refreshed CAPTCHA."
-                        )
+                val rawErrMsg = err.localizedMessage.orEmpty()
+                val isSessionReset = err is ECourtsSessionResetException ||
+                    rawErrMsg.contains("token reset", ignoreCase = true) ||
+                    rawErrMsg.contains("session expired", ignoreCase = true) ||
+                    rawErrMsg.contains("invalid request", ignoreCase = true)
+
+                if (isSessionReset) {
+                    // Auto-resync confirmed court session (`set_data`) + wait for token quiescence + fresh CAPTCHA
+                    syncModeDropdownsAndCaptchaForAiLookup(
+                        pending = pending,
+                        forceSessionReset = true,
+                        postSyncNotice = "Court session & token re-synced automatically. Please enter the fresh CAPTCHA above and submit."
                     )
+                    _uiState.update { it.copy(isAiBusy = false) }
+                } else {
+                    _uiState.update { current ->
+                        current.copy(
+                            isAiBusy = false,
+                            aiCaptchaInput = "",
+                            isLoadingCaptcha = true,
+                            pendingAiLookup = pending.copy(
+                                isSubmitting = false,
+                                syncState = AiSessionSyncState.SYNCING_SESSION,
+                                syncStatusLabel = "Refreshing bound CAPTCHA…",
+                                errorMessage = rawErrMsg.ifBlank {
+                                    "CAPTCHA or eCourts lookup failed. Please enter the refreshed CAPTCHA."
+                                }
+                            )
+                        )
+                    }
+                    val freshCaptcha = liveClient.fetchCaptchaBitmap(st.courtTier, preferredRoute = targetRoute).getOrNull()
+                    _uiState.update { current ->
+                        current.copy(
+                            captchaBitmap = freshCaptcha ?: current.captchaBitmap,
+                            isLoadingCaptcha = false,
+                            pendingAiLookup = current.pendingAiLookup?.copy(
+                                syncState = if (freshCaptcha != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
+                                syncStatusLabel = if (freshCaptcha != null) {
+                                    buildAiSyncedBadgeLabel(st.courtTier)
+                                } else {
+                                    "Tap Refresh to reload CAPTCHA"
+                                }
+                            )
+                        )
+                    }
                 }
-                refreshCaptcha(targetRoute)
             }
         }
     }
@@ -2912,12 +3062,17 @@ class ECourtsViewModel(
                 messageId = pendingMessageId,
                 mode = CaseSearchMode.CNR_NUMBER,
                 courtTier = targetTier,
-                step = AiLookupStep.AWAITING_CAPTCHA,
+                step = AiLookupStep.SYNCING_DROPDOWNS,
+                syncState = AiSessionSyncState.SYNCING_SESSION,
+                syncStatusLabel = "Syncing live CNR session & token…",
                 query = cleanedQuery,
                 wantsOrderExplanation = call.wantsOrder ?: true,
                 requestedOrderHint = call.query
             )
-            val cnrRoute = routeForAiLookup(pending)
+            cascadeJob?.cancel()
+            modePrepJob?.cancel()
+            captchaJob?.cancel()
+            aiLookupSyncJob?.cancel()
             _uiState.update { current ->
                 current.copy(
                     activeTab = AppTab.AI,
@@ -2931,13 +3086,12 @@ class ECourtsViewModel(
                     }
                 )
             }
-            liveClient.alignRoute(cnrRoute)
-            refreshCaptcha(cnrRoute)
+            syncModeDropdownsAndCaptchaForAiLookup(pending)
             return ExecutedAction(
                 toolName = call.functionName,
                 label = "Auto-Filled CNR $cleanedQuery",
                 detail = "Complete inline eCourts CAPTCHA below to fetch details & explain order"
-            ) to "I've auto-filled CNR $cleanedQuery for you. Enter the live official eCourts CAPTCHA below and tap Search & Fetch Details — I will download the latest official court order PDF and explain it in simple English."
+            ) to "I've auto-filled CNR $cleanedQuery for you. Enter the live official eCourts CAPTCHA below and tap Fetch Order & Explain — I will download the latest official court order PDF and explain it in simple English."
         }
 
         // All other 9 official eCourts modes require a confirmed Court Complex
@@ -2988,7 +3142,11 @@ class ECourtsViewModel(
             ) to "I've prepared your ${resolvedMode.title} lookup ($paramSummary). Please confirm the court below ($currentCourtText) or pick a different State / District / Court Complex to continue."
         }
 
-        // User explicitly named State / District / Complex -> sync that jurisdiction first, then dropdowns + CAPTCHA
+        // User explicitly named State / District / Complex -> sync that jurisdiction first, then bind session + dropdowns + CAPTCHA
+        cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
+        aiLookupSyncJob?.cancel()
         syncRequestedJurisdictionForAi(
             tier = targetTier,
             requestedState = call.state,

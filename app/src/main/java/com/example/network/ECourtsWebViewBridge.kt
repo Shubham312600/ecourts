@@ -126,6 +126,396 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             readTokenMetaLocked(route)
         }
 
+    /**
+     * Explicitly binds the confirmed State -> District -> Court Complex (`set_data`) into the live
+     * `?p=casestatus/index` PHP session and waits for all triggered portal XHRs (and `app_token`
+     * rotations) to reach complete quiescence before a CAPTCHA is fetched.
+     */
+    suspend fun bindDistrictCaseStatusSession(
+        stateCode: String,
+        distCode: String,
+        complexRawCode: String,
+        forceReload: Boolean = false
+    ): WebViewTokenMeta = bridgeMutex.withLock {
+        val route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
+        ensureRouteLoadedLocked(route, forceReload = forceReload)
+
+        val parts = complexRawCode.split("@")
+        val complexOnly = parts.getOrElse(0) { complexRawCode }.trim()
+        val estPart = parts.getOrElse(1) { "" }.trim()
+        val estFlag = parts.getOrElse(2) { "" }.trim().uppercase()
+        val estCode = if (estFlag == "N" || estPart.isBlank()) "null" else estPart
+
+        val safeState = JSONObject.quote(stateCode)
+        val safeDist = JSONObject.quote(distCode)
+        val safeRawComplex = JSONObject.quote(complexRawCode)
+        val safeComplexOnly = JSONObject.quote(complexOnly)
+        val safeEstCode = JSONObject.quote(estCode)
+
+        val js = """
+            (function() {
+                var reqId = %REQ_ID%;
+                var done = false;
+                function finish() {
+                    if (done) return;
+                    done = true;
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                        ok: true,
+                        appToken: tInfo.token || '',
+                        tokenSource: tInfo.source || 'None',
+                        tokenVersion: tInfo.version || 0
+                    }));
+                }
+                function ensureOpt(sel, val) {
+                    if (!sel || !val) return;
+                    for (var i = 0; i < sel.options.length; i++) {
+                        if (sel.options[i].value == val) return;
+                    }
+                    var opt = document.createElement('option');
+                    opt.value = val;
+                    opt.text = val;
+                    sel.appendChild(opt);
+                }
+                function settleAndFinish() {
+                    if (typeof window.__ecourtsWaitIdle === 'function') {
+                        window.__ecourtsWaitIdle(2600, finish);
+                    } else {
+                        setTimeout(finish, 400);
+                    }
+                }
+                function postSetDataFallback() {
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                    var sp = new URLSearchParams();
+                    sp.append('complex_code', $safeRawComplex);
+                    sp.append('selected_state_code', $safeState);
+                    sp.append('selected_dist_code', $safeDist);
+                    sp.append('selected_est_code', $safeEstCode);
+                    sp.append('state_code', $safeState);
+                    sp.append('dist_code', $safeDist);
+                    sp.append('court_complex_code', $safeComplexOnly);
+                    sp.append('est_code', $safeEstCode);
+                    sp.append('ajax_req', 'true');
+                    if (tInfo.token) sp.append('app_token', tInfo.token);
+                    fetch('?p=casestatus/set_data', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: sp.toString()
+                    }).then(function(r) { return r.text(); }).then(function(txt) {
+                        if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                            var fresh = window.__ecourtsExtractToken(txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/set_data');
+                        }
+                        settleAndFinish();
+                    }).catch(function() {
+                        settleAndFinish();
+                    });
+                }
+                try {
+                    var stateSel = document.getElementById('sess_state_code');
+                    var distSel = document.getElementById('sess_dist_code');
+                    var compSel = document.getElementById('court_complex_code');
+                    var prevCount = (window.__ecourtsTotalRequests || 0);
+
+                    if (stateSel && distSel && compSel) {
+                        ensureOpt(stateSel, $safeState);
+                        stateSel.value = $safeState;
+                        ensureOpt(distSel, $safeDist);
+                        distSel.value = $safeDist;
+                        ensureOpt(compSel, $safeRawComplex);
+                        compSel.value = $safeRawComplex;
+
+                        try {
+                            if (typeof set_data === 'function') {
+                                set_data();
+                            } else if (typeof get_est_code === 'function') {
+                                get_est_code();
+                            } else {
+                                compSel.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+                        } catch (ignore) {
+                            compSel.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+
+                        setTimeout(function() {
+                            var estSel = document.getElementById('court_est_code');
+                            if (estSel && estSel.options && estSel.options.length > 1) {
+                                var targetEst = $safeEstCode;
+                                if (targetEst && targetEst !== 'null') {
+                                    ensureOpt(estSel, targetEst);
+                                    estSel.value = targetEst;
+                                    estSel.dispatchEvent(new Event('change', { bubbles: true }));
+                                } else {
+                                    for (var j = 0; j < estSel.options.length; j++) {
+                                        var ev = (estSel.options[j].value || '').trim();
+                                        if (ev && ev !== '0') {
+                                            estSel.value = ev;
+                                            estSel.dispatchEvent(new Event('change', { bubbles: true }));
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            var afterCount = (window.__ecourtsTotalRequests || 0);
+                            if (afterCount === prevCount) {
+                                postSetDataFallback();
+                            } else {
+                                settleAndFinish();
+                            }
+                        }, 450);
+                    } else {
+                        postSetDataFallback();
+                    }
+                } catch (e) {
+                    postSetDataFallback();
+                }
+            })();
+        """.trimIndent()
+
+        val obj = runCatching { JSONObject(executeJs(js, timeoutMs = 12_000L)) }.getOrNull()
+        CookieManager.getInstance().flush()
+        if (obj != null) extractMetaFromJson(route, obj) else readTokenMetaLocked(route)
+    }
+
+    suspend fun waitForNetworkIdle(route: ECourtsPortalRoute, maxWaitMs: Long = 2200L): WebViewTokenMeta =
+        bridgeMutex.withLock {
+            ensureRouteLoadedLocked(route, forceReload = false)
+            val js = """
+                (function() {
+                    var reqId = %REQ_ID%;
+                    function done() {
+                        var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                            ok: true,
+                            appToken: tInfo.token || '',
+                            tokenSource: tInfo.source || 'None',
+                            tokenVersion: tInfo.version || 0
+                        }));
+                    }
+                    if (typeof window.__ecourtsWaitIdle === 'function') {
+                        window.__ecourtsWaitIdle($maxWaitMs, done);
+                    } else {
+                        done();
+                    }
+                })();
+            """.trimIndent()
+            val obj = runCatching { JSONObject(executeJs(js, timeoutMs = maxWaitMs + 3_000L)) }.getOrNull()
+            if (obj != null) extractMetaFromJson(route, obj) else readTokenMetaLocked(route)
+        }
+
+    /**
+     * Submits any of the 9 non-CNR District Case Status search modes natively through the official
+     * `?p=casestatus/index` DOM form & portal JS handlers, capturing the exact XHR response off the
+     * wire. Seamlessly falls back to token-verified same-origin `fetch()` if native invocation does
+     * not fire an XHR.
+     */
+    suspend fun submitDistrictCaseStatusNative(
+        stateCode: String,
+        distCode: String,
+        complexRawCode: String,
+        endpoint: String,
+        fallbackParams: Map<String, String>,
+        tabMenuIds: List<String>,
+        domFieldValues: Map<String, String>,
+        radioSelectors: List<Pair<String, String>>,
+        nativeFnNames: List<String>,
+        submitButtonSelectors: List<String>,
+        responseMatchSubstr: String
+    ): WebViewRawPayload = bridgeMutex.withLock {
+        val route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
+        ensureRouteLoadedLocked(route, forceReload = false)
+
+        val safeState = JSONObject.quote(stateCode)
+        val safeDist = JSONObject.quote(distCode)
+        val safeRawComplex = JSONObject.quote(complexRawCode)
+        val safeEndpoint = JSONObject.quote(endpoint)
+        val safeMatch = JSONObject.quote(responseMatchSubstr)
+        val fallbackParamsJson = JSONObject(fallbackParams).toString()
+        val tabIdsJson = JSONArray(tabMenuIds).toString()
+        val domValuesJson = JSONObject(domFieldValues).toString()
+        val radioJson = JSONArray().apply {
+            radioSelectors.forEach { (name, value) ->
+                put(JSONObject().put("name", name).put("value", value))
+            }
+        }.toString()
+        val nativeFnsJson = JSONArray(nativeFnNames).toString()
+        val submitBtnsJson = JSONArray(submitButtonSelectors).toString()
+
+        val js = """
+            (function() {
+                var reqId = %REQ_ID%;
+                var done = false;
+                var origAlert = window.alert;
+                function restoreAlert() {
+                    try { window.alert = origAlert; } catch (ignore) {}
+                }
+                function finish(obj) {
+                    if (done) return;
+                    done = true;
+                    restoreAlert();
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    obj.appToken = tInfo.token || '';
+                    obj.tokenSource = tInfo.source || 'None';
+                    obj.tokenVersion = tInfo.version || 0;
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+                function ensureOpt(sel, val) {
+                    if (!sel || !val) return;
+                    for (var i = 0; i < sel.options.length; i++) {
+                        if (sel.options[i].value == val) return;
+                    }
+                    var opt = document.createElement('option');
+                    opt.value = val;
+                    opt.text = val;
+                    sel.appendChild(opt);
+                }
+                function fallbackFetch() {
+                    var pObj = $fallbackParamsJson;
+                    var sp = new URLSearchParams();
+                    Object.keys(pObj).forEach(function(k) { sp.append(k, pObj[k]); });
+                    sp.append('ajax_req', 'true');
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                    if (tInfo.token) sp.append('app_token', tInfo.token);
+                    fetch($safeEndpoint, {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: sp.toString()
+                    }).then(function(r) {
+                        return r.text().then(function(txt) { return { status: r.status, txt: txt }; });
+                    }).then(function(res) {
+                        if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                            var fresh = window.__ecourtsExtractToken(res.txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', $safeEndpoint);
+                        }
+                        finish({ ok: true, rawText: res.txt || '', viaNative: false });
+                    }).catch(function(err) {
+                        finish({ ok: false, error: String(err) });
+                    });
+                }
+
+                try {
+                    var stateSel = document.getElementById('sess_state_code');
+                    var distSel = document.getElementById('sess_dist_code');
+                    var compSel = document.getElementById('court_complex_code');
+                    if (stateSel) { ensureOpt(stateSel, $safeState); stateSel.value = $safeState; }
+                    if (distSel) { ensureOpt(distSel, $safeDist); distSel.value = $safeDist; }
+                    if (compSel) { ensureOpt(compSel, $safeRawComplex); compSel.value = $safeRawComplex; }
+
+                    // Activate the matching Case Status tab pane without triggering extra dropdown resets
+                    var tabIds = $tabIdsJson;
+                    for (var t = 0; t < tabIds.length; t++) {
+                        var tabEl = document.getElementById(tabIds[t]);
+                        if (tabEl) {
+                            try {
+                                if (!tabEl.classList.contains('active')) tabEl.click();
+                            } catch (ignore) {}
+                            break;
+                        }
+                    }
+
+                    // Populate all official DOM inputs & selects for this mode
+                    var fieldMap = $domValuesJson;
+                    Object.keys(fieldMap).forEach(function(key) {
+                        var val = fieldMap[key];
+                        var el = document.getElementById(key) || document.querySelector('[name="' + key + '"]');
+                        if (!el) return;
+                        if (el.tagName && el.tagName.toLowerCase() === 'select') {
+                            ensureOpt(el, val);
+                            el.value = val;
+                        } else {
+                            el.value = val;
+                        }
+                    });
+
+                    // Apply radio selections (Pending / Disposed / Both, Advocate search type, etc.)
+                    var radios = $radioJson;
+                    for (var r = 0; r < radios.length; r++) {
+                        var rItem = radios[r];
+                        var selector = 'input[type="radio"][name="' + rItem.name + '"][value="' + rItem.value + '"]';
+                        var radioEl = document.querySelector(selector);
+                        if (radioEl) {
+                            radioEl.checked = true;
+                        }
+                    }
+
+                    var nativeFns = $nativeFnsJson;
+                    var chosenFn = null;
+                    for (var f = 0; f < nativeFns.length; f++) {
+                        if (typeof window[nativeFns[f]] === 'function') {
+                            chosenFn = window[nativeFns[f]];
+                            break;
+                        }
+                    }
+                    var btnSelectors = $submitBtnsJson;
+                    var chosenBtn = null;
+                    for (var b = 0; b < btnSelectors.length; b++) {
+                        var candidate = document.querySelector(btnSelectors[b]);
+                        if (candidate) {
+                            chosenBtn = candidate;
+                            break;
+                        }
+                    }
+
+                    if ((chosenFn || chosenBtn) && Array.isArray(window.__ecourtsCaptureQueue)) {
+                        var fallbackTriggered = false;
+                        function triggerFallback() {
+                            if (done || fallbackTriggered) return;
+                            fallbackTriggered = true;
+                            fallbackFetch();
+                        }
+                        var fallbackTimer = setTimeout(triggerFallback, 3200);
+                        window.alert = function() {
+                            clearTimeout(fallbackTimer);
+                            triggerFallback();
+                        };
+
+                        window.__ecourtsCaptureQueue.push({
+                            matchSubstr: $safeMatch,
+                            resolve: function(res) {
+                                clearTimeout(fallbackTimer);
+                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                            }
+                        });
+
+                        try {
+                            if (chosenFn) {
+                                chosenFn();
+                            } else if (chosenBtn) {
+                                chosenBtn.click();
+                            }
+                        } catch (invokeErr) {
+                            clearTimeout(fallbackTimer);
+                            triggerFallback();
+                        }
+                    } else {
+                        fallbackFetch();
+                    }
+                } catch (e) {
+                    fallbackFetch();
+                }
+            })();
+        """.trimIndent()
+
+        val obj = JSONObject(executeJs(js))
+        if (!obj.optBoolean("ok", false)) {
+            throw IOException(obj.optString("error", "Case Status submission failed in browser session."))
+        }
+        CookieManager.getInstance().flush()
+        WebViewRawPayload(
+            rawText = obj.optString("rawText"),
+            meta = extractMetaFromJson(route, obj),
+            viaNativeHandler = obj.optBoolean("viaNative", false)
+        )
+    }
+
     suspend fun fetchStates(
         tier: CourtTier,
         routeOverride: ECourtsPortalRoute? = null,
@@ -1333,7 +1723,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         tryNext();
                     });
                 }
-                tryNext();
+                function startFetch() {
+                    tryNext();
+                }
+                if (typeof window.__ecourtsWaitIdle === 'function') {
+                    window.__ecourtsWaitIdle(1400, startFetch);
+                } else {
+                    startFetch();
+                }
             })();
         """.trimIndent()
 
@@ -1684,6 +2081,31 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             lastStatus: 0
                         };
                         window.__ecourtsCaptureQueue = [];
+                        window.__ecourtsActiveRequests = 0;
+                        window.__ecourtsTotalRequests = 0;
+
+                        window.__ecourtsWaitIdle = function(maxWaitMs, cb) {
+                            var start = Date.now();
+                            var quietTicks = 0;
+                            var maxMs = maxWaitMs || 2000;
+                            function check() {
+                                if ((window.__ecourtsActiveRequests || 0) <= 0) {
+                                    quietTicks++;
+                                    if (quietTicks >= 2) {
+                                        try { cb(); } catch (ignore) {}
+                                        return;
+                                    }
+                                } else {
+                                    quietTicks = 0;
+                                }
+                                if (Date.now() - start >= maxMs) {
+                                    try { cb(); } catch (ignore) {}
+                                    return;
+                                }
+                                setTimeout(check, 110);
+                            }
+                            check();
+                        };
 
                         function extractTokenFromText(txt) {
                             if (!txt || typeof txt !== 'string') return '';
@@ -1778,6 +2200,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         };
                         XMLHttpRequest.prototype.send = function(body) {
                             var xhr = this;
+                            var counted = false;
+                            var urlStr = xhr.__ecUrl || '';
+                            if (urlStr.indexOf('securimage') === -1) {
+                                counted = true;
+                                window.__ecourtsActiveRequests = (window.__ecourtsActiveRequests || 0) + 1;
+                                window.__ecourtsTotalRequests = (window.__ecourtsTotalRequests || 0) + 1;
+                            }
                             xhr.addEventListener('load', function() {
                                 try {
                                     var txt = (xhr.responseType === '' || xhr.responseType === 'text') ? (xhr.responseText || '') : '';
@@ -1790,6 +2219,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                     notifyCaptures(xhr.__ecUrl, xhr.status || 0, txt);
                                 } catch (ignore) {}
                             });
+                            xhr.addEventListener('loadend', function() {
+                                if (counted) {
+                                    window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
+                                }
+                            });
                             return origSend.apply(this, arguments);
                         };
 
@@ -1797,6 +2231,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             var origFetch = window.fetch;
                             window.fetch = function(input, init) {
                                 var urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+                                var counted = urlStr.indexOf('securimage') === -1;
+                                if (counted) {
+                                    window.__ecourtsActiveRequests = (window.__ecourtsActiveRequests || 0) + 1;
+                                    window.__ecourtsTotalRequests = (window.__ecourtsTotalRequests || 0) + 1;
+                                }
                                 return origFetch.apply(this, arguments).then(function(resp) {
                                     try {
                                         var ct = (resp.headers && resp.headers.get('content-type')) || '';
@@ -1805,10 +2244,25 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                                 var tok = extractTokenFromText(txt);
                                                 if (tok) recordLiveToken(tok, 'Fetch-Live', urlStr);
                                                 notifyCaptures(urlStr, resp.status || 0, txt);
-                                            }).catch(function() {});
+                                            }).catch(function() {}).finally(function() {
+                                                if (counted) {
+                                                    window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
+                                                }
+                                            });
+                                        } else if (counted) {
+                                            window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
                                         }
-                                    } catch (ignore) {}
+                                    } catch (ignore) {
+                                        if (counted) {
+                                            window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
+                                        }
+                                    }
                                     return resp;
+                                }, function(err) {
+                                    if (counted) {
+                                        window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
+                                    }
+                                    throw err;
                                 });
                             };
                         }

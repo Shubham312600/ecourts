@@ -464,11 +464,20 @@ enum class AiLookupStep {
     AWAITING_CAPTCHA
 }
 
+enum class AiSessionSyncState {
+    IDLE,
+    SYNCING_SESSION,
+    READY,
+    RECOVERING_SESSION
+}
+
 data class AiPendingCaseLookup(
     val messageId: String,
     val mode: CaseSearchMode,
     val courtTier: CourtTier = CourtTier.DISTRICT_COURT,
     val step: AiLookupStep = AiLookupStep.AWAITING_CAPTCHA,
+    val syncState: AiSessionSyncState = AiSessionSyncState.IDLE,
+    val syncStatusLabel: String = "",
     val query: String = "",
     val year: String = LocalDate.now().year.toString(),
     val caseType: String = "",

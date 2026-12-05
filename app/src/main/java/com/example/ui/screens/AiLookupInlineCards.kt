@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AiCaseSearchResultsCard
 import com.example.data.AiLookupStep
 import com.example.data.AiPendingCaseLookup
+import com.example.data.AiSessionSyncState
 import com.example.data.CaseSearchMode
 import com.example.data.CaseStatus
 import com.example.data.CaseStatusFilter
@@ -312,10 +313,20 @@ fun InlineAiCaseLookupCard(
                 }
 
                 AiLookupStep.SYNCING_DROPDOWNS -> {
+                    AiSessionSyncBadge(
+                        syncState = if (pending.syncState == AiSessionSyncState.IDLE) {
+                            AiSessionSyncState.SYNCING_SESSION
+                        } else {
+                            pending.syncState
+                        },
+                        statusLabel = pending.syncStatusLabel.ifBlank {
+                            "Syncing court session…"
+                        }
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -325,7 +336,9 @@ fun InlineAiCaseLookupCard(
                             color = BurnishedGold
                         )
                         Text(
-                            text = "Syncing live eCourts ${pending.mode.title} options & CAPTCHA…",
+                            text = pending.syncStatusLabel.ifBlank {
+                                "Syncing live eCourts ${pending.mode.title} session & CAPTCHA…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -455,6 +468,28 @@ fun InlineAiCaseLookupCard(
                         }
                     }
 
+                    val isSyncingOrRecovering = pending.syncState == AiSessionSyncState.SYNCING_SESSION ||
+                        pending.syncState == AiSessionSyncState.RECOVERING_SESSION
+                    val effectiveSyncState = when {
+                        isSyncingOrRecovering -> pending.syncState
+                        isLoadingCaptcha -> AiSessionSyncState.SYNCING_SESSION
+                        pending.syncState == AiSessionSyncState.READY && captchaBitmap != null -> AiSessionSyncState.READY
+                        else -> AiSessionSyncState.IDLE
+                    }
+                    val isSessionReady = effectiveSyncState == AiSessionSyncState.READY &&
+                        !isLoadingCaptcha &&
+                        captchaBitmap != null
+
+                    AiSessionSyncBadge(
+                        syncState = effectiveSyncState,
+                        statusLabel = when {
+                            isSyncingOrRecovering -> pending.syncStatusLabel
+                            isLoadingCaptcha -> pending.syncStatusLabel.ifBlank { "Refreshing eCourts CAPTCHA…" }
+                            effectiveSyncState == AiSessionSyncState.READY -> pending.syncStatusLabel
+                            else -> pending.syncStatusLabel.ifBlank { "Session not synced — tap Refresh" }
+                        }
+                    )
+
                     // Official Live eCourts CAPTCHA row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -474,10 +509,43 @@ fun InlineAiCaseLookupCard(
                                 contentAlignment = Alignment.Center
                             ) {
                                 when {
-                                    isLoadingCaptcha -> CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.dp
-                                    )
+                                    pending.syncState == AiSessionSyncState.RECOVERING_SESSION -> Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = JudicialNavy
+                                        )
+                                        Text(
+                                            text = "Re-syncing court session…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.DarkGray,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    isSyncingOrRecovering || isLoadingCaptcha -> Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = JudicialNavy
+                                        )
+                                        Text(
+                                            text = "Syncing court token…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.DarkGray,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
 
                                     captchaBitmap != null -> Image(
                                         bitmap = captchaBitmap.asImageBitmap(),
@@ -498,7 +566,7 @@ fun InlineAiCaseLookupCard(
                         }
                         IconButton(
                             onClick = onRefreshCaptcha,
-                            enabled = !isLoadingCaptcha && !pending.isSubmitting,
+                            enabled = !isLoadingCaptcha && !pending.isSubmitting && !isSyncingOrRecovering,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(),
                             modifier = Modifier
                                 .size(48.dp)
@@ -516,10 +584,16 @@ fun InlineAiCaseLookupCard(
                         onValueChange = onCaptchaInputChange,
                         placeholder = { Text("Type CAPTCHA characters shown above") },
                         singleLine = true,
-                        enabled = !pending.isSubmitting,
+                        enabled = !pending.isSubmitting && !isSyncingOrRecovering,
                         shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {
+                                    onSubmit()
+                                }
+                            }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_inline_captcha_input")
@@ -542,7 +616,7 @@ fun InlineAiCaseLookupCard(
 
                     Button(
                         onClick = onSubmit,
-                        enabled = !pending.isSubmitting && captchaInput.isNotBlank(),
+                        enabled = isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = JudicialNavy,
@@ -566,6 +640,21 @@ fun InlineAiCaseLookupCard(
                                 } else {
                                     "Searching Live eCourts…"
                                 }
+                            )
+                        } else if (isSyncingOrRecovering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = BurnishedGold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (pending.syncState == AiSessionSyncState.RECOVERING_SESSION) {
+                                    "Re-syncing Court Session…"
+                                } else {
+                                    "Syncing Court Session…"
+                                },
+                                fontWeight = FontWeight.SemiBold
                             )
                         } else {
                             Icon(
@@ -591,6 +680,84 @@ fun InlineAiCaseLookupCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AiSessionSyncBadge(
+    syncState: AiSessionSyncState,
+    statusLabel: String,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = when (syncState) {
+        AiSessionSyncState.READY -> EmeraldGrant.copy(alpha = 0.14f)
+        AiSessionSyncState.SYNCING_SESSION,
+        AiSessionSyncState.RECOVERING_SESSION -> BurnishedGold.copy(alpha = 0.16f)
+        AiSessionSyncState.IDLE -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    }
+    val borderColor = when (syncState) {
+        AiSessionSyncState.READY -> EmeraldGrant.copy(alpha = 0.5f)
+        AiSessionSyncState.SYNCING_SESSION,
+        AiSessionSyncState.RECOVERING_SESSION -> BurnishedGold.copy(alpha = 0.55f)
+        AiSessionSyncState.IDLE -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val contentColor = when (syncState) {
+        AiSessionSyncState.READY -> EmeraldGrant
+        AiSessionSyncState.SYNCING_SESSION,
+        AiSessionSyncState.RECOVERING_SESSION -> BurnishedGold
+        AiSessionSyncState.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val displayText = statusLabel.ifBlank {
+        when (syncState) {
+            AiSessionSyncState.READY -> "Session Synced • Token Ready"
+            AiSessionSyncState.SYNCING_SESSION -> "Syncing court session…"
+            AiSessionSyncState.RECOVERING_SESSION -> "Re-syncing court session…"
+            AiSessionSyncState.IDLE -> "Session not synced — tap Refresh"
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = containerColor,
+        border = BorderStroke(0.8.dp, borderColor),
+        modifier = modifier.testTag("ai_captcha_session_sync_badge")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            when (syncState) {
+                AiSessionSyncState.READY -> Icon(
+                    imageVector = Icons.Filled.VerifiedUser,
+                    contentDescription = "Court session synced",
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp)
+                )
+
+                AiSessionSyncState.SYNCING_SESSION,
+                AiSessionSyncState.RECOVERING_SESSION -> CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.8.dp,
+                    color = contentColor
+                )
+
+                AiSessionSyncState.IDLE -> Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Court session needs refresh",
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = displayText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (syncState == AiSessionSyncState.IDLE) FontWeight.Medium else FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

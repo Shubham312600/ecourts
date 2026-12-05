@@ -44,6 +44,8 @@ private const val USER_AGENT =
 private const val CONNECT_TIMEOUT_MS = 18_000
 private const val READ_TIMEOUT_MS = 25_000
 
+class ECourtsSessionResetException(message: String) : IOException(message)
+
 data class LiveCaseStatusOutcome(
     val records: List<DirectoryCaseRecord> = emptyList(),
     val directHistory: CaseHistoryRecord? = null,
@@ -116,6 +118,56 @@ class ECourtsLiveClient(
             previous != route
         }
     }
+
+    /**
+     * Prepares and binds the official eCourts session specifically for an AI Command Center lookup:
+     * aligns (or reloads on recovery) the target route, binds State -> District -> Court Complex
+     * (`set_data`) on District Case Status so PHP `$_SESSION` matches the confirmed court, and
+     * waits for all token-rotating XHRs to reach quiescence.
+     */
+    suspend fun prepareAiLookupSession(
+        tier: CourtTier,
+        route: ECourtsPortalRoute,
+        stateCode: String,
+        distCode: String,
+        complexRawCode: String,
+        forceReset: Boolean = false
+    ): Result<WebViewTokenMeta> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bridge = webViewBridge ?: return@runCatching WebViewTokenMeta(activeRoute = route)
+            val meta = if (route == ECourtsPortalRoute.DISTRICT_CASE_STATUS &&
+                stateCode.isNotBlank() &&
+                distCode.isNotBlank() &&
+                complexRawCode.isNotBlank()
+            ) {
+                bridge.bindDistrictCaseStatusSession(
+                    stateCode = stateCode,
+                    distCode = distCode,
+                    complexRawCode = complexRawCode,
+                    forceReload = forceReset
+                )
+            } else {
+                bridge.ensureRoute(route, forceReload = forceReset)
+            }
+            absorbBridgeMeta(
+                tier = tier,
+                meta = meta,
+                requestSummary = if (forceReset) "AI Session Re-synced -> ${route.label}" else "AI Session Synced -> ${route.label}",
+                transport = "Headless Browser (Primary)"
+            )
+            meta
+        }
+    }
+
+    suspend fun waitForAiSessionIdle(tier: CourtTier, route: ECourtsPortalRoute): Result<WebViewTokenMeta> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bridge = webViewBridge ?: return@runCatching WebViewTokenMeta(activeRoute = route)
+                val meta = bridge.waitForNetworkIdle(route)
+                absorbBridgeMeta(tier, meta, "AI Session Settled -> ${route.label}")
+                meta
+            }
+        }
 
     private fun maskToken(token: String): String {
         val t = token.trim()
@@ -774,7 +826,8 @@ class ECourtsLiveClient(
         caseTypeCode: String,
         policeStationCode: String,
         actCode: String,
-        captchaCode: String
+        captchaCode: String,
+        useNativeCaseStatusForAi: Boolean = false
     ): Result<LiveCaseStatusOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             val session = sessionFor(params.courtTier)
@@ -918,12 +971,44 @@ class ECourtsLiveClient(
                 } else {
                     ECourtsPortalRoute.DISTRICT_CASE_STATUS
                 }
-                val raw = submitDistrictPayload(
-                    endpoint = endpoint,
-                    params = payload,
-                    preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
-                    route = targetRoute
-                )
+                val raw = if (useNativeCaseStatusForAi &&
+                    params.mode != CaseSearchMode.CNR_NUMBER &&
+                    bridge != null &&
+                    session.lastCaptchaFromWebView
+                ) {
+                    val nativeSpec = buildDistrictCaseStatusNativeSpec(
+                        params = params,
+                        caseTypeCode = caseTypeCode,
+                        policeStationCode = policeStationCode,
+                        actCode = actCode,
+                        statusFlag = statusFlag,
+                        captcha = captcha
+                    )
+                    val res = bridge.submitDistrictCaseStatusNative(
+                        stateCode = stateCode,
+                        distCode = distCode,
+                        complexRawCode = complexRawCode,
+                        endpoint = endpoint,
+                        fallbackParams = payload,
+                        tabMenuIds = nativeSpec.tabMenuIds,
+                        domFieldValues = nativeSpec.domFieldValues,
+                        radioSelectors = nativeSpec.radioSelectors,
+                        nativeFnNames = nativeSpec.nativeFnNames,
+                        submitButtonSelectors = nativeSpec.submitButtonSelectors,
+                        responseMatchSubstr = nativeSpec.responseMatchSubstr
+                    )
+                    val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
+                    absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "${params.mode.name} ($modeTag) -> received")
+                    checkDistrictSubmissionSessionOrThrow(res.rawText, targetRoute)
+                    res.rawText
+                } else {
+                    submitDistrictPayload(
+                        endpoint = endpoint,
+                        params = payload,
+                        preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
+                        route = targetRoute
+                    )
+                }
                 val html = unwrapAjaxResponseOrThrow(raw, "casetype_list", "case_data", "data_list", "con", "html")
 
                 if (params.mode == CaseSearchMode.CNR_NUMBER ||
@@ -1180,6 +1265,178 @@ class ECourtsLiveClient(
         }
     }
 
+    private data class DistrictNativeSubmitSpec(
+        val tabMenuIds: List<String>,
+        val domFieldValues: Map<String, String>,
+        val radioSelectors: List<Pair<String, String>>,
+        val nativeFnNames: List<String>,
+        val submitButtonSelectors: List<String>,
+        val responseMatchSubstr: String
+    )
+
+    private fun buildDistrictCaseStatusNativeSpec(
+        params: CaseStatusSearchParams,
+        caseTypeCode: String,
+        policeStationCode: String,
+        actCode: String,
+        statusFlag: String,
+        captcha: String
+    ): DistrictNativeSubmitSpec = when (params.mode) {
+        CaseSearchMode.CASE_NUMBER -> DistrictNativeSubmitSpec(
+            tabMenuIds = listOf("casenumber-tabMenu", "caseNo-tabMenu"),
+            domFieldValues = mapOf(
+                "case_type" to caseTypeCode,
+                "search_case_no" to params.query.trim(),
+                "rgyear" to params.year.trim(),
+                "case_captcha_code" to captcha
+            ),
+            radioSelectors = emptyList(),
+            nativeFnNames = listOf("submitCaseNo"),
+            submitButtonSelectors = listOf("#caseNoTab button[onclick*='submitCaseNo']", "button[onclick*='submitCaseNo']"),
+            responseMatchSubstr = "submitCaseNo"
+        )
+
+        CaseSearchMode.PARTY_NAME -> DistrictNativeSubmitSpec(
+            tabMenuIds = listOf("partyname-tabMenu", "party-tabMenu"),
+            domFieldValues = mapOf(
+                "petres_name" to params.query.trim(),
+                "rgyearP" to params.year.trim(),
+                "fcaptcha_code" to captcha
+            ),
+            radioSelectors = listOf("f" to statusFlag, "rad_status" to statusFlag),
+            nativeFnNames = listOf("submitPartyName"),
+            submitButtonSelectors = listOf("button[onclick*='submitPartyName']"),
+            responseMatchSubstr = "submitPartyName"
+        )
+
+        CaseSearchMode.FILING_NUMBER -> DistrictNativeSubmitSpec(
+            tabMenuIds = listOf("filingnumber-tabMenu", "filing-tabMenu"),
+            domFieldValues = mapOf(
+                "filing_no" to params.query.trim(),
+                "filyear" to params.year.trim(),
+                "file_captcha_code" to captcha
+            ),
+            radioSelectors = emptyList(),
+            nativeFnNames = listOf("submitFilingNo"),
+            submitButtonSelectors = listOf("button[onclick*='submitFilingNo']"),
+            responseMatchSubstr = "submitFilingNo"
+        )
+
+        CaseSearchMode.FIR_NUMBER -> DistrictNativeSubmitSpec(
+            tabMenuIds = listOf("firnumber-tabMenu", "fir-tabMenu"),
+            domFieldValues = mapOf(
+                "police_st_code" to policeStationCode,
+                "fir_no" to params.query.trim(),
+                "firyear" to params.year.trim(),
+                "fir_captcha_code" to captcha
+            ),
+            radioSelectors = listOf("f" to statusFlag, "rad_status" to statusFlag),
+            nativeFnNames = listOf("submitFirNo"),
+            submitButtonSelectors = listOf("button[onclick*='submitFirNo']"),
+            responseMatchSubstr = "submitFirNo"
+        )
+
+        CaseSearchMode.ADVOCATE -> {
+            val advMode = when (params.advocateSearchBy) {
+                AdvocateSearchBy.ADVOCATE_NAME -> "1"
+                AdvocateSearchBy.BAR_CODE -> "2"
+                AdvocateSearchBy.DATE_CASE_LIST -> "3"
+            }
+            DistrictNativeSubmitSpec(
+                tabMenuIds = listOf("advocate-tabMenu", "adv-tabMenu"),
+                domFieldValues = mapOf(
+                    "advocate_name" to if (params.advocateSearchBy == AdvocateSearchBy.ADVOCATE_NAME) params.query.trim() else "",
+                    "adv_bar_code" to if (params.advocateSearchBy == AdvocateSearchBy.BAR_CODE) params.query.trim() else "",
+                    "adv_date" to if (params.advocateSearchBy == AdvocateSearchBy.DATE_CASE_LIST) params.advocateDateIso.trim() else "",
+                    "adv_captcha_code" to captcha
+                ),
+                radioSelectors = listOf("radAdvt" to advMode, "f" to statusFlag),
+                nativeFnNames = listOf("submitAdvName"),
+                submitButtonSelectors = listOf("button[onclick*='submitAdvName']"),
+                responseMatchSubstr = "submitAdvName"
+            )
+        }
+
+        CaseSearchMode.ACT -> DistrictNativeSubmitSpec(
+            tabMenuIds = listOf("act-tabMenu", "acttype-tabMenu"),
+            domFieldValues = mapOf(
+                "actcode" to actCode,
+                "under_sec" to params.underSection.trim(),
+                "act_captcha_code" to captcha
+            ),
+            radioSelectors = listOf("f" to statusFlag),
+            nativeFnNames = listOf("submitAct"),
+            submitButtonSelectors = listOf("button[onclick*='submitAct']"),
+            responseMatchSubstr = "submitAct"
+        )
+
+        CaseSearchMode.CASE_TYPE -> DistrictNativeSubmitSpec(
+            tabMenuIds = listOf("casetype-tabMenu", "caseType-tabMenu"),
+            domFieldValues = mapOf(
+                "case_type_2" to caseTypeCode,
+                "case_type" to caseTypeCode,
+                "search_year" to params.year.trim(),
+                "ct_captcha_code" to captcha
+            ),
+            radioSelectors = listOf("f" to statusFlag),
+            nativeFnNames = listOf("submitCaseType"),
+            submitButtonSelectors = listOf("button[onclick*='submitCaseType']"),
+            responseMatchSubstr = "submitCaseType"
+        )
+
+        CaseSearchMode.CAVEAT -> {
+            val cavFlag = when (params.caveatSearchType) {
+                CaveatSearchType.ANYWHERE -> "anywhere"
+                CaveatSearchType.STARTING_WITH -> "start"
+                CaveatSearchType.SUBORDINATE_COURT -> "subcourt"
+                CaveatSearchType.CAVEAT_NUMBER -> "cavno"
+            }
+            DistrictNativeSubmitSpec(
+                tabMenuIds = listOf("caveat-tabMenu"),
+                domFieldValues = mapOf(
+                    "caveator_name" to params.query.trim(),
+                    "caveatee_name" to params.caveatee.trim(),
+                    "cav_captcha_code" to captcha
+                ),
+                radioSelectors = listOf("caveat_search_type" to cavFlag),
+                nativeFnNames = listOf("submitCaveat"),
+                submitButtonSelectors = listOf("button[onclick*='submitCaveat']"),
+                responseMatchSubstr = "submitCaveat"
+            )
+        }
+
+        CaseSearchMode.PRE_TRIAL_APPLICATION -> {
+            val ptCode = when (params.preTrialType) {
+                PreTrialType.REMAND -> "R"
+                PreTrialType.BAIL -> "B"
+                PreTrialType.APPLICATION -> "A"
+            }
+            DistrictNativeSubmitSpec(
+                tabMenuIds = listOf("pretrial-tabMenu", "preTrial-tabMenu"),
+                domFieldValues = mapOf(
+                    "police_st_code" to policeStationCode,
+                    "fir_type" to params.firType.label,
+                    "fir_no" to params.query.trim(),
+                    "firyear" to params.year.trim(),
+                    "pt_captcha_code" to captcha
+                ),
+                radioSelectors = listOf("pre_trial_type" to ptCode),
+                nativeFnNames = listOf("submitPreTrial"),
+                submitButtonSelectors = listOf("button[onclick*='submitPreTrial']"),
+                responseMatchSubstr = "submitPreTrial"
+            )
+        }
+
+        CaseSearchMode.CNR_NUMBER -> DistrictNativeSubmitSpec(
+            tabMenuIds = emptyList(),
+            domFieldValues = emptyMap(),
+            radioSelectors = emptyList(),
+            nativeFnNames = emptyList(),
+            submitButtonSelectors = emptyList(),
+            responseMatchSubstr = "searchByCNR"
+        )
+    }
+
     private suspend fun checkDistrictSubmissionSessionOrThrow(rawText: String, route: ECourtsPortalRoute) {
         val lower = rawText.lowercase()
         if ("invalid request" in lower || "session expired" in lower) {
@@ -1190,7 +1447,7 @@ class ECourtsLiveClient(
                     absorbBridgeMeta(CourtTier.DISTRICT_COURT, meta, "Server rejected token -> session reset")
                 }
             }
-            throw IOException("eCourts session refreshed after token reset. Please enter the new CAPTCHA and submit again.")
+            throw ECourtsSessionResetException("eCourts session refreshed after token reset. Please enter the new CAPTCHA and submit again.")
         }
     }
 
