@@ -119,6 +119,9 @@ import com.example.data.DirectoryCaseRecord
 import com.example.data.DriveConnectionState
 import com.example.data.ExecutedAction
 import com.example.data.SavedCase
+import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
+import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
+import com.example.drive.LocalCaseVaultManager
 import com.example.firebase.AppCheckDiagnostics
 import com.example.network.ECourtsSessionDiagnostics
 import com.example.pdf.CourtOrderPdfExporter
@@ -196,6 +199,8 @@ fun AiAssistantScreen(
     onPickAttachments: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onConnectGoogleDrive: () -> Unit,
+    onSavePendingToCaseVault: (String) -> Unit,
+    onRetryPendingDriveUpload: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
     onNavigateToTab: (AppTab) -> Unit,
     onTestAiConnection: () -> Unit,
@@ -544,6 +549,8 @@ fun AiAssistantScreen(
                         }
                     },
                     onOpenAiSettings = onOpenAiSettings,
+                    onSavePendingToCaseVault = onSavePendingToCaseVault,
+                    onRetryPendingDriveUpload = onRetryPendingDriveUpload,
                     onNotify = onVoiceError
                 )
             }
@@ -814,6 +821,8 @@ private fun ChatBubbleItem(
     onOpenCaseHistoryByCnr: (String) -> Unit,
     onActionClick: (ExecutedAction) -> Unit,
     onOpenAiSettings: () -> Unit,
+    onSavePendingToCaseVault: (String) -> Unit,
+    onRetryPendingDriveUpload: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
@@ -1072,11 +1081,13 @@ private fun ChatBubbleItem(
                 )
             }
 
-            // Google Drive Export / Folder Rename Confirmation Card
+            // Google Drive Export / Error 403 Recovery / Instant Case Vault Card
             val driveCard = message.driveCard
             if (driveCard != null) {
                 AiDriveUploadCardView(
                     card = driveCard,
+                    onSavePendingToCaseVault = onSavePendingToCaseVault,
+                    onRetryPendingDriveUpload = onRetryPendingDriveUpload,
                     onNotify = onNotify
                 )
             }
@@ -1150,9 +1161,142 @@ private fun AttachmentPreviewChip(
 @Composable
 private fun AiDriveUploadCardView(
     card: AiDriveUploadCard,
+    onSavePendingToCaseVault: (String) -> Unit,
+    onRetryPendingDriveUpload: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+
+    if (card.isOAuth403Recovery) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            ),
+            border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ai_drive_403_recovery_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = BurnishedGold.copy(alpha = 0.18f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = "Google Drive OAuth Recovery",
+                            tint = BurnishedGold,
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Google Drive Blocked (Error 403)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Target: ${card.folderPath}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                val jobKey = card.recoveryJobKey
+                if (!jobKey.isNullOrBlank()) {
+                    Button(
+                        onClick = { onSavePendingToCaseVault(jobKey) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldGrant,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("ai_save_to_case_vault_now_button")
+                    ) {
+                        Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Save to Case Folder Now (No 403)", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CLOUD_OAUTH_AUDIENCE_URL)))
+                            }.onFailure {
+                                onNotify("Unable to open Google Cloud Console Audience page.")
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("ai_fix_403_audience_button")
+                    ) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add Test User", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(CLOUD_DRIVE_API_ENABLE_URL)))
+                            }.onFailure {
+                                onNotify("Unable to open Google Drive API page.")
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("ai_enable_drive_api_button")
+                    ) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Drive API", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                if (!jobKey.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = { onRetryPendingDriveUpload(jobKey) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("ai_retry_direct_drive_button")
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Retry Direct Google Drive", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
@@ -1161,7 +1305,7 @@ private fun AiDriveUploadCardView(
         border = BorderStroke(1.dp, EmeraldGrant.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("ai_drive_upload_card")
+            .testTag(if (card.isLocalVault) "ai_local_vault_card" else "ai_drive_upload_card")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -1176,8 +1320,8 @@ private fun AiDriveUploadCardView(
                     color = EmeraldGrant.copy(alpha = 0.16f)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.CloudDone,
-                        contentDescription = "Saved to Google Drive",
+                        imageVector = if (card.isLocalVault) Icons.Filled.Folder else Icons.Filled.CloudDone,
+                        contentDescription = if (card.isLocalVault) "Saved to Case Vault" else "Saved to Google Drive",
                         tint = EmeraldGrant,
                         modifier = Modifier
                             .padding(8.dp)
@@ -1186,7 +1330,7 @@ private fun AiDriveUploadCardView(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Google Drive Folder Ready",
+                        text = if (card.isLocalVault) "Case Vault Folder Ready" else "Google Drive Folder Ready",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1229,10 +1373,20 @@ private fun AiDriveUploadCardView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(file.webViewLink)))
-                                    }.onFailure {
-                                        onNotify("Could not open ${file.fileName} in Drive.")
+                                    if (card.isLocalVault && !file.localShareUri.isNullOrBlank()) {
+                                        LocalCaseVaultManager.openSingleLocalFile(
+                                            context = context,
+                                            uriString = file.localShareUri,
+                                            fileName = file.fileName
+                                        ).onFailure {
+                                            onNotify("Could not open ${file.fileName} on this device.")
+                                        }
+                                    } else {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(file.webViewLink)))
+                                        }.onFailure {
+                                            onNotify("Could not open ${file.fileName} in Drive.")
+                                        }
                                     }
                                 }
                         ) {
@@ -1277,27 +1431,71 @@ private fun AiDriveUploadCardView(
                 }
             }
 
-            Button(
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.folderWebUrl)))
-                    }.onFailure {
-                        onNotify("Unable to launch Google Drive link.")
+            if (card.isLocalVault) {
+                Button(
+                    onClick = {
+                        LocalCaseVaultManager.shareFilesToGoogleDriveApp(
+                            context = context,
+                            uriStrings = card.shareFileUris,
+                            folderTitle = card.folderName
+                        ).onFailure { err ->
+                            onNotify(err.localizedMessage ?: "Unable to share files to Google Drive app.")
+                        }
+                    },
+                    enabled = card.shareFileUris.isNotEmpty(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("ai_upload_to_drive_app_button")
+                ) {
+                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Upload to Google Drive App", style = MaterialTheme.typography.labelLarge)
+                }
+
+                val retryKey = card.recoveryJobKey
+                if (!retryKey.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = { onRetryPendingDriveUpload(retryKey) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("ai_sync_vault_to_cloud_drive_button")
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Sync Direct to Drive Cloud", style = MaterialTheme.typography.labelMedium)
                     }
-                },
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = JudicialNavy,
-                    contentColor = OnJudicialNavy
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("ai_open_drive_folder_button")
-            ) {
-                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Open Folder in Google Drive", style = MaterialTheme.typography.labelLarge)
+                }
+            } else {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.folderWebUrl)))
+                        }.onFailure {
+                            onNotify("Unable to launch Google Drive link.")
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("ai_open_drive_folder_button")
+                ) {
+                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Folder in Google Drive", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
     }

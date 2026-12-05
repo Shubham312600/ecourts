@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="court_orders_cache" path="orders/" />
+    <cache-path name="case_vault_exports" path="exports/" />
     <external-files-path name="court_orders_external" path="Download/eCourts_Orders/" />
 </paths>

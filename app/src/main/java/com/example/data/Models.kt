@@ -609,7 +609,8 @@ data class AiChatAttachment(
 data class AiDriveUploadedFile(
     val fileName: String,
     val badge: String,
-    val webViewLink: String
+    val webViewLink: String,
+    val localShareUri: String? = null
 )
 
 data class AiDriveUploadCard(
@@ -618,7 +619,12 @@ data class AiDriveUploadCard(
     val folderWebUrl: String,
     val uploadedFiles: List<AiDriveUploadedFile> = emptyList(),
     val wasFolderRenamed: Boolean = false,
-    val previousFolderName: String? = null
+    val previousFolderName: String? = null,
+    val isLocalVault: Boolean = false,
+    val isOAuth403Recovery: Boolean = false,
+    val recoveryReason: String? = null,
+    val shareFileUris: List<String> = emptyList(),
+    val recoveryJobKey: String? = null
 )
 
 data class DriveConnectionState(
@@ -629,7 +635,10 @@ data class DriveConnectionState(
     val isAuthorizing: Boolean = false,
     val isUploading: Boolean = false,
     val lastSyncSummary: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val needsOAuthTestUserFix: Boolean = false,
+    val vaultTreeUri: String? = null,
+    val vaultFolderLabel: String = "Downloads / eCourts AI"
 ) {
     val isBusy: Boolean
         get() = isAuthorizing || isUploading

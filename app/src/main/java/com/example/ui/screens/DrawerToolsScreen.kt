@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
@@ -89,6 +91,9 @@ import com.example.data.DriveConnectionState
 import com.example.data.IndianCourtDirectory
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
+import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
+import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
+import com.example.drive.GOOGLE_CLOUD_PROJECT_ID
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
@@ -236,6 +241,8 @@ fun DrawerToolScreen(
     driveState: DriveConnectionState,
     onConnectGoogleDrive: () -> Unit,
     onDisconnectGoogleDrive: () -> Unit,
+    onPickCaseVaultFolder: () -> Unit,
+    onResetCaseVaultFolder: () -> Unit,
     onBack: () -> Unit,
     onLocatorQueryChange: (String) -> Unit,
     onSavePreferences: (UserPreferences) -> Unit,
@@ -296,6 +303,8 @@ fun DrawerToolScreen(
                 driveState = driveState,
                 onConnectGoogleDrive = onConnectGoogleDrive,
                 onDisconnectGoogleDrive = onDisconnectGoogleDrive,
+                onPickCaseVaultFolder = onPickCaseVaultFolder,
+                onResetCaseVaultFolder = onResetCaseVaultFolder,
                 onSavePreferences = onSavePreferences,
                 onSavePersonalGeminiApiKey = onSavePersonalGeminiApiKey,
                 onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
@@ -435,6 +444,8 @@ private fun SettingsToolContent(
     driveState: DriveConnectionState,
     onConnectGoogleDrive: () -> Unit,
     onDisconnectGoogleDrive: () -> Unit,
+    onPickCaseVaultFolder: () -> Unit,
+    onResetCaseVaultFolder: () -> Unit,
     onSavePreferences: (UserPreferences) -> Unit,
     onSavePersonalGeminiApiKey: (String) -> Unit,
     onClearPersonalGeminiApiKey: () -> Unit,
@@ -446,6 +457,9 @@ private fun SettingsToolContent(
     var themeMode by remember(preferences) { mutableStateOf(preferences.themeEnum) }
     var apiKeyDraft by remember { mutableStateOf("") }
     var showKeyText by remember { mutableStateOf(false) }
+    var show403Guide by remember(driveState.needsOAuthTestUserFix) {
+        mutableStateOf(driveState.needsOAuthTestUserFix)
+    }
 
     Column(
         modifier = Modifier
@@ -615,6 +629,179 @@ private fun SettingsToolContent(
                                 .testTag("settings_disconnect_drive_button")
                         ) {
                             Text("Disconnect", maxLines = 1)
+                        }
+                    }
+                }
+
+                // 1-Tap Error 403 / Testing Mode Recovery Guide
+                if (!driveState.isConnected) {
+                    OutlinedButton(
+                        onClick = { show403Guide = !show403Guide },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("settings_drive_403_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.WarningAmber,
+                            contentDescription = null,
+                            tint = BurnishedGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (show403Guide) "Hide Error 403 Fix Steps" else "Getting Error 403: access_denied? Fix in 2 Taps",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (show403Guide && !driveState.isConnected) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Fix Error 403 (Testing Mode) — Project $GOOGLE_CLOUD_PROJECT_ID",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "1. Open Audience below → under Test users, tap + Add users → add ${userEmail ?: "your Gmail"} → Save.\n2. Open Drive API below → tap Enable if not enabled.\n3. Return here and tap Retry Drive Connect.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(CLOUD_OAUTH_AUDIENCE_URL))
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = JudicialNavy,
+                                        contentColor = OnJudicialNavy
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("settings_fix_403_audience_button")
+                                ) {
+                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Add Test User", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(CLOUD_DRIVE_API_ENABLE_URL))
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("settings_enable_drive_api_button")
+                                ) {
+                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Drive API", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onConnectGoogleDrive,
+                                enabled = !driveState.isBusy,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_retry_drive_connect_button")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Retry Direct Drive Connect")
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Zero-Permission Instant Case Vault Folder Fallback
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Folder,
+                        contentDescription = null,
+                        tint = EmeraldGrant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Instant Case Vault Folder (Always Ready)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Active Folder: ${driveState.vaultFolderLabel} / <Case Title>",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = "Works immediately with zero OAuth 403 errors. AI creates/renames <Case Title> subfolders with Case Details (.docx) + Official Order (.pdf) and offers 1-tap Upload to Google Drive App.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPickCaseVaultFolder,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_pick_case_vault_button")
+                    ) {
+                        Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Choose Vault Folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (!driveState.vaultTreeUri.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = onResetCaseVaultFolder,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("settings_reset_case_vault_button")
+                        ) {
+                            Text("Reset")
                         }
                     }
                 }

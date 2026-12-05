@@ -85,6 +85,27 @@ class LocalSettingsStore(context: Context) {
         return "${key.take(6)}••••••${key.takeLast(4)}"
     }
 
+    fun getCaseVaultTreeUri(): String? =
+        prefs.getString(KEY_CASE_VAULT_TREE_URI, null)?.takeIf { it.isNotBlank() }
+
+    fun getCaseVaultFolderLabel(): String =
+        prefs.getString(KEY_CASE_VAULT_FOLDER_LABEL, null)?.takeIf { it.isNotBlank() }
+            ?: "Downloads / eCourts AI"
+
+    fun saveCaseVaultFolder(treeUri: String, displayLabel: String) {
+        prefs.edit()
+            .putString(KEY_CASE_VAULT_TREE_URI, treeUri)
+            .putString(KEY_CASE_VAULT_FOLDER_LABEL, displayLabel)
+            .apply()
+    }
+
+    fun clearCaseVaultFolder() {
+        prefs.edit()
+            .remove(KEY_CASE_VAULT_TREE_URI)
+            .remove(KEY_CASE_VAULT_FOLDER_LABEL)
+            .apply()
+    }
+
     private fun prefixFor(tier: CourtTier): String =
         if (tier == CourtTier.HIGH_COURT) "hc_" else "dc_"
 
@@ -92,5 +113,7 @@ class LocalSettingsStore(context: Context) {
         private const val PREFS_NAME = "ecourts_ai_local_settings"
         private const val KEY_LAST_TIER = "last_court_tier"
         private const val KEY_PERSONAL_GEMINI_API_KEY = "personal_gemini_api_key"
+        private const val KEY_CASE_VAULT_TREE_URI = "case_vault_tree_uri"
+        private const val KEY_CASE_VAULT_FOLDER_LABEL = "case_vault_folder_label"
     }
 }

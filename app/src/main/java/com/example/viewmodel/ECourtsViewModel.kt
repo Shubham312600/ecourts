@@ -62,8 +62,10 @@ import com.example.drive.DriveAuthManager
 import com.example.drive.DriveAuthOutcome
 import com.example.drive.DriveUnauthorizedException
 import com.example.drive.GoogleDriveClient
+import com.example.drive.LocalCaseVaultManager
 import com.example.drive.MIME_DOCX
 import com.example.drive.MIME_PDF
+import com.example.drive.VaultFileToWrite
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsPortalRoute
 import com.example.network.ECourtsSessionDiagnostics
@@ -289,17 +291,48 @@ class ECourtsViewModel(
         val downloadedLocation: String? = null
     )
 
+    private sealed interface PendingArchiveJob {
+        val folderTitle: String
+        val messageIdForCard: String?
+
+        data class CaseHistoryJob(
+            val record: CaseHistoryRecord,
+            val targetOrder: InterimOrderEntry?,
+            override val folderTitle: String,
+            val renameFromFolderName: String?,
+            val includeOrderPdf: Boolean,
+            override val messageIdForCard: String?
+        ) : PendingArchiveJob
+
+        data class SavedCaseJob(
+            val savedCase: SavedCase,
+            override val folderTitle: String,
+            val renameFromFolderName: String?,
+            override val messageIdForCard: String?
+        ) : PendingArchiveJob
+
+        data class AttachmentsJob(
+            val attachments: List<LoadedAiAttachment>,
+            override val folderTitle: String,
+            val aiSummaryText: String?,
+            val createSummaryDocx: Boolean,
+            override val messageIdForCard: String?
+        ) : PendingArchiveJob
+    }
+
     private val conversationHistory = mutableListOf<Content>()
     private val aiFetchedHistoriesByCnr = mutableMapOf<String, CaseHistoryRecord>()
     private val latestOrderExplanationByCnr = mutableMapOf<String, String>()
     private val orderPdfCache = LinkedHashMap<String, CachedOrderPdf>()
     private val driveClient = GoogleDriveClient()
     private val loadedAttachmentsById = LinkedHashMap<String, LoadedAiAttachment>()
+    private val pendingArchiveJobsByKey = LinkedHashMap<String, PendingArchiveJob>()
     private var lastSentAttachments: List<LoadedAiAttachment> = emptyList()
     private var lastAiDocumentAnalysisText: String? = null
     private var lastActiveCaseKey: String? = null
     private var cachedDriveAccessToken: String? = null
     private var pendingDriveContinuation: (suspend (String) -> Unit)? = null
+    private var pendingDriveErrorCallback: ((String, Boolean) -> Unit)? = null
     private var pendingDriveActionLabel: String? = null
     private var appliedInitialPreferences = false
     private var cascadeJob: Job? = null
@@ -311,6 +344,17 @@ class ECourtsViewModel(
     private var loadedPoliceStationsComplexKey: String = ""
 
     init {
+        val savedVaultUri = localSettings?.getCaseVaultTreeUri()
+        val savedVaultLabel = localSettings?.getCaseVaultFolderLabel() ?: "Downloads / eCourts AI"
+        _uiState.update { st ->
+            st.copy(
+                driveState = st.driveState.copy(
+                    vaultTreeUri = savedVaultUri,
+                    vaultFolderLabel = savedVaultLabel
+                )
+            )
+        }
+
         viewModelScope.launch {
             liveClient.sessionDiagnostics.collect { diag ->
                 _uiState.update { it.copy(sessionDiagnostics = diag) }
@@ -3341,6 +3385,439 @@ class ECourtsViewModel(
         _uiState.update { it.copy(pendingAiAttachments = emptyList()) }
     }
 
+    // --- Case Vault Folder (Zero-Permission SAF + Downloads Instant Fallback) ---
+
+    fun onCaseVaultFolderPicked(context: Context, treeUri: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }
+        val label = LocalCaseVaultManager.resolveTreeDisplayName(context, treeUri)
+        localSettings?.saveCaseVaultFolder(treeUri.toString(), label)
+        _uiState.update { st ->
+            st.copy(
+                driveState = st.driveState.copy(
+                    vaultTreeUri = treeUri.toString(),
+                    vaultFolderLabel = label
+                )
+            )
+        }
+        showMessage("Case Vault Folder set to: $label")
+    }
+
+    fun resetCaseVaultToDownloads() {
+        localSettings?.clearCaseVaultFolder()
+        _uiState.update { st ->
+            st.copy(
+                driveState = st.driveState.copy(
+                    vaultTreeUri = null,
+                    vaultFolderLabel = "Downloads / eCourts AI"
+                )
+            )
+        }
+        showMessage("Case Vault Folder reset to Downloads / eCourts AI.")
+    }
+
+    private fun registerPendingArchiveJob(job: PendingArchiveJob): String {
+        val key = UUID.randomUUID().toString()
+        pendingArchiveJobsByKey[key] = job
+        if (pendingArchiveJobsByKey.size > 8) {
+            val oldest = pendingArchiveJobsByKey.keys.firstOrNull()
+            if (oldest != null) pendingArchiveJobsByKey.remove(oldest)
+        }
+        return key
+    }
+
+    private fun buildDrive403RecoveryCard(
+        folderTitle: String,
+        reason: String,
+        jobKey: String
+    ): AiDriveUploadCard = AiDriveUploadCard(
+        folderName = folderTitle,
+        folderPath = "$DEFAULT_DRIVE_ROOT_FOLDER / $folderTitle",
+        folderWebUrl = "",
+        uploadedFiles = emptyList(),
+        isLocalVault = false,
+        isOAuth403Recovery = true,
+        recoveryReason = reason,
+        recoveryJobKey = jobKey
+    )
+
+    fun executePendingArchiveToLocalVault(context: Context, jobKey: String) {
+        val job = pendingArchiveJobsByKey[jobKey]
+        if (job == null) {
+            showMessage("Archive task expired. Ask AI to save the case again.")
+            return
+        }
+        val appContext = context.applicationContext
+        val vaultTreeUri = _uiState.value.driveState.vaultTreeUri
+        val vaultLabel = _uiState.value.driveState.vaultFolderLabel
+        val targetMsgId = job.messageIdForCard
+
+        if (targetMsgId != null) {
+            updateAiMessage(
+                id = targetMsgId,
+                text = "Saving formatted files to Case Vault ($vaultLabel / ${job.folderTitle})…",
+                actions = emptyList(),
+                isStreaming = true,
+                isError = false
+            )
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = true)) }
+            try {
+                val filesToWrite = mutableListOf<VaultFileToWrite>()
+                val renameFrom: String?
+                when (job) {
+                    is PendingArchiveJob.CaseHistoryJob -> {
+                        renameFrom = job.renameFromFolderName
+                        val cnrKey = job.record.cnrNumber.ifBlank { job.record.registrationNumber }.trim().uppercase()
+                        val explanation = latestOrderExplanationByCnr[cnrKey]
+                        val docxBytes = withContext(Dispatchers.Default) {
+                            CaseDocxBuilder.buildCaseDetailsAndOrderDocx(
+                                record = job.record,
+                                order = job.targetOrder,
+                                aiOrderExplanation = explanation
+                            )
+                        }
+                        val safeBase = LocalCaseVaultManager.sanitizeName(job.folderTitle, "Case_Details")
+                            .replace(' ', '_').take(55)
+                        filesToWrite.add(
+                            VaultFileToWrite(
+                                fileName = "${safeBase}_Details_and_Order.docx",
+                                mimeType = MIME_DOCX,
+                                badge = "DOCX",
+                                bytes = docxBytes
+                            )
+                        )
+                        if (job.includeOrderPdf && job.targetOrder != null) {
+                            val cachedPdf = fetchOrderPdfBytesForView(appContext, job.record, job.targetOrder).getOrNull()
+                            if (cachedPdf != null && cachedPdf.bytes.isNotEmpty()) {
+                                filesToWrite.add(
+                                    VaultFileToWrite(
+                                        fileName = cachedPdf.fileName,
+                                        mimeType = MIME_PDF,
+                                        badge = if (cachedPdf.isOfficialPdf) "Official PDF" else "Order PDF",
+                                        bytes = cachedPdf.bytes
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    is PendingArchiveJob.SavedCaseJob -> {
+                        renameFrom = job.renameFromFolderName
+                        val docxBytes = withContext(Dispatchers.Default) {
+                            CaseDocxBuilder.buildSavedCaseDocx(job.savedCase)
+                        }
+                        val safeBase = LocalCaseVaultManager.sanitizeName(job.folderTitle, "Case_Details")
+                            .replace(' ', '_').take(55)
+                        filesToWrite.add(
+                            VaultFileToWrite(
+                                fileName = "${safeBase}_Details.docx",
+                                mimeType = MIME_DOCX,
+                                badge = "DOCX",
+                                bytes = docxBytes
+                            )
+                        )
+                    }
+
+                    is PendingArchiveJob.AttachmentsJob -> {
+                        renameFrom = null
+                        job.attachments.forEach { loaded ->
+                            if (loaded.rawBytes.isNotEmpty()) {
+                                filesToWrite.add(
+                                    VaultFileToWrite(
+                                        fileName = loaded.meta.displayName,
+                                        mimeType = loaded.meta.mimeType,
+                                        badge = loaded.meta.kind.badge,
+                                        bytes = loaded.rawBytes
+                                    )
+                                )
+                            }
+                        }
+                        if (job.createSummaryDocx && !job.aiSummaryText.isNullOrBlank()) {
+                            val docxBytes = withContext(Dispatchers.Default) {
+                                CaseDocxBuilder.buildGeneralReportDocx(
+                                    title = job.folderTitle,
+                                    subtitle = "AI Analysis Report",
+                                    bodyText = job.aiSummaryText,
+                                    attachmentNames = job.attachments.map { it.meta.displayName }
+                                )
+                            }
+                            val safeBase = LocalCaseVaultManager.sanitizeName(job.folderTitle, "Document")
+                                .replace(' ', '_').take(45)
+                            filesToWrite.add(
+                                VaultFileToWrite(
+                                    fileName = "${safeBase}_AI_Summary.docx",
+                                    mimeType = MIME_DOCX,
+                                    badge = "DOCX",
+                                    bytes = docxBytes
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val saved = LocalCaseVaultManager.saveFilesToVault(
+                    context = appContext,
+                    treeUriString = vaultTreeUri,
+                    treeDisplayLabel = vaultLabel,
+                    caseFolderName = job.folderTitle,
+                    renameExistingFolderName = renameFrom,
+                    files = filesToWrite
+                )
+
+                val card = AiDriveUploadCard(
+                    folderName = saved.folderName,
+                    folderPath = saved.folderPath,
+                    folderWebUrl = saved.folderOpenUri,
+                    uploadedFiles = saved.savedFiles.map { ref ->
+                        AiDriveUploadedFile(
+                            fileName = ref.fileName,
+                            badge = ref.badge,
+                            webViewLink = ref.shareUri,
+                            localShareUri = ref.shareUri
+                        )
+                    },
+                    wasFolderRenamed = saved.wasFolderRenamed,
+                    previousFolderName = saved.previousFolderName,
+                    isLocalVault = true,
+                    isOAuth403Recovery = false,
+                    shareFileUris = saved.shareUris,
+                    recoveryJobKey = jobKey
+                )
+
+                _uiState.update { st ->
+                    st.copy(
+                        driveState = st.driveState.copy(
+                            isUploading = false,
+                            lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
+                        )
+                    )
+                }
+
+                val summary = buildString {
+                    append("Saved **${card.uploadedFiles.joinToString(" & ") { it.badge }}** to your Case Vault folder **${card.folderPath}**. ")
+                    append("Tap **Upload to Google Drive App** below to send them straight to Drive anytime.")
+                }
+
+                if (targetMsgId != null) {
+                    updateAiMessage(
+                        id = targetMsgId,
+                        text = summary,
+                        actions = listOf(ExecutedAction("saveCaseToVault", "Saved to Case Vault", card.folderPath)),
+                        isStreaming = false,
+                        isError = false,
+                        driveCard = card
+                    )
+                } else {
+                    _uiState.update { st ->
+                        st.copy(
+                            chatMessages = st.chatMessages + AiChatMessage(
+                                id = UUID.randomUUID().toString(),
+                                isUser = false,
+                                text = summary,
+                                actions = listOf(ExecutedAction("saveCaseToVault", "Saved to Case Vault", card.folderPath)),
+                                driveCard = card
+                            )
+                        )
+                    }
+                    showMessage("Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = e.localizedMessage ?: "Failed to write files to Case Vault."
+                _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false)) }
+                if (targetMsgId != null) {
+                    updateAiMessage(
+                        id = targetMsgId,
+                        text = "Case Vault save failed: $err",
+                        actions = emptyList(),
+                        isStreaming = false,
+                        isError = true
+                    )
+                } else {
+                    showMessage(err)
+                }
+            }
+        }
+    }
+
+    fun retryPendingArchiveToGoogleDrive(context: Context, jobKey: String) {
+        val job = pendingArchiveJobsByKey[jobKey]
+        if (job == null) {
+            showMessage("Archive task expired. Ask AI to save the case again.")
+            return
+        }
+        val appContext = context.applicationContext
+        when (job) {
+            is PendingArchiveJob.CaseHistoryJob -> {
+                if (job.messageIdForCard != null) {
+                    updateAiMessage(
+                        id = job.messageIdForCard,
+                        text = "Retrying Google Drive upload to **$DEFAULT_DRIVE_ROOT_FOLDER / ${job.folderTitle}**…",
+                        actions = emptyList(),
+                        isStreaming = true,
+                        isError = false
+                    )
+                }
+                saveCaseToDrive(
+                    context = appContext,
+                    record = job.record,
+                    order = job.targetOrder,
+                    customFolderName = job.folderTitle,
+                    renameFromFolderName = job.renameFromFolderName,
+                    includeOrderPdf = job.includeOrderPdf,
+                    messageIdForCard = job.messageIdForCard
+                )
+            }
+
+            is PendingArchiveJob.SavedCaseJob -> {
+                val msgId = job.messageIdForCard ?: UUID.randomUUID().toString()
+                updateAiMessage(
+                    id = msgId,
+                    text = "Retrying Google Drive upload to **$DEFAULT_DRIVE_ROOT_FOLDER / ${job.folderTitle}**…",
+                    actions = emptyList(),
+                    isStreaming = true,
+                    isError = false
+                )
+                runWithDriveToken(
+                    context = appContext,
+                    actionLabel = "Save ${job.folderTitle} to Google Drive",
+                    onError = { err, is403 ->
+                        handleDriveArchiveFailure(
+                            messageIdForCard = msgId,
+                            folderTitle = job.folderTitle,
+                            errorMessage = err,
+                            is403Block = is403,
+                            jobKey = jobKey
+                        )
+                    }
+                ) { token ->
+                    val card = uploadSavedCaseToDriveSuspend(
+                        accessToken = token,
+                        savedCase = job.savedCase,
+                        folderTitle = job.folderTitle,
+                        renameFromFolderName = job.renameFromFolderName
+                    )
+                    _uiState.update { st ->
+                        st.copy(
+                            driveState = st.driveState.copy(
+                                isConnected = true,
+                                needsOAuthTestUserFix = false,
+                                lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
+                            )
+                        )
+                    }
+                    updateAiMessage(
+                        id = msgId,
+                        text = "Saved case details **DOCX** to Google Drive folder **${card.folderPath}**.",
+                        actions = listOf(ExecutedAction("saveCaseToGoogleDrive", "Saved to Google Drive", card.folderPath)),
+                        isStreaming = false,
+                        isError = false,
+                        driveCard = card
+                    )
+                }
+            }
+
+            is PendingArchiveJob.AttachmentsJob -> {
+                val msgId = job.messageIdForCard ?: UUID.randomUUID().toString()
+                updateAiMessage(
+                    id = msgId,
+                    text = "Retrying Google Drive upload to **$DEFAULT_DRIVE_ROOT_FOLDER / ${job.folderTitle}**…",
+                    actions = emptyList(),
+                    isStreaming = true,
+                    isError = false
+                )
+                runWithDriveToken(
+                    context = appContext,
+                    actionLabel = "Save uploaded files to Google Drive",
+                    onError = { err, is403 ->
+                        handleDriveArchiveFailure(
+                            messageIdForCard = msgId,
+                            folderTitle = job.folderTitle,
+                            errorMessage = err,
+                            is403Block = is403,
+                            jobKey = jobKey
+                        )
+                    }
+                ) { token ->
+                    val card = uploadAttachmentsToDriveSuspend(
+                        accessToken = token,
+                        attachments = job.attachments,
+                        folderTitle = job.folderTitle,
+                        aiSummaryText = job.aiSummaryText,
+                        createSummaryDocx = job.createSummaryDocx
+                    )
+                    _uiState.update { st ->
+                        st.copy(
+                            driveState = st.driveState.copy(
+                                isConnected = true,
+                                needsOAuthTestUserFix = false,
+                                lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
+                            )
+                        )
+                    }
+                    updateAiMessage(
+                        id = msgId,
+                        text = "Uploaded ${card.uploadedFiles.size} file(s) to Google Drive folder **${card.folderPath}**.",
+                        actions = listOf(ExecutedAction("saveAttachmentToGoogleDrive", "Saved to Google Drive", card.folderPath)),
+                        isStreaming = false,
+                        isError = false,
+                        driveCard = card
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleDriveArchiveFailure(
+        messageIdForCard: String?,
+        folderTitle: String,
+        errorMessage: String,
+        is403Block: Boolean,
+        jobKey: String
+    ) {
+        val recoveryCard = buildDrive403RecoveryCard(
+            folderTitle = folderTitle,
+            reason = errorMessage,
+            jobKey = jobKey
+        )
+        val explanationText = if (is403Block) {
+            "Google Drive returned **Error 403 (`access_denied`)** or closed consent because your Cloud project's OAuth screen is in **Testing** mode. You can **Save to Case Folder Now** (zero 403 errors + upload to Drive App) or tap **Fix 403 in Cloud Console** below to add your Gmail as a Test User."
+        } else {
+            "Direct Google Drive upload could not complete ($errorMessage). You can **Save to Case Folder Now** immediately or retry Direct Drive below."
+        }
+        if (messageIdForCard != null) {
+            updateAiMessage(
+                id = messageIdForCard,
+                text = explanationText,
+                actions = listOf(ExecutedAction("driveOAuthRecovery", "Drive Access Blocked (403)", "Fallback & 1-Tap Fix Ready")),
+                isStreaming = false,
+                isError = false,
+                driveCard = recoveryCard
+            )
+        } else {
+            _uiState.update { st ->
+                st.copy(
+                    activeTab = AppTab.AI,
+                    activeCaseHistory = null,
+                    chatMessages = st.chatMessages + AiChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        text = explanationText,
+                        actions = listOf(ExecutedAction("driveOAuthRecovery", "Drive Access Blocked (403)", "Fallback & 1-Tap Fix Ready")),
+                        driveCard = recoveryCard
+                    )
+                )
+            }
+            showMessage("Google Drive blocked (403). Save to Case Folder or fix Test User in AI chat / Settings.")
+        }
+    }
+
     // --- Google Drive Authorization & Archiving (DOCX + Order PDF + Folder Rename) ---
 
     fun connectGoogleDrive(context: Context, accountEmail: String? = null) {
@@ -3351,6 +3828,7 @@ class ECourtsViewModel(
                     driveState = it.driveState.copy(
                         isAuthorizing = true,
                         errorMessage = null,
+                        needsOAuthTestUserFix = false,
                         accountEmail = accountEmail ?: it.driveState.accountEmail
                     )
                 )
@@ -3372,6 +3850,7 @@ class ECourtsViewModel(
                         it.copy(
                             driveState = it.driveState.copy(
                                 isAuthorizing = false,
+                                needsOAuthTestUserFix = true,
                                 errorMessage = outcome.message
                             )
                         )
@@ -3395,19 +3874,26 @@ class ECourtsViewModel(
         val appContext = context.applicationContext
         viewModelScope.launch {
             if (resultCode != Activity.RESULT_OK) {
+                val errCb = pendingDriveErrorCallback
                 pendingDriveContinuation = null
+                pendingDriveErrorCallback = null
                 pendingDriveActionLabel = null
-                val msg = "Google Drive consent was cancelled."
+                val msg = "Google Drive consent was blocked (Error 403: Testing mode) or cancelled. Add your Gmail under Cloud Console Test Users, or use instant Case Vault storage."
                 _uiState.update {
                     it.copy(
                         driveState = it.driveState.copy(
                             isAuthorizing = false,
                             isUploading = false,
+                            needsOAuthTestUserFix = true,
                             errorMessage = msg
                         )
                     )
                 }
-                showMessage(msg)
+                if (errCb != null) {
+                    errCb(msg, true)
+                } else {
+                    showMessage("Drive Error 403 / consent closed — tap 'Fix 403 (Add Test User)' in Settings.")
+                }
                 return@launch
             }
             DriveAuthManager.parseConsentResult(appContext, data)
@@ -3415,19 +3901,26 @@ class ECourtsViewModel(
                     onDriveTokenReady(appContext, token, accountEmail)
                 }
                 .onFailure { err ->
+                    val errCb = pendingDriveErrorCallback
                     pendingDriveContinuation = null
+                    pendingDriveErrorCallback = null
                     pendingDriveActionLabel = null
-                    val msg = err.localizedMessage ?: "Google Drive consent failed."
+                    val msg = err.localizedMessage ?: "Google Drive authorization failed (Error 403 / access denied)."
                     _uiState.update {
                         it.copy(
                             driveState = it.driveState.copy(
                                 isAuthorizing = false,
                                 isUploading = false,
+                                needsOAuthTestUserFix = true,
                                 errorMessage = msg
                             )
                         )
                     }
-                    showMessage(msg)
+                    if (errCb != null) {
+                        errCb(msg, true)
+                    } else {
+                        showMessage(msg)
+                    }
                 }
         }
     }
@@ -3447,6 +3940,7 @@ class ECourtsViewModel(
                 driveState = st.driveState.copy(
                     isConnected = true,
                     isAuthorizing = false,
+                    needsOAuthTestUserFix = false,
                     accountEmail = accountEmail ?: st.driveState.accountEmail,
                     rootFolderWebUrl = rootFolder?.webViewLink ?: st.driveState.rootFolderWebUrl,
                     errorMessage = null
@@ -3456,6 +3950,7 @@ class ECourtsViewModel(
 
         val queued = pendingDriveContinuation
         pendingDriveContinuation = null
+        pendingDriveErrorCallback = null
         pendingDriveActionLabel = null
         if (queued != null) {
             queued(accessToken)
@@ -3469,12 +3964,20 @@ class ECourtsViewModel(
         val tokenToClear = cachedDriveAccessToken
         cachedDriveAccessToken = null
         pendingDriveContinuation = null
+        pendingDriveErrorCallback = null
         pendingDriveActionLabel = null
         viewModelScope.launch {
             if (!tokenToClear.isNullOrBlank()) {
                 DriveAuthManager.clearToken(appContext, tokenToClear)
             }
-            _uiState.update { it.copy(driveState = DriveConnectionState()) }
+            _uiState.update { st ->
+                st.copy(
+                    driveState = DriveConnectionState(
+                        vaultTreeUri = st.driveState.vaultTreeUri,
+                        vaultFolderLabel = st.driveState.vaultFolderLabel
+                    )
+                )
+            }
             showMessage("Google Drive disconnected on this device.")
         }
     }
@@ -3482,7 +3985,7 @@ class ECourtsViewModel(
     private fun runWithDriveToken(
         context: Context,
         actionLabel: String,
-        onError: (String) -> Unit = { showMessage(it) },
+        onError: (message: String, is403Block: Boolean) -> Unit = { msg, _ -> showMessage(msg) },
         block: suspend (String) -> Unit
     ) {
         val appContext = context.applicationContext
@@ -3501,8 +4004,18 @@ class ECourtsViewModel(
                     throw e
                 } catch (e: Exception) {
                     val msg = e.localizedMessage ?: "Google Drive upload failed."
-                    _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false, errorMessage = msg)) }
-                    onError(msg)
+                    val looksLike403 = msg.contains("403") || msg.contains("accessNotConfigured", true) ||
+                        msg.contains("Drive API", true) || msg.contains("access_denied", true)
+                    _uiState.update {
+                        it.copy(
+                            driveState = it.driveState.copy(
+                                isUploading = false,
+                                needsOAuthTestUserFix = looksLike403,
+                                errorMessage = msg
+                            )
+                        )
+                    }
+                    onError(msg, looksLike403)
                     return@launch
                 }
             }
@@ -3511,7 +4024,13 @@ class ECourtsViewModel(
                 is DriveAuthOutcome.Authorized -> {
                     cachedDriveAccessToken = outcome.accessToken
                     _uiState.update {
-                        it.copy(driveState = it.driveState.copy(isConnected = true, errorMessage = null))
+                        it.copy(
+                            driveState = it.driveState.copy(
+                                isConnected = true,
+                                needsOAuthTestUserFix = false,
+                                errorMessage = null
+                            )
+                        )
                     }
                     try {
                         block(outcome.accessToken)
@@ -3519,14 +4038,24 @@ class ECourtsViewModel(
                         throw e
                     } catch (e: Exception) {
                         val msg = e.localizedMessage ?: "Google Drive operation failed."
-                        _uiState.update { it.copy(driveState = it.driveState.copy(errorMessage = msg)) }
-                        onError(msg)
+                        val looksLike403 = msg.contains("403") || msg.contains("accessNotConfigured", true) ||
+                            msg.contains("Drive API", true)
+                        _uiState.update {
+                            it.copy(
+                                driveState = it.driveState.copy(
+                                    needsOAuthTestUserFix = looksLike403,
+                                    errorMessage = msg
+                                )
+                            )
+                        }
+                        onError(msg, looksLike403)
                     } finally {
                         _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false)) }
                     }
                 }
                 is DriveAuthOutcome.NeedsConsent -> {
                     pendingDriveActionLabel = actionLabel
+                    pendingDriveErrorCallback = onError
                     pendingDriveContinuation = { freshToken ->
                         _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = true)) }
                         try {
@@ -3535,8 +4064,17 @@ class ECourtsViewModel(
                             throw e
                         } catch (e: Exception) {
                             val msg = e.localizedMessage ?: "Google Drive operation failed."
-                            _uiState.update { it.copy(driveState = it.driveState.copy(errorMessage = msg)) }
-                            onError(msg)
+                            val looksLike403 = msg.contains("403") || msg.contains("accessNotConfigured", true) ||
+                                msg.contains("Drive API", true)
+                            _uiState.update {
+                                it.copy(
+                                    driveState = it.driveState.copy(
+                                        needsOAuthTestUserFix = looksLike403,
+                                        errorMessage = msg
+                                    )
+                                )
+                            }
+                            onError(msg, looksLike403)
                         } finally {
                             _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false)) }
                         }
@@ -3550,9 +4088,15 @@ class ECourtsViewModel(
                 }
                 is DriveAuthOutcome.Error -> {
                     _uiState.update {
-                        it.copy(driveState = it.driveState.copy(isUploading = false, errorMessage = outcome.message))
+                        it.copy(
+                            driveState = it.driveState.copy(
+                                isUploading = false,
+                                needsOAuthTestUserFix = true,
+                                errorMessage = outcome.message
+                            )
+                        )
                     }
-                    onError(outcome.message)
+                    onError(outcome.message, true)
                 }
             }
         }
@@ -3571,21 +4115,27 @@ class ECourtsViewModel(
         val targetOrder = order ?: record.interimOrders.maxByOrNull { it.orderNumber }
         val resolvedTitle = customFolderName?.takeIf { it.isNotBlank() }
             ?: resolveCleanCaseTitle(record)
+        val jobKey = registerPendingArchiveJob(
+            PendingArchiveJob.CaseHistoryJob(
+                record = record,
+                targetOrder = targetOrder,
+                folderTitle = resolvedTitle,
+                renameFromFolderName = renameFromFolderName,
+                includeOrderPdf = includeOrderPdf,
+                messageIdForCard = messageIdForCard
+            )
+        )
         runWithDriveToken(
             context = appContext,
             actionLabel = "Save $resolvedTitle to Google Drive",
-            onError = { err ->
-                if (messageIdForCard != null) {
-                    updateAiMessage(
-                        id = messageIdForCard,
-                        text = "Google Drive error: $err",
-                        actions = emptyList(),
-                        isStreaming = false,
-                        isError = true
-                    )
-                } else {
-                    showMessage(err)
-                }
+            onError = { err, is403 ->
+                handleDriveArchiveFailure(
+                    messageIdForCard = messageIdForCard,
+                    folderTitle = resolvedTitle,
+                    errorMessage = err,
+                    is403Block = is403,
+                    jobKey = jobKey
+                )
             }
         ) { accessToken ->
             val card = uploadCaseRecordToDriveSuspend(
@@ -3601,6 +4151,7 @@ class ECourtsViewModel(
                 st.copy(
                     driveState = st.driveState.copy(
                         isConnected = true,
+                        needsOAuthTestUserFix = false,
                         rootFolderWebUrl = st.driveState.rootFolderWebUrl ?: card.folderWebUrl,
                         lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}",
                         errorMessage = null
@@ -4079,16 +4630,25 @@ class ECourtsViewModel(
                                 )
                             )
                         }
+                        val jobKey = registerPendingArchiveJob(
+                            PendingArchiveJob.AttachmentsJob(
+                                attachments = attachedLoaded,
+                                folderTitle = targetFolder,
+                                aiSummaryText = finalReply,
+                                createSummaryDocx = true,
+                                messageIdForCard = driveMsgId
+                            )
+                        )
                         runWithDriveToken(
                             context = context,
                             actionLabel = "Save uploaded files to Google Drive",
-                            onError = { err ->
-                                updateAiMessage(
-                                    id = driveMsgId,
-                                    text = "Could not upload to Google Drive: $err",
-                                    actions = emptyList(),
-                                    isStreaming = false,
-                                    isError = true
+                            onError = { err, is403 ->
+                                handleDriveArchiveFailure(
+                                    messageIdForCard = driveMsgId,
+                                    folderTitle = targetFolder,
+                                    errorMessage = err,
+                                    is403Block = is403,
+                                    jobKey = jobKey
                                 )
                             }
                         ) { token ->
@@ -4788,16 +5348,24 @@ class ECourtsViewModel(
                         messageIdForCard = pendingMessageId
                     )
                 } else if (savedCase != null) {
+                    val jobKey = registerPendingArchiveJob(
+                        PendingArchiveJob.SavedCaseJob(
+                            savedCase = savedCase,
+                            folderTitle = desiredFolder,
+                            renameFromFolderName = renameFrom,
+                            messageIdForCard = pendingMessageId
+                        )
+                    )
                     runWithDriveToken(
                         context = context,
                         actionLabel = "Save $desiredFolder to Google Drive",
-                        onError = { err ->
-                            updateAiMessage(
-                                id = pendingMessageId,
-                                text = "Google Drive error: $err",
-                                actions = emptyList(),
-                                isStreaming = false,
-                                isError = true
+                        onError = { err, is403 ->
+                            handleDriveArchiveFailure(
+                                messageIdForCard = pendingMessageId,
+                                folderTitle = desiredFolder,
+                                errorMessage = err,
+                                is403Block = is403,
+                                jobKey = jobKey
                             )
                         }
                     ) { token ->
@@ -4861,17 +5429,48 @@ class ECourtsViewModel(
                     isStreaming = true,
                     isError = false
                 )
+                val fallbackJobKey = when {
+                    historyRecord != null -> registerPendingArchiveJob(
+                        PendingArchiveJob.CaseHistoryJob(
+                            record = historyRecord,
+                            targetOrder = historyRecord.interimOrders.maxByOrNull { it.orderNumber },
+                            folderTitle = targetNewName,
+                            renameFromFolderName = currentName,
+                            includeOrderPdf = true,
+                            messageIdForCard = pendingMessageId
+                        )
+                    )
+                    savedCase != null -> registerPendingArchiveJob(
+                        PendingArchiveJob.SavedCaseJob(
+                            savedCase = savedCase,
+                            folderTitle = targetNewName,
+                            renameFromFolderName = currentName,
+                            messageIdForCard = pendingMessageId
+                        )
+                    )
+                    else -> null
+                }
                 runWithDriveToken(
                     context = context,
                     actionLabel = "Rename Google Drive folder to $targetNewName",
-                    onError = { err ->
-                        updateAiMessage(
-                            id = pendingMessageId,
-                            text = "Could not rename Google Drive folder: $err",
-                            actions = emptyList(),
-                            isStreaming = false,
-                            isError = true
-                        )
+                    onError = { err, is403 ->
+                        if (fallbackJobKey != null) {
+                            handleDriveArchiveFailure(
+                                messageIdForCard = pendingMessageId,
+                                folderTitle = targetNewName,
+                                errorMessage = err,
+                                is403Block = is403,
+                                jobKey = fallbackJobKey
+                            )
+                        } else {
+                            updateAiMessage(
+                                id = pendingMessageId,
+                                text = "Could not rename Google Drive folder: $err",
+                                actions = emptyList(),
+                                isStreaming = false,
+                                isError = true
+                            )
+                        }
                     }
                 ) { token ->
                     val folderResult = driveClient.ensureCaseFolder(
@@ -4939,16 +5538,25 @@ class ECourtsViewModel(
                     isStreaming = true,
                     isError = false
                 )
+                val jobKey = registerPendingArchiveJob(
+                    PendingArchiveJob.AttachmentsJob(
+                        attachments = attachmentsToSave,
+                        folderTitle = targetFolder,
+                        aiSummaryText = summaryBody,
+                        createSummaryDocx = includeSummary,
+                        messageIdForCard = pendingMessageId
+                    )
+                )
                 runWithDriveToken(
                     context = context,
                     actionLabel = "Save uploaded files to Google Drive",
-                    onError = { err ->
-                        updateAiMessage(
-                            id = pendingMessageId,
-                            text = "Google Drive upload failed: $err",
-                            actions = emptyList(),
-                            isStreaming = false,
-                            isError = true
+                    onError = { err, is403 ->
+                        handleDriveArchiveFailure(
+                            messageIdForCard = pendingMessageId,
+                            folderTitle = targetFolder,
+                            errorMessage = err,
+                            is403Block = is403,
+                            jobKey = jobKey
                         )
                     }
                 ) { token ->

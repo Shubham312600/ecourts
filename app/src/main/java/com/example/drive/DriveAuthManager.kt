@@ -15,11 +15,16 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "DriveAuthManager"
 const val GOOGLE_DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+const val GOOGLE_CLOUD_PROJECT_ID = "gen-lang-client-0207414156"
+const val CLOUD_OAUTH_AUDIENCE_URL =
+    "https://console.cloud.google.com/auth/audience?project=$GOOGLE_CLOUD_PROJECT_ID"
+const val CLOUD_DRIVE_API_ENABLE_URL =
+    "https://console.cloud.google.com/apis/library/drive.googleapis.com?project=$GOOGLE_CLOUD_PROJECT_ID"
 
 sealed interface DriveAuthOutcome {
     data class Authorized(val accessToken: String) : DriveAuthOutcome
     data class NeedsConsent(val pendingIntent: PendingIntent) : DriveAuthOutcome
-    data class Error(val message: String) : DriveAuthOutcome
+    data class Error(val message: String, val isOAuthTestUserBlock: Boolean = false) : DriveAuthOutcome
 }
 
 object DriveAuthManager {

@@ -220,6 +220,15 @@ private fun AuthenticatedECourtsApp(
         }
     }
 
+    // Zero-Permission SAF Folder Picker for Instant Case Vault Fallback
+    val caseVaultFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.onCaseVaultFolderPicked(context, treeUri)
+        }
+    }
+
     // Storage Access Framework launchers (Zero Storage Permissions)
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -387,6 +396,8 @@ private fun AuthenticatedECourtsApp(
                                         driveState = uiState.driveState,
                                         onConnectGoogleDrive = { viewModel.connectGoogleDrive(context, userEmail) },
                                         onDisconnectGoogleDrive = { viewModel.disconnectGoogleDrive(context) },
+                                        onPickCaseVaultFolder = { caseVaultFolderPickerLauncher.launch(null) },
+                                        onResetCaseVaultFolder = viewModel::resetCaseVaultToDownloads,
                                         onBack = viewModel::closeDrawerDestination,
                                         onLocatorQueryChange = viewModel::updateLocatorSearchQuery,
                                         onSavePreferences = viewModel::saveUserPreferences,
@@ -485,6 +496,12 @@ private fun AuthenticatedECourtsApp(
                                             },
                                             onRemoveAttachment = viewModel::removeAiAttachment,
                                             onConnectGoogleDrive = { viewModel.connectGoogleDrive(context, userEmail) },
+                                            onSavePendingToCaseVault = { jobKey ->
+                                                viewModel.executePendingArchiveToLocalVault(context, jobKey)
+                                            },
+                                            onRetryPendingDriveUpload = { jobKey ->
+                                                viewModel.retryPendingArchiveToGoogleDrive(context, jobKey)
+                                            },
                                             onSendPrompt = { prompt -> viewModel.sendAiPrompt(prompt, context) },
                                             onNavigateToTab = viewModel::selectTab,
                                             onTestAiConnection = viewModel::testAiConnection,
