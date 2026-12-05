@@ -362,6 +362,7 @@ private fun AuthenticatedECourtsApp(
                                             maskedPersonalGeminiApiKey = uiState.maskedPersonalGeminiApiKey,
                                             isTestingAiConnection = uiState.isTestingAiConnection,
                                             aiConnectionTestResult = uiState.aiConnectionTestResult,
+                                            sessionDiagnostics = uiState.sessionDiagnostics,
                                             onSendPrompt = viewModel::sendAiPrompt,
                                             onNavigateToTab = viewModel::selectTab,
                                             onTestAiConnection = viewModel::testAiConnection,

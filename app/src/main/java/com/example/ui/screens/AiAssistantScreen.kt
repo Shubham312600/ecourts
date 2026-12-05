@@ -90,6 +90,7 @@ import com.example.data.CourtTier
 import com.example.data.ExecutedAction
 import com.example.data.SavedCase
 import com.example.firebase.AppCheckDiagnostics
+import com.example.network.ECourtsSessionDiagnostics
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
@@ -116,6 +117,7 @@ fun AiAssistantScreen(
     maskedPersonalGeminiApiKey: String,
     isTestingAiConnection: Boolean,
     aiConnectionTestResult: String?,
+    sessionDiagnostics: ECourtsSessionDiagnostics,
     onSendPrompt: (String) -> Unit,
     onNavigateToTab: (AppTab) -> Unit,
     onTestAiConnection: () -> Unit,
@@ -264,6 +266,18 @@ fun AiAssistantScreen(
 
         if (showDiagnosticsDialog) {
             val reportText = buildString {
+                appendLine("=== Live eCourts Session & Token ===")
+                appendLine("Tier: ${sessionDiagnostics.tierLabel}")
+                appendLine("Active Route: ${sessionDiagnostics.activeRoute}")
+                appendLine("Transport: ${sessionDiagnostics.transportMode}")
+                appendLine("Token Status: ${sessionDiagnostics.tokenStatus}")
+                appendLine("Token Prefix: ${sessionDiagnostics.tokenPrefix} (${sessionDiagnostics.tokenSource})")
+                appendLine("Token Rotations: ${sessionDiagnostics.tokenRotationCount}")
+                appendLine("Session Cookies: ${sessionDiagnostics.cookiesStatus}")
+                appendLine("CAPTCHA Binding: ${sessionDiagnostics.captchaBinding}")
+                appendLine("Last eCourts Call: ${sessionDiagnostics.lastRequestSummary}")
+                appendLine()
+                appendLine("=== AI & App Check ===")
                 appendLine("AI Engine: $activeAiEngineLabel")
                 appendLine("Personal Gemini Key: $maskedPersonalGeminiApiKey")
                 appendLine("Provider: ${AppCheckDiagnostics.providerLabel}")
@@ -280,7 +294,7 @@ fun AiAssistantScreen(
                 onDismissRequest = { showDiagnosticsDialog = false },
                 title = {
                     Text(
-                        text = "AI & App Check Diagnostics",
+                        text = "AI & Live eCourts Diagnostics",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -290,6 +304,29 @@ fun AiAssistantScreen(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Text(
+                            text = "LIVE ECOURTS SESSION & TOKEN",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        DiagnosticRow("Active Portal Route", sessionDiagnostics.activeRoute)
+                        DiagnosticRow("Transport Mode", sessionDiagnostics.transportMode)
+                        DiagnosticRow("Token Status", sessionDiagnostics.tokenStatus)
+                        DiagnosticRow(
+                            "Live app_token",
+                            "${sessionDiagnostics.tokenPrefix} (${sessionDiagnostics.tokenSource} • v${sessionDiagnostics.tokenRotationCount})"
+                        )
+                        DiagnosticRow("Session Cookies", sessionDiagnostics.cookiesStatus)
+                        DiagnosticRow("CAPTCHA Binding", sessionDiagnostics.captchaBinding)
+                        DiagnosticRow("Last Server Call", sessionDiagnostics.lastRequestSummary)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "AI ENGINE & APP CHECK",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                         DiagnosticRow("Active AI Engine", activeAiEngineLabel)
                         DiagnosticRow("Personal Gemini Key", maskedPersonalGeminiApiKey)
                         DiagnosticRow("App Check Provider", AppCheckDiagnostics.providerLabel)

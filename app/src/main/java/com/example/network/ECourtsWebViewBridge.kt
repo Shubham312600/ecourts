@@ -32,37 +32,73 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "ECourtsWebViewBridge"
-private const val DC_CAUSE_LIST_URL = "https://services.ecourts.gov.in/ecourtindia_v6/?p=cause_list/"
-private const val HC_MAIN_URL = "https://hcservices.ecourts.gov.in/hcservices/main.php"
 private const val PAGE_LOAD_TIMEOUT_MS = 26_000L
-private const val JS_CALL_TIMEOUT_MS = 22_000L
+private const val JS_CALL_TIMEOUT_MS = 24_000L
+
+enum class ECourtsPortalRoute(val tier: CourtTier, val url: String, val label: String) {
+    DISTRICT_CAUSE_LIST(
+        tier = CourtTier.DISTRICT_COURT,
+        url = "https://services.ecourts.gov.in/ecourtindia_v6/?p=cause_list/",
+        label = "District Cause List (?p=cause_list/)"
+    ),
+    DISTRICT_CASE_STATUS(
+        tier = CourtTier.DISTRICT_COURT,
+        url = "https://services.ecourts.gov.in/ecourtindia_v6/?p=casestatus/index",
+        label = "District Case Status (?p=casestatus/index)"
+    ),
+    DISTRICT_CNR_HOME(
+        tier = CourtTier.DISTRICT_COURT,
+        url = "https://services.ecourts.gov.in/ecourtindia_v6/?p=home/index",
+        label = "District CNR Search (?p=home/index)"
+    ),
+    HIGH_COURT_MAIN(
+        tier = CourtTier.HIGH_COURT,
+        url = "https://hcservices.ecourts.gov.in/hcservices/main.php",
+        label = "High Court (hcservices/main.php)"
+    )
+}
+
+data class WebViewTokenMeta(
+    val appToken: String = "",
+    val tokenSource: String = "None",
+    val tokenVersion: Int = 0,
+    val cookieHeader: String = "",
+    val activeRoute: ECourtsPortalRoute? = null
+)
 
 data class WebViewDropdownPayload(
     val options: List<ECourtsOption>,
-    val appToken: String = "",
-    val cookieHeader: String = "",
+    val meta: WebViewTokenMeta = WebViewTokenMeta(),
     val diagnostic: String = ""
-)
+) {
+    val appToken: String get() = meta.appToken
+    val cookieHeader: String get() = meta.cookieHeader
+}
 
 data class WebViewRawPayload(
     val rawText: String,
-    val appToken: String = "",
-    val cookieHeader: String = ""
-)
+    val meta: WebViewTokenMeta = WebViewTokenMeta(),
+    val viaNativeHandler: Boolean = false
+) {
+    val appToken: String get() = meta.appToken
+    val cookieHeader: String get() = meta.cookieHeader
+}
 
 data class WebViewBinaryPayload(
     val bytes: ByteArray,
-    val appToken: String = "",
-    val cookieHeader: String = ""
-)
+    val meta: WebViewTokenMeta = WebViewTokenMeta()
+) {
+    val appToken: String get() = meta.appToken
+    val cookieHeader: String get() = meta.cookieHeader
+}
 
 /**
- * Unified, mutex-serialized headless Chromium WebView session for official eCourts India portals.
+ * Unified, mutex-serialized headless Chromium WebView bridge for official eCourts India portals.
  *
- * Serves as the primary live transport for both District Courts (`services.ecourts.gov.in`) and
- * High Courts (`hcservices.ecourts.gov.in`) so WAF/405 JS interstitials resolve cleanly, single-use
- * rotating `app_token` values stay strictly synchronized across requests, and live CAPTCHAs share
- * the exact same PHP session cookie as every Cause List, Case Status, and CNR submission.
+ * Installs a live network-boundary XHR + fetch token interceptor on every loaded portal route so
+ * every server-rotated `app_token` is captured immediately (eliminating stale token drift), aligns
+ * the browser page to the active screen's official route, invokes native portal submission handlers
+ * when available, and captures live CAPTCHA images from the exact same PHP session.
  */
 class ECourtsWebViewBridge(private val appContext: Context) {
 
@@ -71,7 +107,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     private val pendingCallbacks = ConcurrentHashMap<String, Continuation<String>>()
 
     private var webView: WebView? = null
-    private var loadedTier: CourtTier? = null
+    private var loadedRoute: ECourtsPortalRoute? = null
     private var pageReady: Boolean = false
     private var pageLoadContinuation: Continuation<Unit>? = null
 
@@ -82,174 +118,214 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         }
     }
 
-    suspend fun fetchStates(tier: CourtTier, forceReload: Boolean = false): WebViewDropdownPayload =
+    fun currentRoute(): ECourtsPortalRoute? = loadedRoute
+
+    suspend fun ensureRoute(route: ECourtsPortalRoute, forceReload: Boolean = false): WebViewTokenMeta =
         bridgeMutex.withLock {
-            ensurePageLoaded(tier, forceReload)
-            val js = """
-                (function() {
-                    var reqId = %REQ_ID%;
-                    ${jsTokenHelpers()}
-                    try {
-                        var sel = document.getElementById('sess_state_code') || document.getElementById('state_code') || document.querySelector('select[name*="state"]');
-                        var opts = [];
-                        if (sel) {
-                            for (var i = 0; i < sel.options.length; i++) {
-                                var o = sel.options[i];
-                                opts.push({ code: o.value || '', label: (o.textContent || o.innerText || '').trim(), disabled: !!o.disabled });
-                            }
-                        }
-                        var token = getTok();
-                        if (token) setTok(token);
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, options: opts, appToken: token || '', html: sel ? sel.innerHTML : '' }));
-                    } catch (e) {
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(e) }));
-                    }
-                })();
-            """.trimIndent()
-            parseBridgeResponse(tier, executeJs(js), includeHeaders = false)
+            ensureRouteLoadedLocked(route, forceReload = forceReload)
+            readTokenMetaLocked(route)
         }
 
-    suspend fun fetchDistricts(tier: CourtTier, stateCode: String): WebViewDropdownPayload =
-        bridgeMutex.withLock {
-            ensurePageLoaded(tier, forceReload = false)
-            val safeState = JSONObject.quote(stateCode)
-            val js = if (tier == CourtTier.DISTRICT_COURT) {
-                """
-                (function() {
-                    var reqId = %REQ_ID%;
-                    var done = false;
-                    ${jsTokenHelpers()}
-                    function finish(obj) {
-                        if (done) return;
-                        done = true;
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+    suspend fun fetchStates(
+        tier: CourtTier,
+        routeOverride: ECourtsPortalRoute? = null,
+        forceReload: Boolean = false
+    ): WebViewDropdownPayload = bridgeMutex.withLock {
+        val route = routeOverride ?: defaultStateRouteFor(tier)
+        ensureRouteLoadedLocked(route, forceReload)
+        val js = """
+            (function() {
+                var reqId = %REQ_ID%;
+                try {
+                    var sel = document.getElementById('sess_state_code') || document.getElementById('state_code') || document.querySelector('select[name*="state"]');
+                    var opts = [];
+                    if (sel) {
+                        for (var i = 0; i < sel.options.length; i++) {
+                            var o = sel.options[i];
+                            opts.push({ code: o.value || '', label: (o.textContent || o.innerText || '').trim(), disabled: !!o.disabled });
+                        }
                     }
-                    try {
-                        var stateSel = document.getElementById('sess_state_code') || document.getElementById('state_code');
-                        var distSel = document.getElementById('sess_dist_code') || document.getElementById('dist_code');
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                        ok: true,
+                        options: opts,
+                        appToken: tInfo.token || '',
+                        tokenSource: tInfo.source || 'None',
+                        tokenVersion: tInfo.version || 0,
+                        html: sel ? sel.innerHTML : ''
+                    }));
+                } catch (e) {
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(e) }));
+                }
+            })();
+        """.trimIndent()
+        parseBridgeResponse(route, executeJs(js), includeHeaders = false)
+    }
 
-                        function readDistOptions() {
-                            var s = document.getElementById('sess_dist_code') || document.getElementById('dist_code');
-                            if (!s) return [];
-                            var arr = [];
-                            for (var i = 0; i < s.options.length; i++) {
-                                var o = s.options[i];
-                                arr.push({ code: o.value || '', label: (o.textContent || o.innerText || '').trim(), disabled: !!o.disabled });
+    suspend fun fetchDistricts(
+        tier: CourtTier,
+        stateCode: String,
+        routeOverride: ECourtsPortalRoute? = null
+    ): WebViewDropdownPayload = bridgeMutex.withLock {
+        val route = routeOverride ?: activeDropdownRouteFor(tier)
+        ensureRouteLoadedLocked(route, forceReload = false)
+        val safeState = JSONObject.quote(stateCode)
+        val js = if (tier == CourtTier.DISTRICT_COURT) {
+            """
+            (function() {
+                var reqId = %REQ_ID%;
+                var done = false;
+                function finish(obj) {
+                    if (done) return;
+                    done = true;
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    obj.appToken = obj.appToken || tInfo.token || '';
+                    obj.tokenSource = tInfo.source || 'None';
+                    obj.tokenVersion = tInfo.version || 0;
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+                try {
+                    var stateSel = document.getElementById('sess_state_code') || document.getElementById('state_code');
+                    var distSel = document.getElementById('sess_dist_code') || document.getElementById('dist_code');
+
+                    function readDistOptions() {
+                        var s = document.getElementById('sess_dist_code') || document.getElementById('dist_code');
+                        if (!s) return [];
+                        var arr = [];
+                        for (var i = 0; i < s.options.length; i++) {
+                            var o = s.options[i];
+                            arr.push({ code: o.value || '', label: (o.textContent || o.innerText || '').trim(), disabled: !!o.disabled });
+                        }
+                        return arr;
+                    }
+
+                    function countValid(arr) {
+                        var c = 0;
+                        for (var i = 0; i < arr.length; i++) {
+                            var v = (arr[i].code || '').trim();
+                            var l = (arr[i].label || '').toLowerCase();
+                            if (v && v !== '0' && l.indexOf('select') !== 0) c++;
+                        }
+                        return c;
+                    }
+
+                    function fallbackFetch() {
+                        var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                        var params = new URLSearchParams();
+                        params.append('state_code', $safeState);
+                        params.append('ajax_req', 'true');
+                        if (tInfo.token) params.append('app_token', tInfo.token);
+                        fetch('?p=casestatus/fillDistrict', {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: params.toString()
+                        }).then(function(r) { return r.text(); }).then(function(txt) {
+                            if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                                var fresh = window.__ecourtsExtractToken(txt);
+                                if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillDistrict');
                             }
-                            return arr;
-                        }
+                            finish({ ok: true, rawText: txt });
+                        }).catch(function(err) {
+                            finish({ ok: false, error: 'Fetch failed: ' + String(err) });
+                        });
+                    }
 
-                        function countValid(arr) {
-                            var c = 0;
-                            for (var i = 0; i < arr.length; i++) {
-                                var v = (arr[i].code || '').trim();
-                                var l = (arr[i].label || '').toLowerCase();
-                                if (v && v !== '0' && l.indexOf('select') !== 0) c++;
-                            }
-                            return c;
-                        }
-
-                        function fallbackFetch() {
-                            var freshToken = getTok();
-                            var params = new URLSearchParams();
-                            params.append('state_code', $safeState);
-                            params.append('ajax_req', 'true');
-                            if (freshToken) params.append('app_token', freshToken);
-                            fetch('?p=casestatus/fillDistrict', {
-                                method: 'POST',
-                                credentials: 'include',
-                                headers: {
-                                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                    'X-Requested-With': 'XMLHttpRequest'
-                                },
-                                body: params.toString()
-                            }).then(function(r) { return r.text(); }).then(function(txt) {
-                                var updatedTok = syncTokFromText(txt) || getTok();
-                                finish({ ok: true, rawText: txt, appToken: updatedTok });
-                            }).catch(function(err) {
-                                finish({ ok: false, error: 'Fetch failed: ' + String(err) });
-                            });
-                        }
-
-                        if (stateSel && distSel) {
-                            distSel.innerHTML = '<option value="0">Select District</option>';
-                            stateSel.value = $safeState;
-                            try {
-                                if (typeof fillDistrict === 'function') {
-                                    fillDistrict($safeState);
-                                } else {
-                                    stateSel.dispatchEvent(new Event('change', { bubbles: true }));
-                                }
-                            } catch (ignore) {
+                    if (stateSel && distSel) {
+                        distSel.innerHTML = '<option value="0">Select District</option>';
+                        stateSel.value = $safeState;
+                        try {
+                            if (typeof fillDistrict === 'function') {
+                                fillDistrict($safeState);
+                            } else {
                                 stateSel.dispatchEvent(new Event('change', { bubbles: true }));
                             }
-
-                            var attempts = 0;
-                            var timer = setInterval(function() {
-                                attempts++;
-                                var opts = readDistOptions();
-                                if (countValid(opts) > 0) {
-                                    clearInterval(timer);
-                                    var tok = getTok();
-                                    if (tok) setTok(tok);
-                                    finish({ ok: true, options: opts, appToken: tok });
-                                } else if (attempts >= 18) {
-                                    clearInterval(timer);
-                                    fallbackFetch();
-                                }
-                            }, 250);
-                        } else {
-                            fallbackFetch();
+                        } catch (ignore) {
+                            stateSel.dispatchEvent(new Event('change', { bubbles: true }));
                         }
-                    } catch (e) {
-                        finish({ ok: false, error: String(e) });
+
+                        var attempts = 0;
+                        var timer = setInterval(function() {
+                            attempts++;
+                            var opts = readDistOptions();
+                            if (countValid(opts) > 0) {
+                                clearInterval(timer);
+                                finish({ ok: true, options: opts });
+                            } else if (attempts >= 18) {
+                                clearInterval(timer);
+                                fallbackFetch();
+                            }
+                        }, 250);
+                    } else {
+                        fallbackFetch();
                     }
-                })();
-                """.trimIndent()
-            } else {
-                """
-                (function() {
-                    var reqId = %REQ_ID%;
-                    var params = new URLSearchParams();
-                    params.append('action_code', 'fillBench');
-                    params.append('state_code', $safeState);
-                    params.append('ajax_req', 'true');
-                    fetch('cases_qry/index_qry.php', {
-                        method: 'POST',
-                        credentials: 'include',
-                        headers: {
-                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                            'X-Requested-With': 'XMLHttpRequest'
-                        },
-                        body: params.toString()
-                    }).then(function(r) { return r.text(); }).then(function(txt) {
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, rawText: txt, appToken: '' }));
-                    }).catch(function(err) {
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(err) }));
-                    });
-                })();
-                """.trimIndent()
-            }
-            parseBridgeResponse(tier, executeJs(js), includeHeaders = false)
+                } catch (e) {
+                    finish({ ok: false, error: String(e) });
+                }
+            })();
+            """.trimIndent()
+        } else {
+            """
+            (function() {
+                var reqId = %REQ_ID%;
+                var params = new URLSearchParams();
+                params.append('action_code', 'fillBench');
+                params.append('state_code', $safeState);
+                params.append('ajax_req', 'true');
+                fetch('cases_qry/index_qry.php', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: params.toString()
+                }).then(function(r) { return r.text(); }).then(function(txt) {
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, rawText: txt, appToken: '', tokenSource: 'None', tokenVersion: 0 }));
+                }).catch(function(err) {
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(err) }));
+                });
+            })();
+            """.trimIndent()
         }
+        parseBridgeResponse(route, executeJs(js), includeHeaders = false)
+    }
 
     suspend fun fetchComplexes(
         tier: CourtTier,
         stateCode: String,
-        distCode: String
+        distCode: String,
+        routeOverride: ECourtsPortalRoute? = null
     ): WebViewDropdownPayload = bridgeMutex.withLock {
-        ensurePageLoaded(tier, forceReload = false)
+        val route = routeOverride ?: activeDropdownRouteFor(tier)
+        ensureRouteLoadedLocked(route, forceReload = false)
         val safeState = JSONObject.quote(stateCode)
         val safeDist = JSONObject.quote(distCode)
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
-                ${jsTokenHelpers()}
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    obj.appToken = obj.appToken || tInfo.token || '';
+                    obj.tokenSource = tInfo.source || 'None';
+                    obj.tokenVersion = tInfo.version || 0;
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+                function ensureOpt(sel, val) {
+                    if (!sel || !val) return;
+                    for (var i = 0; i < sel.options.length; i++) {
+                        if (sel.options[i].value == val) return;
+                    }
+                    var opt = document.createElement('option');
+                    opt.value = val;
+                    opt.text = val;
+                    sel.appendChild(opt);
                 }
                 try {
                     var stateSel = document.getElementById('sess_state_code');
@@ -278,12 +354,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }
 
                     function fallbackFetch() {
-                        var freshToken = getTok();
+                        var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                         var params = new URLSearchParams();
                         params.append('state_code', $safeState);
                         params.append('dist_code', $safeDist);
                         params.append('ajax_req', 'true');
-                        if (freshToken) params.append('app_token', freshToken);
+                        if (tInfo.token) params.append('app_token', tInfo.token);
                         fetch('?p=casestatus/fillcomplex', {
                             method: 'POST',
                             credentials: 'include',
@@ -293,16 +369,20 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             },
                             body: params.toString()
                         }).then(function(r) { return r.text(); }).then(function(txt) {
-                            var updatedTok = syncTokFromText(txt) || getTok();
-                            finish({ ok: true, rawText: txt, appToken: updatedTok });
+                            if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                                var fresh = window.__ecourtsExtractToken(txt);
+                                if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillcomplex');
+                            }
+                            finish({ ok: true, rawText: txt });
                         }).catch(function(err) {
                             finish({ ok: false, error: 'Fetch failed: ' + String(err) });
                         });
                     }
 
                     if (stateSel && distSel && compSel) {
+                        ensureOpt(stateSel, $safeState);
                         stateSel.value = $safeState;
-                        ensureSelectOption(distSel, $safeDist);
+                        ensureOpt(distSel, $safeDist);
                         distSel.value = $safeDist;
                         compSel.innerHTML = '<option value="0">Select Court Complex</option>';
                         try {
@@ -321,9 +401,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             var opts = readCompOptions();
                             if (countValid(opts) > 0) {
                                 clearInterval(timer);
-                                var tok = getTok();
-                                if (tok) setTok(tok);
-                                finish({ ok: true, options: opts, appToken: tok });
+                                finish({ ok: true, options: opts });
                             } else if (attempts >= 18) {
                                 clearInterval(timer);
                                 fallbackFetch();
@@ -337,15 +415,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 }
             })();
         """.trimIndent()
-        parseBridgeResponse(tier, executeJs(js), includeHeaders = false)
+        parseBridgeResponse(route, executeJs(js), includeHeaders = false)
     }
 
     /**
-     * Fetches the live Court / Judge roster for a selected Court Complex.
-     * On District Courts, drives the official `?p=cause_list/` DOM `#court_complex_code` change
-     * flow first (which natively handles `@N`/`@Y` establishment flags and `#court_est_code`),
-     * then falls back to same-origin `fetch('?p=cause_list/fillCauseList')` with synchronized
-     * rolling `app_token`.
+     * Fetches the live Court / Judge roster on the official Cause List route (`?p=cause_list/`).
+     * Drives the portal's own DOM complex change handler (`set_data` / `get_est_code`) so
+     * establishment flags (`@N` / `@Y`) and server token rotations stay 100% authentic.
      */
     suspend fun fetchCauseListCourts(
         tier: CourtTier,
@@ -353,7 +429,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         distCode: String,
         complexRawCode: String
     ): WebViewDropdownPayload = bridgeMutex.withLock {
-        ensurePageLoaded(tier, forceReload = false)
+        val route = if (tier == CourtTier.HIGH_COURT) {
+            ECourtsPortalRoute.HIGH_COURT_MAIN
+        } else {
+            ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+        }
+        ensureRouteLoadedLocked(route, forceReload = false)
         if (tier == CourtTier.HIGH_COURT) {
             return@withLock executeHighCourtAjaxLocked(
                 params = mapOf(
@@ -379,11 +460,24 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
-                ${jsTokenHelpers()}
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    obj.appToken = obj.appToken || tInfo.token || '';
+                    obj.tokenSource = tInfo.source || 'None';
+                    obj.tokenVersion = tInfo.version || 0;
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+                function ensureOpt(sel, val) {
+                    if (!sel || !val) return;
+                    for (var i = 0; i < sel.options.length; i++) {
+                        if (sel.options[i].value == val) return;
+                    }
+                    var opt = document.createElement('option');
+                    opt.value = val;
+                    opt.text = val;
+                    sel.appendChild(opt);
                 }
 
                 function readCourtOptions() {
@@ -407,8 +501,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     return c;
                 }
 
-                function doFetch(estVal, retryWithEmpty) {
-                    var tok = getTok();
+                function doFetch(estVal, retryWithAlt) {
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     var sp = new URLSearchParams();
                     sp.append('state_code', $safeState);
                     sp.append('dist_code', $safeDist);
@@ -416,7 +510,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     sp.append('est_code', estVal);
                     sp.append('search_act', 'undefined');
                     sp.append('ajax_req', 'true');
-                    if (tok) sp.append('app_token', tok);
+                    if (tInfo.token) sp.append('app_token', tInfo.token);
                     fetch('?p=cause_list/fillCauseList', {
                         method: 'POST',
                         credentials: 'include',
@@ -426,12 +520,15 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         },
                         body: sp.toString()
                     }).then(function(r) { return r.text(); }).then(function(txt) {
-                        var newTok = syncTokFromText(txt) || getTok();
+                        if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                            var fresh = window.__ecourtsExtractToken(txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=cause_list/fillCauseList');
+                        }
                         var hasOption = txt && txt.toLowerCase().indexOf('<option') !== -1;
-                        if (!hasOption && retryWithEmpty && estVal !== $secondaryEstCode) {
+                        if (!hasOption && retryWithAlt && estVal !== $secondaryEstCode) {
                             doFetch($secondaryEstCode, false);
                         } else {
-                            finish({ ok: true, rawText: txt, appToken: newTok });
+                            finish({ ok: true, rawText: txt });
                         }
                     }).catch(function(err) {
                         finish({ ok: false, error: 'Fetch failed: ' + String(err) });
@@ -445,11 +542,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     var courtSel = document.getElementById('CL_court_no') || document.querySelector('select[name="CL_court_no"]');
 
                     if (stateSel && distSel && compSel && courtSel) {
-                        ensureSelectOption(stateSel, $safeState);
+                        ensureOpt(stateSel, $safeState);
                         stateSel.value = $safeState;
-                        ensureSelectOption(distSel, $safeDist);
+                        ensureOpt(distSel, $safeDist);
                         distSel.value = $safeDist;
-                        ensureSelectOption(compSel, $safeRawComplex);
+                        ensureOpt(compSel, $safeRawComplex);
                         compSel.value = $safeRawComplex;
                         courtSel.innerHTML = '<option value="0">Select Court Name</option>';
 
@@ -472,9 +569,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             var opts = readCourtOptions();
                             if (countSelectable(opts) > 0) {
                                 clearInterval(timer);
-                                var tok = getTok();
-                                if (tok) setTok(tok);
-                                finish({ ok: true, options: opts, appToken: tok });
+                                finish({ ok: true, options: opts });
                                 return;
                             }
                             if (!triggeredEst && attempts >= 5) {
@@ -504,34 +599,305 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 }
             })();
         """.trimIndent()
-        parseBridgeResponse(CourtTier.DISTRICT_COURT, executeJs(js), includeHeaders = true)
+        parseBridgeResponse(route, executeJs(js), includeHeaders = true)
+    }
+
+    /**
+     * Submits the live District Cause List through the official `?p=cause_list/` portal DOM
+     * (`submit_causelist('civ' | 'cri')`), intercepting the exact raw XHR response of
+     * `?p=cause_list/submitCauseList` off the wire. Falls back seamlessly to verified same-origin
+     * `fetch()` with the live XHR-intercepted `app_token` if the portal JS does not emit an XHR.
+     */
+    suspend fun submitDistrictCauseListNative(
+        stateCode: String,
+        distCode: String,
+        complexRawCode: String,
+        courtCode: String,
+        courtLabel: String,
+        displayDate: String,
+        cicri: String,
+        captchaCode: String
+    ): WebViewRawPayload = bridgeMutex.withLock {
+        val route = ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+        ensureRouteLoadedLocked(route, forceReload = false)
+        val parts = complexRawCode.split("@")
+        val complexOnly = parts.getOrElse(0) { complexRawCode }.trim()
+        val estPart = parts.getOrElse(1) { "" }.trim()
+        val estFlag = parts.getOrElse(2) { "" }.trim().uppercase()
+        val estCode = if (estFlag == "N" || estPart.isBlank()) "null" else estPart
+
+        val safeState = JSONObject.quote(stateCode)
+        val safeDist = JSONObject.quote(distCode)
+        val safeRawComplex = JSONObject.quote(complexRawCode)
+        val safeComplexOnly = JSONObject.quote(complexOnly)
+        val safeEstCode = JSONObject.quote(estCode)
+        val safeCourtCode = JSONObject.quote(courtCode)
+        val safeCourtLabel = JSONObject.quote(courtLabel)
+        val safeDate = JSONObject.quote(displayDate)
+        val safeCicri = JSONObject.quote(cicri)
+        val safeCaptcha = JSONObject.quote(captchaCode.trim())
+
+        val js = """
+            (function() {
+                var reqId = %REQ_ID%;
+                var done = false;
+                function finish(obj) {
+                    if (done) return;
+                    done = true;
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    obj.appToken = tInfo.token || '';
+                    obj.tokenSource = tInfo.source || 'None';
+                    obj.tokenVersion = tInfo.version || 0;
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+                function ensureOpt(sel, val, label) {
+                    if (!sel || !val) return;
+                    for (var i = 0; i < sel.options.length; i++) {
+                        if (sel.options[i].value == val) return;
+                    }
+                    var opt = document.createElement('option');
+                    opt.value = val;
+                    opt.text = label || val;
+                    sel.appendChild(opt);
+                }
+                function fallbackFetch() {
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                    var sp = new URLSearchParams();
+                    sp.append('CL_court_no', $safeCourtCode);
+                    sp.append('causelist_date', $safeDate);
+                    sp.append('cause_list_captcha_code', $safeCaptcha);
+                    sp.append('court_name_txt', $safeCourtLabel);
+                    sp.append('state_code', $safeState);
+                    sp.append('dist_code', $safeDist);
+                    sp.append('court_complex_code', $safeComplexOnly);
+                    sp.append('est_code', $safeEstCode);
+                    sp.append('cicri', $safeCicri);
+                    sp.append('selprevdays', '0');
+                    sp.append('ajax_req', 'true');
+                    if (tInfo.token) sp.append('app_token', tInfo.token);
+                    fetch('?p=cause_list/submitCauseList', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: sp.toString()
+                    }).then(function(r) { return r.text(); }).then(function(txt) {
+                        if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                            var fresh = window.__ecourtsExtractToken(txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=cause_list/submitCauseList');
+                        }
+                        finish({ ok: true, rawText: txt, viaNative: false });
+                    }).catch(function(err) {
+                        finish({ ok: false, error: String(err) });
+                    });
+                }
+
+                try {
+                    var stateSel = document.getElementById('sess_state_code');
+                    var distSel = document.getElementById('sess_dist_code');
+                    var compSel = document.getElementById('court_complex_code');
+                    var courtSel = document.getElementById('CL_court_no') || document.querySelector('select[name="CL_court_no"]');
+                    var dateInput = document.getElementById('causelist_date') || document.querySelector('input[name="causelist_date"]');
+                    var capInput = document.getElementById('cause_list_captcha_code') || document.querySelector('input[name="cause_list_captcha_code"]');
+
+                    if (stateSel) { ensureOpt(stateSel, $safeState); stateSel.value = $safeState; }
+                    if (distSel) { ensureOpt(distSel, $safeDist); distSel.value = $safeDist; }
+                    if (compSel) { ensureOpt(compSel, $safeRawComplex); compSel.value = $safeRawComplex; }
+                    if (courtSel) { ensureOpt(courtSel, $safeCourtCode, $safeCourtLabel); courtSel.value = $safeCourtCode; }
+                    if (dateInput) { dateInput.value = $safeDate; }
+                    if (capInput) { capInput.value = $safeCaptcha; }
+
+                    var canInvokeNative = (typeof submit_causelist === 'function') || (typeof submitCauseList === 'function');
+                    if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
+                        var fallbackTimer = setTimeout(function() {
+                            if (!done) fallbackFetch();
+                        }, 3500);
+
+                        window.__ecourtsCaptureQueue.push({
+                            matchSubstr: 'submitCauseList',
+                            resolve: function(res) {
+                                clearTimeout(fallbackTimer);
+                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                            }
+                        });
+
+                        try {
+                            if (typeof submit_causelist === 'function') {
+                                submit_causelist($safeCicri);
+                            } else {
+                                submitCauseList($safeCicri);
+                            }
+                        } catch (invokeErr) {
+                            clearTimeout(fallbackTimer);
+                            fallbackFetch();
+                        }
+                    } else {
+                        fallbackFetch();
+                    }
+                } catch (e) {
+                    fallbackFetch();
+                }
+            })();
+        """.trimIndent()
+
+        val obj = JSONObject(executeJs(js))
+        if (!obj.optBoolean("ok", false)) {
+            throw IOException(obj.optString("error", "Cause List submission failed in browser session."))
+        }
+        CookieManager.getInstance().flush()
+        WebViewRawPayload(
+            rawText = obj.optString("rawText"),
+            meta = extractMetaFromJson(route, obj),
+            viaNativeHandler = obj.optBoolean("viaNative", false)
+        )
+    }
+
+    /**
+     * Submits a 16-character District CNR lookup natively on the official `?p=home/index` route,
+     * intercepting the exact raw XHR response (`searchByCNR` / `search_cnr`) off the wire.
+     */
+    suspend fun submitDistrictCnrNative(
+        cino: String,
+        captchaCode: String
+    ): WebViewRawPayload = bridgeMutex.withLock {
+        val route = ECourtsPortalRoute.DISTRICT_CNR_HOME
+        ensureRouteLoadedLocked(route, forceReload = false)
+        val safeCino = JSONObject.quote(cino.trim().uppercase())
+        val safeCaptcha = JSONObject.quote(captchaCode.trim())
+
+        val js = """
+            (function() {
+                var reqId = %REQ_ID%;
+                var done = false;
+                function finish(obj) {
+                    if (done) return;
+                    done = true;
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    obj.appToken = tInfo.token || '';
+                    obj.tokenSource = tInfo.source || 'None';
+                    obj.tokenVersion = tInfo.version || 0;
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+                function fallbackFetch() {
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                    var sp = new URLSearchParams();
+                    sp.append('cino', $safeCino);
+                    sp.append('fcaptcha_code', $safeCaptcha);
+                    sp.append('ajax_req', 'true');
+                    if (tInfo.token) sp.append('app_token', tInfo.token);
+                    fetch('?p=cnr_status/searchByCNR', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: sp.toString()
+                    }).then(function(r) { return r.text(); }).then(function(txt) {
+                        if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                            var fresh = window.__ecourtsExtractToken(txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=cnr_status/searchByCNR');
+                        }
+                        finish({ ok: true, rawText: txt, viaNative: false });
+                    }).catch(function(err) {
+                        finish({ ok: false, error: String(err) });
+                    });
+                }
+
+                try {
+                    var cinoInput = document.getElementById('cino') || document.querySelector('input[name="cino"]');
+                    var capInput = document.getElementById('fcaptcha_code') || document.querySelector('input[name="fcaptcha_code"]');
+                    var searchBtn = document.getElementById('searchbtn');
+
+                    if (cinoInput) cinoInput.value = $safeCino;
+                    if (capInput) capInput.value = $safeCaptcha;
+
+                    var canInvokeNative = (cinoInput && capInput && (searchBtn || typeof searchByCNR === 'function' || typeof funSearchCNR === 'function'));
+                    if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
+                        var fallbackTimer = setTimeout(function() {
+                            if (!done) fallbackFetch();
+                        }, 3500);
+
+                        window.__ecourtsCaptureQueue.push({
+                            matchSubstr: 'searchByCNR',
+                            resolve: function(res) {
+                                clearTimeout(fallbackTimer);
+                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                            }
+                        });
+                        window.__ecourtsCaptureQueue.push({
+                            matchSubstr: 'search_cnr',
+                            resolve: function(res) {
+                                clearTimeout(fallbackTimer);
+                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                            }
+                        });
+
+                        try {
+                            if (searchBtn) {
+                                searchBtn.click();
+                            } else if (typeof searchByCNR === 'function') {
+                                searchByCNR();
+                            } else {
+                                funSearchCNR();
+                            }
+                        } catch (invokeErr) {
+                            clearTimeout(fallbackTimer);
+                            fallbackFetch();
+                        }
+                    } else {
+                        fallbackFetch();
+                    }
+                } catch (e) {
+                    fallbackFetch();
+                }
+            })();
+        """.trimIndent()
+
+        val obj = JSONObject(executeJs(js))
+        if (!obj.optBoolean("ok", false)) {
+            throw IOException(obj.optString("error", "CNR lookup failed in browser session."))
+        }
+        CookieManager.getInstance().flush()
+        WebViewRawPayload(
+            rawText = obj.optString("rawText"),
+            meta = extractMetaFromJson(route, obj),
+            viaNativeHandler = obj.optBoolean("viaNative", false)
+        )
     }
 
     suspend fun fetchDistrictAjaxViaWebView(
         endpoint: String,
         params: Map<String, String>,
-        includeHeaders: Boolean
+        includeHeaders: Boolean,
+        route: ECourtsPortalRoute = ECourtsPortalRoute.DISTRICT_CASE_STATUS
     ): WebViewDropdownPayload = bridgeMutex.withLock {
-        ensurePageLoaded(CourtTier.DISTRICT_COURT, forceReload = false)
-        val rawPayload = executeDistrictRawLocked(endpoint, params)
-        parseRawTextIntoDropdown(CourtTier.DISTRICT_COURT, rawPayload, includeHeaders)
+        ensureRouteLoadedLocked(route, forceReload = false)
+        val rawPayload = executeDistrictRawLocked(route, endpoint, params)
+        parseRawTextIntoDropdown(route, rawPayload, includeHeaders)
     }
 
     suspend fun fetchHighCourtAjaxViaWebView(
         params: Map<String, String>,
         includeHeaders: Boolean
     ): WebViewDropdownPayload = bridgeMutex.withLock {
-        ensurePageLoaded(CourtTier.HIGH_COURT, forceReload = false)
+        ensureRouteLoadedLocked(ECourtsPortalRoute.HIGH_COURT_MAIN, forceReload = false)
         executeHighCourtAjaxLocked(params, includeHeaders)
     }
 
     /**
-     * Fetches a fresh live CAPTCHA image inside the EXACT same Chromium WebView session
-     * (`credentials: 'include'`) and returns raw PNG/JPEG bytes so cookie parity with
-     * Cause List, Case Status, and CNR submissions is 100% guaranteed.
+     * Fetches a fresh live CAPTCHA image inside the EXACT active Chromium WebView session
+     * (`credentials: 'include'`) without switching away from the currently loaded route,
+     * preserving the live `app_token` and guaranteeing 100% cookie parity with submission.
      */
-    suspend fun fetchCaptchaBytes(tier: CourtTier): WebViewBinaryPayload = bridgeMutex.withLock {
-        ensurePageLoaded(tier, forceReload = false)
+    suspend fun fetchCaptchaBytes(
+        tier: CourtTier,
+        preferredRoute: ECourtsPortalRoute? = null
+    ): WebViewBinaryPayload = bridgeMutex.withLock {
+        val route = preferredRoute ?: activeRouteFor(tier)
+        ensureRouteLoadedLocked(route, forceReload = false)
         val urlsJson = if (tier == CourtTier.DISTRICT_COURT) {
             "['vendor/securimage/securimage_show.php', 'securimage/securimage_show.php']"
         } else {
@@ -540,7 +906,6 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
-                ${jsTokenHelpers()}
                 var candidates = $urlsJson;
                 var idx = 0;
                 function tryNext() {
@@ -562,10 +927,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         reader.onloadend = function() {
                             var dataUrl = reader.result || '';
                             if (typeof dataUrl === 'string' && dataUrl.indexOf('base64,') !== -1) {
+                                var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                                 ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
                                     ok: true,
                                     dataUrl: dataUrl,
-                                    appToken: getTok()
+                                    appToken: tInfo.token || '',
+                                    tokenSource: tInfo.source || 'None',
+                                    tokenVersion: tInfo.version || 0
                                 }));
                             } else {
                                 tryNext();
@@ -581,13 +949,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             })();
         """.trimIndent()
 
-        val responseJson = executeJs(js)
-        val obj = JSONObject(responseJson)
+        val obj = JSONObject(executeJs(js))
         if (!obj.optBoolean("ok", false)) {
             throw IOException(obj.optString("error", "Failed to load live CAPTCHA via browser session."))
         }
-        val dataUrl = obj.optString("dataUrl")
-        val b64 = dataUrl.substringAfter("base64,", "")
+        val b64 = obj.optString("dataUrl").substringAfter("base64,", "")
         if (b64.isBlank()) {
             throw IOException("Official eCourts returned an unreadable CAPTCHA image.")
         }
@@ -595,46 +961,34 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         CookieManager.getInstance().flush()
         WebViewBinaryPayload(
             bytes = bytes,
-            appToken = obj.optString("appToken").trim(),
-            cookieHeader = getCookiesForTier(tier)
+            meta = extractMetaFromJson(route, obj)
         )
     }
 
-    /**
-     * Posts a live form/AJAX request to District eCourts inside the same Chromium session,
-     * automatically attaching the live rolling `app_token` and synchronizing the rotated token
-     * from the server response back into the DOM.
-     */
     suspend fun postDistrictRawViaWebView(
         endpoint: String,
-        params: Map<String, String>
+        params: Map<String, String>,
+        route: ECourtsPortalRoute = activeRouteFor(CourtTier.DISTRICT_COURT)
     ): WebViewRawPayload = bridgeMutex.withLock {
-        ensurePageLoaded(CourtTier.DISTRICT_COURT, forceReload = false)
-        executeDistrictRawLocked(endpoint, params)
+        ensureRouteLoadedLocked(route, forceReload = false)
+        executeDistrictRawLocked(route, endpoint, params)
     }
 
-    /**
-     * Posts a live form/AJAX request to High Court eCourts inside the same Chromium session.
-     */
     suspend fun postHighCourtRawViaWebView(
         params: Map<String, String>
     ): WebViewRawPayload = bridgeMutex.withLock {
-        ensurePageLoaded(CourtTier.HIGH_COURT, forceReload = false)
+        ensureRouteLoadedLocked(ECourtsPortalRoute.HIGH_COURT_MAIN, forceReload = false)
         executeHighCourtRawLocked(params)
     }
 
-    /**
-     * Downloads a binary asset (such as a signed official order PDF) inside the authenticated
-     * Chromium session.
-     */
     suspend fun fetchBinaryViaWebView(tier: CourtTier, relativeOrAbsoluteUrl: String): WebViewBinaryPayload =
         bridgeMutex.withLock {
-            ensurePageLoaded(tier, forceReload = false)
+            val route = activeRouteFor(tier)
+            ensureRouteLoadedLocked(route, forceReload = false)
             val safeUrl = JSONObject.quote(relativeOrAbsoluteUrl)
             val js = """
                 (function() {
                     var reqId = %REQ_ID%;
-                    ${jsTokenHelpers()}
                     fetch($safeUrl, {
                         method: 'GET',
                         credentials: 'include',
@@ -645,10 +999,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }).then(function(blob) {
                         var reader = new FileReader();
                         reader.onloadend = function() {
+                            var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                             ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
                                 ok: true,
                                 dataUrl: reader.result || '',
-                                appToken: getTok()
+                                appToken: tInfo.token || '',
+                                tokenSource: tInfo.source || 'None',
+                                tokenVersion: tInfo.version || 0
                             }));
                         };
                         reader.onerror = function() {
@@ -669,23 +1026,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             if (b64.isBlank()) throw IOException("Empty binary payload from official server.")
             WebViewBinaryPayload(
                 bytes = Base64.decode(b64, Base64.DEFAULT),
-                appToken = obj.optString("appToken").trim(),
-                cookieHeader = getCookiesForTier(tier)
+                meta = extractMetaFromJson(route, obj)
             )
         }
 
-    /**
-     * Forces a clean reload of the active tier's official eCourts page (e.g. if the server
-     * reports an expired PHP session).
-     */
-    suspend fun resetSession(tier: CourtTier) = bridgeMutex.withLock {
-        ensurePageLoaded(tier, forceReload = true)
-    }
+    suspend fun resetSession(tier: CourtTier, routeOverride: ECourtsPortalRoute? = null): WebViewTokenMeta =
+        bridgeMutex.withLock {
+            val route = routeOverride ?: activeRouteFor(tier)
+            ensureRouteLoadedLocked(route, forceReload = true)
+            readTokenMetaLocked(route)
+        }
 
-    fun getCookiesForTier(tier: CourtTier): String {
-        val url = if (tier == CourtTier.HIGH_COURT) HC_MAIN_URL else DC_CAUSE_LIST_URL
-        return runCatching { CookieManager.getInstance().getCookie(url).orEmpty() }.getOrDefault("")
-    }
+    fun getCookiesForRoute(route: ECourtsPortalRoute): String =
+        runCatching { CookieManager.getInstance().getCookie(route.url).orEmpty() }.getOrDefault("")
 
     fun destroy() {
         mainHandler.post {
@@ -703,11 +1056,35 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             }
             webView = null
             pageReady = false
-            loadedTier = null
+            loadedRoute = null
+        }
+    }
+
+    private fun defaultStateRouteFor(tier: CourtTier): ECourtsPortalRoute =
+        if (tier == CourtTier.HIGH_COURT) ECourtsPortalRoute.HIGH_COURT_MAIN else ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+
+    private fun activeDropdownRouteFor(tier: CourtTier): ECourtsPortalRoute {
+        if (tier == CourtTier.HIGH_COURT) return ECourtsPortalRoute.HIGH_COURT_MAIN
+        val current = loadedRoute
+        return if (current == ECourtsPortalRoute.DISTRICT_CASE_STATUS || current == ECourtsPortalRoute.DISTRICT_CAUSE_LIST) {
+            current
+        } else {
+            ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+        }
+    }
+
+    private fun activeRouteFor(tier: CourtTier): ECourtsPortalRoute {
+        if (tier == CourtTier.HIGH_COURT) return ECourtsPortalRoute.HIGH_COURT_MAIN
+        val current = loadedRoute
+        return if (current != null && current.tier == CourtTier.DISTRICT_COURT) {
+            current
+        } else {
+            ECourtsPortalRoute.DISTRICT_CAUSE_LIST
         }
     }
 
     private suspend fun executeDistrictRawLocked(
+        route: ECourtsPortalRoute,
         endpoint: String,
         params: Map<String, String>
     ): WebViewRawPayload {
@@ -716,14 +1093,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
-                ${jsTokenHelpers()}
                 try {
                     var pObj = $paramsJson;
                     var sp = new URLSearchParams();
                     Object.keys(pObj).forEach(function(k) { sp.append(k, pObj[k]); });
                     sp.append('ajax_req', 'true');
-                    var tok = getTok();
-                    if (tok) sp.append('app_token', tok);
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                    if (tInfo.token) sp.append('app_token', tInfo.token);
                     fetch($safeEndpoint, {
                         method: 'POST',
                         credentials: 'include',
@@ -735,11 +1111,21 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }).then(function(r) {
                         return r.text().then(function(txt) { return { status: r.status, txt: txt }; });
                     }).then(function(res) {
-                        var newTok = syncTokFromText(res.txt) || getTok();
+                        if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                            var fresh = window.__ecourtsExtractToken(res.txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', $safeEndpoint);
+                        }
+                        var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                         if (res.status >= 400 && !res.txt) {
                             ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'eCourts server returned HTTP ' + res.status }));
                         } else {
-                            ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, rawText: res.txt, appToken: newTok }));
+                            ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                                ok: true,
+                                rawText: res.txt,
+                                appToken: latest.token || '',
+                                tokenSource: latest.source || 'None',
+                                tokenVersion: latest.version || 0
+                            }));
                         }
                     }).catch(function(err) {
                         ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(err) }));
@@ -756,8 +1142,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         CookieManager.getInstance().flush()
         return WebViewRawPayload(
             rawText = obj.optString("rawText"),
-            appToken = obj.optString("appToken").trim(),
-            cookieHeader = getCookiesForTier(CourtTier.DISTRICT_COURT)
+            meta = extractMetaFromJson(route, obj)
         )
     }
 
@@ -785,7 +1170,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         if (res.status >= 400 && !res.txt) {
                             ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'High Court server returned HTTP ' + res.status }));
                         } else {
-                            ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, rawText: res.txt, appToken: '' }));
+                            ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, rawText: res.txt, appToken: '', tokenSource: 'None', tokenVersion: 0 }));
                         }
                     }).catch(function(err) {
                         ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(err) }));
@@ -802,8 +1187,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         CookieManager.getInstance().flush()
         return WebViewRawPayload(
             rawText = obj.optString("rawText"),
-            appToken = "",
-            cookieHeader = getCookiesForTier(CourtTier.HIGH_COURT)
+            meta = extractMetaFromJson(ECourtsPortalRoute.HIGH_COURT_MAIN, obj)
         )
     }
 
@@ -812,75 +1196,84 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         includeHeaders: Boolean
     ): WebViewDropdownPayload {
         val raw = executeHighCourtRawLocked(params)
-        return parseRawTextIntoDropdown(CourtTier.HIGH_COURT, raw, includeHeaders)
+        return parseRawTextIntoDropdown(ECourtsPortalRoute.HIGH_COURT_MAIN, raw, includeHeaders)
     }
 
-    private suspend fun ensurePageLoaded(tier: CourtTier, forceReload: Boolean) {
-        if (!forceReload && pageReady && loadedTier == tier && webView != null) {
-            // Quick sanity check that the DOM still has the live portal
-            val alive = runCatching { isPortalDomReady() }.getOrDefault(false)
-            if (alive) return
+    private suspend fun ensureRouteLoadedLocked(route: ECourtsPortalRoute, forceReload: Boolean) {
+        if (!forceReload && pageReady && loadedRoute == route && webView != null) {
+            val alive = runCatching { isRouteDomReady(route) }.getOrDefault(false)
+            if (alive) {
+                installNetworkInterceptorLocked()
+                return
+            }
         }
-        val targetUrl = if (tier == CourtTier.HIGH_COURT) HC_MAIN_URL else DC_CAUSE_LIST_URL
-        loadUrlAndWait(tier, targetUrl)
+        loadUrlAndWait(route)
 
-        // Wait for WAF / HTTP 405 JS interstitials to settle and render the real portal DOM
-        val readyAfterInitial = waitForPortalDomReady(maxAttempts = 18)
+        val readyAfterInitial = waitForRouteDomReady(route, maxAttempts = 18)
         if (!readyAfterInitial) {
-            Log.w(TAG, "Initial WebView page did not expose #sess_state_code for ${tier.label}; reloading once.")
-            loadUrlAndWait(tier, targetUrl)
-            val readyAfterReload = waitForPortalDomReady(maxAttempts = 18)
+            Log.w(TAG, "Initial WebView page did not become ready for ${route.label}; reloading once.")
+            loadUrlAndWait(route)
+            val readyAfterReload = waitForRouteDomReady(route, maxAttempts = 18)
             if (!readyAfterReload) {
                 pageReady = false
                 throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
             }
         }
 
-        // On District Court, make sure we have a valid live app_token stored in DOM/window
-        if (tier == CourtTier.DISTRICT_COURT) {
-            ensureDistrictAppTokenPresent()
-        }
+        // Install the live XHR/fetch token interceptor immediately — NEVER issue destructive background page GETs!
+        installNetworkInterceptorLocked()
         pageReady = true
     }
 
-    private suspend fun loadUrlAndWait(tier: CourtTier, targetUrl: String) {
+    private suspend fun loadUrlAndWait(route: ECourtsPortalRoute) {
         withTimeout(PAGE_LOAD_TIMEOUT_MS) {
             withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     val wv = getOrCreateWebViewOnMain()
                     pageReady = false
-                    loadedTier = tier
+                    loadedRoute = route
                     pageLoadContinuation = cont
                     cont.invokeOnCancellation {
                         if (pageLoadContinuation === cont) {
                             pageLoadContinuation = null
                         }
                     }
-                    wv.loadUrl(targetUrl)
+                    wv.loadUrl(route.url)
                 }
             }
         }
     }
 
-    private suspend fun waitForPortalDomReady(maxAttempts: Int): Boolean {
+    private suspend fun waitForRouteDomReady(route: ECourtsPortalRoute, maxAttempts: Int): Boolean {
         for (attempt in 0 until maxAttempts) {
-            val ready = runCatching { isPortalDomReady() }.getOrDefault(false)
+            val ready = runCatching { isRouteDomReady(route) }.getOrDefault(false)
             if (ready) return true
             delay(350L)
         }
         return false
     }
 
-    private suspend fun isPortalDomReady(): Boolean {
+    private suspend fun isRouteDomReady(route: ECourtsPortalRoute): Boolean {
+        val checkJs = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) {
+            """
+            var cino = document.getElementById('cino') || document.querySelector('input[name="cino"]');
+            var cap = document.getElementById('fcaptcha_code') || document.querySelector('input[name="fcaptcha_code"]');
+            var ready = !!(cino || cap);
+            """
+        } else {
+            """
+            var sel = document.getElementById('sess_state_code') || document.getElementById('state_code') || document.querySelector('select[name*="state"]');
+            var ready = !!(sel && sel.options && sel.options.length > 1);
+            """
+        }
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
                 try {
-                    var sel = document.getElementById('sess_state_code') || document.getElementById('state_code') || document.querySelector('select[name*="state"]');
-                    var count = sel && sel.options ? sel.options.length : 0;
-                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ready: count > 1, count: count }));
+                    $checkJs
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ready: ready }));
                 } catch (e) {
-                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ready: false, count: 0 }));
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ready: false }));
                 }
             })();
         """.trimIndent()
@@ -888,30 +1281,196 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         return res.optBoolean("ready", false)
     }
 
-    private suspend fun ensureDistrictAppTokenPresent() {
+    private suspend fun installNetworkInterceptorLocked() {
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
-                ${jsTokenHelpers()}
-                var existing = getTok();
-                if (existing) {
-                    setTok(existing);
-                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, appToken: existing }));
-                    return;
+                try {
+                    if (!window.__ecourtsHookInstalled) {
+                        window.__ecourtsHookInstalled = true;
+                        window.__ecourtsTokenState = {
+                            token: '',
+                            version: 0,
+                            source: 'None',
+                            lastUrl: '',
+                            lastStatus: 0
+                        };
+                        window.__ecourtsCaptureQueue = [];
+
+                        function extractTokenFromText(txt) {
+                            if (!txt || typeof txt !== 'string') return '';
+                            var tok = '';
+                            try {
+                                var trimmed = txt.trim();
+                                if (trimmed.charAt(0) === '{') {
+                                    var obj = JSON.parse(trimmed);
+                                    if (obj && obj.app_token && obj.app_token !== 'undefined' && obj.app_token !== 'null') {
+                                        tok = String(obj.app_token).trim();
+                                    }
+                                }
+                            } catch (ignore) {}
+                            if (!tok) {
+                                var m = txt.match(/["']?app_token["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{8,})["']/);
+                                if (m && m[1]) tok = m[1].trim();
+                            }
+                            return tok;
+                        }
+
+                        function recordLiveToken(tok, src, url) {
+                            if (!tok || tok === 'undefined' || tok === 'null' || tok.length < 6) return;
+                            if (tok !== window.__ecourtsTokenState.token) {
+                                window.__ecourtsTokenState.version++;
+                            }
+                            window.__ecourtsTokenState.token = tok;
+                            window.__ecourtsTokenState.source = src;
+                            if (url) window.__ecourtsTokenState.lastUrl = String(url);
+                            try { window.app_token = tok; } catch (ignore) {}
+                            var inputs = document.querySelectorAll('#app_token, input[name="app_token"]');
+                            for (var i = 0; i < inputs.length; i++) {
+                                inputs[i].value = tok;
+                            }
+                            var links = document.querySelectorAll('a[href*="app_token="]');
+                            for (var j = 0; j < links.length; j++) {
+                                try {
+                                    links[j].href = links[j].href.replace(/([?&]app_token=)[^&#]+/, '$1' + encodeURIComponent(tok));
+                                } catch (ignore) {}
+                            }
+                        }
+
+                        function notifyCaptures(url, status, txt) {
+                            var u = String(url || '');
+                            var remaining = [];
+                            for (var i = 0; i < window.__ecourtsCaptureQueue.length; i++) {
+                                var item = window.__ecourtsCaptureQueue[i];
+                                if (u.indexOf(item.matchSubstr) !== -1) {
+                                    try { item.resolve({ url: u, status: status, text: txt || '' }); } catch (ignore) {}
+                                } else {
+                                    remaining.push(item);
+                                }
+                            }
+                            window.__ecourtsCaptureQueue = remaining;
+                        }
+
+                        window.__ecourtsExtractToken = extractTokenFromText;
+                        window.__ecourtsRecordToken = recordLiveToken;
+                        window.__ecourtsGetLiveToken = function() {
+                            if (window.__ecourtsTokenState && window.__ecourtsTokenState.version > 0 && window.__ecourtsTokenState.token) {
+                                return {
+                                    token: window.__ecourtsTokenState.token,
+                                    source: window.__ecourtsTokenState.source,
+                                    version: window.__ecourtsTokenState.version
+                                };
+                            }
+                            var el = document.getElementById('app_token') || document.querySelector('input[name="app_token"]');
+                            if (el && el.value && el.value !== 'undefined' && el.value !== 'null' && el.value.length > 6) {
+                                return { token: el.value.trim(), source: 'DOM-Input', version: window.__ecourtsTokenState.version };
+                            }
+                            if (typeof window.app_token === 'string' && window.app_token.length > 6 && window.app_token !== 'undefined') {
+                                return { token: window.app_token.trim(), source: 'Window-Var', version: window.__ecourtsTokenState.version };
+                            }
+                            var links = document.querySelectorAll('a[href*="app_token="]');
+                            for (var i = 0; i < links.length; i++) {
+                                var m = links[i].href.match(/[?&]app_token=([a-zA-Z0-9_-]{8,})/);
+                                if (m && m[1]) {
+                                    return { token: m[1].trim(), source: 'DOM-Link', version: window.__ecourtsTokenState.version };
+                                }
+                            }
+                            var htmlMatch = document.documentElement.innerHTML.match(/["']?app_token["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{12,})["']/);
+                            if (htmlMatch && htmlMatch[1]) {
+                                return { token: htmlMatch[1].trim(), source: 'DOM-Script', version: window.__ecourtsTokenState.version };
+                            }
+                            return { token: '', source: 'None', version: 0 };
+                        };
+
+                        var origOpen = XMLHttpRequest.prototype.open;
+                        var origSend = XMLHttpRequest.prototype.send;
+                        XMLHttpRequest.prototype.open = function(method, url) {
+                            this.__ecUrl = String(url || '');
+                            return origOpen.apply(this, arguments);
+                        };
+                        XMLHttpRequest.prototype.send = function(body) {
+                            var xhr = this;
+                            xhr.addEventListener('load', function() {
+                                try {
+                                    var txt = (xhr.responseType === '' || xhr.responseType === 'text') ? (xhr.responseText || '') : '';
+                                    window.__ecourtsTokenState.lastUrl = xhr.__ecUrl || '';
+                                    window.__ecourtsTokenState.lastStatus = xhr.status || 0;
+                                    var tok = extractTokenFromText(txt);
+                                    if (tok) {
+                                        recordLiveToken(tok, 'XHR-Live', xhr.__ecUrl);
+                                    }
+                                    notifyCaptures(xhr.__ecUrl, xhr.status || 0, txt);
+                                } catch (ignore) {}
+                            });
+                            return origSend.apply(this, arguments);
+                        };
+
+                        if (typeof window.fetch === 'function') {
+                            var origFetch = window.fetch;
+                            window.fetch = function(input, init) {
+                                var urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+                                return origFetch.apply(this, arguments).then(function(resp) {
+                                    try {
+                                        var ct = (resp.headers && resp.headers.get('content-type')) || '';
+                                        if (ct.indexOf('image/') === -1 && ct.indexOf('pdf') === -1 && ct.indexOf('octet-stream') === -1) {
+                                            resp.clone().text().then(function(txt) {
+                                                var tok = extractTokenFromText(txt);
+                                                if (tok) recordLiveToken(tok, 'Fetch-Live', urlStr);
+                                                notifyCaptures(urlStr, resp.status || 0, txt);
+                                            }).catch(function() {});
+                                        }
+                                    } catch (ignore) {}
+                                    return resp;
+                                });
+                            };
+                        }
+
+                        var initInfo = window.__ecourtsGetLiveToken();
+                        if (initInfo && initInfo.token) {
+                            window.__ecourtsTokenState.token = initInfo.token;
+                            window.__ecourtsTokenState.source = initInfo.source;
+                        }
+                    }
+                    var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                        ok: true,
+                        appToken: latest.token || '',
+                        tokenSource: latest.source || 'None',
+                        tokenVersion: latest.version || 0
+                    }));
+                } catch (e) {
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(e) }));
                 }
-                fetch('?p=casestatus/index', { credentials: 'include' })
-                    .then(function(r) { return r.text(); })
-                    .then(function(txt) {
-                        var tok = syncTokFromText(txt) || getTok();
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, appToken: tok }));
-                    })
-                    .catch(function() {
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, appToken: '' }));
-                    });
             })();
         """.trimIndent()
-        runCatching { executeJs(js, timeoutMs = 8_000L) }
+        runCatching { executeJs(js, timeoutMs = 5_000L) }
     }
+
+    private suspend fun readTokenMetaLocked(route: ECourtsPortalRoute): WebViewTokenMeta {
+        val js = """
+            (function() {
+                var reqId = %REQ_ID%;
+                var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                    ok: true,
+                    appToken: tInfo.token || '',
+                    tokenSource: tInfo.source || 'None',
+                    tokenVersion: tInfo.version || 0
+                }));
+            })();
+        """.trimIndent()
+        val obj = runCatching { JSONObject(executeJs(js, timeoutMs = 4_000L)) }.getOrNull()
+        return if (obj != null) extractMetaFromJson(route, obj) else WebViewTokenMeta(activeRoute = route)
+    }
+
+    private fun extractMetaFromJson(route: ECourtsPortalRoute, obj: JSONObject): WebViewTokenMeta =
+        WebViewTokenMeta(
+            appToken = obj.optString("appToken").trim(),
+            tokenSource = obj.optString("tokenSource", "None").ifBlank { "None" },
+            tokenVersion = obj.optInt("tokenVersion", 0),
+            cookieHeader = getCookiesForRoute(route),
+            activeRoute = route
+        )
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun getOrCreateWebViewOnMain(): WebView {
@@ -976,7 +1535,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         }
 
     private fun parseRawTextIntoDropdown(
-        tier: CourtTier,
+        route: ECourtsPortalRoute,
         raw: WebViewRawPayload,
         includeHeaders: Boolean
     ): WebViewDropdownPayload {
@@ -984,13 +1543,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         if (rawText.isBlank()) {
             return WebViewDropdownPayload(
                 options = emptyList(),
-                appToken = raw.appToken,
-                cookieHeader = raw.cookieHeader,
+                meta = raw.meta,
                 diagnostic = "empty-raw"
             )
         }
         val token = raw.appToken.ifBlank { ECourtsHtmlParser.extractAppToken(rawText).orEmpty() }
-        val parsedOptions = if (tier == CourtTier.HIGH_COURT) {
+        val updatedMeta = raw.meta.copy(appToken = token)
+        val parsedOptions = if (route.tier == CourtTier.HIGH_COURT) {
             ECourtsHtmlParser.parseHighCourtOptionResponse(rawText, includeHeaders = includeHeaders)
         } else {
             val htmlSnippet = extractHtmlFromPossibleJson(rawText)
@@ -998,14 +1557,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         }
         return WebViewDropdownPayload(
             options = parsedOptions,
-            appToken = token,
-            cookieHeader = raw.cookieHeader,
+            meta = updatedMeta,
             diagnostic = "fetch:${parsedOptions.size}"
         )
     }
 
     private fun parseBridgeResponse(
-        tier: CourtTier,
+        route: ECourtsPortalRoute,
         payloadJson: String,
         includeHeaders: Boolean
     ): WebViewDropdownPayload {
@@ -1013,8 +1571,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         if (!obj.optBoolean("ok", false)) {
             throw IOException(obj.optString("error", "Headless eCourts bridge request failed."))
         }
-        val cookieHeader = getCookiesForTier(tier)
-        var appToken = obj.optString("appToken").trim()
+        var meta = extractMetaFromJson(route, obj)
 
         // 1. Structured options read directly from live DOM <select>
         val optionsArr: JSONArray? = obj.optJSONArray("options")
@@ -1046,8 +1603,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             if (out.isNotEmpty()) {
                 return WebViewDropdownPayload(
                     options = out,
-                    appToken = appToken,
-                    cookieHeader = cookieHeader,
+                    meta = meta,
                     diagnostic = "dom:${out.size}"
                 )
             }
@@ -1058,28 +1614,30 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         if (rawText.isBlank()) {
             return WebViewDropdownPayload(
                 options = emptyList(),
-                appToken = appToken,
-                cookieHeader = cookieHeader,
+                meta = meta,
                 diagnostic = "empty-raw"
             )
         }
 
-        if (appToken.isBlank()) {
-            appToken = ECourtsHtmlParser.extractAppToken(rawText).orEmpty()
+        if (meta.appToken.isBlank()) {
+            val extracted = ECourtsHtmlParser.extractAppToken(rawText).orEmpty()
+            if (extracted.isNotBlank()) meta = meta.copy(appToken = extracted)
         }
 
-        val parsedOptions = if (tier == CourtTier.HIGH_COURT) {
+        val parsedOptions = if (route.tier == CourtTier.HIGH_COURT) {
             ECourtsHtmlParser.parseHighCourtOptionResponse(rawText, includeHeaders = includeHeaders)
         } else {
             val htmlSnippet = extractHtmlFromPossibleJson(rawText)
             ECourtsHtmlParser.parseSelectOptions(htmlSnippet, includeHeaders = includeHeaders)
         }
 
-        Log.d(TAG, "Bridge parsed ${parsedOptions.size} option(s) for ${tier.label}, tokenPresent=${appToken.isNotBlank()}")
+        Log.d(
+            TAG,
+            "Bridge parsed ${parsedOptions.size} option(s) on ${route.label}, tokenSrc=${meta.tokenSource}, v=${meta.tokenVersion}"
+        )
         return WebViewDropdownPayload(
             options = parsedOptions,
-            appToken = appToken,
-            cookieHeader = cookieHeader,
+            meta = meta,
             diagnostic = "fetch:${parsedOptions.size}"
         )
     }
@@ -1120,54 +1678,4 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             trimmed
         }
     }
-
-    private fun jsTokenHelpers(): String = """
-        function ensureSelectOption(sel, val) {
-            if (!sel || !val) return;
-            for (var i = 0; i < sel.options.length; i++) {
-                if (sel.options[i].value == val) return;
-            }
-            var opt = document.createElement('option');
-            opt.value = val;
-            opt.text = val;
-            sel.appendChild(opt);
-        }
-        function setTok(t) {
-            if (!t || t === 'undefined' || t === 'null') return;
-            window.__ecourtsAppToken = t;
-            try { window.app_token = t; } catch (ignore) {}
-            var inputs = document.querySelectorAll('#app_token, input[name="app_token"]');
-            for (var i = 0; i < inputs.length; i++) {
-                inputs[i].value = t;
-            }
-        }
-        function getTok() {
-            var el = document.getElementById('app_token') || document.querySelector('input[name="app_token"]');
-            if (el && el.value && el.value !== 'undefined' && el.value !== 'null') return el.value;
-            if (typeof window.__ecourtsAppToken === 'string' && window.__ecourtsAppToken.length > 6) return window.__ecourtsAppToken;
-            if (typeof window.app_token === 'string' && window.app_token.length > 6) return window.app_token;
-            var links = document.querySelectorAll('a[href*="app_token="]');
-            for (var i = 0; i < links.length; i++) {
-                var m = links[i].href.match(/[?&]app_token=([a-zA-Z0-9_-]{8,})/);
-                if (m && m[1]) return m[1];
-            }
-            var htmlMatch = document.documentElement.innerHTML.match(/app_token["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{12,})["']/);
-            if (htmlMatch && htmlMatch[1]) return htmlMatch[1];
-            return '';
-        }
-        function syncTokFromText(txt) {
-            if (!txt) return '';
-            var found = '';
-            try {
-                var p = JSON.parse(txt);
-                if (p && p.app_token && p.app_token !== 'undefined') found = String(p.app_token);
-            } catch (ignore) {}
-            if (!found) {
-                var m = txt.match(/app_token["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{8,})["']/);
-                if (m && m[1]) found = m[1];
-            }
-            if (found) setTok(found);
-            return found;
-        }
-    """.trimIndent()
 }
