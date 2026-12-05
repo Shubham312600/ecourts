@@ -3,6 +3,7 @@ package com.example.network
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import android.webkit.CookieManager
 import com.example.data.AdvocateSearchBy
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
@@ -40,9 +41,9 @@ private const val TAG = "ECourtsLiveClient"
 private const val DC_BASE = "https://services.ecourts.gov.in/ecourtindia_v6/"
 private const val HC_BASE = "https://hcservices.ecourts.gov.in/hcservices/"
 private const val USER_AGENT =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-private const val CONNECT_TIMEOUT_MS = 18_000
-private const val READ_TIMEOUT_MS = 25_000
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+private const val CONNECT_TIMEOUT_MS = 16_000
+private const val READ_TIMEOUT_MS = 22_000
 
 class ECourtsSessionResetException(message: String) : IOException(message)
 
@@ -271,19 +272,32 @@ class ECourtsLiveClient(
             var primaryErr: Throwable? = null
             val bridge = webViewBridge
             if (bridge != null) {
-                try {
-                    val payload = bridge.fetchStates(tier, routeOverride = preferredRoute, forceReload = forceRefresh)
-                    absorbBridgeMeta(tier, payload.meta, "fetchStates -> OK (${payload.options.size})")
-                    if (payload.options.isNotEmpty()) {
-                        session.cachedStates = payload.options
-                        session.bootstrapped = true
-                        return@runCatching payload.options
+                val routesToTry = if (tier == CourtTier.DISTRICT_COURT) {
+                    val primaryRoute = preferredRoute ?: ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                    val altRoute = if (primaryRoute == ECourtsPortalRoute.DISTRICT_CASE_STATUS) {
+                        ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                    } else {
+                        ECourtsPortalRoute.DISTRICT_CASE_STATUS
                     }
-                    primaryErr = IOException("Official eCourts returned 0 states in browser session.")
-                } catch (e: Exception) {
-                    primaryErr = e
-                    recordDiagnosticError(tier, "fetchStates (WebView) -> ${e.message}")
-                    Log.w(TAG, "Primary WebView fetchStates failed for ${tier.label}: ${e.message}")
+                    listOf(primaryRoute, altRoute)
+                } else {
+                    listOf(ECourtsPortalRoute.HIGH_COURT_MAIN)
+                }
+                for (route in routesToTry) {
+                    try {
+                        val payload = bridge.fetchStates(tier, routeOverride = route, forceReload = forceRefresh)
+                        absorbBridgeMeta(tier, payload.meta, "fetchStates -> OK (${payload.options.size})")
+                        if (payload.options.isNotEmpty()) {
+                            session.cachedStates = payload.options
+                            session.bootstrapped = true
+                            return@runCatching payload.options
+                        }
+                        primaryErr = IOException("Official eCourts returned 0 states in browser session.")
+                    } catch (e: Exception) {
+                        primaryErr = e
+                        recordDiagnosticError(tier, "fetchStates (WebView ${route.label}) -> ${e.message}")
+                        Log.w(TAG, "Primary WebView fetchStates failed on ${route.label}: ${e.message}")
+                    }
                 }
             }
 
@@ -1602,27 +1616,41 @@ class ECourtsLiveClient(
             if (!force && session.bootstrapped && (tier == CourtTier.HIGH_COURT || session.appToken.isNotBlank())) {
                 return
             }
-            val url = if (tier == CourtTier.DISTRICT_COURT) {
-                "${DC_BASE}?p=cause_list/"
+            absorbWebViewCookies(session)
+            val urlsToTry = if (tier == CourtTier.DISTRICT_COURT) {
+                listOf("${DC_BASE}?p=cause_list/", "${DC_BASE}?p=casestatus/index")
             } else {
-                "${HC_BASE}main.php"
+                listOf("${HC_BASE}main.php")
             }
-            val html = executeGetString(session, url)
-            val token = ECourtsHtmlParser.extractAppToken(html)
-            if (!token.isNullOrBlank()) {
-                session.appToken = token
+            var lastError: Throwable? = null
+            for (url in urlsToTry) {
+                try {
+                    val html = executeGetString(session, url)
+                    val token = ECourtsHtmlParser.extractAppToken(html)
+                    if (!token.isNullOrBlank()) {
+                        session.appToken = token
+                    }
+                    val selectHtml = ECourtsHtmlParser.extractSelectBlockById(html, "sess_state_code")
+                        .ifBlank { ECourtsHtmlParser.extractSelectBlockById(html, "state_code") }
+                    val states = ECourtsHtmlParser.parseSelectOptions(selectHtml, includeHeaders = false)
+                    if (states.isNotEmpty()) {
+                        session.cachedStates = states
+                        session.bootstrapped = true
+                        Log.d(
+                            TAG,
+                            "HTTP Bootstrapped ${tier.label} via $url: ${states.size} states, tokenPresent=${session.appToken.isNotBlank()}, cookies=${session.cookies.keys}"
+                        )
+                        return
+                    }
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "HTTP bootstrap attempt failed for $url: ${e.message}")
+                }
             }
-            val selectHtml = ECourtsHtmlParser.extractSelectBlockById(html, "sess_state_code")
-                .ifBlank { ECourtsHtmlParser.extractSelectBlockById(html, "state_code") }
-            val states = ECourtsHtmlParser.parseSelectOptions(selectHtml, includeHeaders = false)
-            if (states.isNotEmpty()) {
-                session.cachedStates = states
+            if (session.cachedStates.isEmpty() && lastError != null) {
+                throw lastError
             }
             session.bootstrapped = true
-            Log.d(
-                TAG,
-                "HTTP Bootstrapped ${tier.label}: ${states.size} states, tokenPresent=${session.appToken.isNotBlank()}, cookies=${session.cookies.keys}"
-            )
         }
     }
 
@@ -1795,12 +1823,33 @@ class ECourtsLiveClient(
         return complexCode to estCode
     }
 
+    private fun absorbWebViewCookies(session: TierSession) {
+        runCatching {
+            val cookieStr = CookieManager.getInstance().getCookie(session.baseUrl).orEmpty()
+            if (cookieStr.isBlank()) return
+            cookieStr.split(";").forEach { pair ->
+                val idx = pair.indexOf('=')
+                if (idx > 0) {
+                    val name = pair.substring(0, idx).trim()
+                    val value = pair.substring(idx + 1).trim()
+                    if (name.isNotBlank() && !session.cookies.containsKey(name)) {
+                        session.cookies[name] = value
+                    }
+                }
+            }
+        }
+    }
+
     private fun executeGetString(session: TierSession, urlString: String): String {
-        val bytes = executeGetBytes(session, urlString)
+        val bytes = executeGetBytes(session, urlString, isHtmlPage = true)
         return String(bytes, StandardCharsets.UTF_8)
     }
 
-    private fun executeGetBytes(session: TierSession, urlString: String): ByteArray {
+    private fun executeGetBytes(
+        session: TierSession,
+        urlString: String,
+        isHtmlPage: Boolean = false
+    ): ByteArray {
         val url = URL(urlString)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -1808,8 +1857,16 @@ class ECourtsLiveClient(
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "*/*")
+            setRequestProperty(
+                "Accept",
+                if (isHtmlPage) {
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+                } else {
+                    "image/avif,image/webp,image/png,image/*,*/*;q=0.8"
+                }
+            )
             setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
+            setRequestProperty("Upgrade-Insecure-Requests", "1")
             setRequestProperty("Referer", session.baseUrl)
             attachCookies(session, this)
         }

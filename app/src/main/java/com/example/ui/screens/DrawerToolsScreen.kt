@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1917,7 +1918,7 @@ private fun CourtLocatorContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(filteredComplexes, key = { it }) { complexName ->
+                itemsIndexed(filteredComplexes, key = { idx, complexName -> "${idx}_$complexName" }) { _, complexName ->
                     LiveCourtComplexCard(
                         complexName = complexName,
                         courtTier = courtTier,

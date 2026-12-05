@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -819,7 +820,7 @@ fun SearchableDropdownField(
                                 .fillMaxWidth()
                                 .heightIn(max = 380.dp)
                         ) {
-                            items(filteredOptions, key = { it }) { option ->
+                            itemsIndexed(filteredOptions, key = { idx, opt -> "${idx}_$opt" }) { _, option ->
                                 val isSelected = option.equals(selectedValue, ignoreCase = true)
                                 Row(
                                     modifier = Modifier
@@ -1068,7 +1069,7 @@ fun GroupedCourtDropdownField(
                                 .fillMaxWidth()
                                 .heightIn(max = 400.dp)
                         ) {
-                            items(filteredItems, key = { "${it.isHeader}_${it.label}" }) { item ->
+                            itemsIndexed(filteredItems, key = { idx, item -> "${idx}_${item.isHeader}_${item.code}_${item.label}" }) { _, item ->
                                 if (item.isHeader) {
                                     Box(
                                         modifier = Modifier
@@ -1697,7 +1698,7 @@ fun CourtDropdownSelector(
                                     .fillMaxWidth()
                                     .heightIn(max = 360.dp)
                             ) {
-                                items(filteredOptions, key = { it }) { option ->
+                                itemsIndexed(filteredOptions, key = { idx, opt -> "${idx}_$opt" }) { _, option ->
                                     val isSelected = option.equals(selectedValue, ignoreCase = true)
                                     Row(
                                         modifier = Modifier

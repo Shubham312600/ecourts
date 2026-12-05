@@ -216,17 +216,17 @@ private fun AuthenticatedECourtsApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val stateLabels = remember(uiState.liveStates) { uiState.liveStates.map { it.label } }
-    val districtLabels = remember(uiState.liveDistricts) { uiState.liveDistricts.map { it.label } }
-    val complexLabels = remember(uiState.liveComplexes) { uiState.liveComplexes.map { it.label } }
+    val stateLabels = remember(uiState.liveStates) { uiState.liveStates.map { it.label }.distinct() }
+    val districtLabels = remember(uiState.liveDistricts) { uiState.liveDistricts.map { it.label }.distinct() }
+    val complexLabels = remember(uiState.liveComplexes) { uiState.liveComplexes.map { it.label }.distinct() }
     val groupedCourts = remember(uiState.liveCauseListCourts) {
         uiState.liveCauseListCourts.map {
             GroupedCourtItem(label = it.label, isHeader = it.isHeader, code = it.code)
         }
     }
-    val caseTypeLabels = remember(uiState.liveCaseTypes) { uiState.liveCaseTypes.map { it.label } }
-    val policeStationLabels = remember(uiState.livePoliceStations) { uiState.livePoliceStations.map { it.label } }
-    val actLabels = remember(uiState.liveActs) { uiState.liveActs.map { it.label } }
+    val caseTypeLabels = remember(uiState.liveCaseTypes) { uiState.liveCaseTypes.map { it.label }.distinct() }
+    val policeStationLabels = remember(uiState.livePoliceStations) { uiState.livePoliceStations.map { it.label }.distinct() }
+    val actLabels = remember(uiState.liveActs) { uiState.liveActs.map { it.label }.distinct() }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage

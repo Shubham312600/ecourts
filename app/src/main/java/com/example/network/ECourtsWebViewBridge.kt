@@ -32,8 +32,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "ECourtsWebViewBridge"
-private const val PAGE_LOAD_TIMEOUT_MS = 26_000L
-private const val JS_CALL_TIMEOUT_MS = 24_000L
+private const val PAGE_LOAD_TIMEOUT_MS = 20_000L
+private const val JS_CALL_TIMEOUT_MS = 22_000L
 
 enum class ECourtsPortalRoute(val tier: CourtTier, val url: String, val label: String) {
     DISTRICT_CAUSE_LIST(
@@ -2378,15 +2378,22 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 return
             }
         }
-        loadUrlAndWait(route)
 
-        val readyAfterInitial = waitForRouteDomReady(route, maxAttempts = 18)
-        if (!readyAfterInitial) {
-            Log.w(TAG, "Initial WebView page did not become ready for ${route.label}; reloading once.")
+        val firstLoadOk = runCatching {
             loadUrlAndWait(route)
-            val readyAfterReload = waitForRouteDomReady(route, maxAttempts = 18)
-            if (!readyAfterReload) {
+            waitForRouteDomReady(route, maxAttempts = 24)
+        }.getOrDefault(false)
+
+        if (!firstLoadOk) {
+            Log.w(TAG, "Initial WebView load did not become ready for ${route.label}; resetting WebView and retrying once.")
+            resetWebViewOnMain()
+            val retryOk = runCatching {
+                loadUrlAndWait(route)
+                waitForRouteDomReady(route, maxAttempts = 24)
+            }.getOrDefault(false)
+            if (!retryOk) {
                 pageReady = false
+                resetWebViewOnMain()
                 throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
             }
         }
@@ -2394,6 +2401,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         // Install the live XHR/fetch token interceptor immediately — NEVER issue destructive background page GETs!
         installNetworkInterceptorLocked()
         pageReady = true
+    }
+
+    private suspend fun resetWebViewOnMain() {
+        withContext(Dispatchers.Main) {
+            pageLoadContinuation = null
+            pageReady = false
+            loadedRoute = null
+            runCatching {
+                webView?.stopLoading()
+                webView?.destroy()
+            }
+            webView = null
+        }
     }
 
     private suspend fun loadUrlAndWait(route: ECourtsPortalRoute) {
@@ -2409,6 +2429,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             pageLoadContinuation = null
                         }
                     }
+                    wv.stopLoading()
                     wv.loadUrl(route.url)
                 }
             }
@@ -2425,31 +2446,27 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     }
 
     private suspend fun isRouteDomReady(route: ECourtsPortalRoute): Boolean {
-        val checkJs = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) {
-            """
-            var cino = document.getElementById('cino') || document.querySelector('input[name="cino"]');
-            var cap = document.getElementById('fcaptcha_code') || document.querySelector('input[name="fcaptcha_code"]');
-            var ready = !!(cino || cap);
-            """
+        val expr = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) {
+            "(function(){try{var c=document.getElementById('cino')||document.querySelector('input[name=\"cino\"]');var k=document.getElementById('fcaptcha_code')||document.querySelector('input[name=\"fcaptcha_code\"]');return !!(c||k);}catch(e){return false;}})()"
         } else {
-            """
-            var sel = document.getElementById('sess_state_code') || document.getElementById('state_code') || document.querySelector('select[name*="state"]');
-            var ready = !!(sel && sel.options && sel.options.length > 1);
-            """
+            "(function(){try{var s=document.getElementById('sess_state_code')||document.getElementById('state_code')||document.querySelector('select[name*=\"state\"]');return !!(s&&s.options&&s.options.length>1);}catch(e){return false;}})()"
         }
-        val js = """
-            (function() {
-                var reqId = %REQ_ID%;
-                try {
-                    $checkJs
-                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ready: ready }));
-                } catch (e) {
-                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ready: false }));
+        return withTimeout(2_500L) {
+            withContext(Dispatchers.Main) {
+                suspendCancellableCoroutine { cont ->
+                    val wv = webView
+                    if (wv == null) {
+                        cont.resume(false)
+                        return@suspendCancellableCoroutine
+                    }
+                    wv.evaluateJavascript(expr) { raw ->
+                        if (cont.isActive) {
+                            cont.resume(raw?.trim()?.equals("true", ignoreCase = true) == true)
+                        }
+                    }
                 }
-            })();
-        """.trimIndent()
-        val res = JSONObject(executeJs(js, timeoutMs = 4_000L))
-        return res.optBoolean("ready", false)
+            }
+        }
     }
 
     private suspend fun installNetworkInterceptorLocked() {
@@ -2726,17 +2743,21 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
-            settings.loadsImagesAutomatically = false
-            settings.blockNetworkImage = true
+            settings.loadsImagesAutomatically = true
+            settings.blockNetworkImage = false
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.userAgentString =
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             addJavascriptInterface(JsBridge(), "ECourtsAndroidBridge")
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) {
+                        return
+                    }
                     CookieManager.getInstance().flush()
                     val cont = pageLoadContinuation
                     pageLoadContinuation = null
@@ -2749,7 +2770,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     error: WebResourceError?
                 ) {
                     super.onReceivedError(view, request, error)
-                    if (request?.isForMainFrame == true) {
+                    if (request?.isForMainFrame == true && error?.errorCode != WebViewClient.ERROR_UNKNOWN) {
                         val cont = pageLoadContinuation
                         pageLoadContinuation = null
                         cont?.resumeWithException(

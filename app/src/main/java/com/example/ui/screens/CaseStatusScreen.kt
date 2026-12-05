@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -1138,7 +1139,7 @@ fun CaseStatusScreen(
                             }
                         }
                     } else {
-                        items(results, key = { "${it.cnrNumber}_${it.caseNumber}_${it.title}" }) { record ->
+                        itemsIndexed(results, key = { idx, record -> "${idx}_${record.cnrNumber}_${record.caseNumber}" }) { _, record ->
                             DirectoryCaseResultCard(
                                 record = record,
                                 onOpenHistory = { onOpenCaseHistory(record) },
