@@ -1049,7 +1049,16 @@ class ECourtsLiveClient(
                         route = targetRoute
                     )
                 }
-                val html = unwrapAjaxResponseOrThrow(raw, "casetype_list", "case_data", "data_list", "con", "html")
+                val html = unwrapAjaxResponseOrThrow(
+                    raw,
+                    "party_data",
+                    "casetype_list",
+                    "case_data",
+                    "data_list",
+                    "res_data",
+                    "con",
+                    "html"
+                )
 
                 if (params.mode == CaseSearchMode.CNR_NUMBER ||
                     (html.contains("Case Details", true) && html.contains("CNR Number", true) && !html.contains("viewHistory(", true))
@@ -1389,7 +1398,7 @@ class ECourtsLiveClient(
                 "rgyearP" to params.year.trim(),
                 "fcaptcha_code" to captcha
             ),
-            radioSelectors = listOf("f" to statusFlag, "rad_status" to statusFlag),
+            radioSelectors = listOf("radP" to statusFlag, "f" to statusFlag, "rad_status" to statusFlag),
             nativeFnNames = listOf("submitPartyName"),
             submitButtonSelectors = listOf("button[onclick*='submitPartyName']"),
             responseMatchSubstr = "submitPartyName"
@@ -1719,9 +1728,30 @@ class ECourtsLiveClient(
 
         val errormsg = json.optString("errormsg").ifBlank { json.optString("error") }.trim()
         val status = json.optInt("status", 1)
-        val dataHtml = dataKeys.firstNotNullOfOrNull { key ->
-            json.optString(key).takeIf { it.isNotBlank() }
+        var dataHtml = dataKeys.firstNotNullOfOrNull { key ->
+            json.optString(key).takeIf { it.isNotBlank() && it != "null" }
         }.orEmpty()
+
+        // Dynamic fallback: eCourts endpoints sometimes return HTML under mode-specific JSON keys
+        // (e.g. party_data, case_list, disp_data, etc.). Scan all keys before treating as empty.
+        if (dataHtml.isBlank()) {
+            val ignoredKeys = setOf("errormsg", "error", "app_token", "status", "message", "msg")
+            val iter = json.keys()
+            while (iter.hasNext()) {
+                val k = iter.next()
+                if (k.lowercase() in ignoredKeys) continue
+                val candidate = json.optString(k).trim()
+                if (candidate.isNotBlank() && candidate != "null" &&
+                    (candidate.contains("<table", ignoreCase = true) ||
+                        candidate.contains("<tr", ignoreCase = true) ||
+                        candidate.contains("viewHistory", ignoreCase = true) ||
+                        candidate.contains("<div", ignoreCase = true))
+                ) {
+                    dataHtml = candidate
+                    break
+                }
+            }
+        }
 
         if (errormsg.isNotBlank() && (status == 0 || dataHtml.isBlank())) {
             val cleaned = ECourtsHtmlParser.unescapeInline(errormsg)

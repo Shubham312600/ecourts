@@ -62,6 +62,7 @@ import com.example.ui.components.AddCaseDialog
 import com.example.ui.components.ECourtsBottomBar
 import com.example.ui.components.ECourtsNavigationRail
 import com.example.ui.components.ECourtsTopBar
+import com.example.ui.components.InAppOrderViewerDialog
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CaseHistoryScreen
@@ -322,6 +323,9 @@ private fun AuthenticatedECourtsApp(
                                         onExplainOrderWithAi = { rec, order ->
                                             viewModel.explainOrderFromCaseHistory(context, rec, order)
                                         },
+                                        onOpenOrderInAppViewer = { rec, order ->
+                                            viewModel.openOrderInAppViewer(context, rec, order, fromCaseHistory = true)
+                                        },
                                         onShowMessage = viewModel::showMessage
                                     )
                                 }
@@ -407,6 +411,12 @@ private fun AuthenticatedECourtsApp(
                                             onOpenCaseDetailsFromAiResult = viewModel::openCaseDetailsFromAiResult,
                                             onExplainOrderFromAiResult = { record ->
                                                 viewModel.fetchAndExplainOrderFromAiResult(context, record)
+                                            },
+                                            onViewOrderInApp = { cnr, orderNum ->
+                                                viewModel.openAiOrderInAppViewer(context, cnr, orderNum)
+                                            },
+                                            onDownloadOrderToDevice = { cnr, orderNum ->
+                                                viewModel.downloadAiOrderCardToDownloads(context, cnr, orderNum)
                                             },
                                             onExplainOlderOrder = { cnr, orderNum ->
                                                 viewModel.explainOlderOrderInChat(context, cnr, orderNum)
@@ -604,6 +614,29 @@ private fun AuthenticatedECourtsApp(
                 prefillDateIso = uiState.addCasePrefillDate,
                 onDismiss = viewModel::closeAddCaseDialog,
                 onSave = viewModel::createManualCase
+            )
+        }
+
+        uiState.activeOrderViewer?.let { viewerState ->
+            InAppOrderViewerDialog(
+                state = viewerState,
+                onClose = viewModel::closeOrderInAppViewer,
+                onDownload = { viewModel.downloadActiveViewerOrderToDownloads(context) },
+                onRetry = {
+                    viewModel.openOrderInAppViewer(
+                        context = context,
+                        record = viewerState.record,
+                        order = viewerState.order,
+                        fromCaseHistory = viewerState.openedFromCaseHistory
+                    )
+                },
+                onSwitchOrder = { nextOrder ->
+                    viewModel.switchOrderInAppViewer(context, nextOrder)
+                },
+                onExplainOrderWithAi = { rec, order ->
+                    viewModel.explainOrderFromCaseHistory(context, rec, order)
+                },
+                onNotify = viewModel::showMessage
             )
         }
     }

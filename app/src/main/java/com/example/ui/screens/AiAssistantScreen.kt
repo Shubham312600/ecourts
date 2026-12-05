@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -173,6 +175,8 @@ fun AiAssistantScreen(
     onCancelAiLookup: () -> Unit,
     onOpenCaseDetailsFromAiResult: (DirectoryCaseRecord) -> Unit,
     onExplainOrderFromAiResult: (DirectoryCaseRecord) -> Unit,
+    onViewOrderInApp: (String, Int) -> Unit,
+    onDownloadOrderToDevice: (String, Int) -> Unit,
     onExplainOlderOrder: (String, Int) -> Unit,
     onOpenCaseHistoryByCnr: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
@@ -509,6 +513,8 @@ fun AiAssistantScreen(
                     onCancelAiLookup = onCancelAiLookup,
                     onOpenCaseDetailsFromAiResult = onOpenCaseDetailsFromAiResult,
                     onExplainOrderFromAiResult = onExplainOrderFromAiResult,
+                    onViewOrderInApp = onViewOrderInApp,
+                    onDownloadOrderToDevice = onDownloadOrderToDevice,
                     onExplainOlderOrder = onExplainOlderOrder,
                     onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
                     onActionClick = { action ->
@@ -719,6 +725,8 @@ private fun ChatBubbleItem(
     onCancelAiLookup: () -> Unit,
     onOpenCaseDetailsFromAiResult: (DirectoryCaseRecord) -> Unit,
     onExplainOrderFromAiResult: (DirectoryCaseRecord) -> Unit,
+    onViewOrderInApp: (String, Int) -> Unit,
+    onDownloadOrderToDevice: (String, Int) -> Unit,
     onExplainOlderOrder: (String, Int) -> Unit,
     onOpenCaseHistoryByCnr: (String) -> Unit,
     onActionClick: (ExecutedAction) -> Unit,
@@ -921,12 +929,18 @@ private fun ChatBubbleItem(
                 )
             }
 
-            // Downloaded Official Order PDF Copy + Older Orders Picker Card
+            // In-App Order Viewer + Optional Download + Older Orders Picker Card
             val orderCard = message.orderCard
             if (orderCard != null) {
                 OrderCopyExplanationCard(
                     card = orderCard,
                     isAiBusy = isAiBusy,
+                    onViewOrderInApp = {
+                        onViewOrderInApp(orderCard.cnrNumber, orderCard.orderNumber)
+                    },
+                    onDownloadOrderToDevice = {
+                        onDownloadOrderToDevice(orderCard.cnrNumber, orderCard.orderNumber)
+                    },
                     onExplainOlderOrder = { orderNum ->
                         onExplainOlderOrder(orderCard.cnrNumber, orderNum)
                     },
@@ -944,6 +958,8 @@ private fun ChatBubbleItem(
 private fun OrderCopyExplanationCard(
     card: AiOrderExplanationCard,
     isAiBusy: Boolean,
+    onViewOrderInApp: () -> Unit,
+    onDownloadOrderToDevice: () -> Unit,
     onExplainOlderOrder: (Int) -> Unit,
     onOpenCaseHistory: () -> Unit,
     onNotify: (String) -> Unit
@@ -1013,10 +1029,45 @@ private fun OrderCopyExplanationCard(
             }
 
             if (!card.savedPdfLocation.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = EmeraldGrant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Saved to: ${card.savedPdfLocation}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = EmeraldGrant
+                    )
+                }
+            }
+
+            // Primary Action: View inside the app (zero external redirect, no auto-download)
+            Button(
+                onClick = onViewOrderInApp,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = JudicialNavy,
+                    contentColor = OnJudicialNavy
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ai_view_order_in_app_button_${card.orderNumber}")
+            ) {
+                Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Saved to: ${card.savedPdfLocation}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "View Order in App",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             }
 
@@ -1024,29 +1075,35 @@ private fun OrderCopyExplanationCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = {
-                        if (parsedUri != null) {
-                            val opened = CourtOrderPdfExporter.openPdf(context, parsedUri)
-                            if (!opened) onNotify("No PDF viewer app found to open this order.")
-                        } else {
-                            onNotify("Order PDF copy is unavailable.")
-                        }
-                    },
-                    enabled = parsedUri != null,
+                val isDownloaded = !card.savedPdfLocation.isNullOrBlank()
+                OutlinedButton(
+                    onClick = onDownloadOrderToDevice,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = JudicialNavy,
-                        contentColor = OnJudicialNavy
+                    border = BorderStroke(
+                        1.dp,
+                        if (isDownloaded) EmeraldGrant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (isDownloaded) EmeraldGrant else MaterialTheme.colorScheme.primary
                     ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("ai_open_order_pdf_button_${card.orderNumber}")
+                        .height(48.dp)
+                        .testTag("ai_download_order_pdf_button_${card.orderNumber}")
                 ) {
-                    Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        imageVector = if (isDownloaded) Icons.Filled.CheckCircle else Icons.Filled.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open PDF", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text(
+                        text = if (isDownloaded) "Saved" else "Download",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
 
                 OutlinedButton(
@@ -1058,7 +1115,7 @@ private fun OrderCopyExplanationCard(
                                 subject = "Court Order #${card.orderNumber} - ${card.caseNumber} (${card.orderDate})"
                             )
                         } else {
-                            onNotify("Order PDF copy is unavailable.")
+                            onNotify("Tap View Order first to prepare the PDF for sharing.")
                         }
                     },
                     enabled = parsedUri != null,
@@ -1066,11 +1123,12 @@ private fun OrderCopyExplanationCard(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .testTag("ai_share_order_pdf_button_${card.orderNumber}")
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share Copy", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("Share", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
 
@@ -1095,7 +1153,7 @@ private fun OrderCopyExplanationCard(
             if (card.allOrders.size > 1) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text(
-                    text = "Other Orders in This Case (${card.allOrders.size} total) — tap to download & explain:",
+                    text = "Other Orders in This Case (${card.allOrders.size} total) — tap to view & explain:",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

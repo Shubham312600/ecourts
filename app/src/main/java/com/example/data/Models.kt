@@ -459,6 +459,54 @@ data class AiOrderExplanationCard(
     val allOrders: List<AiOrderOfferItem> = emptyList()
 )
 
+data class ActiveOrderViewerState(
+    val record: CaseHistoryRecord,
+    val order: InterimOrderEntry,
+    val cacheKey: String,
+    val isLoading: Boolean = true,
+    val pdfBytes: ByteArray? = null,
+    val isOfficialPdf: Boolean = false,
+    val fileName: String = "",
+    val shareUriString: String? = null,
+    val downloadedLocation: String? = null,
+    val isDownloading: Boolean = false,
+    val errorMessage: String? = null,
+    val openedFromCaseHistory: Boolean = false
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ActiveOrderViewerState) return false
+        return record == other.record &&
+            order == other.order &&
+            cacheKey == other.cacheKey &&
+            isLoading == other.isLoading &&
+            (pdfBytes?.size ?: -1) == (other.pdfBytes?.size ?: -1) &&
+            isOfficialPdf == other.isOfficialPdf &&
+            fileName == other.fileName &&
+            shareUriString == other.shareUriString &&
+            downloadedLocation == other.downloadedLocation &&
+            isDownloading == other.isDownloading &&
+            errorMessage == other.errorMessage &&
+            openedFromCaseHistory == other.openedFromCaseHistory
+    }
+
+    override fun hashCode(): Int {
+        var result = record.hashCode()
+        result = 31 * result + order.hashCode()
+        result = 31 * result + cacheKey.hashCode()
+        result = 31 * result + isLoading.hashCode()
+        result = 31 * result + (pdfBytes?.size ?: 0)
+        result = 31 * result + isOfficialPdf.hashCode()
+        result = 31 * result + fileName.hashCode()
+        result = 31 * result + (shareUriString?.hashCode() ?: 0)
+        result = 31 * result + (downloadedLocation?.hashCode() ?: 0)
+        result = 31 * result + isDownloading.hashCode()
+        result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        result = 31 * result + openedFromCaseHistory.hashCode()
+        return result
+    }
+}
+
 enum class AiLookupStep {
     AWAITING_COURT_CONFIRMATION,
     SYNCING_DROPDOWNS,

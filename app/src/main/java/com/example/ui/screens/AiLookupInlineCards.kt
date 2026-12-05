@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -49,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1030,7 +1035,24 @@ fun AiCaseSearchResultsCardView(
     onOpenCaseDetails: (DirectoryCaseRecord) -> Unit,
     onExplainOrder: (DirectoryCaseRecord) -> Unit
 ) {
-    val visibleRecords = card.records.take(15)
+    val groupedByEstablishment = remember(card.records, card.courtLabel) {
+        val grouped = LinkedHashMap<String, MutableList<DirectoryCaseRecord>>()
+        card.records.forEach { rec ->
+            val est = rec.courtEstablishment
+                .ifBlank { rec.courtHall }
+                .ifBlank { card.courtLabel }
+                .ifBlank { "Court Establishment" }
+            grouped.getOrPut(est) { mutableListOf() }.add(rec)
+        }
+        grouped.entries.map { it.key to it.value.toList() }
+    }
+
+    // Confirmed UX: Grouped by court establishment, tap to expand (collapsed by default)
+    val expandedMap = remember(card.records) { mutableStateMapOf<String, Boolean>() }
+    val showAllInGroupMap = remember(card.records) { mutableStateMapOf<String, Boolean>() }
+    val allExpanded = groupedByEstablishment.isNotEmpty() &&
+        groupedByEstablishment.all { (est, _) -> expandedMap[est] == true }
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
@@ -1082,173 +1104,301 @@ fun AiCaseSearchResultsCardView(
                 }
             }
 
-            if (card.summaryText.isNotBlank()) {
-                Text(
-                    text = card.summaryText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            visibleRecords.forEachIndexed { index, record ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ai_search_result_item_$index")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = record.caseNumber.ifBlank { record.cnrNumber.ifBlank { "Case #${index + 1}" } },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (record.status == CaseStatus.DISPOSED) {
-                                    MaterialTheme.colorScheme.tertiaryContainer
-                                } else {
-                                    EmeraldGrant.copy(alpha = 0.14f)
-                                }
-                            ) {
-                                Text(
-                                    text = record.status.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (record.status == CaseStatus.DISPOSED) {
-                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                    } else {
-                                        EmeraldGrant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
+            // Summary strip matching official eCourts Establishments & Cases count
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Establishments with matches: ${groupedByEstablishment.size} • Total cases: ${card.records.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (card.summaryText.isNotBlank()) {
                         Text(
-                            text = record.title.ifBlank {
-                                listOf(record.petitioner, record.respondent)
-                                    .filter { it.isNotBlank() }
-                                    .joinToString(" Vs ")
-                                    .ifBlank { "Official eCourts Case" }
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = card.summaryText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-
-                        val metaLine = buildList {
-                            if (record.cnrNumber.isNotBlank()) add("CNR: ${record.cnrNumber}")
-                            if (record.nextHearingDate.isNotBlank()) add("Next: ${record.nextHearingDate}")
-                            if (record.stage.isNotBlank()) add(record.stage)
-                        }.joinToString(" • ")
-
-                        if (metaLine.isNotBlank()) {
-                            Text(
-                                text = metaLine,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (record.courtHall.isNotBlank() || record.judgeName.isNotBlank()) {
-                            Text(
-                                text = record.courtHall.ifBlank { record.judgeName },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onOpenCaseDetails(record) },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("ai_result_details_$index")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.History,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Case Details",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Button(
-                                onClick = { onExplainOrder(record) },
-                                enabled = !isAiBusy,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = JudicialNavy,
-                                    contentColor = OnJudicialNavy
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("ai_result_order_$index")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PictureAsPdf,
-                                    contentDescription = null,
-                                    tint = BurnishedGold,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Order & Explain",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                    }
+                }
+                if (groupedByEstablishment.size > 1) {
+                    TextButton(
+                        onClick = {
+                            val next = !allExpanded
+                            groupedByEstablishment.forEach { (est, _) -> expandedMap[est] = next }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("ai_results_toggle_all_groups")
+                    ) {
+                        Text(
+                            text = if (allExpanded) "Collapse All" else "Expand All",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
 
-            if (card.records.size > visibleRecords.size) {
-                Text(
-                    text = "Showing first ${visibleRecords.size} of ${card.records.size} matched cases. Add a year, case type, or party surname to narrow down results.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Text(
+                text = "Tap any court establishment below to expand its matching cases.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            groupedByEstablishment.forEachIndexed { groupIdx, (establishmentName, groupRecords) ->
+                val isExpanded = expandedMap[establishmentName] == true
+                val showAll = showAllInGroupMap[establishmentName] == true
+                val visibleInGroup = if (showAll) groupRecords else groupRecords.take(25)
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (isExpanded) 1.2.dp else 1.dp,
+                        color = if (isExpanded) BurnishedGold.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_est_group_$groupIdx")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Tap-to-expand Court Establishment header (minimum 48dp height)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandedMap[establishmentName] = !isExpanded }
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                .testTag("ai_est_group_header_$groupIdx"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isExpanded) {
+                                        BurnishedGold.copy(alpha = 0.2f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                                    }
+                                ) {
+                                    Text(
+                                        text = "${groupRecords.size}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isExpanded) BurnishedGold else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "$establishmentName (${groupRecords.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (isExpanded) "Collapse $establishmentName" else "Expand $establishmentName",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = isExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                visibleInGroup.forEachIndexed { itemIdx, record ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("ai_search_result_item_${groupIdx}_$itemIdx")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${itemIdx + 1}.",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        text = record.caseNumber.ifBlank { record.cnrNumber.ifBlank { "Case #${itemIdx + 1}" } },
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (record.status == CaseStatus.DISPOSED) {
+                                                        MaterialTheme.colorScheme.tertiaryContainer
+                                                    } else {
+                                                        EmeraldGrant.copy(alpha = 0.14f)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = record.status.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (record.status == CaseStatus.DISPOSED) {
+                                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                                        } else {
+                                                            EmeraldGrant
+                                                        },
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Text(
+                                                text = record.title.ifBlank {
+                                                    listOf(record.petitioner, record.respondent)
+                                                        .filter { it.isNotBlank() }
+                                                        .joinToString(" Vs ")
+                                                        .ifBlank { "Official eCourts Case" }
+                                                },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+
+                                            val metaLine = buildList {
+                                                if (record.cnrNumber.isNotBlank() && record.cnrNumber != record.caseNumber) {
+                                                    add("CNR: ${record.cnrNumber}")
+                                                }
+                                                if (record.nextHearingDate.isNotBlank()) add("Next: ${record.nextHearingDate}")
+                                            }.joinToString(" • ")
+
+                                            if (metaLine.isNotBlank()) {
+                                                Text(
+                                                    text = metaLine,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 2.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { onOpenCaseDetails(record) },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("ai_result_details_${groupIdx}_$itemIdx")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.History,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Case Details",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+
+                                                Button(
+                                                    onClick = { onExplainOrder(record) },
+                                                    enabled = !isAiBusy,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = JudicialNavy,
+                                                        contentColor = OnJudicialNavy
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("ai_result_order_${groupIdx}_$itemIdx")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.PictureAsPdf,
+                                                        contentDescription = null,
+                                                        tint = BurnishedGold,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Order & Explain",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (groupRecords.size > visibleInGroup.size) {
+                                    TextButton(
+                                        onClick = { showAllInGroupMap[establishmentName] = true },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("ai_est_group_show_all_$groupIdx")
+                                    ) {
+                                        Text(
+                                            text = "Show all ${groupRecords.size} cases in $establishmentName",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

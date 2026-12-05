@@ -119,6 +119,7 @@ fun CaseHistoryScreen(
     onOpenLocator: (courtQuery: String) -> Unit,
     onAskAiAboutCase: (CaseHistoryRecord) -> Unit,
     onExplainOrderWithAi: (CaseHistoryRecord, InterimOrderEntry) -> Unit,
+    onOpenOrderInAppViewer: (CaseHistoryRecord, InterimOrderEntry) -> Unit,
     onOpenLivePortal: (LivePortalRequest) -> Unit,
     onDownloadOrderPdf: suspend (CaseHistoryRecord, InterimOrderEntry) -> Result<SavedPdfResult>,
     onShowMessage: (String) -> Unit
@@ -324,7 +325,9 @@ fun CaseHistoryScreen(
                             label = "Last Order",
                             linkText = "Copy of order",
                             onClick = {
-                                activeOrderDialog = record.interimOrders.lastOrNull()
+                                record.interimOrders.lastOrNull()?.let { latestOrder ->
+                                    onOpenOrderInAppViewer(record, latestOrder)
+                                }
                             },
                             testTagName = "case_status_copy_of_order_link"
                         )
@@ -795,7 +798,7 @@ fun CaseHistoryScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { activeOrderDialog = order }
+                                        .clickable { onOpenOrderInAppViewer(record, order) }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {

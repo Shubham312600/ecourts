@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiCourtController
 import com.example.ai.AiToolCall
+import com.example.data.ActiveOrderViewerState
 import com.example.data.AdvocateSearchBy
 import com.example.data.AiCaseSearchResultsCard
 import com.example.data.AiChatMessage
@@ -149,6 +150,9 @@ data class AppUiState(
     // Full 9-Section Case History overlay state
     val activeCaseHistory: CaseHistoryRecord? = null,
 
+    // Full-screen in-app PDF Order Viewer state (view-only until user taps Download)
+    val activeOrderViewer: ActiveOrderViewerState? = null,
+
     // Built-in Live Official Government eCourts Portal overlay state
     val activeLivePortal: LivePortalRequest? = null,
 
@@ -239,13 +243,23 @@ class ECourtsViewModel(
             initialValue = UserPreferences(userId = currentUserId)
         )
 
+    private data class CachedOrderPdf(
+        val bytes: ByteArray,
+        val isOfficialPdf: Boolean,
+        val fileName: String,
+        val shareUriString: String,
+        val downloadedLocation: String? = null
+    )
+
     private val conversationHistory = mutableListOf<Content>()
     private val aiFetchedHistoriesByCnr = mutableMapOf<String, CaseHistoryRecord>()
+    private val orderPdfCache = LinkedHashMap<String, CachedOrderPdf>()
     private var appliedInitialPreferences = false
     private var cascadeJob: Job? = null
     private var captchaJob: Job? = null
     private var modePrepJob: Job? = null
     private var aiLookupSyncJob: Job? = null
+    private var orderViewerLoadJob: Job? = null
     private var loadedCaseTypesComplexKey: String = ""
     private var loadedPoliceStationsComplexKey: String = ""
 
@@ -1552,32 +1566,340 @@ class ECourtsViewModel(
         _uiState.update { it.copy(activeCaseHistory = null) }
     }
 
+    private fun orderCacheKey(cnrOrCase: String, orderNumber: Int): String =
+        "${cnrOrCase.trim().uppercase()}#$orderNumber"
+
+    private suspend fun fetchOrderPdfBytesForView(
+        context: Context,
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry
+    ): Result<CachedOrderPdf> = withContext(Dispatchers.IO) {
+        val key = orderCacheKey(record.cnrNumber.ifBlank { record.registrationNumber }, order.orderNumber)
+        synchronized(orderPdfCache) {
+            orderPdfCache[key]?.let { cached ->
+                if (cached.bytes.isNotEmpty()) return@withContext Result.success(cached)
+            }
+        }
+
+        val hasLiveMeta = !order.livePdfUrl.isNullOrBlank() ||
+            order.livePdfParams.isNotEmpty() ||
+            !order.livePdfOnClick.isNullOrBlank()
+
+        val liveBytes = if (hasLiveMeta) {
+            liveClient.downloadOfficialOrderPdf(record.courtTier, order).getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+
+        runCatching {
+            val isOfficial = liveBytes != null
+            val bytes = liveBytes ?: CourtOrderPdfExporter.renderFallbackOrderSheetBytes(record, order)
+            val rawName = CourtOrderPdfExporter.buildOrderPdfFileName(record, order, isOfficial)
+            val (cleanName, shareUri) = CourtOrderPdfExporter.cachePdfBytesForShare(context, rawName, bytes)
+            val entry = CachedOrderPdf(
+                bytes = bytes,
+                isOfficialPdf = isOfficial,
+                fileName = cleanName,
+                shareUriString = shareUri.toString(),
+                downloadedLocation = null
+            )
+            synchronized(orderPdfCache) {
+                orderPdfCache[key] = entry
+                while (orderPdfCache.size > 12) {
+                    val oldestKey = orderPdfCache.entries.firstOrNull()?.key ?: break
+                    orderPdfCache.remove(oldestKey)
+                }
+            }
+            entry
+        }
+    }
+
+    private fun markOrderDownloadedInChatCards(
+        cnrNumber: String,
+        orderNumber: Int,
+        saved: SavedPdfResult
+    ) {
+        val targetCnr = cnrNumber.trim().uppercase()
+        _uiState.update { st ->
+            st.copy(
+                chatMessages = st.chatMessages.map { msg ->
+                    val card = msg.orderCard
+                    if (card != null &&
+                        card.orderNumber == orderNumber &&
+                        card.cnrNumber.trim().uppercase() == targetCnr
+                    ) {
+                        msg.copy(
+                            orderCard = card.copy(
+                                savedPdfFileName = saved.fileName,
+                                savedPdfLocation = saved.displayLocation,
+                                savedPdfUriString = saved.shareUri.toString()
+                            )
+                        )
+                    } else {
+                        msg
+                    }
+                }
+            )
+        }
+    }
+
+    fun openOrderInAppViewer(
+        context: Context,
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry,
+        fromCaseHistory: Boolean = false
+    ) {
+        val cnr = record.cnrNumber.ifBlank { record.registrationNumber }.trim().uppercase()
+        cacheFetchedHistory(record, extraKey = cnr)
+        val key = orderCacheKey(cnr, order.orderNumber)
+        val cached = synchronized(orderPdfCache) { orderPdfCache[key] }
+
+        orderViewerLoadJob?.cancel()
+        if (cached != null && cached.bytes.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    activeOrderViewer = ActiveOrderViewerState(
+                        record = record,
+                        order = order,
+                        cacheKey = key,
+                        isLoading = false,
+                        pdfBytes = cached.bytes,
+                        isOfficialPdf = cached.isOfficialPdf,
+                        fileName = cached.fileName,
+                        shareUriString = cached.shareUriString,
+                        downloadedLocation = cached.downloadedLocation,
+                        isDownloading = false,
+                        errorMessage = null,
+                        openedFromCaseHistory = fromCaseHistory
+                    )
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                activeOrderViewer = ActiveOrderViewerState(
+                    record = record,
+                    order = order,
+                    cacheKey = key,
+                    isLoading = true,
+                    pdfBytes = null,
+                    isOfficialPdf = false,
+                    fileName = "",
+                    shareUriString = null,
+                    downloadedLocation = null,
+                    isDownloading = false,
+                    errorMessage = null,
+                    openedFromCaseHistory = fromCaseHistory
+                )
+            )
+        }
+
+        val appContext = context.applicationContext
+        orderViewerLoadJob = viewModelScope.launch {
+            fetchOrderPdfBytesForView(appContext, record, order)
+                .onSuccess { entry ->
+                    _uiState.update { st ->
+                        val current = st.activeOrderViewer
+                        if (current != null && current.cacheKey == key) {
+                            st.copy(
+                                activeOrderViewer = current.copy(
+                                    isLoading = false,
+                                    pdfBytes = entry.bytes,
+                                    isOfficialPdf = entry.isOfficialPdf,
+                                    fileName = entry.fileName,
+                                    shareUriString = entry.shareUriString,
+                                    downloadedLocation = entry.downloadedLocation,
+                                    errorMessage = null
+                                )
+                            )
+                        } else st
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { st ->
+                        val current = st.activeOrderViewer
+                        if (current != null && current.cacheKey == key) {
+                            st.copy(
+                                activeOrderViewer = current.copy(
+                                    isLoading = false,
+                                    errorMessage = err.localizedMessage ?: "Could not load this court order."
+                                )
+                            )
+                        } else st
+                    }
+                }
+        }
+    }
+
+    fun openAiOrderInAppViewer(
+        context: Context,
+        cnrNumber: String,
+        orderNumber: Int
+    ) {
+        val record = findCachedHistory(cnrNumber)
+            ?: _uiState.value.activeCaseHistory?.takeIf {
+                it.cnrNumber.equals(cnrNumber, ignoreCase = true) ||
+                    it.registrationNumber.equals(cnrNumber, ignoreCase = true)
+            }
+        if (record == null) {
+            showMessage("Case record is no longer in memory. Run the search again to view this order.")
+            return
+        }
+        val order = record.interimOrders.firstOrNull { it.orderNumber == orderNumber }
+            ?: record.interimOrders.maxByOrNull { it.orderNumber }
+        if (order == null) {
+            showMessage("No interim order found for Order #$orderNumber.")
+            return
+        }
+        openOrderInAppViewer(context, record, order, fromCaseHistory = false)
+    }
+
+    fun switchOrderInAppViewer(context: Context, order: InterimOrderEntry) {
+        val current = _uiState.value.activeOrderViewer ?: return
+        openOrderInAppViewer(
+            context = context,
+            record = current.record,
+            order = order,
+            fromCaseHistory = current.openedFromCaseHistory
+        )
+    }
+
+    fun closeOrderInAppViewer() {
+        orderViewerLoadJob?.cancel()
+        _uiState.update { it.copy(activeOrderViewer = null) }
+    }
+
+    fun downloadActiveViewerOrderToDownloads(context: Context) {
+        val current = _uiState.value.activeOrderViewer ?: return
+        if (current.isDownloading) return
+        val appContext = context.applicationContext
+        _uiState.update { st ->
+            st.copy(activeOrderViewer = st.activeOrderViewer?.copy(isDownloading = true))
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = current.pdfBytes ?: fetchOrderPdfBytesForView(appContext, current.record, current.order)
+                        .getOrThrow().bytes
+                    val fileName = current.fileName.ifBlank {
+                        CourtOrderPdfExporter.buildOrderPdfFileName(current.record, current.order, current.isOfficialPdf)
+                    }
+                    CourtOrderPdfExporter.savePdfBytesToDownloads(appContext, fileName, bytes)
+                }
+            }
+            result.onSuccess { saved ->
+                synchronized(orderPdfCache) {
+                    orderPdfCache[current.cacheKey]?.let { existing ->
+                        orderPdfCache[current.cacheKey] = existing.copy(
+                            fileName = saved.fileName,
+                            shareUriString = saved.shareUri.toString(),
+                            downloadedLocation = saved.displayLocation
+                        )
+                    }
+                }
+                val cnr = current.record.cnrNumber.ifBlank { current.record.registrationNumber }
+                markOrderDownloadedInChatCards(cnr, current.order.orderNumber, saved)
+                _uiState.update { st ->
+                    val active = st.activeOrderViewer
+                    if (active != null && active.cacheKey == current.cacheKey) {
+                        st.copy(
+                            activeOrderViewer = active.copy(
+                                isDownloading = false,
+                                fileName = saved.fileName,
+                                shareUriString = saved.shareUri.toString(),
+                                downloadedLocation = saved.displayLocation
+                            )
+                        )
+                    } else st
+                }
+                showMessage("Saved PDF to ${saved.displayLocation}")
+            }.onFailure { err ->
+                _uiState.update { st ->
+                    val active = st.activeOrderViewer
+                    if (active != null && active.cacheKey == current.cacheKey) {
+                        st.copy(activeOrderViewer = active.copy(isDownloading = false))
+                    } else st
+                }
+                showMessage(err.localizedMessage ?: "Failed to save court order PDF.")
+            }
+        }
+    }
+
+    fun downloadAiOrderCardToDownloads(
+        context: Context,
+        cnrNumber: String,
+        orderNumber: Int
+    ) {
+        val record = findCachedHistory(cnrNumber)
+            ?: _uiState.value.activeCaseHistory?.takeIf {
+                it.cnrNumber.equals(cnrNumber, ignoreCase = true) ||
+                    it.registrationNumber.equals(cnrNumber, ignoreCase = true)
+            }
+        val order = record?.interimOrders?.firstOrNull { it.orderNumber == orderNumber }
+            ?: record?.interimOrders?.maxByOrNull { it.orderNumber }
+        if (record == null || order == null) {
+            showMessage("Order record is not cached. Tap View Order or re-run the search.")
+            return
+        }
+        val appContext = context.applicationContext
+        val key = orderCacheKey(cnrNumber, order.orderNumber)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val cached = fetchOrderPdfBytesForView(appContext, record, order).getOrThrow()
+                    val saved = CourtOrderPdfExporter.savePdfBytesToDownloads(appContext, cached.fileName, cached.bytes)
+                    synchronized(orderPdfCache) {
+                        orderPdfCache[key] = cached.copy(
+                            fileName = saved.fileName,
+                            shareUriString = saved.shareUri.toString(),
+                            downloadedLocation = saved.displayLocation
+                        )
+                    }
+                    saved
+                }
+            }
+            result.onSuccess { saved ->
+                markOrderDownloadedInChatCards(cnrNumber, order.orderNumber, saved)
+                _uiState.update { st ->
+                    val active = st.activeOrderViewer
+                    if (active != null && active.cacheKey == key) {
+                        st.copy(
+                            activeOrderViewer = active.copy(
+                                fileName = saved.fileName,
+                                shareUriString = saved.shareUri.toString(),
+                                downloadedLocation = saved.displayLocation
+                            )
+                        )
+                    } else st
+                }
+                showMessage("Saved PDF to ${saved.displayLocation}")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not save court order PDF.")
+            }
+        }
+    }
+
     suspend fun downloadOrderPdf(
         context: Context,
         record: CaseHistoryRecord,
         order: InterimOrderEntry
-    ): Result<SavedPdfResult> = downloadOrderPdfWithBytes(context, record, order).map { it.first }
-
-    private suspend fun downloadOrderPdfWithBytes(
-        context: Context,
-        record: CaseHistoryRecord,
-        order: InterimOrderEntry
-    ): Result<Triple<SavedPdfResult, ByteArray, Boolean>> = withContext(Dispatchers.IO) {
-        if (!order.livePdfUrl.isNullOrBlank() || order.livePdfParams.isNotEmpty() || !order.livePdfOnClick.isNullOrBlank()) {
-            val liveBytesResult = liveClient.downloadOfficialOrderPdf(record.courtTier, order)
-            if (liveBytesResult.isSuccess) {
-                val bytes = liveBytesResult.getOrThrow()
-                val safeCase = record.registrationNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
-                val safeDate = order.orderDate.replace(Regex("[^A-Za-z0-9_-]"), "_")
-                val fileName = "${safeCase}_OfficialOrder_${order.orderNumber}_${safeDate}.pdf"
-                return@withContext runCatching {
-                    val saved = CourtOrderPdfExporter.savePdfBytesToDownloads(context, fileName, bytes)
-                    Triple(saved, bytes, true)
-                }
+    ): Result<SavedPdfResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cached = fetchOrderPdfBytesForView(context, record, order).getOrThrow()
+            val saved = CourtOrderPdfExporter.savePdfBytesToDownloads(context, cached.fileName, cached.bytes)
+            val cnr = record.cnrNumber.ifBlank { record.registrationNumber }
+            val key = orderCacheKey(cnr, order.orderNumber)
+            synchronized(orderPdfCache) {
+                orderPdfCache[key] = cached.copy(
+                    fileName = saved.fileName,
+                    shareUriString = saved.shareUri.toString(),
+                    downloadedLocation = saved.displayLocation
+                )
             }
-        }
-        CourtOrderPdfExporter.exportOrderPdfWithBytes(context, record, order).map { (saved, bytes) ->
-            Triple(saved, bytes, false)
+            saved
         }
     }
 
@@ -2715,7 +3037,7 @@ class ECourtsViewModel(
                 chatMessages = st.chatMessages + AiChatMessage(
                     id = msgId,
                     isUser = false,
-                    text = "${summaryHeader}Downloading official court order #${order.orderNumber} (${order.orderDate}) for ${record.registrationNumber}…",
+                    text = "${summaryHeader}Loading official court order #${order.orderNumber} (${order.orderDate}) for ${record.registrationNumber}…",
                     isStreaming = true
                 )
             )
@@ -2723,10 +3045,9 @@ class ECourtsViewModel(
 
         val renderedBitmaps = mutableListOf<Bitmap>()
         try {
-            val downloadResult = downloadOrderPdfWithBytes(context, record, order)
-            val savedPdf = downloadResult.getOrNull()?.first
-            val pdfBytes = downloadResult.getOrNull()?.second ?: ByteArray(0)
-            val isOfficialPdf = downloadResult.getOrNull()?.third ?: false
+            val cachedOrder = fetchOrderPdfBytesForView(context, record, order).getOrNull()
+            val pdfBytes = cachedOrder?.bytes ?: ByteArray(0)
+            val isOfficialPdf = cachedOrder?.isOfficialPdf ?: false
 
             val orderCard = AiOrderExplanationCard(
                 cnrNumber = cnr,
@@ -2738,18 +3059,18 @@ class ECourtsViewModel(
                 orderDate = order.orderDate,
                 orderTitle = order.orderTitle.ifBlank { "Court Order #${order.orderNumber}" },
                 isOfficialPdf = isOfficialPdf,
-                savedPdfFileName = savedPdf?.fileName,
-                savedPdfLocation = savedPdf?.displayLocation,
-                savedPdfUriString = savedPdf?.shareUri?.toString(),
+                savedPdfFileName = cachedOrder?.fileName,
+                savedPdfLocation = cachedOrder?.downloadedLocation,
+                savedPdfUriString = cachedOrder?.shareUriString,
                 allOrders = sortedOrderOffers
             )
 
             val downloadAction = ExecutedAction(
                 toolName = "fetchAndExplainOrder",
                 label = if (isOfficialPdf) {
-                    "Official Order #${order.orderNumber} PDF Ready"
+                    "Official Order #${order.orderNumber} Ready to View"
                 } else {
-                    "Order #${order.orderNumber} Sheet PDF Ready"
+                    "Order #${order.orderNumber} Sheet Ready to View"
                 },
                 detail = "${record.registrationNumber} • ${order.orderDate}"
             )
@@ -3241,7 +3562,7 @@ class ECourtsViewModel(
                 .replace(Regex("\\b(19\\d{2}|20\\d{2})\\b"), " ")
                 .replace(
                     Regex(
-                        "\\b(search|find|check|get|show|explain|fetch|lookup|latest|court|case|cases|order|orders|copy|pdf|details|detail|status|party|name|by|for|of|in|the|my|please|pls|tell|me|about|with|pending|disposed|both|year|accurate|accurately)\\b",
+                        "\\b(search|find|check|get|show|explain|fetch|lookup|latest|court|case|cases|order|orders|copy|pdf|details|detail|status|party|name|by|for|of|in|on|from|to|the|a|an|and|or|its|their|this|that|my|please|pls|tell|me|give|also|want|need|see|view|download|read|all|related|any|about|with|pending|disposed|both|year|accurate|accurately)\\b",
                         RegexOption.IGNORE_CASE
                     ),
                     " "

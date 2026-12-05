@@ -690,12 +690,40 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             }
                         };
 
+                        function readRenderedResultsDom() {
+                            var resultIds = ['dispTable', 'res_party', 'showList1', 'showList2', 'showList', 'res_case', 'res_filing', 'res_fir', 'res_adv', 'res_act', 'res_casetype', 'res_caveat'];
+                            for (var ri = 0; ri < resultIds.length; ri++) {
+                                var rEl = document.getElementById(resultIds[ri]);
+                                if (rEl) {
+                                    var rHtml = rEl.innerHTML || '';
+                                    if (rHtml.length > 80 && (rHtml.toLowerCase().indexOf('viewhistory') !== -1 || rHtml.toLowerCase().indexOf('<tr') !== -1)) {
+                                        return rHtml;
+                                    }
+                                }
+                            }
+                            return '';
+                        }
+
                         window.__ecourtsCaptureQueue.push({
                             matchAny: [$safeMatch, 'casestatus/submit', 'submit'],
                             excludeSubstr: ['securimage', 'fill', 'set_data', 'captcha'],
                             resolve: function(res) {
                                 clearTimeout(fallbackTimer);
-                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                                var txt = res.text || '';
+                                var lower = txt.toLowerCase();
+                                var hasRowsOrError = lower.indexOf('<tr') !== -1 ||
+                                    lower.indexOf('viewhistory') !== -1 ||
+                                    lower.indexOf('invalid') !== -1 ||
+                                    lower.indexOf('errormsg') !== -1 ||
+                                    lower.indexOf('case details') !== -1;
+                                if (hasRowsOrError) {
+                                    finish({ ok: true, rawText: txt, viaNative: true });
+                                } else {
+                                    setTimeout(function() {
+                                        var domHtml = readRenderedResultsDom();
+                                        finish({ ok: true, rawText: domHtml || txt, viaNative: true });
+                                    }, 450);
+                                }
                             }
                         });
 

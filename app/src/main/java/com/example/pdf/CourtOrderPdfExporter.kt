@@ -59,10 +59,55 @@ object CourtOrderPdfExporter {
         saved to bytes
     }
 
+    fun buildOrderPdfFileName(
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry,
+        isOfficialPdf: Boolean
+    ): String {
+        val safeCase = record.registrationNumber
+            .ifBlank { record.cnrNumber }
+            .replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .ifBlank { "Case" }
+        val safeDate = order.orderDate
+            .replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .ifBlank { "Order" }
+        val prefix = if (isOfficialPdf) "OfficialOrder" else "OrderSheet"
+        return "${safeCase}_${prefix}_${order.orderNumber}_${safeDate}.pdf"
+    }
+
+    fun renderFallbackOrderSheetBytes(
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry
+    ): ByteArray = renderOrderToPdfBytes(record, order)
+
+    /**
+     * Stores PDF bytes ONLY in private app cache (`cacheDir/orders/`) for in-app viewing and
+     * FileProvider sharing without saving to the public Downloads folder.
+     */
+    fun cachePdfBytesForShare(
+        context: Context,
+        rawFileName: String,
+        bytes: ByteArray
+    ): Pair<String, Uri> {
+        val cleanName = rawFileName
+            .substringAfterLast("/")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
+        val cacheOrdersDir = File(context.cacheDir, "orders").apply { mkdirs() }
+        val cacheFile = File(cacheOrdersDir, cleanName)
+        cacheFile.writeBytes(bytes)
+        val shareUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            cacheFile
+        )
+        return cleanName to shareUri
+    }
+
     /**
      * Renders PDF bytes (official downloaded eCourts PDF or formatted order sheet) into crisp
-     * white-backed Bitmaps using Android's native PdfRenderer so Gemini multimodal vision can read
-     * scanned or digitally signed court orders accurately without external libraries.
+     * white-backed Bitmaps using Android's native PdfRenderer for both in-app zoomable viewing
+     * and Gemini multimodal vision order explanations.
      */
     fun renderPdfBytesToBitmaps(
         context: Context,
@@ -71,7 +116,7 @@ object CourtOrderPdfExporter {
         maxWidthPx: Int = 1240
     ): List<Bitmap> {
         if (pdfBytes.isEmpty()) return emptyList()
-        val tempFile = File(context.cacheDir, "ai_order_render_${System.currentTimeMillis()}.pdf")
+        val tempFile = File(context.cacheDir, "order_render_${System.nanoTime()}.pdf")
         val bitmaps = mutableListOf<Bitmap>()
         var pfd: ParcelFileDescriptor? = null
         var renderer: PdfRenderer? = null
@@ -85,9 +130,9 @@ object CourtOrderPdfExporter {
                 try {
                     val srcW = page.width.coerceAtLeast(1)
                     val srcH = page.height.coerceAtLeast(1)
-                    val scale = (maxWidthPx.toFloat() / srcW.toFloat()).coerceIn(1f, 2.2f)
+                    val scale = (maxWidthPx.toFloat() / srcW.toFloat()).coerceIn(1f, 2.6f)
                     val targetW = (srcW * scale).toInt().coerceIn(480, maxWidthPx)
-                    val targetH = (srcH * scale).toInt().coerceIn(480, 2200)
+                    val targetH = (srcH * scale).toInt().coerceIn(480, 2600)
                     val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                     Canvas(bmp).drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)

@@ -314,7 +314,9 @@ object ECourtsHtmlParser {
     }
 
     /**
-     * Parses official eCourts Case Status search result tables into [DirectoryCaseRecord] list.
+     * Parses official eCourts Case Status search result tables into [DirectoryCaseRecord] list,
+     * preserving multi-establishment headings (e.g. "District and Session Court, Palwal",
+     * "Civil Judge Senior Division, Palwal") and Bootstrap `<th scope="row">1</th>` data rows.
      */
     fun parseCaseStatusTableHtml(
         html: String,
@@ -326,52 +328,108 @@ object ECourtsHtmlParser {
         courtComplex: String,
         complexCode: String
     ): List<DirectoryCaseRecord> {
+        if (html.isBlank()) return emptyList()
         val results = mutableListOf<DirectoryCaseRecord>()
+        val seenKeys = mutableSetOf<String>()
         var currentCourtHeading = courtComplex
 
-        for (rowMatch in TR_REGEX.findAll(html)) {
-            val rowHtml = rowMatch.groupValues[1]
-            val cells = TD_TH_REGEX.findAll(rowHtml).toList()
-            if (cells.isEmpty()) continue
+        fun cleanEstablishmentHeading(raw: String): String {
+            val cleaned = raw
+                .replace(Regex("""\s*\(\s*\d+\s*\)\s*$"""), "")
+                .replace(Regex("""^\s*Court\s+Establishment\s*[:\-]\s*""", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val lower = cleaned.lowercase()
+            val isBoilerplate = cleaned.length < 4 ||
+                cleaned.length > 140 ||
+                lower.startsWith("total number") ||
+                lower.startsWith("total cases") ||
+                lower.contains("case type/case number") ||
+                lower == "case status" ||
+                lower == "search result" ||
+                lower == "search results" ||
+                lower == "sr no" ||
+                lower == "sr. no." ||
+                lower == "view"
+            return if (isBoilerplate) "" else cleaned
+        }
 
-            val firstTag = cells.first().groupValues[1].lowercase()
-            val firstText = unescapeInline(cells.first().groupValues[3])
-            if (firstTag == "th" || firstText.equals("Sr No", true) || firstText.equals("Sr. No.", true)) {
-                continue
+        fun isHeaderRow(cells: List<ParsedHtmlCell>): Boolean {
+            if (cells.isEmpty()) return true
+            val allTh = cells.all { it.tag == "th" }
+            if (allTh) return true
+            val firstText = cells.first().text.lowercase()
+            val joined = cells.joinToString(" ") { it.text }.lowercase()
+            if (firstText == "sr no" || firstText == "sr. no." || firstText == "sr" ||
+                firstText == "sl no" || firstText == "sl. no." || firstText == "s.no" ||
+                firstText.startsWith("sr no") || firstText.startsWith("sr. no")
+            ) {
+                return true
             }
+            if (joined.contains("case type/case number") ||
+                (joined.contains("case number") && joined.contains("party name")) ||
+                (joined.contains("petitioner") && joined.contains("respondent") && !joined.contains(" vs "))
+            ) {
+                return true
+            }
+            return false
+        }
 
-            if (cells.size == 1 || cells.first().groupValues[2].contains("colspan", ignoreCase = true)) {
-                val heading = unescapeInline(cells.first().groupValues[3])
-                if (heading.isNotBlank() && !heading.contains("Case Type", ignoreCase = true)) {
-                    currentCourtHeading = heading
+        fun parseRow(cells: List<ParsedHtmlCell>, rowRawHtml: String) {
+            if (cells.isEmpty()) return
+            if (isHeaderRow(cells)) return
+
+            if (cells.size == 1 || cells.first().attrs.contains("colspan", ignoreCase = true)) {
+                val candidate = cleanEstablishmentHeading(cells.first().text)
+                if (candidate.isNotBlank()) {
+                    currentCourtHeading = candidate
                 }
-                continue
+                return
             }
 
-            if (cells.size < 3) continue
+            if (cells.size < 2) return
 
-            val col1Text = unescapeInline(cells[1].groupValues[3])
-            if (col1Text.isBlank() || col1Text.contains("Case Type/Case Number", ignoreCase = true)) continue
+            // Determine whether col0 is a serial number (e.g. "1", "2") or directly the case number
+            val col0Text = cells[0].text
+            val col0IsSerial = col0Text.isNotBlank() && col0Text.all { it.isDigit() || it == '.' }
+            val caseIdx = if (col0IsSerial && cells.size >= 3) 1 else 0
+            val partyIdx = caseIdx + 1
+            if (partyIdx >= cells.size) return
 
-            val col2Text = unescapeHtml(cells[2].groupValues[3])
+            val rawCaseCell = unescapeHtml(cells[caseIdx].rawHtml)
+            val caseLines = rawCaseCell.lines().map { it.trim() }.filter {
+                it.isNotEmpty() && !it.equals("View", ignoreCase = true)
+            }
+            val col1Text = caseLines.firstOrNull().orEmpty().trim()
+            if (col1Text.isBlank() ||
+                col1Text.contains("Case Type/Case Number", ignoreCase = true) ||
+                col1Text.equals("Case Number", ignoreCase = true) ||
+                col1Text.equals("No Records Found", ignoreCase = true) ||
+                col1Text.equals("Record not found", ignoreCase = true)
+            ) return
+
+            val col2Text = unescapeHtml(cells[partyIdx].rawHtml)
             val (petitioner, respondent, cleanTitle) = parsePartyColumn(col2Text)
 
             val historyArgs = extractViewHistoryArgs(
-                rowHtml = rowHtml,
+                rowHtml = rowRawHtml,
                 tier = tier,
                 defaultStateCode = stateCode,
                 defaultDistCode = distCode,
                 defaultComplexCode = complexCode
             )
             val cnr = historyArgs?.cino?.takeIf { it.isNotBlank() }
-                ?: CNR_REGEX.find(rowHtml)?.groupValues?.getOrNull(1).orEmpty()
+                ?: CNR_REGEX.find(rowRawHtml)?.groupValues?.getOrNull(1).orEmpty()
 
-            val nextDateRaw = if (cells.size >= 4) {
-                DATE_DDMMYYYY_REGEX.find(unescapeInline(cells[3].groupValues[3]))?.groupValues?.getOrNull(1).orEmpty()
-            } else ""
+            val nextDateRaw = cells.drop(partyIdx + 1)
+                .firstNotNullOfOrNull { c -> DATE_DDMMYYYY_REGEX.find(c.text)?.groupValues?.getOrNull(1) }
+                .orEmpty()
             val nextDateIso = IndianCourtDirectory.formatDisplayToIsoDate(nextDateRaw)
 
-            val (judgeName, _) = IndianCourtDirectory.parseJudgeNameAndDesignation(currentCourtHeading)
+            val estHeading = currentCourtHeading.ifBlank { courtComplex }
+            val (judgeName, _) = IndianCourtDirectory.parseJudgeNameAndDesignation(estHeading)
+
+            val dedupeKey = "${cnr.ifBlank { col1Text }}|${estHeading.lowercase()}|${cleanTitle.lowercase().take(40)}"
+            if (!seenKeys.add(dedupeKey)) return
 
             results.add(
                 DirectoryCaseRecord(
@@ -389,15 +447,48 @@ object ECourtsHtmlParser {
                     state = state,
                     district = district,
                     courtComplex = courtComplex,
-                    courtHall = currentCourtHeading,
+                    courtHall = estHeading,
                     judgeName = judgeName,
                     nextHearingDate = nextDateIso,
                     stage = "Live eCourts Record",
-                    status = if (nextDateRaw.isBlank() && rowHtml.contains("Disposed", true)) CaseStatus.DISPOSED else CaseStatus.PENDING,
-                    courtEstablishment = currentCourtHeading,
+                    status = if (nextDateRaw.isBlank() && rowRawHtml.contains("Disposed", true)) CaseStatus.DISPOSED else CaseStatus.PENDING,
+                    courtEstablishment = estHeading,
                     liveHistoryArgs = historyArgs
                 )
             )
+        }
+
+        // Strategy 1: Table-by-table extraction preserves preceding establishment headings (<h3>/<h4>/<div>/<button>)
+        val tables = extractAllHtmlTables(html)
+        if (tables.isNotEmpty()) {
+            for (table in tables) {
+                val tableHeading = cleanEstablishmentHeading(table.precedingHeading)
+                if (tableHeading.isNotBlank()) {
+                    currentCourtHeading = tableHeading
+                }
+                for (rowCells in table.rows) {
+                    val combinedRowHtml = rowCells.joinToString(" ") { it.rawHtml }
+                    parseRow(rowCells, combinedRowHtml)
+                }
+            }
+        }
+
+        // Strategy 2: Direct <tr> scan fallback if HTML fragment contains bare <tr> rows without outer <table>
+        if (results.isEmpty()) {
+            currentCourtHeading = courtComplex
+            for (rowMatch in TR_REGEX.findAll(html)) {
+                val rowHtml = rowMatch.groupValues[1]
+                val cells = TD_TH_REGEX.findAll(rowHtml).map { cellMatch ->
+                    val rawCell = cellMatch.groupValues[3]
+                    ParsedHtmlCell(
+                        tag = cellMatch.groupValues[1].lowercase(),
+                        attrs = cellMatch.groupValues[2],
+                        rawHtml = rawCell,
+                        text = unescapeInline(rawCell)
+                    )
+                }.toList()
+                parseRow(cells, rowHtml)
+            }
         }
         return results
     }
@@ -628,7 +719,15 @@ object ECourtsHtmlParser {
             val after = html.substring(idx)
             val tableStart = after.indexOf("<table", ignoreCase = true)
             val tableEnd = after.indexOf("</table>", ignoreCase = true)
-            if (tableStart in 0 until tableEnd) after.substring(tableStart, tableEnd) else ""
+            val candidate = if (tableStart in 0 until tableEnd) after.substring(tableStart, tableEnd) else ""
+            val lowerCand = candidate.lowercase()
+            val isWrongSection = lowerCand.contains("under act") ||
+                lowerCand.contains("under section") ||
+                lowerCand.contains("hearing date") ||
+                lowerCand.contains("business on date") ||
+                lowerCand.contains("order number") ||
+                lowerCand.contains("police station")
+            if (isWrongSection) "" else candidate
         }
         if (block.isBlank()) return emptyList()
 
