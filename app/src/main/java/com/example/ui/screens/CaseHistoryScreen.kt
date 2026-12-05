@@ -104,7 +104,9 @@ private val ALL_SECTION_KEYS = listOf(
     "act",
     "fir_details",
     "case_history",
-    "interim_orders"
+    "case_transfers",
+    "interim_orders",
+    "processes"
 )
 
 @Composable
@@ -116,6 +118,7 @@ fun CaseHistoryScreen(
     onSaveToMyCases: (notes: String?) -> Unit,
     onOpenLocator: (courtQuery: String) -> Unit,
     onAskAiAboutCase: (CaseHistoryRecord) -> Unit,
+    onExplainOrderWithAi: (CaseHistoryRecord, InterimOrderEntry) -> Unit,
     onOpenLivePortal: (LivePortalRequest) -> Unit,
     onDownloadOrderPdf: suspend (CaseHistoryRecord, InterimOrderEntry) -> Result<SavedPdfResult>,
     onShowMessage: (String) -> Unit
@@ -464,7 +467,7 @@ fun CaseHistoryScreen(
             // 6. Act
             item {
                 CollapsibleHistorySection(
-                    title = "Act",
+                    title = if (record.acts.isNotEmpty()) "Act (${record.acts.size})" else "Act",
                     expanded = expandedSections["act"] == true,
                     onToggle = { expandedSections["act"] = !(expandedSections["act"] ?: false) },
                     testTagName = "section_act"
@@ -556,7 +559,7 @@ fun CaseHistoryScreen(
             // 8. Case History Table (Judge | Business Date [clickable green] | Next Hearing Date | Purpose of Hearing)
             item {
                 CollapsibleHistorySection(
-                    title = "Case History",
+                    title = if (record.history.isNotEmpty()) "Case History (${record.history.size})" else "Case History",
                     expanded = expandedSections["case_history"] == true,
                     onToggle = { expandedSections["case_history"] = !(expandedSections["case_history"] ?: false) },
                     testTagName = "section_case_history_table"
@@ -657,10 +660,94 @@ fun CaseHistoryScreen(
                 }
             }
 
-            // 9. Interim Orders Table (Order Number | Order Date | Order Details [clickable green ORDER])
+            // 9. Case Transfer Details Table (Transfer Date | From Court Number and Judge | To Court Number and Judge)
             item {
                 CollapsibleHistorySection(
-                    title = "Interim Orders",
+                    title = if (record.transfers.isNotEmpty()) "Case Transfer Details (${record.transfers.size})" else "Case Transfer Details",
+                    expanded = expandedSections["case_transfers"] == true,
+                    onToggle = { expandedSections["case_transfers"] = !(expandedSections["case_transfers"] ?: false) },
+                    testTagName = "section_case_transfers"
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Transfer\nDate",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(0.24f)
+                            )
+                            Text(
+                                text = "From Court Number\nand Judge",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(0.38f)
+                                    .padding(horizontal = 6.dp)
+                            )
+                            Text(
+                                text = "To Court Number\nand Judge",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(0.38f)
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (record.transfers.isEmpty()) {
+                            Text(
+                                text = "No court transfers recorded for this case.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            )
+                        } else {
+                            record.transfers.forEachIndexed { idx, transfer ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = transfer.transferDate,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.24f)
+                                    )
+                                    Text(
+                                        text = transfer.fromCourtAndJudge,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .weight(0.38f)
+                                            .padding(horizontal = 6.dp)
+                                    )
+                                    Text(
+                                        text = transfer.toCourtAndJudge,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.38f)
+                                    )
+                                }
+                                if (idx < record.transfers.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 10. Interim Orders Table (Order Number | Order Date | Order Details [clickable green ORDER + AI])
+            item {
+                CollapsibleHistorySection(
+                    title = if (record.interimOrders.isNotEmpty()) "Interim Orders (${record.interimOrders.size})" else "Interim Orders",
                     expanded = expandedSections["interim_orders"] == true,
                     onToggle = { expandedSections["interim_orders"] = !(expandedSections["interim_orders"] ?: false) },
                     testTagName = "section_interim_orders"
@@ -676,14 +763,14 @@ fun CaseHistoryScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(0.28f)
+                                modifier = Modifier.weight(0.22f)
                             )
                             Text(
                                 text = "Order Date",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(0.42f)
+                                modifier = Modifier.weight(0.34f)
                             )
                             Text(
                                 text = "Order Details",
@@ -691,7 +778,7 @@ fun CaseHistoryScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.End,
-                                modifier = Modifier.weight(0.30f)
+                                modifier = Modifier.weight(0.44f)
                             )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -709,32 +796,49 @@ fun CaseHistoryScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { activeOrderDialog = order }
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
                                         text = order.orderNumber.toString(),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(0.28f)
+                                        modifier = Modifier.weight(0.22f)
                                     )
                                     Text(
                                         text = order.orderDate,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(0.42f)
+                                        modifier = Modifier.weight(0.34f)
                                     )
-                                    Text(
-                                        text = if (!order.livePdfUrl.isNullOrBlank() || order.livePdfParams.isNotEmpty()) "PDF ORDER" else "ORDER",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ecColors.orderLinkGreen,
-                                        textDecoration = TextDecoration.Underline,
-                                        textAlign = TextAlign.End,
-                                        modifier = Modifier
-                                            .weight(0.30f)
-                                            .testTag("interim_order_link_${order.orderNumber}")
-                                    )
+                                    Row(
+                                        modifier = Modifier.weight(0.44f),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (!order.livePdfUrl.isNullOrBlank() || order.livePdfParams.isNotEmpty() || !order.livePdfOnClick.isNullOrBlank()) "PDF ORDER" else "ORDER",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ecColors.orderLinkGreen,
+                                            textDecoration = TextDecoration.Underline,
+                                            modifier = Modifier.testTag("interim_order_link_${order.orderNumber}")
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        IconButton(
+                                            onClick = { onExplainOrderWithAi(record, order) },
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .testTag("interim_order_ai_${order.orderNumber}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AutoAwesome,
+                                                contentDescription = "Explain Order #${order.orderNumber} with AI",
+                                                tint = BurnishedGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 if (idx < record.interimOrders.lastIndex) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -772,6 +876,91 @@ fun CaseHistoryScreen(
                                     text = "Download Live Order from Govt Portal",
                                     style = MaterialTheme.typography.labelMedium
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 11. Processes Table (Process ID | Process Date | Process Title)
+            item {
+                CollapsibleHistorySection(
+                    title = if (record.processes.isNotEmpty()) "Processes (${record.processes.size})" else "Processes",
+                    expanded = expandedSections["processes"] == true,
+                    onToggle = { expandedSections["processes"] = !(expandedSections["processes"] ?: false) },
+                    testTagName = "section_processes"
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Process ID",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(0.32f)
+                            )
+                            Text(
+                                text = "Process Date",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(0.26f)
+                                    .padding(horizontal = 4.dp)
+                            )
+                            Text(
+                                text = "Process Title",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(0.42f)
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        if (record.processes.isEmpty()) {
+                            Text(
+                                text = "No summons, notices, or warrants listed on eCourts for this case.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            )
+                        } else {
+                            record.processes.forEachIndexed { idx, proc ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = proc.processId,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.32f)
+                                    )
+                                    Text(
+                                        text = proc.processDate,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .weight(0.26f)
+                                            .padding(horizontal = 4.dp)
+                                    )
+                                    Text(
+                                        text = proc.processTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(0.42f)
+                                    )
+                                }
+                                if (idx < record.processes.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                }
                             }
                         }
                     }
@@ -1230,6 +1419,32 @@ fun CaseHistoryScreen(
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text("Official Portal", style = MaterialTheme.typography.labelSmall)
                             }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                activeOrderDialog = null
+                                onExplainOrderWithAi(record, order)
+                            },
+                            enabled = !isExportingPdf,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("order_sheet_explain_ai_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = BurnishedGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Explain This Order with AI (Simple English)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

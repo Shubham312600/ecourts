@@ -5,11 +5,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +43,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -53,6 +63,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +87,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -85,12 +100,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AiChatMessage
+import com.example.data.AiOrderExplanationCard
+import com.example.data.AiPendingCnrLookup
 import com.example.data.AppTab
 import com.example.data.CourtTier
 import com.example.data.ExecutedAction
 import com.example.data.SavedCase
 import com.example.firebase.AppCheckDiagnostics
 import com.example.network.ECourtsSessionDiagnostics
+import com.example.pdf.CourtOrderPdfExporter
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
@@ -118,6 +136,16 @@ fun AiAssistantScreen(
     isTestingAiConnection: Boolean,
     aiConnectionTestResult: String?,
     sessionDiagnostics: ECourtsSessionDiagnostics,
+    pendingCnrLookup: AiPendingCnrLookup?,
+    captchaBitmap: Bitmap?,
+    aiCaptchaInput: String,
+    isLoadingCaptcha: Boolean,
+    onAiCaptchaInputChange: (String) -> Unit,
+    onRefreshAiCaptcha: () -> Unit,
+    onSubmitAiCnrCaptcha: () -> Unit,
+    onCancelAiCnrLookup: () -> Unit,
+    onExplainOlderOrder: (String, Int) -> Unit,
+    onOpenCaseHistoryByCnr: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
     onNavigateToTab: (AppTab) -> Unit,
     onTestAiConnection: () -> Unit,
@@ -135,6 +163,7 @@ fun AiAssistantScreen(
         .ifBlank { "Syncing live…" }
 
     val quickCommands = listOf(
+        QuickCommand("Order Copy by CNR", "Get the latest court order copy and explain it for CNR "),
         QuickCommand("Today's Hearings", "Show my cases scheduled for today ($todayIso) and open the calendar"),
         QuickCommand("Prepare Civil Cause List", "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim()),
         QuickCommand("Live Case Search", "Open live Case Status search by Case Number"),
@@ -162,7 +191,7 @@ fun AiAssistantScreen(
         }
     }
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length, pendingCnrLookup?.messageId) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -408,12 +437,29 @@ fun AiAssistantScreen(
                 .fillMaxWidth()
         ) {
             items(messages, key = { it.id }) { msg ->
+                val isInlineCaptchaTarget = pendingCnrLookup != null && pendingCnrLookup.messageId == msg.id
                 ChatBubbleItem(
                     message = msg,
+                    isAiBusy = isBusy,
+                    inlineCnrLookup = if (isInlineCaptchaTarget) pendingCnrLookup else null,
+                    captchaBitmap = captchaBitmap,
+                    aiCaptchaInput = aiCaptchaInput,
+                    isLoadingCaptcha = isLoadingCaptcha,
+                    onAiCaptchaInputChange = onAiCaptchaInputChange,
+                    onRefreshAiCaptcha = onRefreshAiCaptcha,
+                    onSubmitAiCnrCaptcha = onSubmitAiCnrCaptcha,
+                    onCancelAiCnrLookup = onCancelAiCnrLookup,
+                    onExplainOlderOrder = onExplainOlderOrder,
+                    onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
                     onActionClick = { action ->
-                        action.targetTab?.let(onNavigateToTab)
+                        if (action.toolName == "openAiCaseHistory" && !msg.pendingCnrLookupCnr.isNullOrBlank()) {
+                            onOpenCaseHistoryByCnr(msg.pendingCnrLookupCnr)
+                        } else {
+                            action.targetTab?.let(onNavigateToTab)
+                        }
                     },
-                    onOpenAiSettings = onOpenAiSettings
+                    onOpenAiSettings = onOpenAiSettings,
+                    onNotify = onVoiceError
                 )
             }
         }
@@ -426,7 +472,15 @@ fun AiAssistantScreen(
         ) {
             items(quickCommands) { cmd ->
                 AssistChip(
-                    onClick = { if (!isBusy) onSendPrompt(cmd.prompt) },
+                    onClick = {
+                        if (!isBusy) {
+                            if (cmd.label == "Order Copy by CNR") {
+                                inputText = cmd.prompt
+                            } else {
+                                onSendPrompt(cmd.prompt)
+                            }
+                        }
+                    },
                     label = {
                         Text(
                             text = cmd.label,
@@ -567,8 +621,20 @@ fun AiAssistantScreen(
 @Composable
 private fun ChatBubbleItem(
     message: AiChatMessage,
+    isAiBusy: Boolean,
+    inlineCnrLookup: AiPendingCnrLookup?,
+    captchaBitmap: Bitmap?,
+    aiCaptchaInput: String,
+    isLoadingCaptcha: Boolean,
+    onAiCaptchaInputChange: (String) -> Unit,
+    onRefreshAiCaptcha: () -> Unit,
+    onSubmitAiCnrCaptcha: () -> Unit,
+    onCancelAiCnrLookup: () -> Unit,
+    onExplainOlderOrder: (String, Int) -> Unit,
+    onOpenCaseHistoryByCnr: (String) -> Unit,
     onActionClick: (ExecutedAction) -> Unit,
-    onOpenAiSettings: () -> Unit
+    onOpenAiSettings: () -> Unit,
+    onNotify: (String) -> Unit
 ) {
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
 
@@ -577,13 +643,14 @@ private fun ChatBubbleItem(
         contentAlignment = alignment
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 330.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.widthIn(max = 350.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Executed App Function Cards (shown before/above AI text)
             AnimatedVisibility(visible = message.actions.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     message.actions.forEach { action ->
+                        val clickable = action.targetTab != null || action.toolName == "openAiCaseHistory"
                         Card(
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(
@@ -592,7 +659,7 @@ private fun ChatBubbleItem(
                             border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.5f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = action.targetTab != null) { onActionClick(action) }
+                                .clickable(enabled = clickable) { onActionClick(action) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -617,10 +684,10 @@ private fun ChatBubbleItem(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (action.targetTab != null) {
+                                if (clickable) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                        contentDescription = "Open ${action.targetTab.label}",
+                                        contentDescription = "Open ${action.label}",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -709,6 +776,418 @@ private fun ChatBubbleItem(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Add Personal Gemini API Key in Settings", style = MaterialTheme.typography.labelMedium)
                         }
+                    }
+                }
+            }
+
+            // Inline Official eCourts CAPTCHA Verification Card for AI CNR Order Lookup
+            if (inlineCnrLookup != null) {
+                InlineAiCnrCaptchaCard(
+                    pending = inlineCnrLookup,
+                    captchaBitmap = captchaBitmap,
+                    captchaInput = aiCaptchaInput,
+                    isLoadingCaptcha = isLoadingCaptcha,
+                    onCaptchaInputChange = onAiCaptchaInputChange,
+                    onRefreshCaptcha = onRefreshAiCaptcha,
+                    onSubmit = onSubmitAiCnrCaptcha,
+                    onCancel = onCancelAiCnrLookup
+                )
+            }
+
+            // Downloaded Official Order PDF Copy + Older Orders Picker Card
+            val orderCard = message.orderCard
+            if (orderCard != null) {
+                OrderCopyExplanationCard(
+                    card = orderCard,
+                    isAiBusy = isAiBusy,
+                    onExplainOlderOrder = { orderNum ->
+                        onExplainOlderOrder(orderCard.cnrNumber, orderNum)
+                    },
+                    onOpenCaseHistory = {
+                        onOpenCaseHistoryByCnr(orderCard.cnrNumber)
+                    },
+                    onNotify = onNotify
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineAiCnrCaptchaCard(
+    pending: AiPendingCnrLookup,
+    captchaBitmap: Bitmap?,
+    captchaInput: String,
+    isLoadingCaptcha: Boolean,
+    onCaptchaInputChange: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_inline_cnr_captcha_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerifiedUser,
+                        contentDescription = "Official eCourts Verification",
+                        tint = EmeraldGrant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Official eCourts CAPTCHA",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Auto-filled CNR: ${pending.cnrNumber}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onCancel,
+                    enabled = !pending.isSubmitting,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("ai_cancel_cnr_captcha_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cancel CNR Lookup",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            isLoadingCaptcha -> CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
+                            captchaBitmap != null -> Image(
+                                bitmap = captchaBitmap.asImageBitmap(),
+                                contentDescription = "Live eCourts CAPTCHA image",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                            else -> Text(
+                                text = "Tap refresh to load CAPTCHA",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.DarkGray
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = onRefreshCaptcha,
+                    enabled = !isLoadingCaptcha && !pending.isSubmitting,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("ai_refresh_cnr_captcha_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = "Refresh eCourts CAPTCHA"
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = captchaInput,
+                onValueChange = onCaptchaInputChange,
+                placeholder = { Text("Type CAPTCHA characters shown above") },
+                singleLine = true,
+                enabled = !pending.isSubmitting,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_inline_captcha_input")
+            )
+
+            if (!pending.errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = pending.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = onSubmit,
+                enabled = !pending.isSubmitting && captchaInput.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = JudicialNavy,
+                    contentColor = OnJudicialNavy
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ai_submit_cnr_captcha_button")
+            ) {
+                if (pending.isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = BurnishedGold
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Fetching Live Case & Order…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = BurnishedGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Fetch Order & Explain", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderCopyExplanationCard(
+    card: AiOrderExplanationCard,
+    isAiBusy: Boolean,
+    onExplainOlderOrder: (Int) -> Unit,
+    onOpenCaseHistory: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val parsedUri = remember(card.savedPdfUriString) {
+        card.savedPdfUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        ),
+        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_order_copy_card_${card.orderNumber}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (card.isOfficialPdf) EmeraldGrant.copy(alpha = 0.16f) else BurnishedGold.copy(alpha = 0.18f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PictureAsPdf,
+                        contentDescription = "Court Order PDF",
+                        tint = if (card.isOfficialPdf) EmeraldGrant else BurnishedGold,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (card.isOfficialPdf) {
+                            "Official Court Order PDF • #${card.orderNumber}"
+                        } else {
+                            "Court Order Sheet PDF • #${card.orderNumber}"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${card.caseNumber} • ${card.orderDate}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (card.caseTitle.isNotBlank()) {
+                        Text(
+                            text = card.caseTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (!card.savedPdfLocation.isNullOrBlank()) {
+                Text(
+                    text = "Saved to: ${card.savedPdfLocation}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (parsedUri != null) {
+                            val opened = CourtOrderPdfExporter.openPdf(context, parsedUri)
+                            if (!opened) onNotify("No PDF viewer app found to open this order.")
+                        } else {
+                            onNotify("Order PDF copy is unavailable.")
+                        }
+                    },
+                    enabled = parsedUri != null,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JudicialNavy,
+                        contentColor = OnJudicialNavy
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_open_order_pdf_button_${card.orderNumber}")
+                ) {
+                    Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Open PDF", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (parsedUri != null) {
+                            CourtOrderPdfExporter.sharePdf(
+                                context = context,
+                                pdfUri = parsedUri,
+                                subject = "Court Order #${card.orderNumber} - ${card.caseNumber} (${card.orderDate})"
+                            )
+                        } else {
+                            onNotify("Order PDF copy is unavailable.")
+                        }
+                    },
+                    enabled = parsedUri != null,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ai_share_order_pdf_button_${card.orderNumber}")
+                ) {
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share Copy", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenCaseHistory,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_open_case_history_button_${card.cnrNumber}")
+            ) {
+                Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Open Full 11-Section Case History (Next: ${card.nextHearingDate})",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (card.allOrders.size > 1) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = "Other Orders in This Case (${card.allOrders.size} total) — tap to download & explain:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(card.allOrders, key = { "${card.cnrNumber}_${it.orderNumber}" }) { item ->
+                        val isCurrent = item.orderNumber == card.orderNumber
+                        FilterChip(
+                            selected = isCurrent,
+                            onClick = {
+                                if (!isCurrent && !isAiBusy) {
+                                    onExplainOlderOrder(item.orderNumber)
+                                }
+                            },
+                            enabled = !isAiBusy || isCurrent,
+                            label = {
+                                Text(
+                                    text = "Order #${item.orderNumber} • ${item.orderDate}",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = JudicialNavy,
+                                selectedLabelColor = OnJudicialNavy
+                            ),
+                            modifier = Modifier.testTag("ai_older_order_chip_${item.orderNumber}")
+                        )
                     }
                 }
             }

@@ -314,6 +314,9 @@ private fun AuthenticatedECourtsApp(
                                         onDownloadOrderPdf = { rec, order ->
                                             viewModel.downloadOrderPdf(context, rec, order)
                                         },
+                                        onExplainOrderWithAi = { rec, order ->
+                                            viewModel.explainOrderFromCaseHistory(context, rec, order)
+                                        },
                                         onShowMessage = viewModel::showMessage
                                     )
                                 }
@@ -363,6 +366,18 @@ private fun AuthenticatedECourtsApp(
                                             isTestingAiConnection = uiState.isTestingAiConnection,
                                             aiConnectionTestResult = uiState.aiConnectionTestResult,
                                             sessionDiagnostics = uiState.sessionDiagnostics,
+                                            pendingCnrLookup = uiState.pendingAiCnrLookup,
+                                            captchaBitmap = uiState.captchaBitmap,
+                                            aiCaptchaInput = uiState.aiCaptchaInput,
+                                            isLoadingCaptcha = uiState.isLoadingCaptcha,
+                                            onAiCaptchaInputChange = viewModel::updateAiCaptchaInput,
+                                            onRefreshAiCaptcha = viewModel::refreshAiCnrCaptcha,
+                                            onSubmitAiCnrCaptcha = { viewModel.submitAiCnrCaptcha(context) },
+                                            onCancelAiCnrLookup = viewModel::cancelAiCnrLookup,
+                                            onExplainOlderOrder = { cnr, orderNum ->
+                                                viewModel.explainOlderOrderInChat(context, cnr, orderNum)
+                                            },
+                                            onOpenCaseHistoryByCnr = viewModel::openAiFetchedCaseHistory,
                                             onSendPrompt = viewModel::sendAiPrompt,
                                             onNavigateToTab = viewModel::selectTab,
                                             onTestAiConnection = viewModel::testAiConnection,
@@ -530,7 +545,7 @@ private fun AuthenticatedECourtsApp(
                                         ) {
                                             CircularProgressIndicator()
                                             Text(
-                                                text = "Fetching live 9-section Case History…",
+                                                text = "Fetching live Case History…",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )

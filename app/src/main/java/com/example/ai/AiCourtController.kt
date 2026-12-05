@@ -1,5 +1,7 @@
 package com.example.ai
 
+import android.graphics.Bitmap
+import android.util.Base64
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -116,7 +119,8 @@ class AiCourtController(
         "openDrawerTool",
         "locateCourtComplex",
         "updatePersonalization",
-        "openCaseHistory"
+        "openCaseHistory",
+        "fetchAndExplainOrder"
     )
 
     private val plannerSystemPromptText = """
@@ -137,10 +141,12 @@ class AiCourtController(
         11. openDrawerTool(drawerTool): Open IMPORT, EXPORT, SETTINGS, PERSONALIZE, COURT_COMPLEX_LOCATOR, HELP, PRIVACY_POLICY, DISCLAIMER, CONTACT_US, or MORE.
         12. locateCourtComplex(state?, district?, query?): Open the Court Complex Locator filtered to that query.
         13. updatePersonalization(courtTier?, state?, district?, courtComplex?, themeMode?): Save default court jurisdiction or Light/Dark/System theme to Firestore preferences.
-        14. openCaseHistory(caseIdOrNumber?, cnrNumber?, query?): Open the full 9-section Case History screen for a currently loaded live case or saved case matching that number, CNR, or party name.
+        14. openCaseHistory(caseIdOrNumber?, cnrNumber?, query?): Open the full 11-section Case History screen for a currently loaded live case or saved case matching that number, CNR, or party name.
+        15. fetchAndExplainOrder(cnrNumber, query?, courtTier?): Auto-fill the 16-character CNR number, stay in AI chat to show the live official eCourts inline CAPTCHA card, then download the official court order PDF and explain it in simple English with legal terms explained. Use this whenever the user asks to get, fetch, download, copy, read, or explain a court order using a CNR number (do NOT navigate away to Case Status).
 
         Rules:
         - Always prefer executing real app functions over telling the user to tap manually.
+        - Whenever a user provides a 16-character CNR number and asks for an order copy or order explanation, call `fetchAndExplainOrder(cnrNumber=...)` and do NOT call `searchCaseStatus` or `navigateToTab`.
         - Keep `assistantMessage` crisp, authoritative, and natural (2-4 sentences).
         - Never invent fake cases, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
@@ -148,6 +154,29 @@ class AiCourtController(
 
     private val summarizerSystemPromptText =
         "You are eCourts AI. Summarize the executed app actions and real data results clearly and concisely for an advocate or litigant. Never fabricate facts not present in the tool results. Keep it crisp, structured, and under 120 words."
+
+    private val orderExplainerSystemPromptText = """
+        You are eCourts AI, a clear and trustworthy Indian legal assistant helping litigants and advocates understand official court orders.
+        Read the attached court order page image(s) and case metadata carefully. Explain the order in SIMPLE ENGLISH with every legal term explained clearly.
+
+        Always use these exact 4 headings:
+        1. What Happened in This Order
+        (2-3 plain-language sentences explaining what the judge decided on this date.)
+
+        2. Key Court Directions
+        (Bullet points listing every concrete direction: notices, adjournments, bail/stay conditions, documents or witnesses required, compliance deadlines, or dismissal/disposal.)
+
+        3. Legal Terms Explained Simply
+        (Explain each legal term, Latin phrase, section number, or procedural term found in the order—such as Adjournment, Cognizance, Summons, Bailable/Non-Bailable Warrant, Ex-Parte, Vakalatnama, Remand, Stay, Prosecution Evidence, etc.—in 1 short, plain-English line each.)
+
+        4. Next Hearing Date & What To Do Next
+        (State the exact next hearing date if mentioned and the practical next step for the party/counsel.)
+
+        Strict rules:
+        - Only state facts actually visible in the court order images or provided case metadata. Never fabricate names, dates, or directions.
+        - If the PDF image is partially scanned or faint, note only what is clearly legible.
+        - End with one short sentence: "Note: This is an AI explanation for easy understanding; always rely on the attached official court order PDF for legal action."
+    """.trimIndent()
 
     private val toolCallSchema = Schema.obj(
         properties = mapOf(
@@ -245,6 +274,7 @@ class AiCourtController(
 
     private val plannerSystemInstruction: Content = content { text(plannerSystemPromptText) }
     private val summarizerSystemInstruction: Content = content { text(summarizerSystemPromptText) }
+    private val orderExplainerSystemInstruction: Content = content { text(orderExplainerSystemPromptText) }
 
     private fun plannerConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
@@ -288,6 +318,26 @@ class AiCourtController(
 
     private val fallbackSummarizerModel: GenerativeModel by lazy {
         createSummarizerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
+    }
+
+    private fun createOrderExplainerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = orderExplainerSystemInstruction
+        )
+
+    private val primaryOrderExplainerModel: GenerativeModel by lazy {
+        createOrderExplainerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
+    }
+
+    private val fallbackOrderExplainerModel: GenerativeModel by lazy {
+        createOrderExplainerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -399,6 +449,123 @@ class AiCourtController(
                 }
             }
             accumulated.toString()
+        }
+    }
+
+    /**
+     * Explains an official downloaded court order PDF (or rendered order sheet) in simple English
+     * with legal terms explained. Supports both Personal Gemini API Key and Firebase AI Logic on
+     * `gemini-3.5-flash-lite` using multimodal PDF page bitmaps.
+     */
+    suspend fun explainCourtOrderFromImages(
+        pageBitmaps: List<Bitmap>,
+        caseContext: String,
+        orderNumber: Int,
+        orderDate: String,
+        isOfficialPdf: Boolean,
+        onPartialText: (String) -> Unit
+    ): String {
+        val sourceNote = if (isOfficialPdf) {
+            "Attached are ${pageBitmaps.size} rendered page image(s) of the OFFICIAL digitally signed court order PDF downloaded live from eCourts."
+        } else {
+            "Attached is the formatted court order sheet extracted from the live eCourts Case History (official PDF download was unavailable on the portal)."
+        }
+
+        val promptText = """
+            $sourceNote
+            Order #$orderNumber dated $orderDate.
+
+            [CASE METADATA]
+            $caseContext
+
+            Read the attached order page(s) carefully and explain this court order in simple English with all legal terms explained clearly using the 4 required sections.
+        """.trimIndent()
+
+        val personalKey = personalApiKeyProvider()?.trim().orEmpty()
+        if (personalKey.isNotBlank()) {
+            val text = explainOrderWithPersonalApiKey(
+                apiKey = personalKey,
+                pageBitmaps = pageBitmaps,
+                promptText = promptText
+            )
+            if (text.isNotBlank()) {
+                onPartialText(text)
+            }
+            return text
+        }
+
+        val multimodalContent = content {
+            pageBitmaps.forEach { bmp -> image(bmp) }
+            text(promptText)
+        }
+
+        return runWithFallback(primaryOrderExplainerModel, fallbackOrderExplainerModel) { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(multimodalContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onPartialText(accumulated.toString())
+                }
+            }
+            accumulated.toString()
+        }
+    }
+
+    private suspend fun explainOrderWithPersonalApiKey(
+        apiKey: String,
+        pageBitmaps: List<Bitmap>,
+        promptText: String
+    ): String {
+        val parts = JSONArray()
+        withContext(Dispatchers.Default) {
+            pageBitmaps.forEach { bmp ->
+                val baos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                parts.put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", "image/jpeg")
+                            .put("data", b64)
+                    )
+                )
+            }
+        }
+        parts.put(JSONObject().put("text", promptText))
+        val contentsArray = JSONArray().put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", parts)
+        )
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS + 10_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = orderExplainerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+                throw e
+            }
+            Log.w(TAG, "Direct order explainer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
+            withTimeout(FALLBACK_TIMEOUT_MS + 10_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = orderExplainerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
         }
     }
 

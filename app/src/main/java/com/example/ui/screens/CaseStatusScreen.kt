@@ -537,6 +537,12 @@ fun CaseStatusScreen(
                                     required = true,
                                     alwaysSearchable = true,
                                     isLoading = isLoadingComplexMetadata,
+                                    emptyStatusMessage = when {
+                                        selectedComplex.isBlank() -> "Please select a Court Complex first to load its live Case Types."
+                                        !liveSyncError.isNullOrBlank() -> liveSyncError
+                                        else -> "Live Case Types for $selectedComplex did not load yet. Tap Retry Live Sync."
+                                    },
+                                    onRetryEmpty = if (selectedComplex.isNotBlank()) onRetryDropdownSync else null,
                                     testTagName = "case_number_type_dropdown"
                                 )
                                 ECourtsLabeledTextField(
@@ -618,6 +624,12 @@ fun CaseStatusScreen(
                                     required = true,
                                     alwaysSearchable = true,
                                     isLoading = isLoadingComplexMetadata,
+                                    emptyStatusMessage = when {
+                                        selectedComplex.isBlank() -> "Please select a Court Complex first to load its live Police Stations."
+                                        !liveSyncError.isNullOrBlank() -> liveSyncError
+                                        else -> "Live Police Stations for $selectedComplex did not load yet. Tap Retry Live Sync."
+                                    },
+                                    onRetryEmpty = if (selectedComplex.isNotBlank()) onRetryDropdownSync else null,
                                     testTagName = "fir_police_station_dropdown"
                                 )
                                 ECourtsLabeledTextField(
@@ -773,6 +785,12 @@ fun CaseStatusScreen(
                                     onSelect = onActNameChange,
                                     required = true,
                                     alwaysSearchable = true,
+                                    isLoading = isLoadingComplexMetadata,
+                                    emptyStatusMessage = when {
+                                        selectedComplex.isBlank() -> "Please select a Court Complex first to load live Acts."
+                                        else -> "Live Acts for $selectedComplex did not load yet. Type a keyword above or tap Retry Live Sync."
+                                    },
+                                    onRetryEmpty = if (selectedComplex.isNotBlank()) onRetryDropdownSync else null,
                                     testTagName = "act_type_dropdown"
                                 )
 
@@ -806,6 +824,12 @@ fun CaseStatusScreen(
                                     required = true,
                                     alwaysSearchable = true,
                                     isLoading = isLoadingComplexMetadata,
+                                    emptyStatusMessage = when {
+                                        selectedComplex.isBlank() -> "Please select a Court Complex first to load its live Case Types."
+                                        !liveSyncError.isNullOrBlank() -> liveSyncError
+                                        else -> "Live Case Types for $selectedComplex did not load yet. Tap Retry Live Sync."
+                                    },
+                                    onRetryEmpty = if (selectedComplex.isNotBlank()) onRetryDropdownSync else null,
                                     testTagName = "case_type_only_dropdown"
                                 )
                                 ECourtsLabeledTextField(
@@ -869,6 +893,13 @@ fun CaseStatusScreen(
                                     onSelect = onPoliceStationChange,
                                     required = true,
                                     alwaysSearchable = true,
+                                    isLoading = isLoadingComplexMetadata,
+                                    emptyStatusMessage = when {
+                                        selectedComplex.isBlank() -> "Please select a Court Complex first to load its live Police Stations."
+                                        !liveSyncError.isNullOrBlank() -> liveSyncError
+                                        else -> "Live Police Stations for $selectedComplex did not load yet. Tap Retry Live Sync."
+                                    },
+                                    onRetryEmpty = if (selectedComplex.isNotBlank()) onRetryDropdownSync else null,
                                     testTagName = "pretrial_police_station_dropdown"
                                 )
                                 SearchableDropdownField(

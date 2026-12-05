@@ -3,13 +3,17 @@ package com.example.pdf
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.text.Layout
 import android.text.SpannableString
@@ -40,12 +44,66 @@ object CourtOrderPdfExporter {
         context: Context,
         record: CaseHistoryRecord,
         order: InterimOrderEntry
-    ): Result<SavedPdfResult> = runCatching {
+    ): Result<SavedPdfResult> = exportOrderPdfWithBytes(context, record, order).map { it.first }
+
+    fun exportOrderPdfWithBytes(
+        context: Context,
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry
+    ): Result<Pair<SavedPdfResult, ByteArray>> = runCatching {
         val bytes = renderOrderToPdfBytes(record, order)
         val safeCase = record.registrationNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val safeDate = order.orderDate.replace(Regex("[^A-Za-z0-9_-]"), "_")
         val fileName = "${safeCase}_Order_${order.orderNumber}_${safeDate}.pdf"
-        savePdfBytesToDownloads(context, fileName, bytes)
+        val saved = savePdfBytesToDownloads(context, fileName, bytes)
+        saved to bytes
+    }
+
+    /**
+     * Renders PDF bytes (official downloaded eCourts PDF or formatted order sheet) into crisp
+     * white-backed Bitmaps using Android's native PdfRenderer so Gemini multimodal vision can read
+     * scanned or digitally signed court orders accurately without external libraries.
+     */
+    fun renderPdfBytesToBitmaps(
+        context: Context,
+        pdfBytes: ByteArray,
+        maxPages: Int = 6,
+        maxWidthPx: Int = 1240
+    ): List<Bitmap> {
+        if (pdfBytes.isEmpty()) return emptyList()
+        val tempFile = File(context.cacheDir, "ai_order_render_${System.currentTimeMillis()}.pdf")
+        val bitmaps = mutableListOf<Bitmap>()
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        return try {
+            tempFile.writeBytes(pdfBytes)
+            pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            val pageCount = renderer.pageCount.coerceAtMost(maxPages)
+            for (index in 0 until pageCount) {
+                val page = renderer.openPage(index)
+                try {
+                    val srcW = page.width.coerceAtLeast(1)
+                    val srcH = page.height.coerceAtLeast(1)
+                    val scale = (maxWidthPx.toFloat() / srcW.toFloat()).coerceIn(1f, 2.2f)
+                    val targetW = (srcW * scale).toInt().coerceIn(480, maxWidthPx)
+                    val targetH = (srcH * scale).toInt().coerceIn(480, 2200)
+                    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    Canvas(bmp).drawColor(Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmaps.add(bmp)
+                } finally {
+                    page.close()
+                }
+            }
+            bitmaps
+        } catch (_: Throwable) {
+            bitmaps
+        } finally {
+            runCatching { renderer?.close() }
+            runCatching { pfd?.close() }
+            runCatching { tempFile.delete() }
+        }
     }
 
     fun savePdfBytesToDownloads(

@@ -9,6 +9,9 @@ import com.example.ai.AiCourtController
 import com.example.ai.AiToolCall
 import com.example.data.AdvocateSearchBy
 import com.example.data.AiChatMessage
+import com.example.data.AiOrderExplanationCard
+import com.example.data.AiOrderOfferItem
+import com.example.data.AiPendingCnrLookup
 import com.example.data.AppTab
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
@@ -165,9 +168,11 @@ data class AppUiState(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI. All states, districts, court complexes, judge rosters, cause lists, and case searches sync live with official Indian Government eCourts servers. Ask me to switch courts, check today's hearings, prepare a live lookup, or manage your cloud-synced My Cases."
+            text = "Welcome to eCourts AI. All states, districts, court complexes, judge rosters, cause lists, and case searches sync live with official Indian Government eCourts servers. Ask me to get & explain any court order by CNR number, check today's hearings, prepare a live lookup, or manage your cloud-synced My Cases."
         )
     ),
+    val pendingAiCnrLookup: AiPendingCnrLookup? = null,
+    val aiCaptchaInput: String = "",
     val isAiBusy: Boolean = false,
     val lastAiErrorRaw: String? = null,
     val hasPersonalGeminiApiKey: Boolean = false,
@@ -231,6 +236,7 @@ class ECourtsViewModel(
         )
 
     private val conversationHistory = mutableListOf<Content>()
+    private val aiFetchedHistoriesByCnr = mutableMapOf<String, CaseHistoryRecord>()
     private var appliedInitialPreferences = false
     private var cascadeJob: Job? = null
     private var captchaJob: Job? = null
@@ -401,6 +407,30 @@ class ECourtsViewModel(
                         preferredComplex = st.selectedComplex.takeIf { it.isNotBlank() },
                         preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() }
                     )
+                }
+            }
+            st.activeTab == AppTab.CASE_STATUS &&
+                st.activeSearchMode != null &&
+                st.selectedComplexCode.isNotBlank() -> {
+                val mode = st.activeSearchMode
+                loadedCaseTypesComplexKey = ""
+                loadedPoliceStationsComplexKey = ""
+                modePrepJob?.cancel()
+                modePrepJob = viewModelScope.launch {
+                    val targetRoute = if (st.courtTier == CourtTier.HIGH_COURT) {
+                        ECourtsPortalRoute.HIGH_COURT_MAIN
+                    } else {
+                        ECourtsPortalRoute.DISTRICT_CASE_STATUS
+                    }
+                    liveClient.alignRoute(targetRoute)
+                    loadCaseStatusModeDropdownsOnDemand(
+                        tier = st.courtTier,
+                        stateCode = st.selectedStateCode,
+                        distCode = st.selectedDistrictCode,
+                        complexCode = st.selectedComplexCode,
+                        mode = mode
+                    )
+                    refreshCaptcha(targetRoute)
                 }
             }
             st.selectedComplexCode.isNotBlank() && st.liveCauseListCourts.isEmpty() -> {
@@ -1501,8 +1531,14 @@ class ECourtsViewModel(
         context: Context,
         record: CaseHistoryRecord,
         order: InterimOrderEntry
-    ): Result<SavedPdfResult> = withContext(Dispatchers.IO) {
-        if (!order.livePdfUrl.isNullOrBlank() || order.livePdfParams.isNotEmpty()) {
+    ): Result<SavedPdfResult> = downloadOrderPdfWithBytes(context, record, order).map { it.first }
+
+    private suspend fun downloadOrderPdfWithBytes(
+        context: Context,
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry
+    ): Result<Triple<SavedPdfResult, ByteArray, Boolean>> = withContext(Dispatchers.IO) {
+        if (!order.livePdfUrl.isNullOrBlank() || order.livePdfParams.isNotEmpty() || !order.livePdfOnClick.isNullOrBlank()) {
             val liveBytesResult = liveClient.downloadOfficialOrderPdf(record.courtTier, order)
             if (liveBytesResult.isSuccess) {
                 val bytes = liveBytesResult.getOrThrow()
@@ -1510,11 +1546,14 @@ class ECourtsViewModel(
                 val safeDate = order.orderDate.replace(Regex("[^A-Za-z0-9_-]"), "_")
                 val fileName = "${safeCase}_OfficialOrder_${order.orderNumber}_${safeDate}.pdf"
                 return@withContext runCatching {
-                    CourtOrderPdfExporter.savePdfBytesToDownloads(context, fileName, bytes)
+                    val saved = CourtOrderPdfExporter.savePdfBytesToDownloads(context, fileName, bytes)
+                    Triple(saved, bytes, true)
                 }
             }
         }
-        CourtOrderPdfExporter.exportOrderPdf(context, record, order)
+        CourtOrderPdfExporter.exportOrderPdfWithBytes(context, record, order).map { (saved, bytes) ->
+            Triple(saved, bytes, false)
+        }
     }
 
     fun saveCaseHistoryToMyCases(record: CaseHistoryRecord, notes: String? = null) {
@@ -1735,6 +1774,409 @@ class ECourtsViewModel(
         sendAiPrompt("Summarize the currently loaded $typeLabel live cause list (${st.causeListResults.size} cases) for ${st.selectedComplex} / ${st.selectedCourtHall} on ${st.causeListDateIso} and highlight any matches with my saved cases.")
     }
 
+    // --- AI Inline CNR Order Copilot Actions ---
+
+    fun updateAiCaptchaInput(input: String) {
+        _uiState.update { st ->
+            st.copy(
+                aiCaptchaInput = input,
+                pendingAiCnrLookup = st.pendingAiCnrLookup?.copy(errorMessage = null)
+            )
+        }
+    }
+
+    fun refreshAiCnrCaptcha() {
+        val tier = _uiState.value.pendingAiCnrLookup?.courtTier ?: CourtTier.DISTRICT_COURT
+        val route = if (tier == CourtTier.HIGH_COURT) {
+            ECourtsPortalRoute.HIGH_COURT_MAIN
+        } else {
+            ECourtsPortalRoute.DISTRICT_CNR_HOME
+        }
+        _uiState.update { st ->
+            st.copy(
+                aiCaptchaInput = "",
+                pendingAiCnrLookup = st.pendingAiCnrLookup?.copy(errorMessage = null)
+            )
+        }
+        refreshCaptcha(route)
+    }
+
+    fun cancelAiCnrLookup() {
+        _uiState.update { it.copy(pendingAiCnrLookup = null, aiCaptchaInput = "") }
+    }
+
+    fun openAiFetchedCaseHistory(cnrNumber: String) {
+        val normalized = cnrNumber.trim().uppercase()
+        val cached = aiFetchedHistoriesByCnr[normalized]
+        if (cached != null) {
+            _uiState.update { it.copy(activeCaseHistory = cached) }
+        } else {
+            showMessage("Case history for $normalized is not cached yet. Run a fresh CNR lookup.")
+        }
+    }
+
+    fun explainOrderFromCaseHistory(
+        context: Context,
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry
+    ) {
+        aiFetchedHistoriesByCnr[record.cnrNumber.trim().uppercase()] = record
+        _uiState.update {
+            it.copy(
+                activeCaseHistory = null,
+                activeTab = AppTab.AI
+            )
+        }
+        viewModelScope.launch {
+            downloadAndExplainOrderInChat(
+                context = context.applicationContext,
+                record = record,
+                order = order
+            )
+        }
+    }
+
+    fun explainOlderOrderInChat(
+        context: Context,
+        cnrNumber: String,
+        orderNumber: Int
+    ) {
+        if (_uiState.value.isAiBusy) return
+        val normalized = cnrNumber.trim().uppercase()
+        val record = aiFetchedHistoriesByCnr[normalized]
+            ?: _uiState.value.activeCaseHistory?.takeIf { it.cnrNumber.equals(normalized, ignoreCase = true) }
+        if (record == null) {
+            showMessage("Please fetch CNR $normalized again to load its orders.")
+            return
+        }
+        val targetOrder = record.interimOrders.firstOrNull { it.orderNumber == orderNumber }
+        if (targetOrder == null) {
+            showMessage("Order #$orderNumber was not found in this case's order list.")
+            return
+        }
+        viewModelScope.launch {
+            downloadAndExplainOrderInChat(
+                context = context.applicationContext,
+                record = record,
+                order = targetOrder
+            )
+        }
+    }
+
+    fun submitAiCnrCaptcha(context: Context) {
+        val st = _uiState.value
+        val pending = st.pendingAiCnrLookup ?: return
+        if (pending.isSubmitting || st.isAiBusy) return
+        val captcha = st.aiCaptchaInput.trim()
+        if (captcha.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    pendingAiCnrLookup = pending.copy(
+                        errorMessage = "Please enter the live eCourts CAPTCHA characters shown above."
+                    )
+                )
+            }
+            return
+        }
+
+        val appContext = context.applicationContext
+        val cnrRoute = if (pending.courtTier == CourtTier.HIGH_COURT) {
+            ECourtsPortalRoute.HIGH_COURT_MAIN
+        } else {
+            ECourtsPortalRoute.DISTRICT_CNR_HOME
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isAiBusy = true,
+                    pendingAiCnrLookup = pending.copy(isSubmitting = true, errorMessage = null)
+                )
+            }
+            val params = CaseStatusSearchParams(
+                mode = CaseSearchMode.CNR_NUMBER,
+                courtTier = pending.courtTier,
+                state = "",
+                district = "",
+                courtComplex = "",
+                query = pending.cnrNumber
+            )
+            liveClient.submitCaseStatus(
+                params = params,
+                stateCode = "",
+                distCode = "",
+                complexRawCode = "",
+                caseTypeCode = "",
+                policeStationCode = "",
+                actCode = "",
+                captchaCode = captcha
+            ).onSuccess { outcome ->
+                val fullHistory: CaseHistoryRecord? = when {
+                    outcome.directHistory != null -> outcome.directHistory
+                    outcome.records.isNotEmpty() -> {
+                        val first = outcome.records.first()
+                        val args = first.liveHistoryArgs
+                        if (args != null) {
+                            liveClient.fetchCaseHistory(
+                                args = args,
+                                state = first.state,
+                                district = first.district,
+                                courtComplex = first.courtComplex,
+                                fallbackCaseNumber = first.caseNumber
+                            ).getOrElse { IndianCourtDirectory.buildCaseHistory(first) }
+                        } else {
+                            IndianCourtDirectory.buildCaseHistory(first)
+                        }
+                    }
+                    else -> null
+                }
+
+                if (fullHistory == null) {
+                    _uiState.update { current ->
+                        current.copy(
+                            isAiBusy = false,
+                            pendingAiCnrLookup = null,
+                            aiCaptchaInput = "",
+                            chatMessages = current.chatMessages + AiChatMessage(
+                                id = UUID.randomUUID().toString(),
+                                isUser = false,
+                                text = "eCourts did not return a case record for CNR ${pending.cnrNumber}. Please verify the 16-character CNR number and try again."
+                            )
+                        )
+                    }
+                    refreshCaptcha(cnrRoute)
+                    return@onSuccess
+                }
+
+                val cnrKey = fullHistory.cnrNumber.ifBlank { pending.cnrNumber }.trim().uppercase()
+                aiFetchedHistoriesByCnr[cnrKey] = fullHistory
+                aiFetchedHistoriesByCnr[pending.cnrNumber.trim().uppercase()] = fullHistory
+
+                _uiState.update {
+                    it.copy(
+                        pendingAiCnrLookup = null,
+                        aiCaptchaInput = "",
+                        lastSyncedTime = currentClockLabel()
+                    )
+                }
+
+                val orders = fullHistory.interimOrders
+                if (orders.isEmpty()) {
+                    val summary = buildString {
+                        appendLine("Found live case ${fullHistory.registrationNumber} (${fullHistory.title}) for CNR $cnrKey.")
+                        appendLine()
+                        appendLine("• Court: ${fullHistory.courtEstablishment.ifBlank { fullHistory.courtNumberAndJudge }}")
+                        appendLine("• Stage: ${fullHistory.caseStage.ifBlank { fullHistory.status.label }}")
+                        appendLine("• Next Hearing Date: ${fullHistory.nextHearingDate.ifBlank { "Not listed" }}")
+                        appendLine("• Hearing History Rows: ${fullHistory.history.size}")
+                        appendLine()
+                        append("No downloadable interim or final court orders are currently published on eCourts for this CNR. Tap the Case History card below to inspect all 11 live sections.")
+                    }
+                    _uiState.update { current ->
+                        current.copy(
+                            isAiBusy = false,
+                            chatMessages = current.chatMessages + AiChatMessage(
+                                id = UUID.randomUUID().toString(),
+                                isUser = false,
+                                text = summary,
+                                actions = listOf(
+                                    ExecutedAction(
+                                        toolName = "openAiCaseHistory",
+                                        label = "Open Full Case History",
+                                        detail = "${fullHistory.registrationNumber} • CNR $cnrKey"
+                                    )
+                                ),
+                                pendingCnrLookupCnr = cnrKey
+                            )
+                        )
+                    }
+                    refreshCaptcha(cnrRoute)
+                    return@onSuccess
+                }
+
+                // Select specifically requested order number if hinted; otherwise default to the latest order
+                val requestedNum = pending.requestedOrderHint?.let { hint ->
+                    Regex("(?:order\\s*#?\\s*|#)(\\d+)", RegexOption.IGNORE_CASE)
+                        .find(hint)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                }
+                val targetOrder = if (requestedNum != null) {
+                    orders.firstOrNull { it.orderNumber == requestedNum } ?: orders.maxByOrNull { it.orderNumber }!!
+                } else {
+                    orders.maxByOrNull { it.orderNumber } ?: orders.last()
+                }
+
+                downloadAndExplainOrderInChat(
+                    context = appContext,
+                    record = fullHistory,
+                    order = targetOrder
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "Inline AI CNR lookup failed", err)
+                _uiState.update { current ->
+                    current.copy(
+                        isAiBusy = false,
+                        aiCaptchaInput = "",
+                        pendingAiCnrLookup = pending.copy(
+                            isSubmitting = false,
+                            errorMessage = err.localizedMessage ?: "CAPTCHA or eCourts lookup failed. Please enter the refreshed CAPTCHA."
+                        )
+                    )
+                }
+                refreshCaptcha(cnrRoute)
+            }
+        }
+    }
+
+    private suspend fun downloadAndExplainOrderInChat(
+        context: Context,
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry
+    ) {
+        val msgId = UUID.randomUUID().toString()
+        val cnr = record.cnrNumber.trim().uppercase()
+        val sortedOrderOffers = record.interimOrders
+            .sortedByDescending { it.orderNumber }
+            .map {
+                AiOrderOfferItem(
+                    orderNumber = it.orderNumber,
+                    orderDate = it.orderDate,
+                    orderTitle = it.orderTitle
+                )
+            }
+
+        _uiState.update { st ->
+            st.copy(
+                isAiBusy = true,
+                chatMessages = st.chatMessages + AiChatMessage(
+                    id = msgId,
+                    isUser = false,
+                    text = "Downloading official court order #${order.orderNumber} (${order.orderDate}) for ${record.registrationNumber}…",
+                    isStreaming = true
+                )
+            )
+        }
+
+        val renderedBitmaps = mutableListOf<Bitmap>()
+        try {
+            val downloadResult = downloadOrderPdfWithBytes(context, record, order)
+            val savedPdf = downloadResult.getOrNull()?.first
+            val pdfBytes = downloadResult.getOrNull()?.second ?: ByteArray(0)
+            val isOfficialPdf = downloadResult.getOrNull()?.third ?: false
+
+            val orderCard = AiOrderExplanationCard(
+                cnrNumber = cnr,
+                caseNumber = record.registrationNumber,
+                caseTitle = record.title,
+                courtEstablishment = record.courtEstablishment.ifBlank { record.courtNumberAndJudge },
+                nextHearingDate = record.nextHearingDate.ifBlank { "Not listed" },
+                orderNumber = order.orderNumber,
+                orderDate = order.orderDate,
+                orderTitle = order.orderTitle.ifBlank { "Court Order #${order.orderNumber}" },
+                isOfficialPdf = isOfficialPdf,
+                savedPdfFileName = savedPdf?.fileName,
+                savedPdfLocation = savedPdf?.displayLocation,
+                savedPdfUriString = savedPdf?.shareUri?.toString(),
+                allOrders = sortedOrderOffers
+            )
+
+            val downloadAction = ExecutedAction(
+                toolName = "fetchAndExplainOrder",
+                label = if (isOfficialPdf) {
+                    "Official Order #${order.orderNumber} PDF Ready"
+                } else {
+                    "Order #${order.orderNumber} Sheet PDF Ready"
+                },
+                detail = "${record.registrationNumber} • ${order.orderDate}"
+            )
+
+            updateAiMessage(
+                id = msgId,
+                text = "Reading court order #${order.orderNumber} (${order.orderDate}) and writing a simple-English explanation…",
+                actions = listOf(downloadAction),
+                isStreaming = true,
+                isError = false,
+                orderCard = orderCard
+            )
+
+            if (pdfBytes.isNotEmpty()) {
+                val pages = withContext(Dispatchers.IO) {
+                    CourtOrderPdfExporter.renderPdfBytesToBitmaps(context, pdfBytes)
+                }
+                renderedBitmaps.addAll(pages)
+            }
+
+            val caseContext = buildString {
+                appendLine("CNR Number: $cnr")
+                appendLine("Case Number: ${record.registrationNumber}")
+                appendLine("Parties: ${record.title}")
+                appendLine("Court: ${record.courtEstablishment.ifBlank { record.courtNumberAndJudge }}")
+                appendLine("Judge: ${record.courtNumberAndJudge}")
+                appendLine("Case Stage: ${record.caseStage}")
+                appendLine("Next Hearing Date: ${record.nextHearingDate}")
+                if (record.acts.isNotEmpty()) {
+                    appendLine("Acts & Sections: ${record.acts.joinToString("; ") { "${it.actName} (${it.sections})" }}")
+                }
+                if (order.orderText.isNotBlank()) {
+                    appendLine("Portal Order Summary Text: ${order.orderText.take(1200)}")
+                }
+            }.trim()
+
+            val explanation = aiController.explainCourtOrderFromImages(
+                pageBitmaps = renderedBitmaps,
+                caseContext = caseContext,
+                orderNumber = order.orderNumber,
+                orderDate = order.orderDate,
+                isOfficialPdf = isOfficialPdf,
+                onPartialText = { partial ->
+                    updateAiMessage(
+                        id = msgId,
+                        text = partial,
+                        actions = listOf(downloadAction),
+                        isStreaming = true,
+                        isError = false,
+                        orderCard = orderCard
+                    )
+                }
+            ).ifBlank {
+                "Your court order #${order.orderNumber} (${order.orderDate}) has been downloaded above. Tap Open PDF to view the full order copy."
+            }
+
+            updateAiMessage(
+                id = msgId,
+                text = explanation,
+                actions = listOf(downloadAction),
+                isStreaming = false,
+                isError = false,
+                orderCard = orderCard
+            )
+            _uiState.update { it.copy(lastAiErrorRaw = null) }
+
+            conversationHistory.add(
+                content("user") { text("Explain court order #${order.orderNumber} (${order.orderDate}) for CNR $cnr (${record.registrationNumber}).") }
+            )
+            conversationHistory.add(content("model") { text(explanation) })
+            if (conversationHistory.size > 16) {
+                conversationHistory.subList(0, conversationHistory.size - 16).clear()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Order download/explanation failed", e)
+            val raw = "${e.javaClass.simpleName}: ${e.localizedMessage ?: e.toString()}"
+            _uiState.update { it.copy(lastAiErrorRaw = raw) }
+            updateAiMessage(
+                id = msgId,
+                text = "Could not complete AI explanation for Order #${order.orderNumber}: ${e.localizedMessage ?: e.javaClass.simpleName}. If the PDF card is attached below, you can still open or share the order directly.",
+                actions = emptyList(),
+                isStreaming = false,
+                isError = true
+            )
+        } finally {
+            renderedBitmaps.forEach { bmp -> runCatching { if (!bmp.isRecycled) bmp.recycle() } }
+            _uiState.update { it.copy(isAiBusy = false) }
+        }
+    }
+
     // --- Full-App AI Command Center ---
 
     fun sendAiPrompt(rawPrompt: String) {
@@ -1763,6 +2205,42 @@ class ECourtsViewModel(
 
         viewModelScope.launch {
             try {
+                // Direct shortcut when user clearly asks to fetch/explain a court order with a 16-char CNR
+                val cnrInPrompt = Regex("\\b[A-Za-z]{4}[0-9A-Za-z]{12}\\b").find(prompt)?.value?.uppercase()
+                val wantsOrderByCnr = cnrInPrompt != null && (
+                    prompt.contains("order", ignoreCase = true) ||
+                        prompt.contains("copy", ignoreCase = true) ||
+                        prompt.contains("pdf", ignoreCase = true) ||
+                        prompt.contains("explain", ignoreCase = true) ||
+                        prompt.contains("judgement", ignoreCase = true) ||
+                        prompt.contains("judgment", ignoreCase = true)
+                    )
+
+                if (wantsOrderByCnr && cnrInPrompt != null) {
+                    val directCall = AiToolCall(
+                        functionName = "fetchAndExplainOrder",
+                        cnrNumber = cnrInPrompt,
+                        query = prompt,
+                        courtTier = if (prompt.contains("high court", ignoreCase = true)) {
+                            CourtTier.HIGH_COURT.name
+                        } else {
+                            CourtTier.DISTRICT_COURT.name
+                        }
+                    )
+                    val (actionBadge, reportLine) = executeAiToolCall(directCall, pendingAiId)
+                    updateAiMessage(
+                        id = pendingAiId,
+                        text = reportLine,
+                        actions = listOf(actionBadge),
+                        isStreaming = false,
+                        isError = false
+                    )
+                    _uiState.update { it.copy(lastAiErrorRaw = null) }
+                    conversationHistory.add(content("user") { text(prompt) })
+                    conversationHistory.add(content("model") { text(reportLine) })
+                    return@launch
+                }
+
                 val contextSummary = buildLiveContextSummary()
                 val plan = aiController.planActions(
                     userPrompt = prompt,
@@ -1772,14 +2250,18 @@ class ECourtsViewModel(
 
                 val executedActions = mutableListOf<ExecutedAction>()
                 val executionLog = StringBuilder()
+                var triggeredInlineCnr = false
 
                 for (call in plan.toolCalls) {
-                    val (actionBadge, reportLine) = executeAiToolCall(call)
+                    val (actionBadge, reportLine) = executeAiToolCall(call, pendingAiId)
+                    if (call.functionName == "fetchAndExplainOrder") {
+                        triggeredInlineCnr = true
+                    }
                     executedActions.add(actionBadge)
                     executionLog.appendLine(reportLine)
                 }
 
-                val hasDataHeavyTools = plan.toolCalls.any {
+                val hasDataHeavyTools = !triggeredInlineCnr && plan.toolCalls.any {
                     it.functionName in setOf(
                         "searchCaseStatus",
                         "fetchCauseList",
@@ -1814,6 +2296,8 @@ class ECourtsViewModel(
                         }
                     )
                     streamed.ifBlank { plan.assistantMessage }
+                } else if (triggeredInlineCnr) {
+                    executionLog.toString().trim().ifBlank { plan.assistantMessage }
                 } else {
                     plan.assistantMessage
                 }
@@ -1872,7 +2356,8 @@ class ECourtsViewModel(
         text: String,
         actions: List<ExecutedAction>,
         isStreaming: Boolean,
-        isError: Boolean
+        isError: Boolean,
+        orderCard: AiOrderExplanationCard? = null
     ) {
         _uiState.update { st ->
             st.copy(
@@ -1882,7 +2367,8 @@ class ECourtsViewModel(
                             text = text,
                             actions = actions,
                             isStreaming = isStreaming,
-                            isError = isError
+                            isError = isError,
+                            orderCard = orderCard ?: msg.orderCard
                         )
                     } else msg
                 }
@@ -1931,8 +2417,62 @@ class ECourtsViewModel(
         """.trimIndent()
     }
 
-    private suspend fun executeAiToolCall(call: AiToolCall): Pair<ExecutedAction, String> {
+    private suspend fun executeAiToolCall(
+        call: AiToolCall,
+        pendingMessageId: String
+    ): Pair<ExecutedAction, String> {
         return when (call.functionName) {
+            "fetchAndExplainOrder" -> {
+                val cnrRegex = Regex("\\b[A-Za-z]{4}[0-9A-Za-z]{12}\\b")
+                val rawCandidate = listOfNotNull(call.cnrNumber, call.caseNumber, call.caseIdOrNumber, call.query)
+                    .firstOrNull { it.isNotBlank() }
+                    .orEmpty()
+                val extractedCnr = (cnrRegex.find(rawCandidate)?.value ?: rawCandidate.replace(Regex("[^A-Za-z0-9]"), ""))
+                    .uppercase()
+                    .take(16)
+                val targetTier = call.courtTier?.let { parseCourtTier(it) } ?: CourtTier.DISTRICT_COURT
+
+                if (extractedCnr.length < 10) {
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "CNR Number Needed",
+                        detail = "Share a 16-character CNR (e.g. HRPL010105672026)"
+                    ) to "Please share the 16-character CNR number (for example HRPL010105672026). I will auto-fill it, show the official eCourts CAPTCHA right here, download the order PDF copy, and explain it in simple English."
+                } else {
+                    val cnrRoute = if (targetTier == CourtTier.HIGH_COURT) {
+                        ECourtsPortalRoute.HIGH_COURT_MAIN
+                    } else {
+                        ECourtsPortalRoute.DISTRICT_CNR_HOME
+                    }
+                    _uiState.update { st ->
+                        st.copy(
+                            activeTab = AppTab.AI,
+                            activeCaseHistory = null,
+                            caseStatusQuery = extractedCnr,
+                            activeSearchMode = CaseSearchMode.CNR_NUMBER,
+                            aiCaptchaInput = "",
+                            pendingAiCnrLookup = AiPendingCnrLookup(
+                                messageId = pendingMessageId,
+                                cnrNumber = extractedCnr,
+                                courtTier = targetTier,
+                                requestedOrderHint = call.query
+                            ),
+                            chatMessages = st.chatMessages.map { msg ->
+                                if (msg.id == pendingMessageId) msg.copy(pendingCnrLookupCnr = extractedCnr) else msg
+                            }
+                        )
+                    }
+                    liveClient.alignRoute(cnrRoute)
+                    refreshCaptcha(cnrRoute)
+
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Auto-Filled CNR $extractedCnr",
+                        detail = "Verify official eCourts CAPTCHA below to download & explain order"
+                    ) to "I've auto-filled CNR $extractedCnr for you. Enter the live official eCourts CAPTCHA below and tap Fetch Order & Explain — I will download the latest official court order PDF copy and explain it in simple English with legal terms explained."
+                }
+            }
+
             "switchCourtTier" -> {
                 val tier = parseCourtTier(call.courtTier)
                 switchCourtTier(tier)

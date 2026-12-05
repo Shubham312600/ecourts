@@ -253,6 +253,18 @@ data class HearingHistoryEntry(
     val proceedingsSummary: String
 )
 
+data class CaseTransferEntry(
+    val transferDate: String,
+    val fromCourtAndJudge: String,
+    val toCourtAndJudge: String
+)
+
+data class CaseProcessEntry(
+    val processId: String,
+    val processDate: String,
+    val processTitle: String
+)
+
 data class InterimOrderEntry(
     val orderNumber: Int,
     val orderDate: String,
@@ -268,7 +280,8 @@ data class InterimOrderEntry(
     val digitalSignatureDate: String = "",
     val highlightedDate: String = "",
     val livePdfUrl: String? = null,
-    val livePdfParams: Map<String, String> = emptyMap()
+    val livePdfParams: Map<String, String> = emptyMap(),
+    val livePdfOnClick: String? = null
 )
 
 data class CaseHistoryRecord(
@@ -297,7 +310,9 @@ data class CaseHistoryRecord(
     val courtComplex: String,
     val caseType: String,
     val status: CaseStatus,
-    val caveatNumber: String? = null
+    val caveatNumber: String? = null,
+    val transfers: List<CaseTransferEntry> = emptyList(),
+    val processes: List<CaseProcessEntry> = emptyList()
 ) {
     val title: String
         get() {
@@ -421,13 +436,46 @@ data class ExecutedAction(
     val targetTab: AppTab? = null
 )
 
+data class AiOrderOfferItem(
+    val orderNumber: Int,
+    val orderDate: String,
+    val orderTitle: String
+)
+
+data class AiOrderExplanationCard(
+    val cnrNumber: String,
+    val caseNumber: String,
+    val caseTitle: String,
+    val courtEstablishment: String,
+    val nextHearingDate: String,
+    val orderNumber: Int,
+    val orderDate: String,
+    val orderTitle: String,
+    val isOfficialPdf: Boolean,
+    val savedPdfFileName: String? = null,
+    val savedPdfLocation: String? = null,
+    val savedPdfUriString: String? = null,
+    val allOrders: List<AiOrderOfferItem> = emptyList()
+)
+
+data class AiPendingCnrLookup(
+    val messageId: String,
+    val cnrNumber: String,
+    val courtTier: CourtTier = CourtTier.DISTRICT_COURT,
+    val requestedOrderHint: String? = null,
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null
+)
+
 data class AiChatMessage(
     val id: String,
     val isUser: Boolean,
     val text: String,
     val actions: List<ExecutedAction> = emptyList(),
     val isStreaming: Boolean = false,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val orderCard: AiOrderExplanationCard? = null,
+    val pendingCnrLookupCnr: String? = null
 )
 
 sealed interface UiState<out T> {

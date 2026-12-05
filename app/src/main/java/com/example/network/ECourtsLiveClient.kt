@@ -429,29 +429,20 @@ class ECourtsLiveClient(
         runCatching {
             val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
             val bridge = webViewBridge
+            val route = if (tier == CourtTier.HIGH_COURT) {
+                ECourtsPortalRoute.HIGH_COURT_MAIN
+            } else {
+                ECourtsPortalRoute.DISTRICT_CASE_STATUS
+            }
             if (bridge != null) {
                 try {
-                    val payload = if (tier == CourtTier.DISTRICT_COURT) {
-                        bridge.fetchDistrictAjaxViaWebView(
-                            endpoint = "?p=casestatus/fillCaseType",
-                            params = mapOf(
-                                "state_code" to stateCode,
-                                "dist_code" to distCode,
-                                "court_complex_code" to complexCode,
-                                "est_code" to estCode,
-                                "search_type" to "c_no"
-                            ),
-                            includeHeaders = false,
-                            route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
-                        )
-                    } else {
-                        bridge.fetchHighCourtAjaxViaWebView(
-                            params = mapOf(
-                                "action_code" to "fillCaseType",
-                                "state_code" to stateCode,
-                                "court_code" to distCode
-                            ),
-                            includeHeaders = false
+                    val payload = runDropdownWithSessionRecovery(tier, route) {
+                        bridge.fetchCaseStatusDropdownViaDom(
+                            tier = tier,
+                            dropdownType = ECourtsWebViewBridge.CaseStatusDropdownType.CASE_TYPE,
+                            stateCode = stateCode,
+                            distCode = distCode,
+                            complexRawCode = complexRawCode
                         )
                     }
                     absorbBridgeMeta(tier, payload.meta, "fillCaseType -> OK (${payload.options.size})")
@@ -507,17 +498,15 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    val payload = bridge.fetchDistrictAjaxViaWebView(
-                        endpoint = "?p=casestatus/fillPoliceStation",
-                        params = mapOf(
-                            "state_code" to stateCode,
-                            "dist_code" to distCode,
-                            "court_complex_code" to complexCode,
-                            "est_code" to estCode
-                        ),
-                        includeHeaders = false,
-                        route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
-                    )
+                    val payload = runDropdownWithSessionRecovery(tier, ECourtsPortalRoute.DISTRICT_CASE_STATUS) {
+                        bridge.fetchCaseStatusDropdownViaDom(
+                            tier = tier,
+                            dropdownType = ECourtsWebViewBridge.CaseStatusDropdownType.POLICE_STATION,
+                            stateCode = stateCode,
+                            distCode = distCode,
+                            complexRawCode = complexRawCode
+                        )
+                    }
                     absorbBridgeMeta(tier, payload.meta, "fillPoliceStation -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
@@ -559,18 +548,16 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    val payload = bridge.fetchDistrictAjaxViaWebView(
-                        endpoint = "?p=casestatus/fillActType",
-                        params = mapOf(
-                            "state_code" to stateCode,
-                            "dist_code" to distCode,
-                            "court_complex_code" to complexCode,
-                            "est_code" to estCode,
-                            "search_act" to searchText
-                        ),
-                        includeHeaders = false,
-                        route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
-                    )
+                    val payload = runDropdownWithSessionRecovery(tier, ECourtsPortalRoute.DISTRICT_CASE_STATUS) {
+                        bridge.fetchCaseStatusDropdownViaDom(
+                            tier = tier,
+                            dropdownType = ECourtsWebViewBridge.CaseStatusDropdownType.ACT,
+                            stateCode = stateCode,
+                            distCode = distCode,
+                            complexRawCode = complexRawCode,
+                            searchActText = searchText
+                        )
+                    }
                     absorbBridgeMeta(tier, payload.meta, "fillActType -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
@@ -1096,10 +1083,10 @@ class ECourtsLiveClient(
                 if (looksLikePdf(bytes)) return@runCatching bytes
             }
 
-            if (tier == CourtTier.DISTRICT_COURT && order.livePdfParams.isNotEmpty()) {
+            if (tier == CourtTier.DISTRICT_COURT && (order.livePdfParams.isNotEmpty() || !order.livePdfOnClick.isNullOrBlank())) {
                 val params = linkedMapOf<String, String>()
                 order.livePdfParams.forEach { (k, v) ->
-                    if (!k.startsWith("arg")) params[k] = v
+                    if (!k.startsWith("arg") && k.isNotBlank()) params[k] = v
                 }
                 if (params.isEmpty()) {
                     order.livePdfParams["arg0"]?.let { params["normal_v"] = it }
@@ -1108,36 +1095,69 @@ class ECourtsLiveClient(
                     order.livePdfParams["arg3"]?.let { params["filename"] = it }
                     order.livePdfParams["arg4"]?.let { params["appFlag"] = it }
                 }
-                val response = submitDistrictPayload(
-                    endpoint = "?p=home/display_pdf",
-                    params = params,
-                    preferWebView = bridge != null,
-                    route = bridge?.currentRoute()?.takeIf { it.tier == CourtTier.DISTRICT_COURT }
-                        ?: ECourtsPortalRoute.DISTRICT_CASE_STATUS
-                )
-                val trimmed = response.trim()
-                if (trimmed.startsWith("{")) {
-                    val json = JSONObject(trimmed)
-                    updateTokenFromJson(session, json)
-                    val orderPath = json.optString("order").ifBlank { json.optString("pdf_url") }
-                    if (orderPath.isNotBlank()) {
-                        val fullUrl = if (orderPath.startsWith("http", true)) {
-                            orderPath
-                        } else {
-                            DC_BASE + orderPath.removePrefix("/")
-                        }
-                        if (bridge != null) {
-                            val bin = runCatching { bridge.fetchBinaryViaWebView(tier, fullUrl) }.getOrNull()
-                            if (bin != null && looksLikePdf(bin.bytes)) return@runCatching bin.bytes
-                        }
-                        val pdfBytes = session.mutex.withLock { executeGetBytes(session, fullUrl) }
-                        if (looksLikePdf(pdfBytes)) return@runCatching pdfBytes
+
+                val response = if (bridge != null) {
+                    val res = bridge.resolveDistrictOrderPdfViaWebView(
+                        onclickJs = order.livePdfOnClick,
+                        params = params
+                    )
+                    absorbBridgeMeta(tier, res.meta, "display_pdf -> resolved")
+                    res.rawText
+                } else {
+                    submitDistrictPayload(
+                        endpoint = "?p=home/display_pdf",
+                        params = params,
+                        preferWebView = false,
+                        route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
+                    )
+                }
+
+                val pdfPath = extractOrderPdfPathFromResponse(session, response)
+                if (!pdfPath.isNullOrBlank()) {
+                    val fullUrl = if (pdfPath.startsWith("http", true)) {
+                        pdfPath
+                    } else {
+                        DC_BASE + pdfPath.removePrefix("/")
                     }
+                    if (bridge != null) {
+                        val bin = runCatching { bridge.fetchBinaryViaWebView(tier, fullUrl) }.getOrNull()
+                        if (bin != null && looksLikePdf(bin.bytes)) return@runCatching bin.bytes
+                    }
+                    val pdfBytes = session.mutex.withLock { executeGetBytes(session, fullUrl) }
+                    if (looksLikePdf(pdfBytes)) return@runCatching pdfBytes
                 }
             }
 
             throw IOException("Official server PDF link was unavailable for this order.")
         }
+    }
+
+    private fun extractOrderPdfPathFromResponse(session: TierSession, response: String): String? {
+        val trimmed = response.trim()
+        if (trimmed.isBlank()) return null
+
+        if (trimmed.startsWith("{")) {
+            runCatching {
+                val json = JSONObject(trimmed)
+                updateTokenFromJson(session, json)
+                val direct = listOf("order", "pdf_url", "filename", "file", "url", "path")
+                    .firstNotNullOfOrNull { key ->
+                        json.optString(key).trim().takeIf { it.isNotBlank() && it != "null" }
+                    }
+                if (!direct.isNullOrBlank()) return direct
+            }
+        }
+
+        // Handle HTML response embedding <object data="reports/...pdf">, <iframe src="...pdf">, or raw path
+        val htmlPdfRegex = Regex(
+            """(?:data|src|href)\s*=\s*["']([^"']*\.pdf[^"']*)["']|(reports/[A-Za-z0-9_./-]+\.pdf)""",
+            RegexOption.IGNORE_CASE
+        )
+        htmlPdfRegex.find(trimmed)?.let { m ->
+            val found = m.groupValues.drop(1).firstOrNull { it.isNotBlank() }
+            if (!found.isNullOrBlank()) return found
+        }
+        return null
     }
 
     private suspend fun runDropdownWithSessionRecovery(

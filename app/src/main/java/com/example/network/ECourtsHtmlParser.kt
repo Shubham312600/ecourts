@@ -3,7 +3,9 @@ package com.example.network
 import android.text.Html
 import com.example.data.CaseActEntry
 import com.example.data.CaseHistoryRecord
+import com.example.data.CaseProcessEntry
 import com.example.data.CaseStatus
+import com.example.data.CaseTransferEntry
 import com.example.data.CauseListEntry
 import com.example.data.CauseListType
 import com.example.data.CourtTier
@@ -39,8 +41,8 @@ object ECourtsHtmlParser {
     private val TR_REGEX = Regex("""<tr\b[^>]*>(.*?)</tr>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val TD_TH_REGEX = Regex("""<(td|th)\b([^>]*)>(.*?)</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val VIEW_HISTORY_REGEX = Regex("""viewHistory\s*\(([^)]+)\)""", RegexOption.IGNORE_CASE)
-    private val DISPLAY_PDF_REGEX = Regex("""displayPdf\s*\(([^)]+)\)""", RegexOption.IGNORE_CASE)
-    private val HREF_PDF_REGEX = Regex("""href=["']([^"']*pdf[^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val DISPLAY_PDF_REGEX = Regex("""(?:displayPdf|display_pdf|openPdf)\s*\(([^)]+)\)""", RegexOption.IGNORE_CASE)
+    private val HREF_PDF_REGEX = Regex("""href=["']([^"']*(?:pdf|display_pdf)[^"']*)["']""", RegexOption.IGNORE_CASE)
     private val DATE_DDMMYYYY_REGEX = Regex("""\b(\d{2}[-/]\d{2}[-/]\d{4})\b""")
     private val CNR_REGEX = Regex("""\b([A-Z]{4}[0-9A-Z]{12})\b""")
 
@@ -469,34 +471,34 @@ object ECourtsHtmlParser {
         val courtAndJudge = kv("court number and judge").ifBlank { courtEstablishment }
         val isDisposed = caseStage.contains("disposed", true) || html.contains("Case Disposed", true)
 
+        // Extract every HTML <table> cleanly (depth-safe so nested tables never truncate outer ones)
+        val allTables = extractAllHtmlTables(html)
+
         // Parse Petitioner & Respondent blocks
         val petitioners = parsePartyAdvocateSection(html, isRespondent = false)
         val respondents = parsePartyAdvocateSection(html, isRespondent = true)
 
         // Parse Acts table
-        val acts = parseActsTable(html)
+        val acts = parseActsTable(allTables, html)
 
-        // Parse FIR Details
-        val ps = kv("police station")
-        val firNo = kv("fir number")
-        val firYear = kv("year")
-        val firDetails = if (ps.isNotBlank() || firNo.isNotBlank()) {
-            FirDetails(
-                policeStation = ps.ifBlank { "-" },
-                firNumber = firNo.ifBlank { "-" },
-                year = firYear.ifBlank { "-" }
-            )
-        } else null
+        // Parse FIR Details (table + kv fallback)
+        val firDetails = parseFirDetails(allTables, kvMap)
 
         // Parse Hearing History table
-        val historyEntries = parseHearingHistoryTable(html)
+        val historyEntries = parseHearingHistoryTable(allTables)
 
-        // Parse Interim Orders / Orders table with real government PDF download links
+        // Parse Case Transfer Details table
+        val transferEntries = parseTransferDetailsTable(allTables)
+
+        // Parse Interim Orders / Final Orders table with real government PDF download links
         val interimOrders = parseInterimOrdersTable(
-            html = html,
+            tables = allTables,
             judgeFallback = courtAndJudge,
             district = district
         )
+
+        // Parse Processes table
+        val processEntries = parseProcessesTable(allTables)
 
         val lastBusiness = historyEntries.lastOrNull()?.businessDate ?: firstHearing
         val lastOrderTitle = interimOrders.lastOrNull()?.orderTitle ?: "Order Sheet"
@@ -526,8 +528,90 @@ object ECourtsHtmlParser {
             district = district,
             courtComplex = courtComplex,
             caseType = caseType,
-            status = if (isDisposed) CaseStatus.DISPOSED else CaseStatus.PENDING
+            status = if (isDisposed) CaseStatus.DISPOSED else CaseStatus.PENDING,
+            transfers = transferEntries,
+            processes = processEntries
         )
+    }
+
+    private data class ParsedHtmlCell(
+        val tag: String,
+        val attrs: String,
+        val rawHtml: String,
+        val text: String
+    )
+
+    private data class ParsedHtmlTable(
+        val attrs: String,
+        val precedingHeading: String,
+        val rows: List<List<ParsedHtmlCell>>
+    ) {
+        val attrsLower: String get() = attrs.lowercase()
+        val headingLower: String get() = precedingHeading.lowercase()
+        val firstRowTextLower: String
+            get() = rows.firstOrNull()?.joinToString(" | ") { it.text }?.lowercase().orEmpty()
+        val headerRowsTextLower: String
+            get() = rows.take(2).joinToString(" || ") { row -> row.joinToString(" | ") { it.text } }.lowercase()
+    }
+
+    private fun extractAllHtmlTables(html: String): List<ParsedHtmlTable> {
+        val tables = mutableListOf<ParsedHtmlTable>()
+        val tagRegex = Regex("""<(/?)table\b([^>]*)>""", RegexOption.IGNORE_CASE)
+        val matches = tagRegex.findAll(html).toList()
+        if (matches.isEmpty()) return emptyList()
+
+        // Track opening tags with a stack so nested tables are extracted accurately without corruption
+        val openStack = ArrayDeque<MatchResult>()
+        val rawRanges = mutableListOf<Triple<Int, Int, String>>() // start, end, openAttrs
+        for (m in matches) {
+            val isClosing = m.groupValues[1] == "/"
+            if (!isClosing) {
+                openStack.addLast(m)
+            } else if (openStack.isNotEmpty()) {
+                val open = openStack.removeLast()
+                rawRanges.add(Triple(open.range.last + 1, m.range.first, open.groupValues[2]))
+            }
+        }
+        // Keep document order
+        rawRanges.sortBy { it.first }
+
+        val headingRegex = Regex(
+            """<(?:h[1-6]|caption|div|span|p|label|th|b|strong)\b[^>]*>(.*?)</(?:h[1-6]|caption|div|span|p|label|th|b|strong)>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+
+        for ((innerStart, innerEnd, attrs) in rawRanges) {
+            if (innerEnd <= innerStart) continue
+            val innerHtml = html.substring(innerStart, innerEnd)
+            val lookbackStart = (innerStart - 450).coerceAtLeast(0)
+            val beforeSlice = html.substring(lookbackStart, innerStart)
+            val precedingHeading = headingRegex.findAll(beforeSlice)
+                .map { unescapeInline(it.groupValues[1]) }
+                .filter { it.length in 2..90 }
+                .lastOrNull()
+                .orEmpty()
+
+            val rows = mutableListOf<List<ParsedHtmlCell>>()
+            for (trMatch in TR_REGEX.findAll(innerHtml)) {
+                val rowHtml = trMatch.groupValues[1]
+                // Skip rows that themselves contain a nested <table> to avoid duplicating outer wrappers
+                if (rowHtml.contains("<table", ignoreCase = true)) continue
+                val cells = TD_TH_REGEX.findAll(rowHtml).map { cellMatch ->
+                    val rawCell = cellMatch.groupValues[3]
+                    ParsedHtmlCell(
+                        tag = cellMatch.groupValues[1].lowercase(),
+                        attrs = cellMatch.groupValues[2],
+                        rawHtml = rawCell,
+                        text = unescapeInline(rawCell)
+                    )
+                }.toList()
+                if (cells.isNotEmpty()) rows.add(cells)
+            }
+            if (rows.isNotEmpty()) {
+                tables.add(ParsedHtmlTable(attrs = attrs, precedingHeading = precedingHeading, rows = rows))
+            }
+        }
+        return tables
     }
 
     private fun parsePartyAdvocateSection(html: String, isRespondent: Boolean): List<Pair<String, String>> {
@@ -576,54 +660,129 @@ object ECourtsHtmlParser {
         return out
     }
 
-    private fun parseActsTable(html: String): List<CaseActEntry> {
-        val idx = html.indexOf("Under Act", ignoreCase = true)
-        if (idx < 0) return emptyList()
-        val sliceStart = html.lastIndexOf("<table", idx, ignoreCase = true).coerceAtLeast(0)
-        val sliceEnd = html.indexOf("</table>", idx, ignoreCase = true)
-        if (sliceEnd <= sliceStart) return emptyList()
-        val tableHtml = html.substring(sliceStart, sliceEnd)
+    private fun parseActsTable(tables: List<ParsedHtmlTable>, html: String): List<CaseActEntry> {
+        val matchingTables = tables.filter { tbl ->
+            tbl.attrsLower.contains("acts_table") ||
+                tbl.attrsLower.contains("act_table") ||
+                (tbl.headerRowsTextLower.contains("under act") && tbl.headerRowsTextLower.contains("section")) ||
+                tbl.headingLower.equals("acts", ignoreCase = true) ||
+                tbl.headingLower.equals("act", ignoreCase = true)
+        }
 
         val acts = mutableListOf<CaseActEntry>()
-        for (row in TR_REGEX.findAll(tableHtml)) {
-            val cells = TD_TH_REGEX.findAll(row.groupValues[1]).toList()
-            if (cells.size >= 2 && cells[0].groupValues[1].equals("td", true)) {
-                val act = unescapeInline(cells[0].groupValues[3])
-                val sec = unescapeInline(cells[1].groupValues[3])
-                if (act.isNotBlank() && !act.contains("Under Act", true)) {
+        val seen = mutableSetOf<String>()
+        for (tbl in matchingTables) {
+            for (row in tbl.rows) {
+                if (row.size < 2) continue
+                val act = row[0].text
+                val sec = row[1].text
+                val lowerAct = act.lowercase()
+                if (act.isBlank() ||
+                    lowerAct.contains("under act") ||
+                    lowerAct == "act" ||
+                    lowerAct == "acts" ||
+                    lowerAct.contains("sr no")
+                ) continue
+                if (seen.add("$act|$sec")) {
                     acts.add(CaseActEntry(actName = act, sections = sec.ifBlank { "-" }))
+                }
+            }
+        }
+        if (acts.isNotEmpty()) return acts
+
+        // Secondary fallback if Acts are placed in a loose non-standard block
+        val idx = html.indexOf("Under Act", ignoreCase = true)
+        if (idx >= 0) {
+            val sliceStart = html.lastIndexOf("<table", idx, ignoreCase = true).coerceAtLeast(0)
+            val sliceEnd = html.indexOf("</table>", idx, ignoreCase = true)
+            if (sliceEnd > sliceStart) {
+                for (row in TR_REGEX.findAll(html.substring(sliceStart, sliceEnd))) {
+                    val cells = TD_TH_REGEX.findAll(row.groupValues[1]).toList()
+                    if (cells.size >= 2) {
+                        val act = unescapeInline(cells[0].groupValues[3])
+                        val sec = unescapeInline(cells[1].groupValues[3])
+                        if (act.isNotBlank() && !act.contains("Under Act", true) && seen.add("$act|$sec")) {
+                            acts.add(CaseActEntry(actName = act, sections = sec.ifBlank { "-" }))
+                        }
+                    }
                 }
             }
         }
         return acts
     }
 
-    private fun parseHearingHistoryTable(html: String): List<HearingHistoryEntry> {
-        val idx = html.indexOf("Business on Date", ignoreCase = true)
-            .takeIf { it >= 0 }
-            ?: html.indexOf("Business Date", ignoreCase = true)
-        if (idx < 0) return emptyList()
-        val sliceStart = html.lastIndexOf("<table", idx, ignoreCase = true).coerceAtLeast(0)
-        val sliceEnd = html.indexOf("</table>", idx, ignoreCase = true)
-        if (sliceEnd <= sliceStart) return emptyList()
-        val tableHtml = html.substring(sliceStart, sliceEnd)
+    private fun parseFirDetails(tables: List<ParsedHtmlTable>, kvMap: Map<String, String>): FirDetails? {
+        val firTable = tables.firstOrNull { tbl ->
+            tbl.attrsLower.contains("fir_details_table") ||
+                tbl.headingLower.contains("fir details")
+        }
+        var ps = ""
+        var firNo = ""
+        var firYear = ""
+        if (firTable != null) {
+            for (row in firTable.rows) {
+                var i = 0
+                while (i + 1 < row.size) {
+                    val k = row[i].text.lowercase()
+                    val v = row[i + 1].text
+                    when {
+                        k.contains("police station") && ps.isBlank() -> ps = v
+                        k.contains("fir number") && firNo.isBlank() -> firNo = v
+                        k.contains("year") && firYear.isBlank() -> firYear = v
+                    }
+                    i += 2
+                }
+            }
+        }
+        if (ps.isBlank()) ps = kvMap.entries.firstOrNull { it.key.contains("police station", true) }?.value.orEmpty()
+        if (firNo.isBlank()) firNo = kvMap.entries.firstOrNull { it.key.contains("fir number", true) }?.value.orEmpty()
+        if (firYear.isBlank()) firYear = kvMap.entries.firstOrNull { it.key == "year" || it.key.contains("fir year", true) }?.value.orEmpty()
+        return if (ps.isNotBlank() || firNo.isNotBlank()) {
+            FirDetails(
+                policeStation = ps.ifBlank { "-" },
+                firNumber = firNo.ifBlank { "-" },
+                year = firYear.ifBlank { "-" }
+            )
+        } else null
+    }
+
+    private fun parseHearingHistoryTable(tables: List<ParsedHtmlTable>): List<HearingHistoryEntry> {
+        val matchingTables = tables.filter { tbl ->
+            tbl.attrsLower.contains("history_table") ||
+                (tbl.headerRowsTextLower.contains("business") &&
+                    (tbl.headerRowsTextLower.contains("hearing date") || tbl.headerRowsTextLower.contains("purpose"))) ||
+                tbl.headingLower.contains("case history")
+        }
 
         val entries = mutableListOf<HearingHistoryEntry>()
-        for (row in TR_REGEX.findAll(tableHtml)) {
-            val cells = TD_TH_REGEX.findAll(row.groupValues[1]).toList()
-            if (cells.size >= 4 && cells[0].groupValues[1].equals("td", true)) {
-                val judge = unescapeInline(cells[0].groupValues[3])
-                val bDate = unescapeInline(cells[1].groupValues[3])
-                val hDate = unescapeInline(cells[2].groupValues[3])
-                val purpose = unescapeInline(cells[3].groupValues[3])
-                if (bDate.isNotBlank() && !bDate.contains("Business", true)) {
+        val seen = mutableSetOf<String>()
+        for (tbl in matchingTables) {
+            for (row in tbl.rows) {
+                if (row.size < 3) continue
+                val judge = row[0].text
+                val bDate = row[1].text
+                val hDate = row[2].text
+                val purpose = row.getOrNull(3)?.text.orEmpty()
+
+                val lowerJudge = judge.lowercase()
+                val lowerBDate = bDate.lowercase()
+                if (lowerJudge == "judge" ||
+                    lowerBDate.contains("business") ||
+                    lowerJudge.contains("transfer date") ||
+                    lowerJudge.contains("order number") ||
+                    lowerJudge.contains("process id")
+                ) continue
+                if (bDate.isBlank() && hDate.isBlank() && purpose.isBlank()) continue
+
+                val key = "$judge|$bDate|$hDate|$purpose"
+                if (seen.add(key)) {
                     entries.add(
                         HearingHistoryEntry(
                             judge = judge.ifBlank { "-" },
-                            businessDate = bDate,
+                            businessDate = bDate.ifBlank { "-" },
                             nextHearingDate = hDate.ifBlank { "-" },
                             purpose = purpose.ifBlank { "-" },
-                            proceedingsSummary = "Hearing recorded on $bDate before $judge. Purpose: $purpose. Next Hearing: ${hDate.ifBlank { "-" }}."
+                            proceedingsSummary = "Hearing recorded on ${bDate.ifBlank { "-" }} before ${judge.ifBlank { "Presiding Officer" }}. Purpose: ${purpose.ifBlank { "-" }}. Next Hearing: ${hDate.ifBlank { "-" }}."
                         )
                     )
                 }
@@ -632,74 +791,168 @@ object ECourtsHtmlParser {
         return entries
     }
 
+    private fun parseTransferDetailsTable(tables: List<ParsedHtmlTable>): List<CaseTransferEntry> {
+        val matchingTables = tables.filter { tbl ->
+            tbl.attrsLower.contains("transfer_table") ||
+                tbl.headerRowsTextLower.contains("transfer date") ||
+                (tbl.headerRowsTextLower.contains("from court") && tbl.headerRowsTextLower.contains("to court")) ||
+                tbl.headingLower.contains("case transfer")
+        }
+
+        val transfers = mutableListOf<CaseTransferEntry>()
+        val seen = mutableSetOf<String>()
+        for (tbl in matchingTables) {
+            for (row in tbl.rows) {
+                if (row.size < 3) continue
+                val date = row[0].text
+                val fromCourt = row[1].text
+                val toCourt = row[2].text
+                val lowerDate = date.lowercase()
+                if (date.isBlank() ||
+                    lowerDate.contains("transfer date") ||
+                    lowerDate.contains("registration") ||
+                    fromCourt.lowercase().contains("from court")
+                ) continue
+                if (seen.add("$date|$fromCourt|$toCourt")) {
+                    transfers.add(
+                        CaseTransferEntry(
+                            transferDate = date,
+                            fromCourtAndJudge = fromCourt.ifBlank { "-" },
+                            toCourtAndJudge = toCourt.ifBlank { "-" }
+                        )
+                    )
+                }
+            }
+        }
+        return transfers
+    }
+
     private fun parseInterimOrdersTable(
-        html: String,
+        tables: List<ParsedHtmlTable>,
         judgeFallback: String,
         district: String
     ): List<InterimOrderEntry> {
-        val idx = html.indexOf("Order Number", ignoreCase = true)
-            .takeIf { it >= 0 }
-            ?: html.indexOf("Interim Orders", ignoreCase = true)
-        if (idx < 0) return emptyList()
-        val tableStart = html.indexOf("<table", idx.coerceAtLeast(0) - 200.coerceAtMost(idx), ignoreCase = true)
-            .takeIf { it >= 0 } ?: return emptyList()
-        val tableEnd = html.indexOf("</table>", tableStart, ignoreCase = true)
-        if (tableEnd <= tableStart) return emptyList()
-        val tableHtml = html.substring(tableStart, tableEnd)
+        val matchingTables = tables.filter { tbl ->
+            tbl.attrsLower.contains("order_table") ||
+                tbl.headerRowsTextLower.contains("order number") ||
+                (tbl.headerRowsTextLower.contains("order date") && tbl.headerRowsTextLower.contains("order")) ||
+                tbl.headingLower.contains("interim order") ||
+                tbl.headingLower.contains("final order")
+        }
 
         val (judgeName, judgeDesig) = IndianCourtDirectory.parseJudgeNameAndDesignation(judgeFallback)
         val orders = mutableListOf<InterimOrderEntry>()
+        val seen = mutableSetOf<String>()
         var autoNum = 1
 
-        for (row in TR_REGEX.findAll(tableHtml)) {
-            val rowHtml = row.groupValues[1]
-            val cells = TD_TH_REGEX.findAll(rowHtml).toList()
-            if (cells.size >= 3 && cells[0].groupValues[1].equals("td", true)) {
-                val numText = unescapeInline(cells[0].groupValues[3])
-                val dateText = unescapeInline(cells[1].groupValues[3])
-                val detailCellHtml = cells[2].groupValues[3]
-                val detailText = unescapeInline(detailCellHtml)
-                if (dateText.isBlank() || dateText.contains("Order Date", true)) continue
+        for (tbl in matchingTables) {
+            for (row in tbl.rows) {
+                if (row.size < 3) continue
+                val numText = row[0].text
+                val dateText = row[1].text
+                val detailCell = row[2]
+                val detailCellHtml = detailCell.rawHtml
+                val detailText = detailCell.text
 
-                val pdfParams = extractDisplayPdfParams(detailCellHtml)
+                val lowerNum = numText.lowercase()
+                val lowerDate = dateText.lowercase()
+                if (dateText.isBlank() ||
+                    lowerNum.contains("order number") ||
+                    lowerDate.contains("order date") ||
+                    lowerNum.contains("sr")
+                ) continue
+
+                val rowHtmlCombined = row.joinToString(" ") { it.rawHtml }
+                val pdfOnClick = extractDisplayPdfOnClick(detailCellHtml) ?: extractDisplayPdfOnClick(rowHtmlCombined)
+                val pdfParams = extractDisplayPdfParams(detailCellHtml).ifEmpty { extractDisplayPdfParams(rowHtmlCombined) }
                 val hrefPdf = HREF_PDF_REGEX.find(detailCellHtml)?.groupValues?.getOrNull(1)
+                    ?: HREF_PDF_REGEX.find(rowHtmlCombined)?.groupValues?.getOrNull(1)
 
-                orders.add(
-                    InterimOrderEntry(
-                        orderNumber = numText.filter { it.isDigit() }.toIntOrNull() ?: autoNum,
-                        orderDate = dateText,
-                        orderTitle = detailText.ifBlank { "Court Order" },
-                        orderText = "Official court order dated $dateText uploaded on eCourts India. Tap Download Official PDF below to save or view the original court-signed PDF document.",
-                        judgeName = judgeName,
-                        judgeDesignation = judgeDesig,
-                        district = district,
-                        livePdfUrl = hrefPdf,
-                        livePdfParams = pdfParams
+                val orderNo = numText.filter { it.isDigit() }.toIntOrNull() ?: autoNum
+                val key = "$orderNo|$dateText|$detailText"
+                if (seen.add(key)) {
+                    orders.add(
+                        InterimOrderEntry(
+                            orderNumber = orderNo,
+                            orderDate = dateText,
+                            orderTitle = detailText.ifBlank { "Court Order" },
+                            orderText = "Official court order dated $dateText uploaded on eCourts India. Tap Download PDF or Explain with AI to read the original court-signed PDF document.",
+                            judgeName = judgeName,
+                            judgeDesignation = judgeDesig,
+                            district = district,
+                            livePdfUrl = hrefPdf,
+                            livePdfParams = pdfParams,
+                            livePdfOnClick = pdfOnClick
+                        )
                     )
-                )
-                autoNum++
+                    autoNum++
+                }
             }
         }
         return orders
+    }
+
+    private fun parseProcessesTable(tables: List<ParsedHtmlTable>): List<CaseProcessEntry> {
+        val matchingTables = tables.filter { tbl ->
+            tbl.attrsLower.contains("process_table") ||
+                tbl.headerRowsTextLower.contains("process id") ||
+                (tbl.headerRowsTextLower.contains("process date") && tbl.headerRowsTextLower.contains("process title")) ||
+                tbl.headingLower == "processes" ||
+                tbl.headingLower.contains("process details")
+        }
+
+        val processes = mutableListOf<CaseProcessEntry>()
+        val seen = mutableSetOf<String>()
+        for (tbl in matchingTables) {
+            for (row in tbl.rows) {
+                if (row.size < 3) continue
+                val pid = row[0].text
+                val pDate = row[1].text
+                val pTitle = row[2].text
+                val lowerPid = pid.lowercase()
+                if (pid.isBlank() ||
+                    lowerPid.contains("process id") ||
+                    pDate.lowercase().contains("process date")
+                ) continue
+                if (seen.add("$pid|$pDate|$pTitle")) {
+                    processes.add(
+                        CaseProcessEntry(
+                            processId = pid,
+                            processDate = pDate.ifBlank { "-" },
+                            processTitle = pTitle.ifBlank { "-" }
+                        )
+                    )
+                }
+            }
+        }
+        return processes
+    }
+
+    private fun extractDisplayPdfOnClick(cellHtml: String): String? {
+        val match = DISPLAY_PDF_REGEX.find(cellHtml) ?: return null
+        return match.value.trim()
     }
 
     private fun extractDisplayPdfParams(cellHtml: String): Map<String, String> {
         val match = DISPLAY_PDF_REGEX.find(cellHtml) ?: return emptyMap()
         val args = splitJsArgs(match.groupValues[1])
         if (args.isEmpty()) return emptyMap()
-        // Typical eCourts v6 signature: displayPdf('normal_v', 'case_val', 'court_code', 'filename', 'appFlag')
-        // or displayPdf('encodedPath', 'court_code', 'cino', ...)
         val map = linkedMapOf<String, String>()
         args.forEachIndexed { idx, value ->
             map["arg$idx"] = value
         }
-        // Heuristic detection of query-string style parameter (e.g. "normal_v=1&case_val=...&filename=...")
+        // Heuristic detection of query-string style parameter (e.g. "home/display_pdf&normal_v=1&case_val=...&filename=...")
         val first = args.first()
         if (first.contains("=")) {
-            first.split("&").forEach { pair ->
+            val queryPart = first.substringAfter("?", first)
+            queryPart.split("&").forEach { pair ->
                 val eq = pair.indexOf('=')
                 if (eq > 0) {
-                    map[pair.substring(0, eq).trim()] = pair.substring(eq + 1).trim()
+                    val key = pair.substring(0, eq).trim()
+                    val value = pair.substring(eq + 1).trim()
+                    if (key.isNotBlank() && !key.contains("/")) {
+                        map[key] = value
+                    }
                 }
             }
         }
