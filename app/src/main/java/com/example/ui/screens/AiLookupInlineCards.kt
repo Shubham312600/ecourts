@@ -1,0 +1,827 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.AiCaseSearchResultsCard
+import com.example.data.AiLookupStep
+import com.example.data.AiPendingCaseLookup
+import com.example.data.CaseSearchMode
+import com.example.data.CaseStatus
+import com.example.data.CaseStatusFilter
+import com.example.data.CourtTier
+import com.example.data.DirectoryCaseRecord
+import com.example.ui.components.SearchableDropdownField
+import com.example.ui.theme.BurnishedGold
+import com.example.ui.theme.EmeraldGrant
+import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.OnJudicialNavy
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun InlineAiCaseLookupCard(
+    pending: AiPendingCaseLookup,
+    currentState: String,
+    currentDistrict: String,
+    currentComplex: String,
+    states: List<String>,
+    districts: List<String>,
+    complexes: List<String>,
+    caseTypes: List<String>,
+    policeStations: List<String>,
+    acts: List<String>,
+    isLoadingStates: Boolean,
+    isLoadingDistricts: Boolean,
+    isLoadingComplexes: Boolean,
+    isLoadingComplexMetadata: Boolean,
+    captchaBitmap: Bitmap?,
+    captchaInput: String,
+    isLoadingCaptcha: Boolean,
+    onSelectState: (String) -> Unit,
+    onSelectDistrict: (String) -> Unit,
+    onSelectComplex: (String) -> Unit,
+    onConfirmCourt: () -> Unit,
+    onUpdateQuery: (String) -> Unit,
+    onUpdateYear: (String) -> Unit,
+    onUpdateStatusFilter: (CaseStatusFilter) -> Unit,
+    onUpdateCaseType: (String) -> Unit,
+    onUpdatePoliceStation: (String) -> Unit,
+    onUpdateAct: (String) -> Unit,
+    onRetryDropdownSync: () -> Unit,
+    onCaptchaInputChange: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val summaryChips = buildList {
+        if (pending.query.isNotBlank()) {
+            val label = when (pending.mode) {
+                CaseSearchMode.CNR_NUMBER -> "CNR"
+                CaseSearchMode.CASE_NUMBER -> "Case No"
+                CaseSearchMode.PARTY_NAME -> "Party"
+                CaseSearchMode.FILING_NUMBER -> "Filing No"
+                CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION -> "FIR No"
+                CaseSearchMode.ADVOCATE -> pending.advocateSearchBy.inputLabel
+                CaseSearchMode.CAVEAT -> "Caveator"
+                else -> "Query"
+            }
+            add("$label: ${pending.query}")
+        }
+        if (pending.caseType.isNotBlank()) add("Type: ${pending.caseType}")
+        if (pending.policeStation.isNotBlank()) add("PS: ${pending.policeStation}")
+        if (pending.actName.isNotBlank()) add("Act: ${pending.actName}")
+        if (pending.underSection.isNotBlank()) add("Sec: ${pending.underSection}")
+        if (pending.caveateeText.isNotBlank()) add("Caveatee: ${pending.caveateeText}")
+        if (pending.mode != CaseSearchMode.CNR_NUMBER &&
+            pending.mode != CaseSearchMode.ADVOCATE &&
+            pending.mode != CaseSearchMode.ACT &&
+            pending.mode != CaseSearchMode.CAVEAT &&
+            pending.year.isNotBlank()
+        ) {
+            add("Year: ${pending.year}")
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_inline_case_lookup_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Header row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (pending.step == AiLookupStep.AWAITING_COURT_CONFIRMATION) {
+                            Icons.Filled.AccountBalance
+                        } else {
+                            Icons.Filled.VerifiedUser
+                        },
+                        contentDescription = "eCourts Live Lookup",
+                        tint = EmeraldGrant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = when (pending.step) {
+                                AiLookupStep.AWAITING_COURT_CONFIRMATION -> "Confirm Court • ${pending.mode.title}"
+                                AiLookupStep.SYNCING_DROPDOWNS -> "Syncing ${pending.mode.title}…"
+                                AiLookupStep.AWAITING_CAPTCHA -> "Live eCourts • ${pending.mode.title}"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val courtSubtitle = if (pending.mode == CaseSearchMode.CNR_NUMBER) {
+                            "16-char CNR • Direct Govt Lookup"
+                        } else {
+                            listOf(currentState, currentDistrict, currentComplex)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • ")
+                                .ifBlank { "Select State, District & Court Complex" }
+                        }
+                        Text(
+                            text = courtSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onCancel,
+                    enabled = !pending.isSubmitting,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("ai_cancel_lookup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cancel Case Lookup",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Auto-filled fields summary chips
+            if (summaryChips.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    summaryChips.forEach { chip ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(0.5.dp, BurnishedGold.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = chip,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = if (pending.mode == CaseSearchMode.CNR_NUMBER) FontFamily.Monospace else FontFamily.Default,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (pending.step) {
+                AiLookupStep.AWAITING_COURT_CONFIRMATION -> {
+                    SearchableDropdownField(
+                        label = "State",
+                        selectedValue = currentState,
+                        placeholder = "Select State",
+                        options = states,
+                        onSelect = onSelectState,
+                        isLoading = isLoadingStates,
+                        onRetryEmpty = onRetryDropdownSync,
+                        testTagName = "ai_confirm_state_dropdown"
+                    )
+
+                    SearchableDropdownField(
+                        label = if (pending.courtTier == CourtTier.HIGH_COURT) "Bench / High Court" else "District",
+                        selectedValue = currentDistrict,
+                        placeholder = if (pending.courtTier == CourtTier.HIGH_COURT) "Select Bench" else "Select District",
+                        options = districts,
+                        onSelect = onSelectDistrict,
+                        isLoading = isLoadingDistricts,
+                        onRetryEmpty = onRetryDropdownSync,
+                        testTagName = "ai_confirm_district_dropdown"
+                    )
+
+                    if (pending.courtTier == CourtTier.DISTRICT_COURT || complexes.isNotEmpty()) {
+                        SearchableDropdownField(
+                            label = "Court Complex",
+                            selectedValue = currentComplex,
+                            placeholder = "Select Court Complex",
+                            options = complexes,
+                            onSelect = onSelectComplex,
+                            isLoading = isLoadingComplexes,
+                            onRetryEmpty = onRetryDropdownSync,
+                            testTagName = "ai_confirm_complex_dropdown"
+                        )
+                    }
+
+                    val canConfirm = currentState.isNotBlank() &&
+                        currentDistrict.isNotBlank() &&
+                        !isLoadingStates &&
+                        !isLoadingDistricts &&
+                        !isLoadingComplexes &&
+                        (pending.courtTier == CourtTier.HIGH_COURT || currentComplex.isNotBlank() || complexes.isEmpty())
+
+                    Button(
+                        onClick = onConfirmCourt,
+                        enabled = canConfirm,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JudicialNavy,
+                            contentColor = OnJudicialNavy
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("ai_confirm_court_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = BurnishedGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Confirm Court & Load CAPTCHA", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                AiLookupStep.SYNCING_DROPDOWNS -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = BurnishedGold
+                        )
+                        Text(
+                            text = "Syncing live eCourts ${pending.mode.title} options & CAPTCHA…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                AiLookupStep.AWAITING_CAPTCHA -> {
+                    // Show mode-specific live dropdown selector if required by eCourts
+                    when (pending.mode) {
+                        CaseSearchMode.CASE_NUMBER, CaseSearchMode.CASE_TYPE -> {
+                            SearchableDropdownField(
+                                label = "Case Type",
+                                selectedValue = pending.caseType,
+                                placeholder = "Select live Case Type",
+                                options = caseTypes,
+                                onSelect = onUpdateCaseType,
+                                isLoading = isLoadingComplexMetadata,
+                                onRetryEmpty = onRetryDropdownSync,
+                                testTagName = "ai_lookup_case_type_dropdown"
+                            )
+                        }
+
+                        CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION -> {
+                            SearchableDropdownField(
+                                label = "Police Station",
+                                selectedValue = pending.policeStation,
+                                placeholder = "Select live Police Station",
+                                options = policeStations,
+                                onSelect = onUpdatePoliceStation,
+                                isLoading = isLoadingComplexMetadata,
+                                onRetryEmpty = onRetryDropdownSync,
+                                testTagName = "ai_lookup_police_station_dropdown"
+                            )
+                        }
+
+                        CaseSearchMode.ACT -> {
+                            SearchableDropdownField(
+                                label = "Act",
+                                selectedValue = pending.actName,
+                                placeholder = "Select live Act",
+                                options = acts,
+                                onSelect = onUpdateAct,
+                                isLoading = isLoadingComplexMetadata,
+                                onRetryEmpty = onRetryDropdownSync,
+                                testTagName = "ai_lookup_act_dropdown"
+                            )
+                        }
+
+                        else -> Unit
+                    }
+
+                    // Show editable primary input if AI didn't receive it or for quick adjustment when empty
+                    val needsPrimaryQuery = pending.mode != CaseSearchMode.ACT &&
+                        pending.mode != CaseSearchMode.CASE_TYPE &&
+                        pending.query.isBlank()
+                    if (needsPrimaryQuery) {
+                        OutlinedTextField(
+                            value = pending.query,
+                            onValueChange = onUpdateQuery,
+                            label = { Text(pending.mode.title) },
+                            placeholder = { Text(pending.mode.primaryHint) },
+                            singleLine = true,
+                            enabled = !pending.isSubmitting,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_lookup_query_input")
+                        )
+                    }
+
+                    val needsYearInput = pending.mode in setOf(
+                        CaseSearchMode.CASE_NUMBER,
+                        CaseSearchMode.PARTY_NAME,
+                        CaseSearchMode.FILING_NUMBER,
+                        CaseSearchMode.FIR_NUMBER,
+                        CaseSearchMode.CASE_TYPE,
+                        CaseSearchMode.PRE_TRIAL_APPLICATION
+                    ) && pending.year.isBlank()
+                    if (needsYearInput) {
+                        OutlinedTextField(
+                            value = pending.year,
+                            onValueChange = { value -> onUpdateYear(value.filter { it.isDigit() }.take(4)) },
+                            label = { Text("Year") },
+                            placeholder = { Text("e.g., 2025") },
+                            singleLine = true,
+                            enabled = !pending.isSubmitting,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_lookup_year_input")
+                        )
+                    }
+
+                    // Status filter chips for modes that support Pending / Disposed / Both
+                    val supportsStatusFilter = pending.mode in setOf(
+                        CaseSearchMode.PARTY_NAME,
+                        CaseSearchMode.FIR_NUMBER,
+                        CaseSearchMode.ADVOCATE,
+                        CaseSearchMode.ACT,
+                        CaseSearchMode.CASE_TYPE
+                    )
+                    if (supportsStatusFilter) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CaseStatusFilter.entries.forEach { filter ->
+                                val selected = pending.statusFilter == filter
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onUpdateStatusFilter(filter) },
+                                    enabled = !pending.isSubmitting,
+                                    label = {
+                                        Text(
+                                            text = filter.label,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = JudicialNavy,
+                                        selectedLabelColor = OnJudicialNavy
+                                    ),
+                                    modifier = Modifier.testTag("ai_lookup_status_${filter.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+
+                    // Official Live eCourts CAPTCHA row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    isLoadingCaptcha -> CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.dp
+                                    )
+
+                                    captchaBitmap != null -> Image(
+                                        bitmap = captchaBitmap.asImageBitmap(),
+                                        contentDescription = "Live eCourts CAPTCHA image",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+
+                                    else -> Text(
+                                        text = "Tap refresh to load CAPTCHA",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.DarkGray
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = onRefreshCaptcha,
+                            enabled = !isLoadingCaptcha && !pending.isSubmitting,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("ai_refresh_lookup_captcha_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh eCourts CAPTCHA"
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = captchaInput,
+                        onValueChange = onCaptchaInputChange,
+                        placeholder = { Text("Type CAPTCHA characters shown above") },
+                        singleLine = true,
+                        enabled = !pending.isSubmitting,
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_inline_captcha_input")
+                    )
+
+                    if (!pending.errorMessage.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = pending.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onSubmit,
+                        enabled = !pending.isSubmitting && captchaInput.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JudicialNavy,
+                            contentColor = OnJudicialNavy
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("ai_submit_lookup_captcha_button")
+                    ) {
+                        if (pending.isSubmitting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = BurnishedGold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (pending.mode == CaseSearchMode.CNR_NUMBER) {
+                                    "Fetching Live Case & Order…"
+                                } else {
+                                    "Searching Live eCourts…"
+                                }
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (pending.mode == CaseSearchMode.CNR_NUMBER) {
+                                    Icons.Filled.AutoAwesome
+                                } else {
+                                    Icons.Filled.Search
+                                },
+                                contentDescription = null,
+                                tint = BurnishedGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    pending.mode == CaseSearchMode.CNR_NUMBER -> "Fetch Order & Explain"
+                                    pending.wantsOrderExplanation -> "Search Cases & Get Order"
+                                    else -> "Search Live Cases"
+                                },
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AiCaseSearchResultsCardView(
+    card: AiCaseSearchResultsCard,
+    isAiBusy: Boolean,
+    onOpenCaseDetails: (DirectoryCaseRecord) -> Unit,
+    onExplainOrder: (DirectoryCaseRecord) -> Unit
+) {
+    val visibleRecords = card.records.take(15)
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        ),
+        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_case_search_results_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${card.modeTitle} • ${card.records.size} Case${if (card.records.size == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (card.courtLabel.isNotBlank()) {
+                        Text(
+                            text = card.courtLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = EmeraldGrant.copy(alpha = 0.16f),
+                    border = BorderStroke(0.8.dp, EmeraldGrant.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = "No Extra CAPTCHA",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmeraldGrant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (card.summaryText.isNotBlank()) {
+                Text(
+                    text = card.summaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            visibleRecords.forEachIndexed { index, record ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_search_result_item_$index")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = record.caseNumber.ifBlank { record.cnrNumber.ifBlank { "Case #${index + 1}" } },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (record.status == CaseStatus.DISPOSED) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    EmeraldGrant.copy(alpha = 0.14f)
+                                }
+                            ) {
+                                Text(
+                                    text = record.status.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (record.status == CaseStatus.DISPOSED) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        EmeraldGrant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = record.title.ifBlank {
+                                listOf(record.petitioner, record.respondent)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" Vs ")
+                                    .ifBlank { "Official eCourts Case" }
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        val metaLine = buildList {
+                            if (record.cnrNumber.isNotBlank()) add("CNR: ${record.cnrNumber}")
+                            if (record.nextHearingDate.isNotBlank()) add("Next: ${record.nextHearingDate}")
+                            if (record.stage.isNotBlank()) add(record.stage)
+                        }.joinToString(" • ")
+
+                        if (metaLine.isNotBlank()) {
+                            Text(
+                                text = metaLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (record.courtHall.isNotBlank() || record.judgeName.isNotBlank()) {
+                            Text(
+                                text = record.courtHall.ifBlank { record.judgeName },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onOpenCaseDetails(record) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("ai_result_details_$index")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Case Details",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Button(
+                                onClick = { onExplainOrder(record) },
+                                enabled = !isAiBusy,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = JudicialNavy,
+                                    contentColor = OnJudicialNavy
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("ai_result_order_$index")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = BurnishedGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Order & Explain",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (card.records.size > visibleRecords.size) {
+                Text(
+                    text = "Showing first ${visibleRecords.size} of ${card.records.size} matched cases. Add a year, case type, or party surname to narrow down results.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

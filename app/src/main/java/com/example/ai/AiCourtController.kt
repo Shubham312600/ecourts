@@ -84,7 +84,12 @@ data class AiToolCall(
     val year: String? = null,
     val policeStation: String? = null,
     val preTrialType: String? = null,
-    val underSection: String? = null
+    val underSection: String? = null,
+    val actName: String? = null,
+    val advocateSearchBy: String? = null,
+    val caveatSearchType: String? = null,
+    val caveatee: String? = null,
+    val wantsOrder: Boolean? = null
 )
 
 data class AiCommandPlan(
@@ -120,7 +125,8 @@ class AiCourtController(
         "locateCourtComplex",
         "updatePersonalization",
         "openCaseHistory",
-        "fetchAndExplainOrder"
+        "fetchAndExplainOrder",
+        "lookupCaseAndOrderInChat"
     )
 
     private val plannerSystemPromptText = """
@@ -131,7 +137,7 @@ class AiCourtController(
         1. switchCourtTier(courtTier): Switch global top-bar mode between DISTRICT_COURT and HIGH_COURT.
         2. navigateToTab(tab): Jump to AI, CASE_STATUS, CAUSE_LIST, or MY_CASES.
         3. openMyCasesView(myCasesSubView, groupBy?, date?): Open CALENDAR or MY_CASES sub-view, optionally set DATE_WISE or DISTRICT_WISE, or jump to a specific YYYY-MM-DD calendar date.
-        4. searchCaseStatus(searchMode, query, state?, district?, courtComplex?, caseType?, policeStation?, preTrialType?, underSection?, year?, status?, courtTier?): Sync live eCourts dropdowns and open the selected Case Status search mode (CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, PRE_TRIAL_APPLICATION, or CNR_NUMBER) ready for live CAPTCHA submission.
+        4. searchCaseStatus(searchMode, query, state?, district?, courtComplex?, caseType?, policeStation?, preTrialType?, underSection?, year?, status?, courtTier?): ONLY when the user explicitly asks to open/navigate to the Case Status tab screen manually.
         5. fetchCauseList(listType, state?, district?, courtComplex?, courtName?, date?, courtTier?): Sync live eCourts jurisdiction/judges and open Cause List (CIVIL or CRIMINAL) for the requested court and date, or summarize the currently loaded live cause list.
         6. getMyCases(query?, date?, courtTier?): Inspect/filter the user's cloud-saved cases (e.g. today's hearings, undated cases, or search by party/number).
         7. addCaseToMyCases(caseNumber, title, courtTier?, state?, district?, cnrNumber?, petitioner?, respondent?, advocate?, caseType?, date?, stage?, status?, notes?): Save a new case to the user's cloud Firestore docket (use `date` as nextHearingDate YYYY-MM-DD).
@@ -142,12 +148,14 @@ class AiCourtController(
         12. locateCourtComplex(state?, district?, query?): Open the Court Complex Locator filtered to that query.
         13. updatePersonalization(courtTier?, state?, district?, courtComplex?, themeMode?): Save default court jurisdiction or Light/Dark/System theme to Firestore preferences.
         14. openCaseHistory(caseIdOrNumber?, cnrNumber?, query?): Open the full 11-section Case History screen for a currently loaded live case or saved case matching that number, CNR, or party name.
-        15. fetchAndExplainOrder(cnrNumber, query?, courtTier?): Auto-fill the 16-character CNR number, stay in AI chat to show the live official eCourts inline CAPTCHA card, then download the official court order PDF and explain it in simple English with legal terms explained. Use this whenever the user asks to get, fetch, download, copy, read, or explain a court order using a CNR number (do NOT navigate away to Case Status).
+        15. fetchAndExplainOrder(cnrNumber, query?, courtTier?): Direct CNR order lookup & explanation right inside AI chat.
+        16. lookupCaseAndOrderInChat(searchMode, query?, cnrNumber?, caseNumber?, year?, state?, district?, courtComplex?, caseType?, policeStation?, actName?, underSection?, preTrialType?, advocateSearchBy?, caveatSearchType?, caveatee?, status?, courtTier?, wantsOrder?): PREFERRED for ANY case details or court order lookup right inside AI chat across ALL 10 eCourts modes: CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, PRE_TRIAL_APPLICATION, and CNR_NUMBER.
+            - Auto-fills all extracted search fields, asks the user to confirm the court inline if state/district/courtComplex were NOT explicitly mentioned in the user's message, shows the single live official eCourts CAPTCHA right inside chat, displays clickable matching case cards, downloads official order PDFs, and explains orders in simple English with legal terms explained.
 
         Rules:
-        - Always prefer executing real app functions over telling the user to tap manually.
-        - Whenever a user provides a 16-character CNR number and asks for an order copy or order explanation, call `fetchAndExplainOrder(cnrNumber=...)` and do NOT call `searchCaseStatus` or `navigateToTab`.
-        - Keep `assistantMessage` crisp, authoritative, and natural (2-4 sentences).
+        - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` whenever the user asks to find case details, check status, get an order copy, or explain an order using Party Name, FIR Number, Filing Number, Case Number, Advocate, Act, Case Type, Caveat, Pre Trial Application, or CNR Number! Stay in AI chat (do NOT call `navigateToTab`).
+        - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message. If the user did NOT mention a court/district/state, omit those fields so the app asks the user to confirm the court inline before searching!
+        - Keep `assistantMessage` crisp, authoritative, and natural (2-3 sentences).
         - Never invent fake cases, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
     """.trimIndent()
@@ -226,8 +234,8 @@ class AiCourtController(
             "caseType" to Schema.string(description = "Case category."),
             "stage" to Schema.string(description = "Procedural stage."),
             "status" to Schema.enumeration(
-                values = listOf("PENDING", "DISPOSED"),
-                description = "Case status."
+                values = listOf("PENDING", "DISPOSED", "BOTH"),
+                description = "Case status filter."
             ),
             "notes" to Schema.string(description = "Case notes."),
             "caseIdOrNumber" to Schema.string(description = "Existing case ID, case number, or title fragment to update or delete."),
@@ -249,14 +257,26 @@ class AiCourtController(
                 values = listOf("REMAND", "BAIL", "APPLICATION"),
                 description = "Pre Trial Application type."
             ),
-            "underSection" to Schema.string(description = "Section number when searching by Act.")
+            "underSection" to Schema.string(description = "Section number when searching by Act."),
+            "actName" to Schema.string(description = "Act or Statute name when searching by Act (e.g. IPC, BNS, NI Act)."),
+            "advocateSearchBy" to Schema.enumeration(
+                values = listOf("ADVOCATE_NAME", "BAR_CODE", "DATE_CASE_LIST"),
+                description = "Advocate search sub-mode."
+            ),
+            "caveatSearchType" to Schema.enumeration(
+                values = listOf("ANYWHERE", "STARTING_WITH", "SUBORDINATE_COURT", "CAVEAT_NUMBER"),
+                description = "Caveat search type."
+            ),
+            "caveatee" to Schema.string(description = "Optional caveatee name for Caveat search."),
+            "wantsOrder" to Schema.boolean(description = "True if the user wants court order copy or explanation.")
         ),
         optionalProperties = listOf(
             "courtTier", "tab", "myCasesSubView", "groupBy", "searchMode", "query",
             "state", "district", "courtComplex", "courtName", "date", "listType",
             "caseNumber", "title", "cnrNumber", "petitioner", "respondent", "advocate",
             "caseType", "stage", "status", "notes", "caseIdOrNumber", "drawerTool",
-            "themeMode", "year", "policeStation", "preTrialType", "underSection"
+            "themeMode", "year", "policeStation", "preTrialType", "underSection",
+            "actName", "advocateSearchBy", "caveatSearchType", "caveatee", "wantsOrder"
         )
     )
 
@@ -785,7 +805,7 @@ class AiCourtController(
             put("advocate", stringSchema("Advocate name."))
             put("caseType", stringSchema("Case category."))
             put("stage", stringSchema("Procedural stage."))
-            put("status", enumSchema(listOf("PENDING", "DISPOSED"), "Case status."))
+            put("status", enumSchema(listOf("PENDING", "DISPOSED", "BOTH"), "Case status filter."))
             put("notes", stringSchema("Case notes."))
             put("caseIdOrNumber", stringSchema("Existing case ID, case number, or title."))
             put(
@@ -804,6 +824,11 @@ class AiCourtController(
             put("policeStation", stringSchema("Police station name."))
             put("preTrialType", enumSchema(listOf("REMAND", "BAIL", "APPLICATION"), "Pre-trial type."))
             put("underSection", stringSchema("Act section number."))
+            put("actName", stringSchema("Act or statute name."))
+            put("advocateSearchBy", enumSchema(listOf("ADVOCATE_NAME", "BAR_CODE", "DATE_CASE_LIST"), "Advocate search sub-mode."))
+            put("caveatSearchType", enumSchema(listOf("ANYWHERE", "STARTING_WITH", "SUBORDINATE_COURT", "CAVEAT_NUMBER"), "Caveat search type."))
+            put("caveatee", stringSchema("Optional caveatee name."))
+            put("wantsOrder", JSONObject().put("type", "BOOLEAN").put("description", "Whether user wants order copy/explanation."))
         }
 
         val toolItemSchema = JSONObject()
@@ -874,7 +899,12 @@ class AiCourtController(
                         year = obj.optString("year").takeIf { it.isNotBlank() },
                         policeStation = obj.optString("policeStation").takeIf { it.isNotBlank() },
                         preTrialType = obj.optString("preTrialType").takeIf { it.isNotBlank() },
-                        underSection = obj.optString("underSection").takeIf { it.isNotBlank() }
+                        underSection = obj.optString("underSection").takeIf { it.isNotBlank() },
+                        actName = obj.optString("actName").takeIf { it.isNotBlank() },
+                        advocateSearchBy = obj.optString("advocateSearchBy").takeIf { it.isNotBlank() },
+                        caveatSearchType = obj.optString("caveatSearchType").takeIf { it.isNotBlank() },
+                        caveatee = obj.optString("caveatee").takeIf { it.isNotBlank() },
+                        wantsOrder = if (obj.has("wantsOrder")) obj.optBoolean("wantsOrder") else null
                     )
                 )
             }

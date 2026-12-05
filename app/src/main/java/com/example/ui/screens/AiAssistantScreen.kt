@@ -101,9 +101,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AiChatMessage
 import com.example.data.AiOrderExplanationCard
-import com.example.data.AiPendingCnrLookup
+import com.example.data.AiPendingCaseLookup
 import com.example.data.AppTab
+import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
+import com.example.data.DirectoryCaseRecord
 import com.example.data.ExecutedAction
 import com.example.data.SavedCase
 import com.example.firebase.AppCheckDiagnostics
@@ -125,6 +127,17 @@ fun AiAssistantScreen(
     courtTier: CourtTier,
     currentState: String,
     currentDistrict: String,
+    currentComplex: String,
+    states: List<String>,
+    districts: List<String>,
+    complexes: List<String>,
+    caseTypes: List<String>,
+    policeStations: List<String>,
+    acts: List<String>,
+    isLoadingStates: Boolean,
+    isLoadingDistricts: Boolean,
+    isLoadingComplexes: Boolean,
+    isLoadingComplexMetadata: Boolean,
     savedCases: List<SavedCase>,
     messages: List<AiChatMessage>,
     isBusy: Boolean,
@@ -136,14 +149,27 @@ fun AiAssistantScreen(
     isTestingAiConnection: Boolean,
     aiConnectionTestResult: String?,
     sessionDiagnostics: ECourtsSessionDiagnostics,
-    pendingCnrLookup: AiPendingCnrLookup?,
+    pendingLookup: AiPendingCaseLookup?,
     captchaBitmap: Bitmap?,
     aiCaptchaInput: String,
     isLoadingCaptcha: Boolean,
+    onSelectState: (String) -> Unit,
+    onSelectDistrict: (String) -> Unit,
+    onSelectComplex: (String) -> Unit,
+    onConfirmLookupCourt: () -> Unit,
+    onUpdateLookupQuery: (String) -> Unit,
+    onUpdateLookupYear: (String) -> Unit,
+    onUpdateLookupStatusFilter: (CaseStatusFilter) -> Unit,
+    onUpdateLookupCaseType: (String) -> Unit,
+    onUpdateLookupPoliceStation: (String) -> Unit,
+    onUpdateLookupAct: (String) -> Unit,
+    onRetryLookupDropdownSync: () -> Unit,
     onAiCaptchaInputChange: (String) -> Unit,
     onRefreshAiCaptcha: () -> Unit,
-    onSubmitAiCnrCaptcha: () -> Unit,
-    onCancelAiCnrLookup: () -> Unit,
+    onSubmitAiLookupCaptcha: () -> Unit,
+    onCancelAiLookup: () -> Unit,
+    onOpenCaseDetailsFromAiResult: (DirectoryCaseRecord) -> Unit,
+    onExplainOrderFromAiResult: (DirectoryCaseRecord) -> Unit,
     onExplainOlderOrder: (String, Int) -> Unit,
     onOpenCaseHistoryByCnr: (String) -> Unit,
     onSendPrompt: (String) -> Unit,
@@ -163,15 +189,17 @@ fun AiAssistantScreen(
         .ifBlank { "Syncing live…" }
 
     val quickCommands = listOf(
-        QuickCommand("Order Copy by CNR", "Get the latest court order copy and explain it for CNR "),
+        QuickCommand("Order by CNR", "Get the latest court order copy and explain it for CNR "),
+        QuickCommand("Search by Party", "Find case details and latest order for party name "),
+        QuickCommand("Search by FIR", "Find case details and order for FIR number "),
+        QuickCommand("Search by Filing No", "Find case details and order for filing number "),
         QuickCommand("Today's Hearings", "Show my cases scheduled for today ($todayIso) and open the calendar"),
         QuickCommand("Prepare Civil Cause List", "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim()),
-        QuickCommand("Live Case Search", "Open live Case Status search by Case Number"),
         QuickCommand("Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}", "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}"),
-        QuickCommand("Add New Case", "Add a new case to My Cases for ${LocalDate.now().plusDays(5).format(DateTimeFormatter.ISO_LOCAL_DATE)}"),
-        QuickCommand("Court Locator", "Open Court Complex Locator"),
-        QuickCommand("Export My Cases", "Open the Export tool so I can back up my cases")
+        QuickCommand("Add New Case", "Add a new case to My Cases for ${LocalDate.now().plusDays(5).format(DateTimeFormatter.ISO_LOCAL_DATE)}")
     )
+
+    val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Search by Filing No")
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -191,7 +219,7 @@ fun AiAssistantScreen(
         }
     }
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length, pendingCnrLookup?.messageId) {
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length, pendingLookup?.messageId, pendingLookup?.step) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -437,18 +465,44 @@ fun AiAssistantScreen(
                 .fillMaxWidth()
         ) {
             items(messages, key = { it.id }) { msg ->
-                val isInlineCaptchaTarget = pendingCnrLookup != null && pendingCnrLookup.messageId == msg.id
+                val isInlineLookupTarget = pendingLookup != null && pendingLookup.messageId == msg.id
                 ChatBubbleItem(
                     message = msg,
                     isAiBusy = isBusy,
-                    inlineCnrLookup = if (isInlineCaptchaTarget) pendingCnrLookup else null,
+                    inlineLookup = if (isInlineLookupTarget) pendingLookup else null,
+                    currentState = currentState,
+                    currentDistrict = currentDistrict,
+                    currentComplex = currentComplex,
+                    states = states,
+                    districts = districts,
+                    complexes = complexes,
+                    caseTypes = caseTypes,
+                    policeStations = policeStations,
+                    acts = acts,
+                    isLoadingStates = isLoadingStates,
+                    isLoadingDistricts = isLoadingDistricts,
+                    isLoadingComplexes = isLoadingComplexes,
+                    isLoadingComplexMetadata = isLoadingComplexMetadata,
                     captchaBitmap = captchaBitmap,
                     aiCaptchaInput = aiCaptchaInput,
                     isLoadingCaptcha = isLoadingCaptcha,
+                    onSelectState = onSelectState,
+                    onSelectDistrict = onSelectDistrict,
+                    onSelectComplex = onSelectComplex,
+                    onConfirmLookupCourt = onConfirmLookupCourt,
+                    onUpdateLookupQuery = onUpdateLookupQuery,
+                    onUpdateLookupYear = onUpdateLookupYear,
+                    onUpdateLookupStatusFilter = onUpdateLookupStatusFilter,
+                    onUpdateLookupCaseType = onUpdateLookupCaseType,
+                    onUpdateLookupPoliceStation = onUpdateLookupPoliceStation,
+                    onUpdateLookupAct = onUpdateLookupAct,
+                    onRetryLookupDropdownSync = onRetryLookupDropdownSync,
                     onAiCaptchaInputChange = onAiCaptchaInputChange,
                     onRefreshAiCaptcha = onRefreshAiCaptcha,
-                    onSubmitAiCnrCaptcha = onSubmitAiCnrCaptcha,
-                    onCancelAiCnrLookup = onCancelAiCnrLookup,
+                    onSubmitAiLookupCaptcha = onSubmitAiLookupCaptcha,
+                    onCancelAiLookup = onCancelAiLookup,
+                    onOpenCaseDetailsFromAiResult = onOpenCaseDetailsFromAiResult,
+                    onExplainOrderFromAiResult = onExplainOrderFromAiResult,
                     onExplainOlderOrder = onExplainOlderOrder,
                     onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
                     onActionClick = { action ->
@@ -474,7 +528,7 @@ fun AiAssistantScreen(
                 AssistChip(
                     onClick = {
                         if (!isBusy) {
-                            if (cmd.label == "Order Copy by CNR") {
+                            if (cmd.label in prefillChipLabels) {
                                 inputText = cmd.prompt
                             } else {
                                 onSendPrompt(cmd.prompt)
@@ -622,14 +676,40 @@ fun AiAssistantScreen(
 private fun ChatBubbleItem(
     message: AiChatMessage,
     isAiBusy: Boolean,
-    inlineCnrLookup: AiPendingCnrLookup?,
+    inlineLookup: AiPendingCaseLookup?,
+    currentState: String,
+    currentDistrict: String,
+    currentComplex: String,
+    states: List<String>,
+    districts: List<String>,
+    complexes: List<String>,
+    caseTypes: List<String>,
+    policeStations: List<String>,
+    acts: List<String>,
+    isLoadingStates: Boolean,
+    isLoadingDistricts: Boolean,
+    isLoadingComplexes: Boolean,
+    isLoadingComplexMetadata: Boolean,
     captchaBitmap: Bitmap?,
     aiCaptchaInput: String,
     isLoadingCaptcha: Boolean,
+    onSelectState: (String) -> Unit,
+    onSelectDistrict: (String) -> Unit,
+    onSelectComplex: (String) -> Unit,
+    onConfirmLookupCourt: () -> Unit,
+    onUpdateLookupQuery: (String) -> Unit,
+    onUpdateLookupYear: (String) -> Unit,
+    onUpdateLookupStatusFilter: (CaseStatusFilter) -> Unit,
+    onUpdateLookupCaseType: (String) -> Unit,
+    onUpdateLookupPoliceStation: (String) -> Unit,
+    onUpdateLookupAct: (String) -> Unit,
+    onRetryLookupDropdownSync: () -> Unit,
     onAiCaptchaInputChange: (String) -> Unit,
     onRefreshAiCaptcha: () -> Unit,
-    onSubmitAiCnrCaptcha: () -> Unit,
-    onCancelAiCnrLookup: () -> Unit,
+    onSubmitAiLookupCaptcha: () -> Unit,
+    onCancelAiLookup: () -> Unit,
+    onOpenCaseDetailsFromAiResult: (DirectoryCaseRecord) -> Unit,
+    onExplainOrderFromAiResult: (DirectoryCaseRecord) -> Unit,
     onExplainOlderOrder: (String, Int) -> Unit,
     onOpenCaseHistoryByCnr: (String) -> Unit,
     onActionClick: (ExecutedAction) -> Unit,
@@ -780,17 +860,52 @@ private fun ChatBubbleItem(
                 }
             }
 
-            // Inline Official eCourts CAPTCHA Verification Card for AI CNR Order Lookup
-            if (inlineCnrLookup != null) {
-                InlineAiCnrCaptchaCard(
-                    pending = inlineCnrLookup,
+            // Inline Court Confirmation / Live Official eCourts CAPTCHA Card for All 10 Lookup Modes
+            if (inlineLookup != null) {
+                InlineAiCaseLookupCard(
+                    pending = inlineLookup,
+                    currentState = currentState,
+                    currentDistrict = currentDistrict,
+                    currentComplex = currentComplex,
+                    states = states,
+                    districts = districts,
+                    complexes = complexes,
+                    caseTypes = caseTypes,
+                    policeStations = policeStations,
+                    acts = acts,
+                    isLoadingStates = isLoadingStates,
+                    isLoadingDistricts = isLoadingDistricts,
+                    isLoadingComplexes = isLoadingComplexes,
+                    isLoadingComplexMetadata = isLoadingComplexMetadata,
                     captchaBitmap = captchaBitmap,
                     captchaInput = aiCaptchaInput,
                     isLoadingCaptcha = isLoadingCaptcha,
+                    onSelectState = onSelectState,
+                    onSelectDistrict = onSelectDistrict,
+                    onSelectComplex = onSelectComplex,
+                    onConfirmCourt = onConfirmLookupCourt,
+                    onUpdateQuery = onUpdateLookupQuery,
+                    onUpdateYear = onUpdateLookupYear,
+                    onUpdateStatusFilter = onUpdateLookupStatusFilter,
+                    onUpdateCaseType = onUpdateLookupCaseType,
+                    onUpdatePoliceStation = onUpdateLookupPoliceStation,
+                    onUpdateAct = onUpdateLookupAct,
+                    onRetryDropdownSync = onRetryLookupDropdownSync,
                     onCaptchaInputChange = onAiCaptchaInputChange,
                     onRefreshCaptcha = onRefreshAiCaptcha,
-                    onSubmit = onSubmitAiCnrCaptcha,
-                    onCancel = onCancelAiCnrLookup
+                    onSubmit = onSubmitAiLookupCaptcha,
+                    onCancel = onCancelAiLookup
+                )
+            }
+
+            // Multi-Case Search Results Picker Card (Zero Extra CAPTCHA)
+            val resultsCard = message.searchResultsCard
+            if (resultsCard != null) {
+                AiCaseSearchResultsCardView(
+                    card = resultsCard,
+                    isAiBusy = isAiBusy,
+                    onOpenCaseDetails = onOpenCaseDetailsFromAiResult,
+                    onExplainOrder = onExplainOrderFromAiResult
                 )
             }
 
@@ -808,195 +923,6 @@ private fun ChatBubbleItem(
                     },
                     onNotify = onNotify
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlineAiCnrCaptchaCard(
-    pending: AiPendingCnrLookup,
-    captchaBitmap: Bitmap?,
-    captchaInput: String,
-    isLoadingCaptcha: Boolean,
-    onCaptchaInputChange: (String) -> Unit,
-    onRefreshCaptcha: () -> Unit,
-    onSubmit: () -> Unit,
-    onCancel: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("ai_inline_cnr_captcha_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.VerifiedUser,
-                        contentDescription = "Official eCourts Verification",
-                        tint = EmeraldGrant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "Official eCourts CAPTCHA",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Auto-filled CNR: ${pending.cnrNumber}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onCancel,
-                    enabled = !pending.isSubmitting,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("ai_cancel_cnr_captcha_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Cancel CNR Lookup",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when {
-                            isLoadingCaptcha -> CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.dp
-                            )
-                            captchaBitmap != null -> Image(
-                                bitmap = captchaBitmap.asImageBitmap(),
-                                contentDescription = "Live eCourts CAPTCHA image",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
-                            else -> Text(
-                                text = "Tap refresh to load CAPTCHA",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.DarkGray
-                            )
-                        }
-                    }
-                }
-                IconButton(
-                    onClick = onRefreshCaptcha,
-                    enabled = !isLoadingCaptcha && !pending.isSubmitting,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("ai_refresh_cnr_captcha_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Refresh eCourts CAPTCHA"
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = captchaInput,
-                onValueChange = onCaptchaInputChange,
-                placeholder = { Text("Type CAPTCHA characters shown above") },
-                singleLine = true,
-                enabled = !pending.isSubmitting,
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_inline_captcha_input")
-            )
-
-            if (!pending.errorMessage.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = pending.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
-                }
-            }
-
-            Button(
-                onClick = onSubmit,
-                enabled = !pending.isSubmitting && captchaInput.isNotBlank(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = JudicialNavy,
-                    contentColor = OnJudicialNavy
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("ai_submit_cnr_captcha_button")
-            ) {
-                if (pending.isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = BurnishedGold
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Fetching Live Case & Order…")
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = null,
-                        tint = BurnishedGold,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Fetch Order & Explain", fontWeight = FontWeight.SemiBold)
-                }
             }
         }
     }

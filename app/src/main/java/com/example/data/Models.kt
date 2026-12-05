@@ -458,6 +458,46 @@ data class AiOrderExplanationCard(
     val allOrders: List<AiOrderOfferItem> = emptyList()
 )
 
+enum class AiLookupStep {
+    AWAITING_COURT_CONFIRMATION,
+    SYNCING_DROPDOWNS,
+    AWAITING_CAPTCHA
+}
+
+data class AiPendingCaseLookup(
+    val messageId: String,
+    val mode: CaseSearchMode,
+    val courtTier: CourtTier = CourtTier.DISTRICT_COURT,
+    val step: AiLookupStep = AiLookupStep.AWAITING_CAPTCHA,
+    val query: String = "",
+    val year: String = LocalDate.now().year.toString(),
+    val caseType: String = "",
+    val caseTypeCode: String = "",
+    val policeStation: String = "",
+    val policeStationCode: String = "",
+    val actName: String = "",
+    val actCode: String = "",
+    val underSection: String = "",
+    val statusFilter: CaseStatusFilter = CaseStatusFilter.PENDING,
+    val firType: FirType = FirType.I,
+    val preTrialType: PreTrialType = PreTrialType.REMAND,
+    val advocateSearchBy: AdvocateSearchBy = AdvocateSearchBy.ADVOCATE_NAME,
+    val advocateDateDisplay: String = LocalDate.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy")),
+    val caveatSearchType: CaveatSearchType = CaveatSearchType.ANYWHERE,
+    val caveateeText: String = "",
+    val wantsOrderExplanation: Boolean = true,
+    val requestedOrderHint: String? = null,
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null
+)
+
+data class AiCaseSearchResultsCard(
+    val modeTitle: String,
+    val summaryText: String,
+    val courtLabel: String,
+    val records: List<DirectoryCaseRecord>
+)
+
 data class AiPendingCnrLookup(
     val messageId: String,
     val cnrNumber: String,
@@ -475,6 +515,7 @@ data class AiChatMessage(
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
     val orderCard: AiOrderExplanationCard? = null,
+    val searchResultsCard: AiCaseSearchResultsCard? = null,
     val pendingCnrLookupCnr: String? = null
 )
 
