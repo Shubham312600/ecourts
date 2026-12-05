@@ -208,6 +208,97 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CalendarReminder": {
+      "title": "CalendarReminder",
+      "description": "A user-created or AI-created custom calendar reminder with date, completion time, optional notes, and checkbox completion state.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Reminder task title."
+        },
+        "dateIso": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD on the calendar."
+        },
+        "timeText": {
+          "type": "string",
+          "description": "Normalized 24-hour completion time HH:mm."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional reminder details or preparation notes."
+        },
+        "isCompleted": {
+          "type": "boolean",
+          "description": "Whether the reminder task checkbox has been checked as completed."
+        },
+        "completedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the reminder was completed."
+        },
+        "createdAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when created."
+        },
+        "updatedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "dateIso",
+        "timeText",
+        "isCompleted",
+        "createdAtMillis",
+        "updatedAtMillis"
+      ]
+    },
+    "AiChatSession": {
+      "title": "AiChatSession",
+      "description": "A persisted AI Command Center conversation session that can be reopened or queried later.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short title derived from the first user prompt."
+        },
+        "preview": {
+          "type": "string",
+          "description": "Snippet of the latest conversation message."
+        },
+        "messagesJson": {
+          "type": "string",
+          "description": "Serialized JSON array of chat messages in this session."
+        },
+        "createdAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when created."
+        },
+        "updatedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "preview",
+        "messagesJson",
+        "createdAtMillis",
+        "updatedAtMillis"
+      ]
     }
   },
   "firestore": {
@@ -228,6 +319,18 @@
         "$ref": "#/entities/CalendarHoliday"
       },
       "description": "Owner-isolated subcollection storing user-marked court holidays keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": {
+        "$ref": "#/entities/CalendarReminder"
+      },
+      "description": "Owner-isolated subcollection storing user-created calendar reminders with completion status."
+    },
+    "/users/{userId}/chatSessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/AiChatSession"
+      },
+      "description": "Owner-isolated subcollection storing persisted AI Command Center chat sessions."
     }
   }
 }

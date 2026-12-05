@@ -29,17 +29,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WarningAmber
@@ -49,6 +55,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -75,10 +82,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CalendarHoliday
+import com.example.data.CalendarReminder
 import com.example.data.CaseStatus
 import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
@@ -99,6 +108,8 @@ import com.example.ui.theme.OnJudicialNavy
 import com.example.ui.theme.PremiumNavy
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.TurquoiseAccent
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -109,6 +120,7 @@ import java.util.Locale
 fun MyCasesScreen(
     casesState: UiState<List<SavedCase>>,
     holidays: List<CalendarHoliday>,
+    reminders: List<CalendarReminder> = emptyList(),
     subView: MyCasesSubView,
     groupBy: MyCasesGroupBy,
     selectedCalendarDate: LocalDate,
@@ -125,6 +137,9 @@ fun MyCasesScreen(
     onDeleteSelected: () -> Unit,
     onRefreshSync: () -> Unit,
     onOpenAddCase: (String?) -> Unit,
+    onOpenAddReminder: (String?, CalendarReminder?) -> Unit = { _, _ -> },
+    onToggleReminderCompleted: (String) -> Unit = {},
+    onDeleteReminder: (String) -> Unit = {},
     onOpenCaseDetail: (String) -> Unit,
     onCloseCaseDetail: () -> Unit,
     onUpdateCase: (SavedCase, String?, String?, CaseStatus, String?) -> Unit,
@@ -136,6 +151,7 @@ fun MyCasesScreen(
 ) {
     val allCases = (casesState as? UiState.Success)?.data.orEmpty()
     val detailCase = detailCaseId?.let { id -> allCases.firstOrNull { it.id == id } }
+    var fabExpanded by remember { mutableStateOf(false) }
 
     if (detailCase != null) {
         BackHandler { onCloseCaseDetail() }
@@ -227,6 +243,7 @@ fun MyCasesScreen(
                         MyCasesCalendarContent(
                             cases = allCases,
                             holidays = holidays,
+                            reminders = reminders,
                             selectedDate = selectedCalendarDate,
                             displayedMonth = displayedMonth,
                             onSelectDate = onSelectCalendarDate,
@@ -235,12 +252,21 @@ fun MyCasesScreen(
                             onAddCaseForDate = { date ->
                                 onOpenAddCase(date.format(DateTimeFormatter.ISO_LOCAL_DATE))
                             },
+                            onAddReminderForDate = { date ->
+                                onOpenAddReminder(date.format(DateTimeFormatter.ISO_LOCAL_DATE), null)
+                            },
+                            onEditReminder = { reminder ->
+                                onOpenAddReminder(reminder.dateIso, reminder)
+                            },
+                            onToggleReminderCompleted = onToggleReminderCompleted,
+                            onDeleteReminder = onDeleteReminder,
                             onMarkHoliday = onMarkHoliday,
                             onRemoveHoliday = onRemoveHoliday
                         )
                     } else {
                         MyCasesListContent(
                             cases = allCases,
+                            reminders = reminders,
                             groupBy = groupBy,
                             searchQuery = searchQuery,
                             selectedIdsForDelete = selectedIdsForDelete,
@@ -249,42 +275,123 @@ fun MyCasesScreen(
                             onToggleDeleteSelection = onToggleDeleteSelection,
                             onDeleteSelected = onDeleteSelected,
                             onRefreshSync = onRefreshSync,
-                            onOpenCase = onOpenCaseDetail
+                            onOpenCase = onOpenCaseDetail,
+                            onAddReminder = { onOpenAddReminder(null, null) },
+                            onEditReminder = { onOpenAddReminder(it.dateIso, it) },
+                            onToggleReminderCompleted = onToggleReminderCompleted,
+                            onDeleteReminder = onDeleteReminder
                         )
                     }
                 }
             }
         }
 
-        // Glowing circular deep-navy-to-royal-blue FAB with cyan ring border
-        Box(
+        // Dual-action speed-dial FAB: Add Case + Add Reminder
+        val datePrefill = if (subView == MyCasesSubView.CALENDAR) {
+            selectedCalendarDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        } else null
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 18.dp, bottom = 18.dp)
-                .size(60.dp)
-                .shadow(10.dp, CircleShape, clip = false)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(RoyalBlue, DeepJudicialNavy)
-                    )
-                )
-                .border(2.dp, CyanHighlight, CircleShape)
-                .clickable {
-                    val datePrefill = if (subView == MyCasesSubView.CALENDAR) {
-                        selectedCalendarDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                    } else null
-                    onOpenAddCase(datePrefill)
-                }
-                .testTag("my_cases_add_fab"),
-            contentAlignment = Alignment.Center
+                .padding(end = 18.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = "Add New Case",
-                tint = PureWhite,
-                modifier = Modifier.size(30.dp)
-            )
+            AnimatedVisibility(visible = fabExpanded) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = DeepJudicialNavy,
+                        border = BorderStroke(1.4.dp, CyanHighlight),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable {
+                                fabExpanded = false
+                                onOpenAddReminder(datePrefill, null)
+                            }
+                            .testTag("my_cases_add_reminder_fab_option")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AlarmAdd,
+                                contentDescription = null,
+                                tint = CyanHighlight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Add Reminder",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = RoyalBlue,
+                        border = BorderStroke(1.4.dp, CyanHighlight),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable {
+                                fabExpanded = false
+                                onOpenAddCase(datePrefill)
+                            }
+                            .testTag("my_cases_add_case_fab_option")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Gavel,
+                                contentDescription = null,
+                                tint = PureWhite,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Add Case",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(60.dp)
+                    .shadow(10.dp, CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(RoyalBlue, DeepJudicialNavy)
+                        )
+                    )
+                    .border(2.dp, CyanHighlight, CircleShape)
+                    .clickable { fabExpanded = !fabExpanded }
+                    .testTag("my_cases_add_fab"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (fabExpanded) Icons.Filled.Close else Icons.Filled.Add,
+                    contentDescription = if (fabExpanded) "Close Add Menu" else "Add Case or Reminder",
+                    tint = PureWhite,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
         }
     }
 }
@@ -356,12 +463,17 @@ private fun SubViewToggleButton(
 private fun MyCasesCalendarContent(
     cases: List<SavedCase>,
     holidays: List<CalendarHoliday>,
+    reminders: List<CalendarReminder>,
     selectedDate: LocalDate,
     displayedMonth: YearMonth,
     onSelectDate: (LocalDate) -> Unit,
     onShiftMonth: (Long) -> Unit,
     onOpenCase: (String) -> Unit,
     onAddCaseForDate: (LocalDate) -> Unit,
+    onAddReminderForDate: (LocalDate) -> Unit,
+    onEditReminder: (CalendarReminder) -> Unit,
+    onToggleReminderCompleted: (String) -> Unit,
+    onDeleteReminder: (String) -> Unit,
     onMarkHoliday: (dateIso: String, reason: String, courtScope: String?) -> Unit,
     onRemoveHoliday: (dateIso: String) -> Unit
 ) {
@@ -369,6 +481,9 @@ private fun MyCasesCalendarContent(
 
     val countsByDate = remember(cases) {
         cases.mapNotNull { it.parsedNextHearingDate }.groupingBy { it }.eachCount()
+    }
+    val remindersByDate = remember(reminders) {
+        reminders.mapNotNull { r -> r.parsedDate?.let { it to r } }.groupBy({ it.first }, { it.second })
     }
     val holidaysByDate = remember(holidays) {
         holidays.mapNotNull { h -> h.parsedDate?.let { it to h } }.toMap()
@@ -380,6 +495,11 @@ private fun MyCasesCalendarContent(
     val selectedDateCases = remember(cases, selectedIso) {
         cases.filter { it.nextHearingDate == selectedIso }
     }
+    val selectedDateReminders = remember(reminders, selectedIso) {
+        reminders.filter { it.dateIso == selectedIso }
+            .sortedWith(compareBy<CalendarReminder>({ it.isCompleted }, { it.timeText }))
+    }
+    val pendingRemindersTotal = remember(reminders) { reminders.count { !it.isCompleted } }
     val formattedSelected = selectedDate.format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
     val monthHeader = "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${displayedMonth.year}"
 
@@ -442,7 +562,7 @@ private fun MyCasesCalendarContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$formattedSelected • ${selectedDateCases.size} hearing(s)",
+                                text = "$formattedSelected • ${selectedDateCases.size} hearing(s) • ${selectedDateReminders.size} reminder(s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -592,6 +712,9 @@ private fun MyCasesCalendarContent(
                                         val isSelected = cellDate == selectedDate
                                         val isToday = cellDate == LocalDate.now()
                                         val count = countsByDate[cellDate] ?: 0
+                                        val dayReminders = remindersByDate[cellDate].orEmpty()
+                                        val hasPendingReminder = dayReminders.any { !it.isCompleted }
+                                        val hasOnlyDoneReminders = dayReminders.isNotEmpty() && !hasPendingReminder
                                         val isHoliday = holidaysByDate.containsKey(cellDate)
                                         val cellShape = RoundedCornerShape(12.dp)
 
@@ -634,6 +757,18 @@ private fun MyCasesCalendarContent(
                                                     else -> if (ecColors.isDark) PureWhite else DeepJudicialNavy
                                                 }
                                             )
+                                            if (dayReminders.isNotEmpty()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(3.dp)
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (hasOnlyDoneReminders) SuccessGreen else TurquoiseAccent
+                                                        )
+                                                )
+                                            }
                                             if (count > 0) {
                                                 Box(
                                                     modifier = Modifier
@@ -674,42 +809,58 @@ private fun MyCasesCalendarContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(ecColors.iceSurface.copy(alpha = 0.55f))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.Center,
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
+                                    .size(9.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFF5A623))
                             )
                             Text(
-                                text = "Scheduled Hearings",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
+                                text = "Hearings",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Spacer(modifier = Modifier.width(22.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(TurquoiseAccent)
+                            )
+                            Text(
+                                text = "Reminders ($pendingRemindersTotal)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
                                     .clip(CircleShape)
                                     .background(ErrorRed)
                             )
                             Text(
-                                text = "Court Holiday (${holidays.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
+                                text = "Holiday (${holidays.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -835,6 +986,134 @@ private fun MyCasesCalendarContent(
             }
         }
 
+        // Custom Reminders Card for Selected Date (with interactive completion checkboxes)
+        item(key = "reminders_section_$selectedIso") {
+            val doneCount = selectedDateReminders.count { it.isCompleted }
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, ecColors.cardBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("calendar_reminders_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            JudicialCircleIconBadge(
+                                icon = Icons.Filled.NotificationsActive,
+                                size = 40.dp,
+                                iconSize = 20.dp
+                            )
+                            Column {
+                                Text(
+                                    text = "Reminders — $formattedSelected",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                                )
+                                Text(
+                                    text = if (selectedDateReminders.isEmpty()) {
+                                        "No tasks scheduled yet"
+                                    } else {
+                                        "$doneCount of ${selectedDateReminders.size} completed"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (doneCount == selectedDateReminders.size && selectedDateReminders.isNotEmpty()) {
+                                        SuccessGreen
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = DeepJudicialNavy,
+                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.85f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onAddReminderForDate(selectedDate) }
+                                .testTag("calendar_add_reminder_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AlarmAdd,
+                                    contentDescription = null,
+                                    tint = CyanHighlight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "+ Reminder",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PureWhite
+                                )
+                            }
+                        }
+                    }
+
+                    if (selectedDateReminders.isEmpty()) {
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onAddReminderForDate(selectedDate) }
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AlarmAdd,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "+ Add a Custom Reminder with Time & Checkbox",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
+                            )
+                        }
+                    } else {
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            selectedDateReminders.forEach { reminder ->
+                                CalendarReminderItemRow(
+                                    reminder = reminder,
+                                    showDateBadge = false,
+                                    onToggleComplete = { onToggleReminderCompleted(reminder.id) },
+                                    onEdit = { onEditReminder(reminder) },
+                                    onDelete = { onDeleteReminder(reminder.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Cases scheduled on selected date
         if (selectedDateCases.isEmpty()) {
             item {
@@ -909,8 +1188,158 @@ private fun MyCasesCalendarContent(
 }
 
 @Composable
+private fun CalendarReminderItemRow(
+    reminder: CalendarReminder,
+    showDateBadge: Boolean,
+    onToggleComplete: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val bgColor = if (reminder.isCompleted) {
+        SuccessGreen.copy(alpha = if (ecColors.isDark) 0.16f else 0.08f)
+    } else {
+        ecColors.iceSurface.copy(alpha = if (ecColors.isDark) 0.45f else 0.72f)
+    }
+    val borderColor = if (reminder.isCompleted) {
+        SuccessGreen.copy(alpha = 0.45f)
+    } else {
+        ecColors.cardBorder
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("reminder_row_${reminder.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = reminder.isCompleted,
+                onCheckedChange = { onToggleComplete() },
+                colors = CheckboxDefaults.colors(
+                    checkedColor = SuccessGreen,
+                    uncheckedColor = RoyalBlue,
+                    checkmarkColor = PureWhite
+                ),
+                modifier = Modifier.testTag("reminder_checkbox_${reminder.id}")
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onToggleComplete)
+                    .padding(end = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = reminder.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (reminder.isCompleted) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else if (ecColors.isDark) {
+                        PureWhite
+                    } else {
+                        DeepJudicialNavy
+                    },
+                    textDecoration = if (reminder.isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccessTime,
+                        contentDescription = null,
+                        tint = if (reminder.isCompleted) SuccessGreen else RoyalBlue,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = buildString {
+                            if (showDateBadge) {
+                                append(reminder.dateIso)
+                                append(" • ")
+                            }
+                            append(reminder.formattedTime12h)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (reminder.isCompleted) SuccessGreen else RoyalBlue
+                    )
+                    if (reminder.isCompleted) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SuccessGreen.copy(alpha = 0.16f),
+                            border = BorderStroke(0.8.dp, SuccessGreen.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = SuccessGreen,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Completed",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SuccessGreen
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!reminder.notes.isNullOrBlank()) {
+                    Text(
+                        text = reminder.notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = "Edit Reminder",
+                    tint = RoyalBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "Delete Reminder",
+                    tint = CrimsonDocket,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MyCasesListContent(
     cases: List<SavedCase>,
+    reminders: List<CalendarReminder>,
     groupBy: MyCasesGroupBy,
     searchQuery: String,
     selectedIdsForDelete: Set<String>,
@@ -919,9 +1348,23 @@ private fun MyCasesListContent(
     onToggleDeleteSelection: (String) -> Unit,
     onDeleteSelected: () -> Unit,
     onRefreshSync: () -> Unit,
-    onOpenCase: (String) -> Unit
+    onOpenCase: (String) -> Unit,
+    onAddReminder: () -> Unit,
+    onEditReminder: (CalendarReminder) -> Unit,
+    onToggleReminderCompleted: (String) -> Unit,
+    onDeleteReminder: (String) -> Unit
 ) {
     val expandedSections = remember { mutableStateMapOf<String, Boolean>() }
+    var remindersExpanded by remember { mutableStateOf(true) }
+    val filteredReminders = remember(reminders, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        val list = if (q.isBlank()) reminders else reminders.filter { r ->
+            r.title.lowercase().contains(q) ||
+                (r.notes?.lowercase()?.contains(q) == true) ||
+                r.dateIso.contains(q)
+        }
+        list.sortedWith(compareBy<CalendarReminder>({ it.isCompleted }, { it.dateIso }, { it.timeText }))
+    }
 
     val filtered = remember(cases, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -1045,7 +1488,7 @@ private fun MyCasesListContent(
             }
         }
 
-        if (grouped.isEmpty()) {
+        if (grouped.isEmpty() && filteredReminders.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(32.dp),
                 contentAlignment = Alignment.Center
@@ -1059,11 +1502,11 @@ private fun MyCasesListContent(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "No saved cases yet",
+                        text = "No saved cases or reminders yet",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Tap + to add a case, save from Case Status / Cause List, or ask the AI tab to add one for you.",
+                        text = "Tap + to add a Case or Reminder, save from Case Status / Cause List, or ask the AI tab to add one for you.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -1076,6 +1519,70 @@ private fun MyCasesListContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
+                if (filteredReminders.isNotEmpty()) {
+                    val pendingCount = filteredReminders.count { !it.isCompleted }
+                    item(key = "header_all_reminders") {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = DeepJudicialNavy,
+                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { remindersExpanded = !remindersExpanded }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = CyanHighlight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "My Reminders ($pendingCount pending / ${filteredReminders.size} total)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = onAddReminder,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("+ Add", color = CyanHighlight, fontWeight = FontWeight.Bold)
+                                    }
+                                    Icon(
+                                        imageVector = if (remindersExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        tint = PureWhite
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (remindersExpanded) {
+                        items(filteredReminders, key = { "list_rem_${it.id}" }) { reminder ->
+                            CalendarReminderItemRow(
+                                reminder = reminder,
+                                showDateBadge = true,
+                                onToggleComplete = { onToggleReminderCompleted(reminder.id) },
+                                onEdit = { onEditReminder(reminder) },
+                                onDelete = { onDeleteReminder(reminder.id) }
+                            )
+                        }
+                    }
+                }
+
                 grouped.forEach { (sectionTitle, sectionCases) ->
                     val isExpanded = expandedSections[sectionTitle] ?: true
                     item(key = "header_$sectionTitle") {

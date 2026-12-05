@@ -18,6 +18,7 @@ import com.example.data.AdvocateSearchBy
 import com.example.data.AiCaseSearchResultsCard
 import com.example.data.AiChatAttachment
 import com.example.data.AiChatMessage
+import com.example.data.AiChatSession
 import com.example.data.AiDriveUploadCard
 import com.example.data.AiDriveUploadedFile
 import com.example.data.AiLookupStep
@@ -27,6 +28,7 @@ import com.example.data.AiPendingCaseLookup
 import com.example.data.AiSessionSyncState
 import com.example.data.AppTab
 import com.example.data.CalendarHoliday
+import com.example.data.CalendarReminder
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
 import com.example.data.CaseStatus
@@ -47,12 +49,15 @@ import com.example.data.IndianCourtDirectory
 import com.example.data.InterimOrderEntry
 import com.example.data.LivePortalRequest
 import com.example.data.LocalSettingsStore
+import com.example.data.LocalUserDataStore
 import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
 import com.example.data.PreTrialType
 import com.example.data.SavedCase
 import com.example.data.UiState
 import com.example.data.UserPreferences
+import com.example.data.formatReminderTime12h
+import com.example.data.normalizeReminderTime24h
 import com.example.data.parseCaseStatus
 import com.example.data.parseCourtTier
 import com.example.data.parseThemeMode
@@ -90,9 +95,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
@@ -187,17 +194,23 @@ data class AppUiState(
     val detailCaseId: String? = null,
     val showAddCaseDialog: Boolean = false,
     val addCasePrefillDate: String? = null,
+    val showAddReminderDialog: Boolean = false,
+    val addReminderPrefillDate: String? = null,
+    val editingReminder: CalendarReminder? = null,
+    val reminders: List<CalendarReminder> = emptyList(),
 
     // Drawer tools state
     val activeDrawerDestination: DrawerDestination? = null,
     val locatorSearchQuery: String = "",
 
-    // AI Command Center state
+    // AI Command Center state & Chat History
+    val activeChatSessionId: String = UUID.randomUUID().toString(),
+    val chatSessions: List<AiChatSession> = emptyList(),
     val chatMessages: List<AiChatMessage> = listOf(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI. Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive under your case title folder, count hearings on any date, or mark court holidays on your calendar."
+            text = "Welcome to eCourts AI. Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive, manage custom calendar reminders with checkboxes, or ask about your previous AI chats anytime."
         )
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,
@@ -221,6 +234,7 @@ class ECourtsViewModel(
     private val repository: CasesRepository,
     private val currentUserId: String,
     private val localSettings: LocalSettingsStore? = null,
+    private val localUserDataStore: LocalUserDataStore? = null,
     private val aiController: AiCourtController = AiCourtController(
         personalApiKeyProvider = { localSettings?.getPersonalGeminiApiKey() }
     ),
@@ -346,14 +360,19 @@ class ECourtsViewModel(
     init {
         val savedVaultUri = localSettings?.getCaseVaultTreeUri()
         val savedVaultLabel = localSettings?.getCaseVaultFolderLabel() ?: "Downloads / eCourts AI"
+        val initialReminders = localUserDataStore?.loadReminders(currentUserId).orEmpty()
+        val initialChatSessions = localUserDataStore?.loadChatSessions(currentUserId).orEmpty()
         _uiState.update { st ->
             st.copy(
+                reminders = initialReminders,
+                chatSessions = initialChatSessions,
                 driveState = st.driveState.copy(
                     vaultTreeUri = savedVaultUri,
                     vaultFolderLabel = savedVaultLabel
                 )
             )
         }
+        syncRemindersAndChatsFromCloudBestEffort()
 
         viewModelScope.launch {
             liveClient.sessionDiagnostics.collect { diag ->
@@ -4475,6 +4494,313 @@ class ECourtsViewModel(
         }
     }
 
+    // --- Custom Calendar Reminders (Local-First + Optional Cloud Sync) ---
+
+    private fun syncRemindersAndChatsFromCloudBestEffort() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.fetchRemindersFromCloud(currentUserId).onSuccess { cloudReminders ->
+                if (cloudReminders.isNotEmpty()) {
+                    val mergedMap = linkedMapOf<String, CalendarReminder>()
+                    _uiState.value.reminders.forEach { mergedMap[it.id] = it }
+                    cloudReminders.forEach { cloud ->
+                        val existing = mergedMap[cloud.id]
+                        if (existing == null || cloud.updatedAtMillis > existing.updatedAtMillis) {
+                            mergedMap[cloud.id] = cloud
+                        }
+                    }
+                    val merged = mergedMap.values.sortedWith(
+                        compareBy<CalendarReminder>({ it.dateIso }, { it.timeText }, { it.createdAtMillis })
+                    )
+                    localUserDataStore?.saveReminders(currentUserId, merged)
+                    _uiState.update { it.copy(reminders = merged) }
+                }
+            }
+            repository.fetchChatSessionsFromCloud(currentUserId).onSuccess { cloudSessions ->
+                if (cloudSessions.isNotEmpty()) {
+                    val mergedMap = linkedMapOf<String, AiChatSession>()
+                    _uiState.value.chatSessions.forEach { mergedMap[it.id] = it }
+                    cloudSessions.forEach { cloud ->
+                        val existing = mergedMap[cloud.id]
+                        if (existing == null || cloud.updatedAtMillis > existing.updatedAtMillis) {
+                            mergedMap[cloud.id] = cloud
+                        }
+                    }
+                    val merged = mergedMap.values.sortedByDescending { it.updatedAtMillis }
+                    localUserDataStore?.saveChatSessions(currentUserId, merged)
+                    _uiState.update { it.copy(chatSessions = merged) }
+                }
+            }
+        }
+    }
+
+    fun openAddReminderDialog(
+        prefillDateIso: String? = null,
+        existing: CalendarReminder? = null
+    ) {
+        _uiState.update {
+            it.copy(
+                showAddReminderDialog = true,
+                addReminderPrefillDate = existing?.dateIso ?: prefillDateIso ?: it.selectedCalendarDate.format(DateTimeFormatter.ISO_LOCAL_DATE),
+                editingReminder = existing
+            )
+        }
+    }
+
+    fun closeAddReminderDialog() {
+        _uiState.update {
+            it.copy(
+                showAddReminderDialog = false,
+                addReminderPrefillDate = null,
+                editingReminder = null
+            )
+        }
+    }
+
+    fun saveReminder(
+        title: String,
+        dateIso: String,
+        timeText: String,
+        notes: String? = null,
+        existingId: String? = null
+    ) {
+        val cleanTitle = title.trim().take(200)
+        if (cleanTitle.isBlank()) {
+            showMessage("Please enter a reminder title.")
+            return
+        }
+        val cleanDate = parseFlexibleIsoDate(dateIso)
+        if (cleanDate == null) {
+            showMessage("Please enter a valid date (YYYY-MM-DD).")
+            return
+        }
+        val cleanTime = normalizeReminderTime24h(timeText)
+        val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000)
+        val now = System.currentTimeMillis()
+        val existing = existingId?.let { id -> _uiState.value.reminders.firstOrNull { it.id == id } }
+        val reminder = if (existing != null) {
+            existing.copy(
+                title = cleanTitle,
+                dateIso = cleanDate,
+                timeText = cleanTime,
+                notes = cleanNotes,
+                updatedAtMillis = now
+            )
+        } else {
+            CalendarReminder(
+                id = UUID.randomUUID().toString(),
+                userId = currentUserId,
+                title = cleanTitle,
+                dateIso = cleanDate,
+                timeText = cleanTime,
+                notes = cleanNotes,
+                isCompleted = false,
+                completedAtMillis = null,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        }
+
+        val updatedList = (_uiState.value.reminders.filterNot { it.id == reminder.id } + reminder)
+            .sortedWith(compareBy<CalendarReminder>({ it.dateIso }, { it.timeText }, { it.createdAtMillis }))
+
+        _uiState.update {
+            it.copy(
+                reminders = updatedList,
+                showAddReminderDialog = false,
+                addReminderPrefillDate = null,
+                editingReminder = null
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveReminders(currentUserId, updatedList)
+            repository.upsertReminderInCloud(currentUserId, reminder)
+        }
+        val verb = if (existing != null) "Updated" else "Added"
+        showMessage("$verb reminder \"$cleanTitle\" for $cleanDate at ${reminder.formattedTime12h}.")
+    }
+
+    fun toggleReminderCompleted(reminderId: String, completed: Boolean? = null) {
+        val existing = _uiState.value.reminders.firstOrNull { it.id == reminderId } ?: return
+        val nextDone = completed ?: !existing.isCompleted
+        val now = System.currentTimeMillis()
+        val updated = existing.copy(
+            isCompleted = nextDone,
+            completedAtMillis = if (nextDone) now else null,
+            updatedAtMillis = now
+        )
+        val updatedList = _uiState.value.reminders.map { if (it.id == reminderId) updated else it }
+        _uiState.update { it.copy(reminders = updatedList) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveReminders(currentUserId, updatedList)
+            repository.upsertReminderInCloud(currentUserId, updated)
+        }
+        showMessage(
+            if (nextDone) "Completed reminder: ${updated.title}"
+            else "Marked reminder pending: ${updated.title}"
+        )
+    }
+
+    fun deleteReminder(reminderId: String) {
+        val existing = _uiState.value.reminders.firstOrNull { it.id == reminderId } ?: return
+        val updatedList = _uiState.value.reminders.filterNot { it.id == reminderId }
+        _uiState.update { it.copy(reminders = updatedList) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveReminders(currentUserId, updatedList)
+            repository.deleteReminderInCloud(currentUserId, reminderId)
+        }
+        showMessage("Deleted reminder: ${existing.title}")
+    }
+
+    private fun findReminder(lookup: String): CalendarReminder? {
+        val q = lookup.trim()
+        if (q.isBlank()) return null
+        val list = _uiState.value.reminders
+        return list.firstOrNull { it.id.equals(q, ignoreCase = true) }
+            ?: list.firstOrNull { it.title.equals(q, ignoreCase = true) }
+            ?: list.firstOrNull { it.title.contains(q, ignoreCase = true) }
+            ?: list.firstOrNull { (it.notes ?: "").contains(q, ignoreCase = true) }
+    }
+
+    // --- Persistent AI Chat History Sessions ---
+
+    private fun defaultWelcomeMessage(): AiChatMessage = AiChatMessage(
+        id = "welcome",
+        isUser = false,
+        text = "Welcome to eCourts AI. Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive, manage custom calendar reminders with checkboxes, or ask about your previous AI chats anytime."
+    )
+
+    private fun persistCurrentChatSession() {
+        val st = _uiState.value
+        val meaningfulMessages = st.chatMessages.filter { it.id != "welcome" && !it.isStreaming }
+        if (meaningfulMessages.isEmpty()) return
+
+        val firstUserText = meaningfulMessages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
+        val lastText = meaningfulMessages.lastOrNull()?.text?.trim().orEmpty()
+        val title = firstUserText
+            .replace(Regex("\\s+"), " ")
+            .take(64)
+            .ifBlank { "AI Chat Session" }
+        val preview = lastText
+            .replace(Regex("\\s+"), " ")
+            .take(140)
+        val now = System.currentTimeMillis()
+        val existing = st.chatSessions.firstOrNull { it.id == st.activeChatSessionId }
+        val session = AiChatSession(
+            id = st.activeChatSessionId,
+            userId = currentUserId,
+            title = existing?.title?.takeIf { it.isNotBlank() && it != "New AI Chat" } ?: title,
+            preview = preview,
+            createdAtMillis = existing?.createdAtMillis ?: now,
+            updatedAtMillis = now,
+            messages = st.chatMessages.filterNot { it.isStreaming }
+        )
+        val updatedSessions = (st.chatSessions.filterNot { it.id == session.id } + session)
+            .sortedByDescending { it.updatedAtMillis }
+        _uiState.update { it.copy(chatSessions = updatedSessions) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveChatSessions(currentUserId, updatedSessions)
+            repository.upsertChatSessionInCloud(currentUserId, session)
+        }
+    }
+
+    fun startNewAiChat() {
+        persistCurrentChatSession()
+        conversationHistory.clear()
+        _uiState.update {
+            it.copy(
+                activeChatSessionId = UUID.randomUUID().toString(),
+                chatMessages = listOf(defaultWelcomeMessage()),
+                pendingAiLookup = null,
+                pendingAiAttachments = emptyList(),
+                aiCaptchaInput = "",
+                activeTab = AppTab.AI,
+                activeDrawerDestination = null,
+                activeCaseHistory = null
+            )
+        }
+        showMessage("Started a new AI chat. Previous chat saved in history.")
+    }
+
+    fun openChatSession(sessionId: String) {
+        val target = _uiState.value.chatSessions.firstOrNull { it.id == sessionId } ?: return
+        if (target.id != _uiState.value.activeChatSessionId) {
+            persistCurrentChatSession()
+        }
+        val restoredMessages = if (target.messages.isEmpty()) {
+            listOf(defaultWelcomeMessage())
+        } else {
+            target.messages
+        }
+        conversationHistory.clear()
+        restoredMessages
+            .filter { it.id != "welcome" && it.text.isNotBlank() }
+            .takeLast(16)
+            .forEach { msg ->
+                val role = if (msg.isUser) "user" else "model"
+                conversationHistory.add(content(role) { text(msg.text.take(2500)) })
+            }
+        _uiState.update {
+            it.copy(
+                activeChatSessionId = target.id,
+                chatMessages = restoredMessages,
+                pendingAiLookup = null,
+                pendingAiAttachments = emptyList(),
+                aiCaptchaInput = "",
+                activeTab = AppTab.AI,
+                activeDrawerDestination = null,
+                activeCaseHistory = null
+            )
+        }
+    }
+
+    fun deleteChatSession(sessionId: String) {
+        val st = _uiState.value
+        val updatedSessions = st.chatSessions.filterNot { it.id == sessionId }
+        val deletingActive = st.activeChatSessionId == sessionId
+        if (deletingActive) {
+            conversationHistory.clear()
+        }
+        _uiState.update {
+            it.copy(
+                chatSessions = updatedSessions,
+                activeChatSessionId = if (deletingActive) UUID.randomUUID().toString() else it.activeChatSessionId,
+                chatMessages = if (deletingActive) listOf(defaultWelcomeMessage()) else it.chatMessages
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveChatSessions(currentUserId, updatedSessions)
+            repository.deleteChatSessionInCloud(currentUserId, sessionId)
+        }
+        showMessage("Removed chat from history.")
+    }
+
+    fun askAiAboutChatSession(session: AiChatSession, context: Context? = null) {
+        val prompt = "Summarize my previous chat titled \"${session.title}\" and highlight any key findings, dates, or follow-up actions."
+        sendAiPrompt(prompt, context)
+    }
+
+    private fun findChatSession(lookup: String): AiChatSession? {
+        val q = lookup.trim()
+        val sessions = _uiState.value.chatSessions
+        if (sessions.isEmpty()) return null
+        if (q.isBlank() || q.equals("last", true) || q.equals("latest", true) || q.equals("previous", true)) {
+            return sessions.firstOrNull { it.id != _uiState.value.activeChatSessionId } ?: sessions.firstOrNull()
+        }
+        return sessions.firstOrNull { it.id.equals(q, ignoreCase = true) }
+            ?: sessions.firstOrNull { it.title.equals(q, ignoreCase = true) }
+            ?: sessions.firstOrNull { it.title.contains(q, ignoreCase = true) }
+            ?: sessions.firstOrNull { s ->
+                s.preview.contains(q, ignoreCase = true) ||
+                    s.messages.any { it.text.contains(q, ignoreCase = true) }
+            }
+    }
+
+    private fun formatEpochDateTime(millis: Long): String = runCatching {
+        Instant.ofEpochMilli(millis)
+            .atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a"))
+    }.getOrDefault("")
+
     private fun parseFlexibleIsoDate(raw: String?): String? {
         val text = raw?.trim().orEmpty()
         if (text.isBlank()) return null
@@ -4766,7 +5092,16 @@ class ECourtsViewModel(
                         "countCasesOnDate",
                         "markCalendarHoliday",
                         "removeCalendarHoliday",
-                        "listCalendarHolidays"
+                        "listCalendarHolidays",
+                        "addReminder",
+                        "listReminders",
+                        "toggleReminderComplete",
+                        "updateReminder",
+                        "deleteReminder",
+                        "listChatHistory",
+                        "readChatSession",
+                        "openChatSession",
+                        "startNewChat"
                     )
                 }
 
@@ -4843,6 +5178,7 @@ class ECourtsViewModel(
                 )
             } finally {
                 _uiState.update { it.copy(isAiBusy = false) }
+                persistCurrentChatSession()
             }
         }
     }
@@ -4890,6 +5226,18 @@ class ECourtsViewModel(
             "- ${h.dateIso}: ${h.reason}${h.courtScope?.let { " ($it)" } ?: ""}"
         }.ifBlank { "No court holidays marked yet." }
 
+        val reminders = st.reminders
+        val pendingRemindersCount = reminders.count { !it.isCompleted }
+        val remindersBrief = reminders.take(35).joinToString("\n") { r ->
+            val stateLabel = if (r.isCompleted) "COMPLETED" else "PENDING"
+            "- [${r.id}] [$stateLabel] ${r.dateIso} ${r.formattedTime12h} | ${r.title}${r.notes?.let { " | Notes: $it" } ?: ""}"
+        }.ifBlank { "No custom reminders created yet." }
+
+        val pastChatsBrief = st.chatSessions.take(15).joinToString("\n") { s ->
+            val activeTag = if (s.id == st.activeChatSessionId) " (CURRENT)" else ""
+            "- [${s.id}]$activeTag \"${s.title}\" (${formatEpochDateTime(s.updatedAtMillis)}, ${s.totalMessageCount} msgs) — ${s.preview.take(90)}"
+        }.ifBlank { "No previous chat sessions saved yet." }
+
         val cachedCasesBrief = aiFetchedHistoriesByCnr.values.distinctBy { it.cnrNumber.ifBlank { it.registrationNumber } }
             .takeLast(6)
             .joinToString("\n") { rec ->
@@ -4924,6 +5272,10 @@ class ECourtsViewModel(
             Saved Cases Count: ${cases.size} (Today's Hearings: ${todaysCases.size})
             Saved Cases:
             $caseListBrief
+            Custom Calendar Reminders (${reminders.size} total, $pendingRemindersCount pending):
+            $remindersBrief
+            Previous AI Chat History Sessions (${st.chatSessions.size} saved):
+            $pastChatsBrief
             Marked Court Holidays (${holidays.size}):
             $holidaysBrief
             Currently Loaded Live Cause List (${st.causeListResults.size} total):
@@ -6097,6 +6449,229 @@ class ECourtsViewModel(
                     val err = res.exceptionOrNull()?.localizedMessage ?: "Failed to save preferences"
                     ExecutedAction(call.functionName, "Preferences Failed", err) to "Failed to update preferences: $err"
                 }
+            }
+
+            "addReminder" -> {
+                val title = listOfNotNull(call.title, call.query, call.reason)
+                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                if (title.isBlank()) {
+                    ExecutedAction(call.functionName, "Title Needed", "Specify what to remind you about.") to
+                        "Please specify a title for the reminder (for example, 'File Vakalatnama tomorrow at 10:30 AM')."
+                } else {
+                    val targetDate = parseFlexibleIsoDate(call.date) ?: LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                    val targetTime = normalizeReminderTime24h(call.time)
+                    saveReminder(
+                        title = title,
+                        dateIso = targetDate,
+                        timeText = targetTime,
+                        notes = call.notes
+                    )
+                    runCatching { LocalDate.parse(targetDate, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()?.let { parsed ->
+                        _uiState.update {
+                            it.copy(
+                                selectedCalendarDate = parsed,
+                                displayedMonth = YearMonth.from(parsed)
+                            )
+                        }
+                    }
+                    val prettyTime = formatReminderTime12h(targetTime)
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Reminder Added",
+                        detail = "$title • $targetDate at $prettyTime",
+                        targetTab = AppTab.MY_CASES
+                    ) to "Created custom reminder \"$title\" on $targetDate at $prettyTime (Status: Pending checkbox on your Calendar)."
+                }
+            }
+
+            "listReminders" -> {
+                val startIso = parseFlexibleIsoDate(call.date)
+                val endIso = parseFlexibleIsoDate(call.endDate)
+                val q = call.query?.trim()?.lowercase().orEmpty()
+                val filterMode = call.completedFilter?.uppercase() ?: "ALL"
+                val matched = _uiState.value.reminders.filter { r ->
+                    val statusOk = when (filterMode) {
+                        "PENDING" -> !r.isCompleted
+                        "COMPLETED" -> r.isCompleted
+                        else -> true
+                    }
+                    val dateOk = when {
+                        startIso != null && endIso != null -> r.dateIso >= startIso && r.dateIso <= endIso
+                        startIso != null -> r.dateIso == startIso
+                        else -> true
+                    }
+                    val queryOk = q.isBlank() ||
+                        r.title.lowercase().contains(q) ||
+                        (r.notes?.lowercase()?.contains(q) == true)
+                    statusOk && dateOk && queryOk
+                }
+                val report = if (matched.isEmpty()) {
+                    "No matching reminders found (total reminders: ${_uiState.value.reminders.size})."
+                } else {
+                    "Found ${matched.size} reminder(s): " + matched.take(15).joinToString("; ") { r ->
+                        val mark = if (r.isCompleted) "[Completed]" else "[Pending]"
+                        "$mark ${r.title} on ${r.dateIso} at ${r.formattedTime12h}" +
+                            (r.notes?.let { " ($it)" } ?: "")
+                    }
+                }
+                ExecutedAction(
+                    toolName = call.functionName,
+                    label = "Reminders (${matched.size})",
+                    detail = startIso ?: "All Dates",
+                    targetTab = AppTab.MY_CASES
+                ) to report
+            }
+
+            "toggleReminderComplete" -> {
+                val lookup = listOfNotNull(call.reminderIdOrTitle, call.title, call.query)
+                    .firstOrNull { it.isNotBlank() }.orEmpty()
+                val target = findReminder(lookup)
+                if (target == null) {
+                    ExecutedAction(call.functionName, "Reminder Not Found", "No reminder matched '$lookup'.") to
+                        "Could not find any reminder matching '$lookup'."
+                } else {
+                    val markDone = call.completed ?: !target.isCompleted
+                    toggleReminderCompleted(target.id, markDone)
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = if (markDone) "Reminder Completed" else "Reminder Reopened",
+                        detail = "${target.title} (${target.dateIso} ${target.formattedTime12h})",
+                        targetTab = AppTab.MY_CASES
+                    ) to if (markDone) {
+                        "Checked off reminder \"${target.title}\" (${target.dateIso} at ${target.formattedTime12h}) as Completed."
+                    } else {
+                        "Unchecked reminder \"${target.title}\" (${target.dateIso} at ${target.formattedTime12h}) back to Pending."
+                    }
+                }
+            }
+
+            "updateReminder" -> {
+                val lookup = listOfNotNull(call.reminderIdOrTitle, call.title, call.query)
+                    .firstOrNull { it.isNotBlank() }.orEmpty()
+                val target = findReminder(lookup)
+                if (target == null) {
+                    ExecutedAction(call.functionName, "Reminder Not Found", "No reminder matched '$lookup'.") to
+                        "Could not find any reminder matching '$lookup' to update."
+                } else {
+                    val newTitle = call.title?.takeIf { it.isNotBlank() } ?: target.title
+                    val newDate = parseFlexibleIsoDate(call.date) ?: target.dateIso
+                    val newTime = if (!call.time.isNullOrBlank()) normalizeReminderTime24h(call.time) else target.timeText
+                    val newNotes = call.notes ?: target.notes
+                    saveReminder(
+                        title = newTitle,
+                        dateIso = newDate,
+                        timeText = newTime,
+                        notes = newNotes,
+                        existingId = target.id
+                    )
+                    val prettyTime = formatReminderTime12h(newTime)
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Updated Reminder",
+                        detail = "$newTitle • $newDate at $prettyTime",
+                        targetTab = AppTab.MY_CASES
+                    ) to "Updated reminder \"$newTitle\" to $newDate at $prettyTime."
+                }
+            }
+
+            "deleteReminder" -> {
+                val lookup = listOfNotNull(call.reminderIdOrTitle, call.title, call.query)
+                    .firstOrNull { it.isNotBlank() }.orEmpty()
+                val target = findReminder(lookup)
+                if (target == null) {
+                    ExecutedAction(call.functionName, "Reminder Not Found", "No reminder matched '$lookup'.") to
+                        "Could not find any reminder matching '$lookup' to delete."
+                } else {
+                    deleteReminder(target.id)
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Deleted Reminder",
+                        detail = "${target.title} (${target.dateIso})",
+                        targetTab = AppTab.MY_CASES
+                    ) to "Deleted reminder \"${target.title}\" (${target.dateIso} at ${target.formattedTime12h})."
+                }
+            }
+
+            "listChatHistory" -> {
+                val q = call.query?.trim()?.lowercase().orEmpty()
+                val sessions = _uiState.value.chatSessions.filter { s ->
+                    q.isBlank() ||
+                        s.title.lowercase().contains(q) ||
+                        s.preview.lowercase().contains(q) ||
+                        s.messages.any { it.text.lowercase().contains(q) }
+                }
+                val report = if (sessions.isEmpty()) {
+                    if (q.isBlank()) "No previous AI chat sessions saved yet."
+                    else "No previous AI chat sessions matched '$q'."
+                } else {
+                    "Found ${sessions.size} saved AI chat session(s): " + sessions.take(10).joinToString("\n") { s ->
+                        val matchingSnippet = if (q.isNotBlank()) {
+                            s.messages.firstOrNull { it.text.lowercase().contains(q) }?.text?.take(120) ?: s.preview.take(100)
+                        } else {
+                            s.preview.take(100)
+                        }
+                        "- \"${s.title}\" (${formatEpochDateTime(s.updatedAtMillis)}, ${s.totalMessageCount} msgs): $matchingSnippet"
+                    }
+                }
+                ExecutedAction(
+                    toolName = call.functionName,
+                    label = "Searched Chat History (${sessions.size})",
+                    detail = if (q.isBlank()) "All saved AI chats" else "Query: $q",
+                    targetTab = AppTab.AI
+                ) to report
+            }
+
+            "readChatSession" -> {
+                val lookup = listOfNotNull(call.chatSessionIdOrTitle, call.title, call.query)
+                    .firstOrNull { it.isNotBlank() }.orEmpty()
+                val target = findChatSession(lookup)
+                if (target == null) {
+                    ExecutedAction(call.functionName, "Chat Not Found", "No saved chat matched '$lookup'.") to
+                        "No previous AI chat session matched '$lookup'."
+                } else {
+                    val transcript = target.messages
+                        .filter { it.id != "welcome" && it.text.isNotBlank() }
+                        .takeLast(14)
+                        .joinToString("\n") { m ->
+                            val speaker = if (m.isUser) "User" else "eCourts AI"
+                            "$speaker: ${m.text.take(450)}"
+                        }
+                        .ifBlank { "Session has no recorded messages." }
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Read Past Chat",
+                        detail = "${target.title} (${formatEpochDateTime(target.updatedAtMillis)})",
+                        targetTab = AppTab.AI
+                    ) to "Transcript of previous chat \"${target.title}\" (${formatEpochDateTime(target.updatedAtMillis)}):\n$transcript"
+                }
+            }
+
+            "openChatSession" -> {
+                val lookup = listOfNotNull(call.chatSessionIdOrTitle, call.title, call.query)
+                    .firstOrNull { it.isNotBlank() }.orEmpty()
+                val target = findChatSession(lookup)
+                if (target == null) {
+                    ExecutedAction(call.functionName, "Chat Not Found", "No saved chat matched '$lookup'.") to
+                        "Could not find a previous AI chat matching '$lookup' to open."
+                } else {
+                    openChatSession(target.id)
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Opened Past Chat",
+                        detail = target.title,
+                        targetTab = AppTab.AI
+                    ) to "Switched to previous AI chat \"${target.title}\" (${formatEpochDateTime(target.updatedAtMillis)})."
+                }
+            }
+
+            "startNewChat" -> {
+                startNewAiChat()
+                ExecutedAction(
+                    toolName = call.functionName,
+                    label = "Started New Chat",
+                    detail = "Previous conversation archived in Chat History",
+                    targetTab = AppTab.AI
+                ) to "Saved your previous conversation to AI Chat History and started a fresh chat."
             }
 
             else -> {

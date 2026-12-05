@@ -98,7 +98,12 @@ data class AiToolCall(
     val newFolderName: String? = null,
     val fileName: String? = null,
     val includeOrderPdf: Boolean? = null,
-    val createSummaryDocx: Boolean? = null
+    val createSummaryDocx: Boolean? = null,
+    val time: String? = null,
+    val reminderIdOrTitle: String? = null,
+    val completed: Boolean? = null,
+    val completedFilter: String? = null,
+    val chatSessionIdOrTitle: String? = null
 )
 
 data class AiCommandPlan(
@@ -142,7 +147,16 @@ class AiCourtController(
         "countCasesOnDate",
         "markCalendarHoliday",
         "removeCalendarHoliday",
-        "listCalendarHolidays"
+        "listCalendarHolidays",
+        "addReminder",
+        "listReminders",
+        "toggleReminderComplete",
+        "updateReminder",
+        "deleteReminder",
+        "listChatHistory",
+        "readChatSession",
+        "openChatSession",
+        "startNewChat"
     )
 
     private val plannerSystemPromptText = """
@@ -179,14 +193,25 @@ class AiCourtController(
         21. markCalendarHoliday(date, reason, courtScope?): Mark a specific ISO date (`YYYY-MM-DD`) as a Court Holiday on the user's cloud-synced My Cases calendar with its reason (e.g. "Holi", "Summer Vacation", "District Bar Resolution") and optional `courtScope` (e.g. "Palwal District Court"). Automatically checks and warns if any saved hearings conflict with that holiday.
         22. removeCalendarHoliday(date): Remove a previously marked Court Holiday from the calendar on ISO date (`YYYY-MM-DD`).
         23. listCalendarHolidays(date?, endDate?): List marked court holidays on the calendar (all upcoming or filtered by date range).
+        24. addReminder(title, date, time?, notes?): Create a custom calendar reminder on ISO date (`YYYY-MM-DD`) with a title, completion time (`time`, e.g. "10:30" or "4:00 PM", defaults to "10:00"), and optional notes. Always use this when the user asks to add/set/create/schedule a reminder or task on any date!
+        25. listReminders(date?, endDate?, query?, completedFilter?): List the user's custom calendar reminders (optionally filtered by date, date range, keyword `query`, or `completedFilter` = ALL / PENDING / COMPLETED).
+        26. toggleReminderComplete(reminderIdOrTitle, completed?): Mark a reminder task as completed (`completed = true`, filling its checkbox) or incomplete (`completed = false`) by matching its ID or title fragment.
+        27. updateReminder(reminderIdOrTitle, title?, date?, time?, notes?): Edit an existing reminder's title, date, completion time, or notes.
+        28. deleteReminder(reminderIdOrTitle): Delete a custom reminder matching its ID or title fragment.
+        29. listChatHistory(query?): Search or list previous AI chat sessions (by keyword, party/case name, or date) so the user can review past discussions.
+        30. readChatSession(chatSessionIdOrTitle): Read the full transcript of a specific previous AI chat session by its ID or title/topic so you can answer questions about what was discussed before.
+        31. openChatSession(chatSessionIdOrTitle): Switch the active AI chat to a previous saved chat session.
+        32. startNewChat(): Save the current conversation to AI Chat History and start a fresh chat session.
 
         Rules:
         - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` whenever the user asks to find case details, check status, get an order copy, or explain an order using Party Name, FIR Number, Filing Number, Case Number, Advocate, Act, Case Type, Caveat, Pre Trial Application, or CNR Number! Stay in AI chat (do NOT call `navigateToTab`).
         - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message. If the user did NOT mention a court/district/state, omit those fields — the app will automatically use the currently active court shown in `[LIVE APP CONTEXT]` and open the CAPTCHA card right away. Do NOT tell the user to confirm the court when an active court is already synced.
         - Whenever the user asks about total number of cases on a date, hearings on a date, or wants to mark/remove/check a holiday on the calendar, ALWAYS call `countCasesOnDate`, `markCalendarHoliday`, `removeCalendarHoliday`, or `listCalendarHolidays` with exact ISO `YYYY-MM-DD` dates computed from Current Date in `[LIVE APP CONTEXT]`.
+        - Whenever the user wants to add, check, list, edit, complete (check off), or delete a reminder/task on any date or time, ALWAYS call `addReminder`, `listReminders`, `toggleReminderComplete`, `updateReminder`, or `deleteReminder` with exact ISO `YYYY-MM-DD` dates computed from Current Date in `[LIVE APP CONTEXT]`.
+        - Whenever the user asks about previous AI chats ("what did we talk about earlier", "show my chat history", "open my previous chat about...", "start a new chat"), ALWAYS call `listChatHistory`, `readChatSession`, `openChatSession`, or `startNewChat`!
         - Whenever the user asks to make a `.docx`, save case details/order to Google Drive, or rename a Drive folder with the case title, ALWAYS call `saveCaseToGoogleDrive` or `renameDriveFolder` directly!
         - Keep `assistantMessage` crisp, authoritative, and natural (2-3 sentences).
-        - Never invent fake cases, fake judge names, or fake database IDs; only reference real data from the live context provided.
+        - Never invent fake cases, fake reminders, fake past chats, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
     """.trimIndent()
 
@@ -316,7 +341,15 @@ class AiCourtController(
             "newFolderName" to Schema.string(description = "New Google Drive folder name (usually Case Title)."),
             "fileName" to Schema.string(description = "Optional file name for Google Drive upload."),
             "includeOrderPdf" to Schema.boolean(description = "Whether to also upload the official court order PDF alongside the DOCX."),
-            "createSummaryDocx" to Schema.boolean(description = "Whether to generate and upload an AI summary DOCX report to Google Drive.")
+            "createSummaryDocx" to Schema.boolean(description = "Whether to generate and upload an AI summary DOCX report to Google Drive."),
+            "time" to Schema.string(description = "Completion time for a calendar reminder e.g. '10:30', '14:00', or '4:30 PM'."),
+            "reminderIdOrTitle" to Schema.string(description = "Existing reminder ID or title fragment to complete, update, or delete."),
+            "completed" to Schema.boolean(description = "True to mark reminder completed (checked), false to mark pending (unchecked)."),
+            "completedFilter" to Schema.enumeration(
+                values = listOf("ALL", "PENDING", "COMPLETED"),
+                description = "Filter for listing reminders."
+            ),
+            "chatSessionIdOrTitle" to Schema.string(description = "Previous AI chat session ID, title, or topic fragment to read or open.")
         ),
         optionalProperties = listOf(
             "courtTier", "tab", "myCasesSubView", "groupBy", "searchMode", "query",
@@ -326,7 +359,8 @@ class AiCourtController(
             "themeMode", "year", "policeStation", "preTrialType", "underSection",
             "actName", "advocateSearchBy", "caveatSearchType", "caveatee", "wantsOrder",
             "endDate", "reason", "courtScope", "folderName", "currentFolderName",
-            "newFolderName", "fileName", "includeOrderPdf", "createSummaryDocx"
+            "newFolderName", "fileName", "includeOrderPdf", "createSummaryDocx",
+            "time", "reminderIdOrTitle", "completed", "completedFilter", "chatSessionIdOrTitle"
         )
     )
 
@@ -1042,6 +1076,11 @@ class AiCourtController(
             put("fileName", stringSchema("Optional file name for Google Drive upload."))
             put("includeOrderPdf", JSONObject().put("type", "BOOLEAN").put("description", "Whether to upload official order PDF with DOCX."))
             put("createSummaryDocx", JSONObject().put("type", "BOOLEAN").put("description", "Whether to generate and upload a summary DOCX."))
+            put("time", stringSchema("Completion time for reminder e.g. '10:30' or '4:30 PM'."))
+            put("reminderIdOrTitle", stringSchema("Existing reminder ID or title fragment."))
+            put("completed", JSONObject().put("type", "BOOLEAN").put("description", "Whether reminder is completed (checked)."))
+            put("completedFilter", enumSchema(listOf("ALL", "PENDING", "COMPLETED"), "Reminder completion filter."))
+            put("chatSessionIdOrTitle", stringSchema("Previous AI chat session ID, title, or topic fragment."))
         }
 
         val toolItemSchema = JSONObject()
@@ -1126,7 +1165,12 @@ class AiCourtController(
                         newFolderName = obj.optString("newFolderName").takeIf { it.isNotBlank() },
                         fileName = obj.optString("fileName").takeIf { it.isNotBlank() },
                         includeOrderPdf = if (obj.has("includeOrderPdf")) obj.optBoolean("includeOrderPdf") else null,
-                        createSummaryDocx = if (obj.has("createSummaryDocx")) obj.optBoolean("createSummaryDocx") else null
+                        createSummaryDocx = if (obj.has("createSummaryDocx")) obj.optBoolean("createSummaryDocx") else null,
+                        time = obj.optString("time").takeIf { it.isNotBlank() },
+                        reminderIdOrTitle = obj.optString("reminderIdOrTitle").takeIf { it.isNotBlank() },
+                        completed = if (obj.has("completed")) obj.optBoolean("completed") else null,
+                        completedFilter = obj.optString("completedFilter").takeIf { it.isNotBlank() },
+                        chatSessionIdOrTitle = obj.optString("chatSessionIdOrTitle").takeIf { it.isNotBlank() }
                     )
                 )
             }

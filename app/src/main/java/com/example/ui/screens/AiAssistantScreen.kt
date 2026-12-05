@@ -44,6 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -52,15 +54,18 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -118,6 +123,7 @@ import com.example.R
 import com.example.data.AiAttachmentKind
 import com.example.data.AiChatAttachment
 import com.example.data.AiChatMessage
+import com.example.data.AiChatSession
 import com.example.data.AiDriveUploadCard
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiPendingCaseLookup
@@ -161,7 +167,11 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TurquoiseAccent
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -240,11 +250,18 @@ fun AiAssistantScreen(
     onNavigateToTab: (AppTab) -> Unit,
     onTestAiConnection: () -> Unit,
     onOpenAiSettings: () -> Unit,
-    onVoiceError: (String) -> Unit
+    onVoiceError: (String) -> Unit,
+    chatSessions: List<AiChatSession> = emptyList(),
+    activeChatSessionId: String = "",
+    onOpenChatSession: (String) -> Unit = {},
+    onStartNewChat: () -> Unit = {},
+    onDeleteChatSession: (String) -> Unit = {},
+    onAskAiAboutChatSession: (AiChatSession) -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
+    var showChatHistoryDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -302,6 +319,18 @@ fun AiAssistantScreen(
             iconTint = DeepJudicialNavy
         ),
         QuickCommand(
+            label = "Add Reminder",
+            prompt = "Add a reminder for $todayIso at 10:00 AM to ",
+            icon = Icons.Filled.NotificationsActive,
+            iconTint = TurquoiseAccent
+        ),
+        QuickCommand(
+            label = "Chat History",
+            prompt = "Show my previous AI chats and summarize what we discussed",
+            icon = Icons.Filled.History,
+            iconTint = RoyalBlue
+        ),
+        QuickCommand(
             label = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
             prompt = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
             icon = Icons.Filled.SwapHoriz,
@@ -309,7 +338,7 @@ fun AiAssistantScreen(
         )
     )
 
-    val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday")
+    val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday", "Add Reminder")
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -376,95 +405,194 @@ fun AiAssistantScreen(
                 drawHeaderCyanWave(w, h)
             }
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 22.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    JudicialGoldenCrest(size = 44.dp)
-                    Box(
-                        modifier = Modifier
-                            .width(1.2.dp)
-                            .height(38.dp)
-                            .background(PureWhite.copy(alpha = 0.48f))
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "AI Command Center",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = PureWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        JudicialGoldenCrest(size = 44.dp)
+                        Box(
+                            modifier = Modifier
+                                .width(1.2.dp)
+                                .height(38.dp)
+                                .background(PureWhite.copy(alpha = 0.48f))
                         )
-                        Text(
-                            text = "${courtTier.label} • $jurisdictionLabel",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PureWhite.copy(alpha = 0.88f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "AI Command Center",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${courtTier.label} • $jurisdictionLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PureWhite.copy(alpha = 0.88f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val hasDiagError = lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (hasDiagError) ErrorRed.copy(alpha = 0.25f) else PureWhite)
+                                .clickable { showDiagnosticsDialog = true }
+                                .testTag("ai_diagnostics_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "AI & App Check Diagnostics",
+                                tint = if (hasDiagError) Color(0xFFFFB4AB) else DeepJudicialNavy,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFF0A2454).copy(alpha = 0.86f),
+                            border = BorderStroke(1.2.dp, Color(0xFF2CD889)),
+                            modifier = Modifier
+                                .clickable { onNavigateToTab(AppTab.MY_CASES) }
+                                .testTag("ai_today_hearings_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF2CE88D))
+                                )
+                                Text(
+                                    text = if (todaysCount > 0) "$todaysCount Today" else "Today",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF56F5AB)
+                                )
+                            }
+                        }
                     }
                 }
 
+                // Chat History & New Chat action bar inside the Judicial AI banner
+                val activeSession = chatSessions.firstOrNull { it.id == activeChatSessionId }
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val hasDiagError = lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null
-                    Box(
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0D2E6B).copy(alpha = 0.82f),
+                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.55f)),
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(if (hasDiagError) ErrorRed.copy(alpha = 0.25f) else PureWhite)
-                            .clickable { showDiagnosticsDialog = true }
-                            .testTag("ai_diagnostics_button"),
-                        contentAlignment = Alignment.Center
+                            .weight(1f)
+                            .clickable { showChatHistoryDialog = true }
+                            .testTag("ai_chat_history_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Info,
-                            contentDescription = "AI & App Check Diagnostics",
-                            tint = if (hasDiagError) Color(0xFFFFB4AB) else DeepJudicialNavy,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = "Open AI Chat History",
+                                tint = CyanHighlight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (activeSession != null) {
+                                    "History (${chatSessions.size}) • ${activeSession.title}"
+                                } else {
+                                    "Chat History (${chatSessions.size})"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFF0A2454).copy(alpha = 0.86f),
-                        border = BorderStroke(1.2.dp, Color(0xFF2CD889)),
+                        shape = RoundedCornerShape(18.dp),
+                        color = ElectricBlue.copy(alpha = 0.24f),
+                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
                         modifier = Modifier
-                            .clickable { onNavigateToTab(AppTab.MY_CASES) }
-                            .testTag("ai_today_hearings_pill")
+                            .clickable(enabled = !isBusy, onClick = onStartNewChat)
+                            .testTag("ai_new_chat_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF2CE88D))
+                            Icon(
+                                imageVector = Icons.Filled.AddComment,
+                                contentDescription = "Start New AI Chat",
+                                tint = PureWhite,
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (todaysCount > 0) "$todaysCount Today" else "Today",
+                                text = "New Chat",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF56F5AB)
+                                color = PureWhite,
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
+        }
+
+        if (showChatHistoryDialog) {
+            AiChatHistoryDialog(
+                sessions = chatSessions,
+                activeSessionId = activeChatSessionId,
+                onDismiss = { showChatHistoryDialog = false },
+                onStartNewChat = {
+                    showChatHistoryDialog = false
+                    onStartNewChat()
+                },
+                onOpenSession = { sessionId ->
+                    showChatHistoryDialog = false
+                    onOpenChatSession(sessionId)
+                },
+                onAskAiAboutSession = { session ->
+                    showChatHistoryDialog = false
+                    onAskAiAboutChatSession(session)
+                },
+                onDeleteSession = onDeleteChatSession
+            )
         }
 
         if (showDiagnosticsDialog) {
@@ -2027,5 +2155,408 @@ private fun DiagnosticRow(label: String, value: String) {
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+@Composable
+private fun AiChatHistoryDialog(
+    sessions: List<AiChatSession>,
+    activeSessionId: String,
+    onDismiss: () -> Unit,
+    onStartNewChat: () -> Unit,
+    onOpenSession: (String) -> Unit,
+    onAskAiAboutSession: (AiChatSession) -> Unit,
+    onDeleteSession: (String) -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val timeFormatter = remember {
+        DateTimeFormatter.ofPattern("dd MMM yyyy • hh:mm a", Locale.ENGLISH)
+    }
+
+    val filtered = remember(sessions, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) {
+            sessions
+        } else {
+            sessions.filter { s ->
+                s.title.contains(q, ignoreCase = true) ||
+                    s.preview.contains(q, ignoreCase = true) ||
+                    s.messages.any { it.text.contains(q, ignoreCase = true) }
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, ecColors.cardBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .height(620.dp)
+                .testTag("ai_chat_history_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Deep Judicial Navy Dialog Header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(ElectricBlue.copy(alpha = 0.25f))
+                                    .border(1.dp, CyanHighlight.copy(alpha = 0.65f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = null,
+                                    tint = CyanHighlight,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "AI Chat History",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PureWhite
+                                )
+                                Text(
+                                    text = "${sessions.size} saved conversation(s) • tap to reopen or ask AI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PureWhite.copy(alpha = 0.82f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ElectricBlue.copy(alpha = 0.28f),
+                                border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .clickable(onClick = onStartNewChat)
+                                    .testTag("history_dialog_new_chat_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Add,
+                                        contentDescription = "New Chat",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "New",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Close Chat History",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Search bar
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            text = "Search past chats by case, topic, or message…",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = RoyalBlue
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear search",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = RoyalBlue,
+                        unfocusedBorderColor = ecColors.cardBorder,
+                        focusedContainerColor = ecColors.iceSurface.copy(alpha = 0.45f),
+                        unfocusedContainerColor = ecColors.iceSurface.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("chat_history_search_input")
+                )
+
+                if (filtered.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(ecColors.iconBadgeFill),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Forum,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (sessions.isEmpty()) "No previous AI chats yet" else "No matching chats found",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (sessions.isEmpty()) {
+                                "Every conversation with eCourts AI is automatically saved here so you can reopen it or ask the AI about anything discussed earlier."
+                            } else {
+                                "Try another keyword or clear your search filter."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        items(filtered, key = { it.id }) { session ->
+                            val isActive = session.id == activeSessionId
+                            val formattedStamp = remember(session.updatedAtMillis) {
+                                runCatching {
+                                    Instant.ofEpochMilli(session.updatedAtMillis)
+                                        .atZone(ZoneId.systemDefault())
+                                        .format(timeFormatter)
+                                }.getOrDefault("")
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isActive) ecColors.iceSurface else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (isActive) 1.5.dp else 1.dp,
+                                    color = if (isActive) RoyalBlue else ecColors.cardBorder
+                                ),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenSession(session.id) }
+                                    .testTag("chat_history_item_${session.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = session.title.ifBlank { "AI Chat Session" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (isActive) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = SuccessGreen.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f))
+                                            ) {
+                                                Text(
+                                                    text = "Active",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = SuccessGreen,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (formattedStamp.isNotBlank()) {
+                                            Text(
+                                                text = formattedStamp,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "• ${session.totalMessageCount} msg(s)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = RoyalBlue
+                                        )
+                                    }
+
+                                    if (session.preview.isNotBlank()) {
+                                        Text(
+                                            text = session.preview,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onOpenSession(session.id) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            border = BorderStroke(1.dp, ecColors.cardBorder),
+                                            modifier = Modifier.height(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.OpenInNew,
+                                                contentDescription = null,
+                                                tint = RoyalBlue,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = if (isActive) "Viewing" else "Open",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = RoyalBlue
+                                            )
+                                        }
+
+                                        Button(
+                                            onClick = { onAskAiAboutSession(session) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = DeepJudicialNavy,
+                                                contentColor = PureWhite
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = CyanHighlight,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "Ask AI About Chat",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = { onDeleteSession(session.id) },
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .testTag("delete_chat_session_${session.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = "Delete chat session",
+                                                tint = ErrorRed,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

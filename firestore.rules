@@ -220,5 +220,90 @@ service cloud.firestore {
 
       allow delete: if isOwner(userId) && isValidIsoDate(holidayId);
     }
+
+    // Validation helper for CalendarReminder
+    function isValidCalendarReminder(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             isValidIsoDate(data.dateIso) &&
+             data.timeText is string && data.timeText.size() >= 4 && data.timeText.size() <= 12 &&
+             optionalString(data, 'notes', 1000) &&
+             data.isCompleted is bool &&
+             data.createdAtMillis is int &&
+             data.updatedAtMillis is int;
+    }
+
+    // User-scoped Custom Calendar Reminders subcollection
+    match /users/{userId}/reminders/{reminderId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(reminderId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(reminderId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'dateIso', 'timeText',
+                         'isCompleted', 'createdAtMillis', 'updatedAtMillis'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'dateIso', 'timeText', 'notes',
+                         'isCompleted', 'completedAtMillis', 'createdAtMillis', 'updatedAtMillis'
+                       ]) &&
+                       isValidCalendarReminder(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(reminderId) &&
+                       isValidCalendarReminder(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAtMillis == existing().createdAtMillis &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'dateIso', 'timeText', 'notes',
+                         'isCompleted', 'completedAtMillis', 'updatedAtMillis'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(reminderId);
+    }
+
+    // Validation helper for AiChatSession
+    function isValidAiChatSession(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.preview is string && data.preview.size() <= 240 &&
+             data.messagesJson is string && data.messagesJson.size() <= 200000 &&
+             data.createdAtMillis is int &&
+             data.updatedAtMillis is int;
+    }
+
+    // User-scoped AI Chat History Sessions subcollection
+    match /users/{userId}/chatSessions/{sessionId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(sessionId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'preview', 'messagesJson',
+                         'createdAtMillis', 'updatedAtMillis'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'preview', 'messagesJson',
+                         'createdAtMillis', 'updatedAtMillis'
+                       ]) &&
+                       isValidAiChatSession(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       isValidAiChatSession(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAtMillis == existing().createdAtMillis &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'preview', 'messagesJson', 'updatedAtMillis'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(sessionId);
+    }
   }
 }

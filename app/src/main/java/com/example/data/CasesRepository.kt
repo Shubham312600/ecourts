@@ -439,4 +439,137 @@ class CasesRepository(
             put("cases", arr)
         }.toString(2)
     }
+
+    // --- Best-Effort Cloud Sync for Calendar Reminders & AI Chat History ---
+    // (Paired with LocalUserDataStore so offline/un-deployed rules never block the user.)
+
+    suspend fun fetchRemindersFromCloud(userId: String): Result<List<CalendarReminder>> = runCatching {
+        val uid = requireUserId(userId)
+        val snap = db.collection("users").document(uid).collection("reminders").get().await()
+        snap.documents.mapNotNull { doc ->
+            val title = doc.getString("title")?.trim().orEmpty()
+            val dateIso = doc.getString("dateIso")?.trim().orEmpty()
+            if (title.isBlank() || dateIso.isBlank()) return@mapNotNull null
+            CalendarReminder(
+                id = doc.id,
+                userId = uid,
+                title = title,
+                dateIso = dateIso,
+                timeText = normalizeReminderTime24h(doc.getString("timeText")),
+                notes = doc.getString("notes")?.takeIf { it.isNotBlank() },
+                isCompleted = doc.getBoolean("isCompleted") == true,
+                completedAtMillis = doc.getLong("completedAtMillis"),
+                createdAtMillis = doc.getLong("createdAtMillis") ?: System.currentTimeMillis(),
+                updatedAtMillis = doc.getLong("updatedAtMillis") ?: System.currentTimeMillis()
+            )
+        }.sortedWith(compareBy<CalendarReminder>({ it.dateIso }, { it.timeText }, { it.createdAtMillis }))
+    }
+
+    suspend fun upsertReminderInCloud(userId: String, reminder: CalendarReminder): Result<Unit> = runCatching {
+        val uid = requireUserId(userId)
+        val docRef = db.collection("users").document(uid).collection("reminders").document(reminder.id)
+        val payload = mutableMapOf<String, Any>(
+            "userId" to uid,
+            "title" to reminder.title.trim().take(200),
+            "dateIso" to reminder.dateIso.trim(),
+            "timeText" to normalizeReminderTime24h(reminder.timeText),
+            "isCompleted" to reminder.isCompleted,
+            "createdAtMillis" to reminder.createdAtMillis,
+            "updatedAtMillis" to reminder.updatedAtMillis
+        )
+        reminder.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000)?.let { payload["notes"] = it }
+        reminder.completedAtMillis?.let { payload["completedAtMillis"] = it }
+        docRef.set(payload).await()
+        Unit
+    }
+
+    suspend fun deleteReminderInCloud(userId: String, reminderId: String): Result<Unit> = runCatching {
+        val uid = requireUserId(userId)
+        db.collection("users").document(uid).collection("reminders").document(reminderId).delete().await()
+        Unit
+    }
+
+    suspend fun fetchChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> = runCatching {
+        val uid = requireUserId(userId)
+        val snap = db.collection("users").document(uid).collection("chatSessions").get().await()
+        snap.documents.mapNotNull { doc ->
+            val title = doc.getString("title")?.trim().orEmpty().ifBlank { "Previous AI Chat" }
+            val preview = doc.getString("preview").orEmpty()
+            val messagesJson = doc.getString("messagesJson").orEmpty()
+            val createdAt = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
+            val updatedAt = doc.getLong("updatedAtMillis") ?: createdAt
+            val messages = parseSerializedMessagesJson(messagesJson, updatedAt)
+            AiChatSession(
+                id = doc.id,
+                userId = uid,
+                title = title,
+                preview = preview,
+                createdAtMillis = createdAt,
+                updatedAtMillis = updatedAt,
+                messages = messages
+            )
+        }.sortedByDescending { it.updatedAtMillis }
+    }
+
+    suspend fun upsertChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> = runCatching {
+        val uid = requireUserId(userId)
+        val docRef = db.collection("users").document(uid).collection("chatSessions").document(session.id)
+        val serialized = serializeMessagesJson(session.messages).take(195_000)
+        val payload = mapOf<String, Any>(
+            "userId" to uid,
+            "title" to session.title.trim().take(160).ifBlank { "AI Chat" },
+            "preview" to session.preview.trim().take(240),
+            "messagesJson" to serialized,
+            "createdAtMillis" to session.createdAtMillis,
+            "updatedAtMillis" to session.updatedAtMillis
+        )
+        docRef.set(payload).await()
+        Unit
+    }
+
+    suspend fun deleteChatSessionInCloud(userId: String, sessionId: String): Result<Unit> = runCatching {
+        val uid = requireUserId(userId)
+        db.collection("users").document(uid).collection("chatSessions").document(sessionId).delete().await()
+        Unit
+    }
+
+    private fun serializeMessagesJson(messages: List<AiChatMessage>): String {
+        val arr = JSONArray()
+        messages.takeLast(60).forEach { msg ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", msg.id)
+                    put("isUser", msg.isUser)
+                    put("text", msg.text.take(6_000))
+                    put("isError", msg.isError)
+                    put("timestampMillis", msg.timestampMillis)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseSerializedMessagesJson(raw: String, fallbackTime: Long): List<AiChatMessage> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isBlank()) continue
+                    add(
+                        AiChatMessage(
+                            id = id,
+                            isUser = obj.optBoolean("isUser", false),
+                            text = obj.optString("text"),
+                            isStreaming = false,
+                            isError = obj.optBoolean("isError", false),
+                            timestampMillis = obj.optLong("timestampMillis", fallbackTime)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 }

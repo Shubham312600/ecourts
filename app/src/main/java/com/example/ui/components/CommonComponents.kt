@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -37,7 +39,11 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.AlarmAdd
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
@@ -82,6 +88,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -91,15 +98,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.data.AppTab
+import com.example.data.CalendarReminder
 import com.example.data.CaseStatus
 import com.example.data.CourtTier
 import com.example.data.GroupedCourtItem
 import com.example.data.IndianCourtDirectory
 import com.example.data.SavedCase
+import com.example.data.formatReminderTime12h
+import com.example.data.normalizeReminderTime24h
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -132,6 +144,7 @@ fun ECourtsTopBar(
     onOpenDrawer: () -> Unit,
     onSelectCourtTier: (CourtTier) -> Unit,
     onAddCaseClick: () -> Unit,
+    onAddReminderClick: () -> Unit = {},
     onSyncClick: () -> Unit,
     onSignOutClick: () -> Unit,
     showCourtTierSelector: Boolean = true,
@@ -260,6 +273,7 @@ fun ECourtsTopBar(
                         menuExpanded = menuExpanded,
                         onExpandChange = { menuExpanded = it },
                         onAddCaseClick = onAddCaseClick,
+                        onAddReminderClick = onAddReminderClick,
                         onSyncClick = onSyncClick,
                         onSignOutClick = onSignOutClick
                     )
@@ -357,6 +371,7 @@ fun ECourtsTopBar(
                         menuExpanded = menuExpanded,
                         onExpandChange = { menuExpanded = it },
                         onAddCaseClick = onAddCaseClick,
+                        onAddReminderClick = onAddReminderClick,
                         onSyncClick = onSyncClick,
                         onSignOutClick = onSignOutClick
                     )
@@ -371,6 +386,7 @@ private fun TopBarOverflowMenu(
     menuExpanded: Boolean,
     onExpandChange: (Boolean) -> Unit,
     onAddCaseClick: () -> Unit,
+    onAddReminderClick: () -> Unit,
     onSyncClick: () -> Unit,
     onSignOutClick: () -> Unit
 ) {
@@ -399,6 +415,15 @@ private fun TopBarOverflowMenu(
                     onExpandChange(false)
                     onAddCaseClick()
                 }
+            )
+            DropdownMenuItem(
+                text = { Text("Add Reminder") },
+                leadingIcon = { Icon(Icons.Filled.AlarmAdd, contentDescription = null, tint = RoyalBlue) },
+                onClick = {
+                    onExpandChange(false)
+                    onAddReminderClick()
+                },
+                modifier = Modifier.testTag("topbar_add_reminder_item")
             )
             DropdownMenuItem(
                 text = { Text("Sync Cloud Cases") },
@@ -1954,6 +1979,302 @@ fun AddCaseDialog(
                 modifier = Modifier.testTag("confirm_add_case_button")
             ) {
                 Text("Save Case")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun AddReminderDialog(
+    prefillDateIso: String?,
+    existingReminder: CalendarReminder? = null,
+    onDismiss: () -> Unit,
+    onSave: (title: String, dateIso: String, timeText: String, notes: String?, existingId: String?) -> Unit
+) {
+    val context = LocalContext.current
+    val ecColors = LocalECourtsColors.current
+    val today = remember { LocalDate.now() }
+    val defaultDate = remember(prefillDateIso, existingReminder) {
+        existingReminder?.dateIso
+            ?: prefillDateIso?.takeIf { it.isNotBlank() }
+            ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+    }
+
+    var title by remember(existingReminder) { mutableStateOf(existingReminder?.title.orEmpty()) }
+    var dateIso by remember(defaultDate) { mutableStateOf(defaultDate) }
+    var timeText by remember(existingReminder) { mutableStateOf(existingReminder?.timeText ?: "10:00") }
+    var notes by remember(existingReminder) { mutableStateOf(existingReminder?.notes.orEmpty()) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val openDatePicker = {
+        val parsed = runCatching { LocalDate.parse(dateIso.trim(), DateTimeFormatter.ISO_LOCAL_DATE) }.getOrDefault(today)
+        DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                dateIso = LocalDate.of(year, month + 1, dayOfMonth).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                validationError = null
+            },
+            parsed.year,
+            parsed.monthValue - 1,
+            parsed.dayOfMonth
+        ).show()
+    }
+
+    val openTimePicker = {
+        val norm = normalizeReminderTime24h(timeText)
+        val parts = norm.split(":")
+        val h = parts.getOrNull(0)?.toIntOrNull() ?: 10
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        TimePickerDialog(
+            context,
+            { _, hourOfDay, minute ->
+                timeText = String.format(java.util.Locale.US, "%02d:%02d", hourOfDay, minute)
+                validationError = null
+            },
+            h,
+            m,
+            false
+        ).show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                JudicialCircleIconBadge(
+                    icon = Icons.Filled.NotificationsActive,
+                    size = 38.dp,
+                    iconSize = 20.dp
+                )
+                Column {
+                    Text(
+                        text = if (existingReminder != null) "Edit Reminder" else "Add Calendar Reminder",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                    )
+                    Text(
+                        text = "Schedule a task with completion checkbox",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it; validationError = null },
+                    label = { Text("Reminder Title * (e.g. File Vakalatnama)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_reminder_title_input")
+                )
+
+                // Date field + Native Date Picker trigger
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = dateIso,
+                        onValueChange = { dateIso = it; validationError = null },
+                        label = { Text("Date * (YYYY-MM-DD)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("add_reminder_date_input")
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ecColors.iceSurface,
+                        border = BorderStroke(1.dp, ecColors.cardBorder),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = openDatePicker)
+                            .testTag("add_reminder_date_picker_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarMonth,
+                                contentDescription = "Pick Date",
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Quick date shortcuts
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "Today" to today,
+                        "Tomorrow" to today.plusDays(1),
+                        "+7 Days" to today.plusDays(7)
+                    ).forEach { (label, d) ->
+                        val iso = d.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        val selected = dateIso.trim() == iso
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) RoyalBlue else ecColors.iceSurface,
+                            border = BorderStroke(1.dp, if (selected) CyanHighlight else ecColors.cardBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { dateIso = iso; validationError = null }
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) PureWhite else if (ecColors.isDark) PureWhite else DeepJudicialNavy,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Time field + Native Time Picker trigger
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = timeText,
+                        onValueChange = { timeText = it; validationError = null },
+                        label = { Text("Complete By Time * (${formatReminderTime12h(timeText)})") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("add_reminder_time_input")
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ecColors.iceSurface,
+                        border = BorderStroke(1.dp, ecColors.cardBorder),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = openTimePicker)
+                            .testTag("add_reminder_time_picker_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.AccessTime,
+                                contentDescription = "Pick Time",
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Quick time presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "09:30" to "9:30 AM",
+                        "11:00" to "11:00 AM",
+                        "14:00" to "2:00 PM",
+                        "17:00" to "5:00 PM"
+                    ).forEach { (val24, label) ->
+                        val selected = normalizeReminderTime24h(timeText) == val24
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) DeepJudicialNavy else ecColors.iceSurface,
+                            border = BorderStroke(1.dp, if (selected) CyanHighlight else ecColors.cardBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { timeText = val24; validationError = null }
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) PureWhite else if (ecColors.isDark) PureWhite else DeepJudicialNavy,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_reminder_notes_input")
+                )
+
+                if (validationError != null) {
+                    Text(
+                        text = validationError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanTitle = title.trim()
+                    val cleanDate = dateIso.trim()
+                    if (cleanTitle.isBlank()) {
+                        validationError = "Please enter a reminder title."
+                        return@Button
+                    }
+                    if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(cleanDate) ||
+                        runCatching { LocalDate.parse(cleanDate, DateTimeFormatter.ISO_LOCAL_DATE) }.isFailure
+                    ) {
+                        validationError = "Date must be in YYYY-MM-DD format."
+                        return@Button
+                    }
+                    onSave(
+                        cleanTitle,
+                        cleanDate,
+                        normalizeReminderTime24h(timeText),
+                        notes.trim().takeIf { it.isNotEmpty() },
+                        existingReminder?.id
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DeepJudicialNavy,
+                    contentColor = PureWhite
+                ),
+                modifier = Modifier.testTag("confirm_add_reminder_button")
+            ) {
+                Text(if (existingReminder != null) "Update Reminder" else "Save Reminder")
             }
         },
         dismissButton = {

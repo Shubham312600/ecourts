@@ -233,6 +233,60 @@ data class CalendarHoliday(
         }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CalendarReminder(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val dateIso: String = "",
+    val timeText: String = "10:00",
+    val notes: String? = null,
+    val isCompleted: Boolean = false,
+    val completedAtMillis: Long? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    val parsedDate: LocalDate?
+        get() = dateIso.takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDate.parse(it, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        }
+
+    val formattedTime12h: String
+        get() = formatReminderTime12h(timeText)
+}
+
+fun formatReminderTime12h(rawTime: String): String {
+    val cleaned = rawTime.trim()
+    if (cleaned.isBlank()) return "10:00 AM"
+    val normalized = normalizeReminderTime24h(cleaned)
+    val parts = normalized.split(":")
+    if (parts.size != 2) return cleaned
+    val hour24 = parts[0].toIntOrNull() ?: return cleaned
+    val minute = parts[1].toIntOrNull() ?: return cleaned
+    val amPm = if (hour24 >= 12) "PM" else "AM"
+    val hour12 = when {
+        hour24 == 0 -> 12
+        hour24 > 12 -> hour24 - 12
+        else -> hour24
+    }
+    return String.format(java.util.Locale.US, "%02d:%02d %s", hour12, minute, amPm)
+}
+
+fun normalizeReminderTime24h(rawTime: String?): String {
+    val text = rawTime?.trim().orEmpty()
+    if (text.isBlank()) return "10:00"
+    val match = Regex("^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?$", RegexOption.IGNORE_CASE).find(text)
+        ?: return "10:00"
+    var hour = match.groupValues[1].toIntOrNull() ?: return "10:00"
+    val minute = match.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
+    val amPm = match.groupValues[3].lowercase()
+    if (amPm == "pm" && hour in 1..11) hour += 12
+    if (amPm == "am" && hour == 12) hour = 0
+    hour = hour.coerceIn(0, 23)
+    return String.format(java.util.Locale.US, "%02d:%02d", hour, minute)
+}
+
 data class GroupedCourtItem(
     val label: String,
     val isHeader: Boolean = false,
@@ -655,8 +709,25 @@ data class AiChatMessage(
     val searchResultsCard: AiCaseSearchResultsCard? = null,
     val driveCard: AiDriveUploadCard? = null,
     val attachments: List<AiChatAttachment> = emptyList(),
-    val pendingCnrLookupCnr: String? = null
+    val pendingCnrLookupCnr: String? = null,
+    val timestampMillis: Long = System.currentTimeMillis()
 )
+
+data class AiChatSession(
+    val id: String,
+    val userId: String = "",
+    val title: String = "New AI Chat",
+    val preview: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val messages: List<AiChatMessage> = emptyList()
+) {
+    val userMessageCount: Int
+        get() = messages.count { it.isUser }
+
+    val totalMessageCount: Int
+        get() = messages.count { it.id != "welcome" }
+}
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>

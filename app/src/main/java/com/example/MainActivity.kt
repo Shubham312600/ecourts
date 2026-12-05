@@ -56,11 +56,13 @@ import com.example.data.AppTab
 import com.example.data.CasesRepository
 import com.example.data.GroupedCourtItem
 import com.example.data.LocalSettingsStore
+import com.example.data.LocalUserDataStore
 import com.example.data.UiState
 import com.example.firebase.configureAppCheck
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsWebViewBridge
 import com.example.ui.components.AddCaseDialog
+import com.example.ui.components.AddReminderDialog
 import com.example.ui.components.ECourtsBottomBar
 import com.example.ui.components.ECourtsNavigationRail
 import com.example.ui.components.ECourtsTopBar
@@ -150,11 +152,13 @@ private fun AuthenticatedECourtsApp(
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
                 val localSettings = LocalSettingsStore(app)
+                val localUserData = LocalUserDataStore(app)
                 val liveClient = ECourtsLiveClient(webViewBridge = ECourtsWebViewBridge(app))
                 ECourtsViewModel(
                     repository = CasesRepository(db),
                     currentUserId = currentUserId,
                     localSettings = localSettings,
+                    localUserDataStore = localUserData,
                     liveClient = liveClient
                 )
             }
@@ -317,6 +321,7 @@ private fun AuthenticatedECourtsApp(
                             onOpenDrawer = { scope.launch { drawerState.open() } },
                             onSelectCourtTier = viewModel::switchCourtTier,
                             onAddCaseClick = { viewModel.openAddCaseDialog() },
+                            onAddReminderClick = { viewModel.openAddReminderDialog() },
                             onSyncClick = {
                                 viewModel.refreshLiveJurisdiction()
                                 viewModel.showMessage("Syncing live eCourts data & cloud cases (${savedCases.size})…")
@@ -525,7 +530,15 @@ private fun AuthenticatedECourtsApp(
                                             onNavigateToTab = viewModel::selectTab,
                                             onTestAiConnection = viewModel::testAiConnection,
                                             onOpenAiSettings = viewModel::openAiSettings,
-                                            onVoiceError = viewModel::showMessage
+                                            onVoiceError = viewModel::showMessage,
+                                            chatSessions = uiState.chatSessions,
+                                            activeChatSessionId = uiState.activeChatSessionId,
+                                            onOpenChatSession = viewModel::openChatSession,
+                                            onStartNewChat = viewModel::startNewAiChat,
+                                            onDeleteChatSession = viewModel::deleteChatSession,
+                                            onAskAiAboutChatSession = { session ->
+                                                viewModel.askAiAboutChatSession(session, context)
+                                            }
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(
@@ -643,6 +656,7 @@ private fun AuthenticatedECourtsApp(
                                         AppTab.MY_CASES -> MyCasesScreen(
                                             casesState = casesState,
                                             holidays = holidays,
+                                            reminders = uiState.reminders,
                                             subView = uiState.myCasesSubView,
                                             groupBy = uiState.myCasesGroupBy,
                                             selectedCalendarDate = uiState.selectedCalendarDate,
@@ -659,6 +673,13 @@ private fun AuthenticatedECourtsApp(
                                             onDeleteSelected = viewModel::deleteSelectedCases,
                                             onRefreshSync = { viewModel.showMessage("Synced ${savedCases.size} cloud case(s).") },
                                             onOpenAddCase = viewModel::openAddCaseDialog,
+                                            onOpenAddReminder = { dateIso, existing ->
+                                                viewModel.openAddReminderDialog(dateIso, existing)
+                                            },
+                                            onToggleReminderCompleted = { reminderId ->
+                                                viewModel.toggleReminderCompleted(reminderId)
+                                            },
+                                            onDeleteReminder = viewModel::deleteReminder,
                                             onOpenCaseDetail = viewModel::openCaseDetail,
                                             onCloseCaseDetail = viewModel::closeCaseDetail,
                                             onUpdateCase = viewModel::updateExistingCase,
@@ -716,6 +737,15 @@ private fun AuthenticatedECourtsApp(
                 prefillDateIso = uiState.addCasePrefillDate,
                 onDismiss = viewModel::closeAddCaseDialog,
                 onSave = viewModel::createManualCase
+            )
+        }
+
+        if (uiState.showAddReminderDialog) {
+            AddReminderDialog(
+                prefillDateIso = uiState.addReminderPrefillDate,
+                existingReminder = uiState.editingReminder,
+                onDismiss = viewModel::closeAddReminderDialog,
+                onSave = viewModel::saveReminder
             )
         }
 
