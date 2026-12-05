@@ -78,7 +78,8 @@ data class WebViewDropdownPayload(
 data class WebViewRawPayload(
     val rawText: String,
     val meta: WebViewTokenMeta = WebViewTokenMeta(),
-    val viaNativeHandler: Boolean = false
+    val viaNativeHandler: Boolean = false,
+    val alertMessage: String? = null
 ) {
     val appToken: String get() = meta.appToken
     val cookieHeader: String get() = meta.cookieHeader
@@ -135,7 +136,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         stateCode: String,
         distCode: String,
         complexRawCode: String,
-        forceReload: Boolean = false
+        forceReload: Boolean = false,
+        targetTabIds: List<String> = emptyList(),
+        targetTabLabel: String = ""
     ): WebViewTokenMeta = bridgeMutex.withLock {
         val route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
         ensureRouteLoadedLocked(route, forceReload = forceReload)
@@ -151,6 +154,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val safeRawComplex = JSONObject.quote(complexRawCode)
         val safeComplexOnly = JSONObject.quote(complexOnly)
         val safeEstCode = JSONObject.quote(estCode)
+        val tabIdsJson = JSONArray(targetTabIds).toString()
+        val safeTabLabel = JSONObject.quote(targetTabLabel)
 
         val js = """
             (function() {
@@ -177,11 +182,50 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     opt.text = val;
                     sel.appendChild(opt);
                 }
+                function activateTargetTabIfNeeded() {
+                    try {
+                        var ids = $tabIdsJson;
+                        var label = ($safeTabLabel || '').toLowerCase().trim();
+                        var chosen = null;
+                        for (var i = 0; i < ids.length; i++) {
+                            var el = document.getElementById(ids[i]);
+                            if (el) { chosen = el; break; }
+                        }
+                        if (!chosen && label) {
+                            var candidates = document.querySelectorAll('button, a, li');
+                            for (var j = 0; j < candidates.length; j++) {
+                                var c = candidates[j];
+                                var txt = (c.textContent || c.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                                var isTab = c.getAttribute('data-bs-toggle') === 'tab' ||
+                                    c.getAttribute('data-toggle') === 'tab' ||
+                                    c.getAttribute('role') === 'tab' ||
+                                    (c.id && c.id.toLowerCase().indexOf('tab') !== -1);
+                                if (isTab && txt && (txt === label || txt.indexOf(label) !== -1)) {
+                                    chosen = c;
+                                    break;
+                                }
+                            }
+                        }
+                        if (chosen && !chosen.classList.contains('active')) {
+                            chosen.click();
+                        }
+                    } catch (ignore) {}
+                }
                 function settleAndFinish() {
+                    function afterFirstIdle() {
+                        activateTargetTabIfNeeded();
+                        setTimeout(function() {
+                            if (typeof window.__ecourtsWaitIdle === 'function') {
+                                window.__ecourtsWaitIdle(1800, finish);
+                            } else {
+                                finish();
+                            }
+                        }, 200);
+                    }
                     if (typeof window.__ecourtsWaitIdle === 'function') {
-                        window.__ecourtsWaitIdle(2600, finish);
+                        window.__ecourtsWaitIdle(2600, afterFirstIdle);
                     } else {
-                        setTimeout(finish, 400);
+                        setTimeout(afterFirstIdle, 400);
                     }
                 }
                 function postSetDataFallback() {
@@ -276,7 +320,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             })();
         """.trimIndent()
 
-        val obj = runCatching { JSONObject(executeJs(js, timeoutMs = 12_000L)) }.getOrNull()
+        val obj = runCatching { JSONObject(executeJs(js, timeoutMs = 14_000L)) }.getOrNull()
         CookieManager.getInstance().flush()
         if (obj != null) extractMetaFromJson(route, obj) else readTokenMetaLocked(route)
     }
@@ -320,11 +364,16 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         endpoint: String,
         fallbackParams: Map<String, String>,
         tabMenuIds: List<String>,
+        targetTabLabel: String,
         domFieldValues: Map<String, String>,
         radioSelectors: List<Pair<String, String>>,
         nativeFnNames: List<String>,
         submitButtonSelectors: List<String>,
-        responseMatchSubstr: String
+        responseMatchSubstr: String,
+        captchaCode: String,
+        primaryQuery: String,
+        yearValue: String,
+        statusFlag: String
     ): WebViewRawPayload = bridgeMutex.withLock {
         val route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
         ensureRouteLoadedLocked(route, forceReload = false)
@@ -334,6 +383,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val safeRawComplex = JSONObject.quote(complexRawCode)
         val safeEndpoint = JSONObject.quote(endpoint)
         val safeMatch = JSONObject.quote(responseMatchSubstr)
+        val safeTabLabel = JSONObject.quote(targetTabLabel)
+        val safeCaptcha = JSONObject.quote(captchaCode.trim())
+        val safePrimary = JSONObject.quote(primaryQuery.trim())
+        val safeYear = JSONObject.quote(yearValue.trim())
+        val safeStatusFlag = JSONObject.quote(statusFlag.trim())
         val fallbackParamsJson = JSONObject(fallbackParams).toString()
         val tabIdsJson = JSONArray(tabMenuIds).toString()
         val domValuesJson = JSONObject(domFieldValues).toString()
@@ -373,10 +427,72 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     opt.text = val;
                     sel.appendChild(opt);
                 }
-                function fallbackFetch() {
-                    var pObj = $fallbackParamsJson;
+                function findTargetPane() {
+                    var ids = $tabIdsJson;
+                    var label = ($safeTabLabel || '').toLowerCase().trim();
+                    var tabEl = null;
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el) { tabEl = el; break; }
+                    }
+                    if (!tabEl && label) {
+                        var tabs = document.querySelectorAll('button, a, li');
+                        for (var j = 0; j < tabs.length; j++) {
+                            var c = tabs[j];
+                            var txt = (c.textContent || c.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                            var isTab = c.getAttribute('data-bs-toggle') === 'tab' ||
+                                c.getAttribute('data-toggle') === 'tab' ||
+                                c.getAttribute('role') === 'tab' ||
+                                (c.id && c.id.toLowerCase().indexOf('tab') !== -1);
+                            if (isTab && txt && (txt === label || txt.indexOf(label) !== -1)) {
+                                tabEl = c;
+                                break;
+                            }
+                        }
+                    }
+                    if (tabEl) {
+                        var targetSel = tabEl.getAttribute('data-bs-target') ||
+                            tabEl.getAttribute('data-target') ||
+                            tabEl.getAttribute('href') || '';
+                        if (targetSel && targetSel.indexOf('#') !== -1) {
+                            var paneId = targetSel.substring(targetSel.indexOf('#') + 1).trim();
+                            var pane = document.getElementById(paneId);
+                            if (pane) return { tabEl: tabEl, pane: pane };
+                        }
+                        var aria = tabEl.getAttribute('aria-controls');
+                        if (aria) {
+                            var ariaPane = document.getElementById(aria);
+                            if (ariaPane) return { tabEl: tabEl, pane: ariaPane };
+                        }
+                    }
+                    var activePane = document.querySelector('.tab-pane.active.show, .tab-pane.active');
+                    if (activePane) return { tabEl: tabEl, pane: activePane };
+                    return { tabEl: tabEl, pane: document };
+                }
+
+                function harvestPaneParams(pane, baseObj) {
+                    var merged = {};
+                    Object.keys(baseObj).forEach(function(k) { merged[k] = baseObj[k]; });
+                    if (pane && pane.querySelectorAll) {
+                        var inputs = pane.querySelectorAll('input, select');
+                        for (var i = 0; i < inputs.length; i++) {
+                            var inp = inputs[i];
+                            var nm = inp.name || inp.id || '';
+                            if (!nm) continue;
+                            if (inp.type === 'radio' || inp.type === 'checkbox') {
+                                if (inp.checked && inp.value) merged[nm] = inp.value;
+                            } else if (inp.type !== 'button' && inp.type !== 'submit' && inp.value) {
+                                if (!merged[nm]) merged[nm] = inp.value;
+                            }
+                        }
+                    }
+                    return merged;
+                }
+
+                function fallbackFetch(pane) {
+                    var merged = harvestPaneParams(pane, $fallbackParamsJson);
                     var sp = new URLSearchParams();
-                    Object.keys(pObj).forEach(function(k) { sp.append(k, pObj[k]); });
+                    Object.keys(merged).forEach(function(k) { sp.append(k, merged[k]); });
                     sp.append('ajax_req', 'true');
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     if (tInfo.token) sp.append('app_token', tInfo.token);
@@ -401,6 +517,18 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     });
                 }
 
+                function readVisibleValidationModal() {
+                    var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el && el.offsetParent !== null) {
+                            var txt = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
+                            if (txt.length > 3 && txt.length < 240) return txt;
+                        }
+                    }
+                    return '';
+                }
+
                 try {
                     var stateSel = document.getElementById('sess_state_code');
                     var distSel = document.getElementById('sess_dist_code');
@@ -409,23 +537,22 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     if (distSel) { ensureOpt(distSel, $safeDist); distSel.value = $safeDist; }
                     if (compSel) { ensureOpt(compSel, $safeRawComplex); compSel.value = $safeRawComplex; }
 
-                    // Activate the matching Case Status tab pane without triggering extra dropdown resets
-                    var tabIds = $tabIdsJson;
-                    for (var t = 0; t < tabIds.length; t++) {
-                        var tabEl = document.getElementById(tabIds[t]);
-                        if (tabEl) {
-                            try {
-                                if (!tabEl.classList.contains('active')) tabEl.click();
-                            } catch (ignore) {}
-                            break;
-                        }
+                    var found = findTargetPane();
+                    var pane = found.pane || document;
+                    var tabEl = found.tabEl;
+                    // Only click the tab if it is NOT already active (avoid mid-submit token/CAPTCHA resets)
+                    if (tabEl && !tabEl.classList.contains('active')) {
+                        try { tabEl.click(); } catch (ignore) {}
                     }
 
-                    // Populate all official DOM inputs & selects for this mode
+                    // 1. Populate explicit official DOM inputs & selects inside active pane first, then document
                     var fieldMap = $domValuesJson;
+                    var populatedCount = 0;
                     Object.keys(fieldMap).forEach(function(key) {
                         var val = fieldMap[key];
-                        var el = document.getElementById(key) || document.querySelector('[name="' + key + '"]');
+                        var el = (pane !== document && pane.querySelector('#' + key + ', [name="' + key + '"]')) ||
+                            document.getElementById(key) ||
+                            document.querySelector('[name="' + key + '"]');
                         if (!el) return;
                         if (el.tagName && el.tagName.toLowerCase() === 'select') {
                             ensureOpt(el, val);
@@ -433,52 +560,139 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         } else {
                             el.value = val;
                         }
+                        populatedCount++;
                     });
 
-                    // Apply radio selections (Pending / Disposed / Both, Advocate search type, etc.)
-                    var radios = $radioJson;
-                    for (var r = 0; r < radios.length; r++) {
-                        var rItem = radios[r];
-                        var selector = 'input[type="radio"][name="' + rItem.name + '"][value="' + rItem.value + '"]';
-                        var radioEl = document.querySelector(selector);
-                        if (radioEl) {
-                            radioEl.checked = true;
+                    // 2. Always discover & populate the active pane's real CAPTCHA input regardless of exact ID
+                    var capVal = $safeCaptcha;
+                    var paneInputs = pane.querySelectorAll ? pane.querySelectorAll('input') : [];
+                    var filledCap = false;
+                    for (var ci = 0; ci < paneInputs.length; ci++) {
+                        var inp = paneInputs[ci];
+                        if (inp.type === 'hidden' || inp.type === 'radio' || inp.type === 'checkbox' || inp.type === 'button' || inp.type === 'submit') continue;
+                        var sig = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+                        if (sig.indexOf('captcha') !== -1) {
+                            inp.value = capVal;
+                            filledCap = true;
+                        }
+                    }
+                    if (!filledCap) {
+                        var anyCap = document.querySelector('input[id*="captcha"], input[name*="captcha"]');
+                        if (anyCap) anyCap.value = capVal;
+                    }
+
+                    // 3. Smart fallback fill for primary query & year inside active pane if exact ID differed
+                    var pVal = $safePrimary;
+                    var yVal = $safeYear;
+                    for (var pi = 0; pi < paneInputs.length; pi++) {
+                        var piEl = paneInputs[pi];
+                        if (piEl.type === 'hidden' || piEl.type === 'radio' || piEl.type === 'checkbox' || piEl.type === 'button' || piEl.type === 'submit') continue;
+                        var pSig = ((piEl.id || '') + ' ' + (piEl.name || '') + ' ' + (piEl.placeholder || '')).toLowerCase();
+                        if (pSig.indexOf('captcha') !== -1) continue;
+                        if (yVal && pSig.indexOf('year') !== -1 && !piEl.value) {
+                            piEl.value = yVal;
+                        } else if (pVal && !piEl.value && (
+                            pSig.indexOf('name') !== -1 ||
+                            pSig.indexOf('filing') !== -1 ||
+                            pSig.indexOf('fir_no') !== -1 ||
+                            pSig.indexOf('firno') !== -1 ||
+                            pSig.indexOf('case_no') !== -1 ||
+                            pSig.indexOf('caseno') !== -1 ||
+                            pSig.indexOf('bar') !== -1 ||
+                            pSig.indexOf('caveat') !== -1
+                        )) {
+                            piEl.value = pVal;
                         }
                     }
 
-                    var nativeFns = $nativeFnsJson;
+                    // 4. Apply radio selections (Pending / Disposed / Both, Advocate search type, etc.)
+                    var radios = $radioJson;
+                    var matchedRadio = false;
+                    for (var r = 0; r < radios.length; r++) {
+                        var rItem = radios[r];
+                        var rValLower = (rItem.value || '').toLowerCase();
+                        var rShort = rValLower ? rValLower.charAt(0) : '';
+                        var candidates = pane.querySelectorAll ? pane.querySelectorAll('input[type="radio"]') : [];
+                        for (var rc = 0; rc < candidates.length; rc++) {
+                            var rad = candidates[rc];
+                            var radVal = (rad.value || '').toLowerCase();
+                            var radName = (rad.name || '').toLowerCase();
+                            if ((radName === (rItem.name || '').toLowerCase() || rItem.name === 'f') &&
+                                (radVal === rValLower || radVal === rShort)) {
+                                rad.checked = true;
+                                matchedRadio = true;
+                            }
+                        }
+                    }
+                    if (!matchedRadio && $safeStatusFlag) {
+                        var sfLower = $safeStatusFlag.toLowerCase();
+                        var sfChar = sfLower.charAt(0);
+                        var allRadios = pane.querySelectorAll ? pane.querySelectorAll('input[type="radio"]') : [];
+                        for (var ar = 0; ar < allRadios.length; ar++) {
+                            var arVal = (allRadios[ar].value || '').toLowerCase();
+                            if (arVal === sfLower || arVal === sfChar) {
+                                allRadios[ar].checked = true;
+                            }
+                        }
+                    }
+
+                    // 5. Find the real submit button inside active pane FIRST, then explicit selectors / native functions
+                    var chosenBtn = null;
+                    if (pane !== document && pane.querySelector) {
+                        chosenBtn = pane.querySelector('button[onclick*="submit"], input[type="button"][onclick*="submit"], button.btn-primary, button[type="submit"]');
+                    }
+                    if (!chosenBtn) {
+                        var btnSelectors = $submitBtnsJson;
+                        for (var b = 0; b < btnSelectors.length; b++) {
+                            var candidate = document.querySelector(btnSelectors[b]);
+                            if (candidate) { chosenBtn = candidate; break; }
+                        }
+                    }
                     var chosenFn = null;
+                    var nativeFns = $nativeFnsJson;
                     for (var f = 0; f < nativeFns.length; f++) {
                         if (typeof window[nativeFns[f]] === 'function') {
                             chosenFn = window[nativeFns[f]];
                             break;
                         }
                     }
-                    var btnSelectors = $submitBtnsJson;
-                    var chosenBtn = null;
-                    for (var b = 0; b < btnSelectors.length; b++) {
-                        var candidate = document.querySelector(btnSelectors[b]);
-                        if (candidate) {
-                            chosenBtn = candidate;
-                            break;
-                        }
-                    }
 
-                    if ((chosenFn || chosenBtn) && Array.isArray(window.__ecourtsCaptureQueue)) {
+                    if ((chosenBtn || chosenFn) && Array.isArray(window.__ecourtsCaptureQueue)) {
+                        var prevTotalReq = (window.__ecourtsTotalRequests || 0);
                         var fallbackTriggered = false;
-                        function triggerFallback() {
+                        function triggerFallbackIfNoNetwork() {
                             if (done || fallbackTriggered) return;
+                            var modalMsg = readVisibleValidationModal();
+                            if (modalMsg) {
+                                finish({ ok: true, rawText: '', alertMessage: modalMsg, viaNative: true });
+                                return;
+                            }
+                            var nowReq = (window.__ecourtsTotalRequests || 0);
+                            if (nowReq > prevTotalReq) {
+                                // A real XHR fired; give it a moment more rather than double-submitting
+                                fallbackTriggered = true;
+                                setTimeout(function() {
+                                    if (!done) fallbackFetch(pane);
+                                }, 1800);
+                                return;
+                            }
                             fallbackTriggered = true;
-                            fallbackFetch();
+                            fallbackFetch(pane);
                         }
-                        var fallbackTimer = setTimeout(triggerFallback, 3200);
-                        window.alert = function() {
+                        var fallbackTimer = setTimeout(triggerFallbackIfNoNetwork, 3600);
+                        window.alert = function(msg) {
                             clearTimeout(fallbackTimer);
-                            triggerFallback();
+                            var cleaned = String(msg || '').trim();
+                            if (cleaned) {
+                                finish({ ok: true, rawText: '', alertMessage: cleaned, viaNative: true });
+                            } else {
+                                triggerFallbackIfNoNetwork();
+                            }
                         };
 
                         window.__ecourtsCaptureQueue.push({
-                            matchSubstr: $safeMatch,
+                            matchAny: [$safeMatch, 'casestatus/submit', 'submit'],
+                            excludeSubstr: ['securimage', 'fill', 'set_data', 'captcha'],
                             resolve: function(res) {
                                 clearTimeout(fallbackTimer);
                                 finish({ ok: true, rawText: res.text || '', viaNative: true });
@@ -486,14 +700,158 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         });
 
                         try {
-                            if (chosenFn) {
-                                chosenFn();
-                            } else if (chosenBtn) {
+                            if (chosenBtn) {
                                 chosenBtn.click();
+                            } else if (chosenFn) {
+                                chosenFn();
                             }
                         } catch (invokeErr) {
                             clearTimeout(fallbackTimer);
-                            triggerFallback();
+                            fallbackFetch(pane);
+                        }
+                    } else {
+                        fallbackFetch(pane);
+                    }
+                } catch (e) {
+                    fallbackFetch(document);
+                }
+            })();
+        """.trimIndent()
+
+        val obj = JSONObject(executeJs(js))
+        if (!obj.optBoolean("ok", false)) {
+            throw IOException(obj.optString("error", "Case Status submission failed in browser session."))
+        }
+        CookieManager.getInstance().flush()
+        WebViewRawPayload(
+            rawText = obj.optString("rawText"),
+            meta = extractMetaFromJson(route, obj),
+            viaNativeHandler = obj.optBoolean("viaNative", false),
+            alertMessage = obj.optString("alertMessage").takeIf { it.isNotBlank() }
+        )
+    }
+
+    /**
+     * Executes eCourts's verbatim `viewHistory(...)` onclick handler inside the live WebView session
+     * so all 11 sections (including Hearing History & Interim/Final Orders PDF links) load with the
+     * exact server-bound `app_token` and session cookies. Falls back cleanly to reading the rendered
+     * DOM container or posting to `?p=home/viewHistory`.
+     */
+    suspend fun fetchDistrictCaseHistoryNative(
+        rawOnClickJs: String?,
+        stateCode: String,
+        distCode: String,
+        complexCode: String,
+        courtCode: String,
+        caseNo: String,
+        cino: String,
+        hideParty: String,
+        searchFlag: String,
+        searchBy: String
+    ): WebViewRawPayload = bridgeMutex.withLock {
+        val route = currentRoute()?.takeIf { it.tier == CourtTier.DISTRICT_COURT }
+            ?: ECourtsPortalRoute.DISTRICT_CASE_STATUS
+        ensureRouteLoadedLocked(route, forceReload = false)
+
+        val safeRawJs = JSONObject.quote(rawOnClickJs?.trim().orEmpty())
+        val safeState = JSONObject.quote(stateCode)
+        val safeDist = JSONObject.quote(distCode)
+        val safeComplex = JSONObject.quote(complexCode)
+        val safeCourt = JSONObject.quote(courtCode)
+        val safeCaseNo = JSONObject.quote(caseNo)
+        val safeCino = JSONObject.quote(cino)
+        val safeHideParty = JSONObject.quote(hideParty)
+        val safeSearchFlag = JSONObject.quote(searchFlag)
+        val safeSearchBy = JSONObject.quote(searchBy)
+
+        val js = """
+            (function() {
+                var reqId = %REQ_ID%;
+                var done = false;
+                function finish(obj) {
+                    if (done) return;
+                    done = true;
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    obj.appToken = tInfo.token || '';
+                    obj.tokenSource = tInfo.source || 'None';
+                    obj.tokenVersion = tInfo.version || 0;
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+
+                function readRenderedHistoryDom() {
+                    var ids = ['secondpage', 'CScaseNumber', 'CSpartyName', 'CSact', 'caseHistoryDiv', 'history_cnr', 'div_history'];
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el) {
+                            var h = el.innerHTML || '';
+                            if (h.length > 400 && (h.indexOf('Case Details') !== -1 || h.indexOf('CNR Number') !== -1 || h.indexOf('order_table') !== -1)) {
+                                return h;
+                            }
+                        }
+                    }
+                    return '';
+                }
+
+                function fallbackFetch() {
+                    var rendered = readRenderedHistoryDom();
+                    if (rendered) {
+                        finish({ ok: true, rawText: rendered, viaNative: true });
+                        return;
+                    }
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                    var sp = new URLSearchParams();
+                    sp.append('court_code', $safeCourt);
+                    sp.append('state_code', $safeState);
+                    sp.append('dist_code', $safeDist);
+                    sp.append('court_complex_code', $safeComplex);
+                    sp.append('case_no', $safeCaseNo);
+                    sp.append('cino', $safeCino);
+                    sp.append('hideparty', $safeHideParty);
+                    sp.append('search_flag', $safeSearchFlag);
+                    sp.append('search_by', $safeSearchBy);
+                    sp.append('ajax_req', 'true');
+                    if (tInfo.token) sp.append('app_token', tInfo.token);
+                    fetch('?p=home/viewHistory', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: sp.toString()
+                    }).then(function(r) { return r.text(); }).then(function(txt) {
+                        if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                            var fresh = window.__ecourtsExtractToken(txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=home/viewHistory');
+                        }
+                        finish({ ok: true, rawText: txt || '', viaNative: false });
+                    }).catch(function(err) {
+                        finish({ ok: false, error: String(err) });
+                    });
+                }
+
+                try {
+                    var rawCall = $safeRawJs;
+                    var canInvoke = (typeof window.viewHistory === 'function') && Array.isArray(window.__ecourtsCaptureQueue);
+                    if (canInvoke) {
+                        var fbTimer = setTimeout(fallbackFetch, 3800);
+                        window.__ecourtsCaptureQueue.push({
+                            matchAny: ['viewHistory', 'view_history', 'caseHistory'],
+                            excludeSubstr: ['securimage', 'captcha'],
+                            resolve: function(res) {
+                                clearTimeout(fbTimer);
+                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                            }
+                        });
+                        try {
+                            if (rawCall && rawCall.indexOf('viewHistory') !== -1) {
+                                (new Function(rawCall))();
+                            } else {
+                                window.viewHistory($safeCaseNo, $safeCino, $safeCourt, $safeHideParty, $safeSearchFlag, $safeState, $safeDist, $safeComplex, $safeSearchBy);
+                            }
+                        } catch (invokeErr) {
+                            clearTimeout(fbTimer);
+                            fallbackFetch();
                         }
                     } else {
                         fallbackFetch();
@@ -506,7 +864,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
         val obj = JSONObject(executeJs(js))
         if (!obj.optBoolean("ok", false)) {
-            throw IOException(obj.optString("error", "Case Status submission failed in browser session."))
+            throw IOException(obj.optString("error", "Case History lookup failed in browser session."))
         }
         CookieManager.getInstance().flush()
         WebViewRawPayload(
@@ -2149,10 +2507,29 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
                         function notifyCaptures(url, status, txt) {
                             var u = String(url || '');
+                            var uLower = u.toLowerCase();
                             var remaining = [];
                             for (var i = 0; i < window.__ecourtsCaptureQueue.length; i++) {
                                 var item = window.__ecourtsCaptureQueue[i];
-                                if (u.indexOf(item.matchSubstr) !== -1) {
+                                var excluded = false;
+                                if (Array.isArray(item.excludeSubstr)) {
+                                    for (var ex = 0; ex < item.excludeSubstr.length; ex++) {
+                                        var exVal = String(item.excludeSubstr[ex] || '').toLowerCase();
+                                        if (exVal && uLower.indexOf(exVal) !== -1) { excluded = true; break; }
+                                    }
+                                }
+                                var matched = false;
+                                if (!excluded) {
+                                    if (Array.isArray(item.matchAny) && item.matchAny.length > 0) {
+                                        for (var m = 0; m < item.matchAny.length; m++) {
+                                            var mv = String(item.matchAny[m] || '').toLowerCase();
+                                            if (mv && uLower.indexOf(mv) !== -1) { matched = true; break; }
+                                        }
+                                    } else if (item.matchSubstr) {
+                                        matched = uLower.indexOf(String(item.matchSubstr).toLowerCase()) !== -1;
+                                    }
+                                }
+                                if (matched) {
                                     try { item.resolve({ url: u, status: status, text: txt || '' }); } catch (ignore) {}
                                 } else {
                                     remaining.push(item);

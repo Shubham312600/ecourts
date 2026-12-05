@@ -146,7 +146,8 @@ data class LiveCaseHistoryArgs(
     val hideParty: String = "",
     val searchFlag: String = "CScaseNumber",
     val searchBy: String = "",
-    val nationalCourtCode: String = ""
+    val nationalCourtCode: String = "",
+    val rawOnClickJs: String? = null
 )
 
 fun parseCourtTier(raw: String?): CourtTier =

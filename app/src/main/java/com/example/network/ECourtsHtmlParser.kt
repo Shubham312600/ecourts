@@ -835,9 +835,18 @@ object ECourtsHtmlParser {
         val matchingTables = tables.filter { tbl ->
             tbl.attrsLower.contains("order_table") ||
                 tbl.headerRowsTextLower.contains("order number") ||
-                (tbl.headerRowsTextLower.contains("order date") && tbl.headerRowsTextLower.contains("order")) ||
+                tbl.headerRowsTextLower.contains("order date") ||
+                tbl.headerRowsTextLower.contains("order details") ||
                 tbl.headingLower.contains("interim order") ||
-                tbl.headingLower.contains("final order")
+                tbl.headingLower.contains("final order") ||
+                tbl.headingLower.contains("judgement") ||
+                tbl.headingLower.contains("judgment") ||
+                tbl.rows.any { r ->
+                    r.any { cell ->
+                        cell.rawHtml.contains("displayPdf", ignoreCase = true) ||
+                            HREF_PDF_REGEX.containsMatchIn(cell.rawHtml)
+                    }
+                }
         }
 
         val (judgeName, judgeDesig) = IndianCourtDirectory.parseJudgeNameAndDesignation(judgeFallback)
@@ -847,36 +856,54 @@ object ECourtsHtmlParser {
 
         for (tbl in matchingTables) {
             for (row in tbl.rows) {
-                if (row.size < 3) continue
-                val numText = row[0].text
-                val dateText = row[1].text
-                val detailCell = row[2]
+                if (row.size < 2) continue
+                val rowHtmlCombined = row.joinToString(" ") { it.rawHtml }
+                val hasPdfMarker = rowHtmlCombined.contains("displayPdf", ignoreCase = true) ||
+                    HREF_PDF_REGEX.containsMatchIn(rowHtmlCombined)
+
+                val numText: String
+                val dateText: String
+                val detailCell: ParsedHtmlCell
+                if (row.size >= 3) {
+                    numText = row[0].text
+                    dateText = row[1].text
+                    detailCell = row[2]
+                } else {
+                    numText = autoNum.toString()
+                    dateText = row[0].text
+                    detailCell = row[1]
+                }
+
                 val detailCellHtml = detailCell.rawHtml
                 val detailText = detailCell.text
 
                 val lowerNum = numText.lowercase()
                 val lowerDate = dateText.lowercase()
-                if (dateText.isBlank() ||
-                    lowerNum.contains("order number") ||
+                if (lowerNum.contains("order number") ||
                     lowerDate.contains("order date") ||
-                    lowerNum.contains("sr")
+                    lowerNum.contains("sr") ||
+                    lowerDate.contains("business on date") ||
+                    lowerNum.contains("process id")
                 ) continue
+                if (dateText.isBlank() && !hasPdfMarker) continue
 
-                val rowHtmlCombined = row.joinToString(" ") { it.rawHtml }
                 val pdfOnClick = extractDisplayPdfOnClick(detailCellHtml) ?: extractDisplayPdfOnClick(rowHtmlCombined)
                 val pdfParams = extractDisplayPdfParams(detailCellHtml).ifEmpty { extractDisplayPdfParams(rowHtmlCombined) }
                 val hrefPdf = HREF_PDF_REGEX.find(detailCellHtml)?.groupValues?.getOrNull(1)
                     ?: HREF_PDF_REGEX.find(rowHtmlCombined)?.groupValues?.getOrNull(1)
 
+                val cleanDate = DATE_DDMMYYYY_REGEX.find(dateText)?.groupValues?.getOrNull(1)
+                    ?: DATE_DDMMYYYY_REGEX.find(detailText)?.groupValues?.getOrNull(1)
+                    ?: dateText.ifBlank { "-" }
                 val orderNo = numText.filter { it.isDigit() }.toIntOrNull() ?: autoNum
-                val key = "$orderNo|$dateText|$detailText"
+                val key = "$orderNo|$cleanDate|${pdfOnClick ?: hrefPdf ?: detailText}"
                 if (seen.add(key)) {
                     orders.add(
                         InterimOrderEntry(
                             orderNumber = orderNo,
-                            orderDate = dateText,
-                            orderTitle = detailText.ifBlank { "Court Order" },
-                            orderText = "Official court order dated $dateText uploaded on eCourts India. Tap Download PDF or Explain with AI to read the original court-signed PDF document.",
+                            orderDate = cleanDate,
+                            orderTitle = detailText.ifBlank { "Court Order #$orderNo" },
+                            orderText = "Official court order dated $cleanDate uploaded on eCourts India. Tap Open PDF or Explain with AI to read the original court-signed PDF document.",
                             judgeName = judgeName,
                             judgeDesignation = judgeDesig,
                             district = district,
@@ -992,7 +1019,8 @@ object ECourtsHtmlParser {
             cino = cino,
             hideParty = hideParty,
             searchFlag = searchFlag,
-            searchBy = searchBy
+            searchBy = searchBy,
+            rawOnClickJs = match.value.trim()
         )
     }
 

@@ -131,10 +131,12 @@ class ECourtsLiveClient(
         stateCode: String,
         distCode: String,
         complexRawCode: String,
-        forceReset: Boolean = false
+        forceReset: Boolean = false,
+        mode: CaseSearchMode? = null
     ): Result<WebViewTokenMeta> = withContext(Dispatchers.IO) {
         runCatching {
             val bridge = webViewBridge ?: return@runCatching WebViewTokenMeta(activeRoute = route)
+            val (tabIds, tabLabel) = mode?.let { districtTabInfoForMode(it) } ?: (emptyList<String>() to "")
             val meta = if (route == ECourtsPortalRoute.DISTRICT_CASE_STATUS &&
                 stateCode.isNotBlank() &&
                 distCode.isNotBlank() &&
@@ -144,7 +146,9 @@ class ECourtsLiveClient(
                     stateCode = stateCode,
                     distCode = distCode,
                     complexRawCode = complexRawCode,
-                    forceReload = forceReset
+                    forceReload = forceReset,
+                    targetTabIds = tabIds,
+                    targetTabLabel = tabLabel
                 )
             } else {
                 bridge.ensureRoute(route, forceReload = forceReset)
@@ -966,39 +970,75 @@ class ECourtsLiveClient(
                     }
                 }
 
-                val targetRoute = if (params.mode == CaseSearchMode.CNR_NUMBER) {
+                val cleanedQueryForNumeric = if (params.mode in setOf(
+                        CaseSearchMode.CASE_NUMBER,
+                        CaseSearchMode.FILING_NUMBER,
+                        CaseSearchMode.FIR_NUMBER,
+                        CaseSearchMode.PRE_TRIAL_APPLICATION
+                    )
+                ) {
+                    val rawQ = params.query.trim()
+                    val slashMatch = Regex("(\\d+)\\s*/\\s*(\\d{4})").find(rawQ)
+                    slashMatch?.groupValues?.getOrNull(1)
+                        ?: Regex("\\b(\\d{1,7})\\b").find(rawQ)?.groupValues?.getOrNull(1)?.takeIf { rawQ.any { ch -> ch.isLetter() || ch == '/' } }
+                        ?: rawQ
+                } else {
+                    params.query.trim()
+                }
+                val sanitizedParams = if (cleanedQueryForNumeric != params.query.trim()) {
+                    params.copy(query = cleanedQueryForNumeric)
+                } else {
+                    params
+                }
+
+                val targetRoute = if (sanitizedParams.mode == CaseSearchMode.CNR_NUMBER) {
                     ECourtsPortalRoute.DISTRICT_CNR_HOME
                 } else {
                     ECourtsPortalRoute.DISTRICT_CASE_STATUS
                 }
                 val raw = if (useNativeCaseStatusForAi &&
-                    params.mode != CaseSearchMode.CNR_NUMBER &&
+                    sanitizedParams.mode != CaseSearchMode.CNR_NUMBER &&
                     bridge != null &&
                     session.lastCaptchaFromWebView
                 ) {
                     val nativeSpec = buildDistrictCaseStatusNativeSpec(
-                        params = params,
+                        params = sanitizedParams,
                         caseTypeCode = caseTypeCode,
                         policeStationCode = policeStationCode,
                         actCode = actCode,
                         statusFlag = statusFlag,
                         captcha = captcha
                     )
+                    val adjustedFallback = payload.toMutableMap().apply {
+                        if (sanitizedParams.query != params.query.trim()) {
+                            listOf("search_case_no", "filing_no", "fir_no").forEach { key ->
+                                if (containsKey(key)) put(key, sanitizedParams.query)
+                            }
+                        }
+                    }
                     val res = bridge.submitDistrictCaseStatusNative(
                         stateCode = stateCode,
                         distCode = distCode,
                         complexRawCode = complexRawCode,
                         endpoint = endpoint,
-                        fallbackParams = payload,
+                        fallbackParams = adjustedFallback,
                         tabMenuIds = nativeSpec.tabMenuIds,
+                        targetTabLabel = nativeSpec.tabLabel,
                         domFieldValues = nativeSpec.domFieldValues,
                         radioSelectors = nativeSpec.radioSelectors,
                         nativeFnNames = nativeSpec.nativeFnNames,
                         submitButtonSelectors = nativeSpec.submitButtonSelectors,
-                        responseMatchSubstr = nativeSpec.responseMatchSubstr
+                        responseMatchSubstr = nativeSpec.responseMatchSubstr,
+                        captchaCode = captcha,
+                        primaryQuery = sanitizedParams.query.trim(),
+                        yearValue = sanitizedParams.year.trim(),
+                        statusFlag = statusFlag
                     )
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
-                    absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "${params.mode.name} ($modeTag) -> received")
+                    absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "${sanitizedParams.mode.name} ($modeTag) -> received")
+                    if (!res.alertMessage.isNullOrBlank()) {
+                        throw IOException(res.alertMessage)
+                    }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, targetRoute)
                     res.rawText
                 } else {
@@ -1100,6 +1140,7 @@ class ECourtsLiveClient(
     ): Result<CaseHistoryRecord> = withContext(Dispatchers.IO) {
         runCatching {
             val html = if (args.tier == CourtTier.DISTRICT_COURT) {
+                val bridge = webViewBridge
                 val params = mapOf(
                     "court_code" to args.courtCode,
                     "state_code" to args.stateCode,
@@ -1111,14 +1152,43 @@ class ECourtsLiveClient(
                     "search_flag" to args.searchFlag,
                     "search_by" to args.searchBy
                 )
-                val raw = submitDistrictPayload(
-                    endpoint = "?p=home/viewHistory",
-                    params = params,
-                    preferWebView = webViewBridge != null,
-                    route = webViewBridge?.currentRoute()?.takeIf { it.tier == CourtTier.DISTRICT_COURT }
-                        ?: ECourtsPortalRoute.DISTRICT_CASE_STATUS
-                )
-                unwrapAjaxResponseOrThrow(raw, "data_list", "case_data", "con", "html")
+                val nativeHtml = if (bridge != null) {
+                    runCatching {
+                        val res = bridge.fetchDistrictCaseHistoryNative(
+                            rawOnClickJs = args.rawOnClickJs,
+                            stateCode = args.stateCode,
+                            distCode = args.distCode,
+                            complexCode = args.courtComplexCode,
+                            courtCode = args.courtCode,
+                            caseNo = args.caseNo,
+                            cino = args.cino,
+                            hideParty = args.hideParty,
+                            searchFlag = args.searchFlag,
+                            searchBy = args.searchBy
+                        )
+                        absorbBridgeMeta(
+                            CourtTier.DISTRICT_COURT,
+                            res.meta,
+                            "viewHistory (${if (res.viaNativeHandler) "Native" else "Fetch"}) -> received"
+                        )
+                        unwrapAjaxResponseOrThrow(res.rawText, "data_list", "case_data", "con", "html")
+                    }.getOrNull()
+                } else null
+
+                if (!nativeHtml.isNullOrBlank() &&
+                    (nativeHtml.contains("<table", true) || nativeHtml.contains("Case Details", true) || nativeHtml.contains("CNR", true))
+                ) {
+                    nativeHtml
+                } else {
+                    val raw = submitDistrictPayload(
+                        endpoint = "?p=home/viewHistory",
+                        params = params,
+                        preferWebView = bridge != null,
+                        route = bridge?.currentRoute()?.takeIf { it.tier == CourtTier.DISTRICT_COURT }
+                            ?: ECourtsPortalRoute.DISTRICT_CASE_STATUS
+                    )
+                    unwrapAjaxResponseOrThrow(raw, "data_list", "case_data", "con", "html")
+                }
             } else {
                 val raw = submitHighCourtPayload(
                     params = mapOf(
@@ -1267,12 +1337,26 @@ class ECourtsLiveClient(
 
     private data class DistrictNativeSubmitSpec(
         val tabMenuIds: List<String>,
+        val tabLabel: String,
         val domFieldValues: Map<String, String>,
         val radioSelectors: List<Pair<String, String>>,
         val nativeFnNames: List<String>,
         val submitButtonSelectors: List<String>,
         val responseMatchSubstr: String
     )
+
+    private fun districtTabInfoForMode(mode: CaseSearchMode): Pair<List<String>, String> = when (mode) {
+        CaseSearchMode.CASE_NUMBER -> listOf("casenumber-tabMenu", "caseNo-tabMenu") to "Case Number"
+        CaseSearchMode.PARTY_NAME -> listOf("partyname-tabMenu", "party-tabMenu") to "Party Name"
+        CaseSearchMode.FILING_NUMBER -> listOf("filingnumber-tabMenu", "filing-tabMenu") to "Filing Number"
+        CaseSearchMode.FIR_NUMBER -> listOf("firnumber-tabMenu", "fir-tabMenu") to "FIR Number"
+        CaseSearchMode.ADVOCATE -> listOf("advocate-tabMenu", "adv-tabMenu") to "Advocate"
+        CaseSearchMode.ACT -> listOf("act-tabMenu", "acttype-tabMenu") to "Act"
+        CaseSearchMode.CASE_TYPE -> listOf("casetype-tabMenu", "caseType-tabMenu") to "Case Type"
+        CaseSearchMode.CAVEAT -> listOf("caveat-tabMenu") to "Caveat"
+        CaseSearchMode.PRE_TRIAL_APPLICATION -> listOf("pretrial-tabMenu", "preTrial-tabMenu") to "Pre Trial"
+        CaseSearchMode.CNR_NUMBER -> emptyList<String>() to ""
+    }
 
     private fun buildDistrictCaseStatusNativeSpec(
         params: CaseStatusSearchParams,
@@ -1284,6 +1368,7 @@ class ECourtsLiveClient(
     ): DistrictNativeSubmitSpec = when (params.mode) {
         CaseSearchMode.CASE_NUMBER -> DistrictNativeSubmitSpec(
             tabMenuIds = listOf("casenumber-tabMenu", "caseNo-tabMenu"),
+            tabLabel = "Case Number",
             domFieldValues = mapOf(
                 "case_type" to caseTypeCode,
                 "search_case_no" to params.query.trim(),
@@ -1298,6 +1383,7 @@ class ECourtsLiveClient(
 
         CaseSearchMode.PARTY_NAME -> DistrictNativeSubmitSpec(
             tabMenuIds = listOf("partyname-tabMenu", "party-tabMenu"),
+            tabLabel = "Party Name",
             domFieldValues = mapOf(
                 "petres_name" to params.query.trim(),
                 "rgyearP" to params.year.trim(),
@@ -1311,6 +1397,7 @@ class ECourtsLiveClient(
 
         CaseSearchMode.FILING_NUMBER -> DistrictNativeSubmitSpec(
             tabMenuIds = listOf("filingnumber-tabMenu", "filing-tabMenu"),
+            tabLabel = "Filing Number",
             domFieldValues = mapOf(
                 "filing_no" to params.query.trim(),
                 "filyear" to params.year.trim(),
@@ -1324,6 +1411,7 @@ class ECourtsLiveClient(
 
         CaseSearchMode.FIR_NUMBER -> DistrictNativeSubmitSpec(
             tabMenuIds = listOf("firnumber-tabMenu", "fir-tabMenu"),
+            tabLabel = "FIR Number",
             domFieldValues = mapOf(
                 "police_st_code" to policeStationCode,
                 "fir_no" to params.query.trim(),
@@ -1344,6 +1432,7 @@ class ECourtsLiveClient(
             }
             DistrictNativeSubmitSpec(
                 tabMenuIds = listOf("advocate-tabMenu", "adv-tabMenu"),
+                tabLabel = "Advocate",
                 domFieldValues = mapOf(
                     "advocate_name" to if (params.advocateSearchBy == AdvocateSearchBy.ADVOCATE_NAME) params.query.trim() else "",
                     "adv_bar_code" to if (params.advocateSearchBy == AdvocateSearchBy.BAR_CODE) params.query.trim() else "",
@@ -1359,6 +1448,7 @@ class ECourtsLiveClient(
 
         CaseSearchMode.ACT -> DistrictNativeSubmitSpec(
             tabMenuIds = listOf("act-tabMenu", "acttype-tabMenu"),
+            tabLabel = "Act",
             domFieldValues = mapOf(
                 "actcode" to actCode,
                 "under_sec" to params.underSection.trim(),
@@ -1372,6 +1462,7 @@ class ECourtsLiveClient(
 
         CaseSearchMode.CASE_TYPE -> DistrictNativeSubmitSpec(
             tabMenuIds = listOf("casetype-tabMenu", "caseType-tabMenu"),
+            tabLabel = "Case Type",
             domFieldValues = mapOf(
                 "case_type_2" to caseTypeCode,
                 "case_type" to caseTypeCode,
@@ -1393,6 +1484,7 @@ class ECourtsLiveClient(
             }
             DistrictNativeSubmitSpec(
                 tabMenuIds = listOf("caveat-tabMenu"),
+                tabLabel = "Caveat",
                 domFieldValues = mapOf(
                     "caveator_name" to params.query.trim(),
                     "caveatee_name" to params.caveatee.trim(),
@@ -1413,6 +1505,7 @@ class ECourtsLiveClient(
             }
             DistrictNativeSubmitSpec(
                 tabMenuIds = listOf("pretrial-tabMenu", "preTrial-tabMenu"),
+                tabLabel = "Pre Trial",
                 domFieldValues = mapOf(
                     "police_st_code" to policeStationCode,
                     "fir_type" to params.firType.label,
@@ -1429,6 +1522,7 @@ class ECourtsLiveClient(
 
         CaseSearchMode.CNR_NUMBER -> DistrictNativeSubmitSpec(
             tabMenuIds = emptyList(),
+            tabLabel = "",
             domFieldValues = emptyMap(),
             radioSelectors = emptyList(),
             nativeFnNames = emptyList(),

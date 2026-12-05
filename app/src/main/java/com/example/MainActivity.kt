@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -239,6 +242,7 @@ private fun AuthenticatedECourtsApp(
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideScreen = maxWidth >= 600.dp
+                val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val showChromeNav = uiState.activeDrawerDestination == null &&
                     uiState.activeCaseHistory == null &&
                     uiState.activeLivePortal == null
@@ -260,7 +264,7 @@ private fun AuthenticatedECourtsApp(
                         )
                     },
                     bottomBar = {
-                        if (!isWideScreen && showChromeNav) {
+                        if (!isWideScreen && showChromeNav && !isImeVisible) {
                             ECourtsBottomBar(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
@@ -273,6 +277,7 @@ private fun AuthenticatedECourtsApp(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                            .imePadding()
                     ) {
                         if (isWideScreen && showChromeNav) {
                             ECourtsNavigationRail(
