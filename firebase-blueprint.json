@@ -168,6 +168,46 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CalendarHoliday": {
+      "title": "CalendarHoliday",
+      "description": "A court holiday date marked by the user or AI on the My Cases calendar with its reason.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "dateIso": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD matching the document ID."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason for the court holiday (e.g., Republic Day, Bar Strike, Summer Vacation)."
+        },
+        "courtScope": {
+          "type": "string",
+          "description": "Optional court or jurisdiction scope such as All Courts or District Court, Palwal."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "dateIso",
+        "reason",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -182,6 +222,12 @@
         "$ref": "#/entities/UserPreferences"
       },
       "description": "Owner-isolated subcollection storing user personalization and app settings (document ID 'profile')."
+    },
+    "/users/{userId}/holidays/{holidayId}": {
+      "schema": {
+        "$ref": "#/entities/CalendarHoliday"
+      },
+      "description": "Owner-isolated subcollection storing user-marked court holidays keyed by YYYY-MM-DD."
     }
   }
 }

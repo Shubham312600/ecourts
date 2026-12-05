@@ -85,12 +85,14 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CourtTier
 import com.example.data.DrawerDestination
+import com.example.data.DriveConnectionState
 import com.example.data.IndianCourtDirectory
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
+import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.JudicialNavyLight
 import com.example.ui.theme.OnJudicialNavy
@@ -231,6 +233,9 @@ fun DrawerToolScreen(
     maskedPersonalGeminiApiKey: String,
     isTestingAiConnection: Boolean,
     aiConnectionTestResult: String?,
+    driveState: DriveConnectionState,
+    onConnectGoogleDrive: () -> Unit,
+    onDisconnectGoogleDrive: () -> Unit,
     onBack: () -> Unit,
     onLocatorQueryChange: (String) -> Unit,
     onSavePreferences: (UserPreferences) -> Unit,
@@ -288,6 +293,9 @@ fun DrawerToolScreen(
                 maskedPersonalGeminiApiKey = maskedPersonalGeminiApiKey,
                 isTestingAiConnection = isTestingAiConnection,
                 aiConnectionTestResult = aiConnectionTestResult,
+                driveState = driveState,
+                onConnectGoogleDrive = onConnectGoogleDrive,
+                onDisconnectGoogleDrive = onDisconnectGoogleDrive,
                 onSavePreferences = onSavePreferences,
                 onSavePersonalGeminiApiKey = onSavePersonalGeminiApiKey,
                 onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
@@ -424,6 +432,9 @@ private fun SettingsToolContent(
     maskedPersonalGeminiApiKey: String,
     isTestingAiConnection: Boolean,
     aiConnectionTestResult: String?,
+    driveState: DriveConnectionState,
+    onConnectGoogleDrive: () -> Unit,
+    onDisconnectGoogleDrive: () -> Unit,
     onSavePreferences: (UserPreferences) -> Unit,
     onSavePersonalGeminiApiKey: (String) -> Unit,
     onClearPersonalGeminiApiKey: () -> Unit,
@@ -443,6 +454,173 @@ private fun SettingsToolContent(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Google Drive Workspace Setup Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(
+                1.dp,
+                if (driveState.isConnected) EmeraldGrant.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier.testTag("settings_google_drive_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudUpload,
+                            contentDescription = null,
+                            tint = if (driveState.isConnected) EmeraldGrant else BurnishedGold,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text("Google Drive Workspace", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (driveState.isConnected) EmeraldGrant.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = if (driveState.isConnected) "Connected" else "Not Connected",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (driveState.isConnected) EmeraldGrant else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Store AI-generated Case Details (.docx) and Official Court Order PDFs automatically inside your Google Drive folder '${driveState.rootFolderName} / <Case Title>'. Only files created by eCourts AI are accessed (drive.file scope).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Root Folder: ${driveState.rootFolderName} / <Case Title>",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Account: ${driveState.accountEmail ?: userEmail ?: "Signed-in Google Account"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!driveState.lastSyncSummary.isNullOrBlank()) {
+                            Text(
+                                text = "Last Sync: ${driveState.lastSyncSummary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldGrant
+                            )
+                        }
+                    }
+                }
+
+                if (!driveState.errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = driveState.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!driveState.isConnected) {
+                        Button(
+                            onClick = onConnectGoogleDrive,
+                            enabled = !driveState.isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = JudicialNavy,
+                                contentColor = OnJudicialNavy
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_connect_drive_button")
+                        ) {
+                            if (driveState.isBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = BurnishedGold
+                                )
+                            } else {
+                                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Connect Google Drive")
+                            }
+                        }
+                    } else {
+                        if (!driveState.rootFolderWebUrl.isNullOrBlank()) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(driveState.rootFolderWebUrl))
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = JudicialNavy,
+                                    contentColor = OnJudicialNavy
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_open_drive_folder_button")
+                            ) {
+                                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open Drive", maxLines = 1)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onDisconnectGoogleDrive,
+                            enabled = !driveState.isBusy,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDocket),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_disconnect_drive_button")
+                        ) {
+                            Text("Disconnect", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
         // AI Engine & Optional Personal Gemini API Key Card
         Card(
             shape = RoundedCornerShape(16.dp),

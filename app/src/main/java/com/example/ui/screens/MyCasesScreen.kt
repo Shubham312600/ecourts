@@ -33,10 +33,14 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -68,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CalendarHoliday
 import com.example.data.CaseStatus
 import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
@@ -87,6 +92,7 @@ import java.util.Locale
 @Composable
 fun MyCasesScreen(
     casesState: UiState<List<SavedCase>>,
+    holidays: List<CalendarHoliday>,
     subView: MyCasesSubView,
     groupBy: MyCasesGroupBy,
     selectedCalendarDate: LocalDate,
@@ -108,7 +114,9 @@ fun MyCasesScreen(
     onUpdateCase: (SavedCase, String?, String?, CaseStatus, String?) -> Unit,
     onDeleteSingleCase: (String) -> Unit,
     onAskAiAboutCase: (SavedCase) -> Unit,
-    onOpenFullHistory: (SavedCase) -> Unit
+    onOpenFullHistory: (SavedCase) -> Unit,
+    onMarkHoliday: (dateIso: String, reason: String, courtScope: String?) -> Unit,
+    onRemoveHoliday: (dateIso: String) -> Unit
 ) {
     val allCases = (casesState as? UiState.Success)?.data.orEmpty()
     val detailCase = detailCaseId?.let { id -> allCases.firstOrNull { it.id == id } }
@@ -203,6 +211,7 @@ fun MyCasesScreen(
                     if (subView == MyCasesSubView.CALENDAR) {
                         MyCasesCalendarContent(
                             cases = allCases,
+                            holidays = holidays,
                             selectedDate = selectedCalendarDate,
                             displayedMonth = displayedMonth,
                             onSelectDate = onSelectCalendarDate,
@@ -210,7 +219,9 @@ fun MyCasesScreen(
                             onOpenCase = onOpenCaseDetail,
                             onAddCaseForDate = { date ->
                                 onOpenAddCase(date.format(DateTimeFormatter.ISO_LOCAL_DATE))
-                            }
+                            },
+                            onMarkHoliday = onMarkHoliday,
+                            onRemoveHoliday = onRemoveHoliday
                         )
                     } else {
                         MyCasesListContent(
@@ -291,50 +302,99 @@ private fun SubViewToggleButton(
 @Composable
 private fun MyCasesCalendarContent(
     cases: List<SavedCase>,
+    holidays: List<CalendarHoliday>,
     selectedDate: LocalDate,
     displayedMonth: YearMonth,
     onSelectDate: (LocalDate) -> Unit,
     onShiftMonth: (Long) -> Unit,
     onOpenCase: (String) -> Unit,
-    onAddCaseForDate: (LocalDate) -> Unit
+    onAddCaseForDate: (LocalDate) -> Unit,
+    onMarkHoliday: (dateIso: String, reason: String, courtScope: String?) -> Unit,
+    onRemoveHoliday: (dateIso: String) -> Unit
 ) {
+    var showHolidayDialog by remember { mutableStateOf(false) }
+
     val countsByDate = remember(cases) {
         cases.mapNotNull { it.parsedNextHearingDate }.groupingBy { it }.eachCount()
     }
-    val selectedDateCases = remember(cases, selectedDate) {
-        val iso = selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
-        cases.filter { it.nextHearingDate == iso }
+    val holidaysByDate = remember(holidays) {
+        holidays.mapNotNull { h -> h.parsedDate?.let { it to h } }.toMap()
+    }
+    val selectedIso = remember(selectedDate) {
+        selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+    }
+    val selectedHoliday = holidaysByDate[selectedDate]
+    val selectedDateCases = remember(cases, selectedIso) {
+        cases.filter { it.nextHearingDate == selectedIso }
     }
     val formattedSelected = selectedDate.format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
     val monthHeader = "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${displayedMonth.year}"
+
+    if (showHolidayDialog) {
+        MarkHolidayDialog(
+            dateIso = selectedIso,
+            formattedDate = formattedSelected,
+            existingHoliday = selectedHoliday,
+            onDismiss = { showHolidayDialog = false },
+            onSave = { reason, scope ->
+                onMarkHoliday(selectedIso, reason, scope)
+                showHolidayDialog = false
+            },
+            onRemove = {
+                onRemoveHoliday(selectedIso)
+                showHolidayDialog = false
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Today's Case List | DD-MM-YYYY header (matching Screenshot 1)
+        // Today's Case List | DD-MM-YYYY + Mark Holiday button
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (selectedDate == LocalDate.now()) "Today's Case List" else "Selected Date List",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = formattedSelected,
+                        text = if (selectedDate == LocalDate.now()) "Today's Case List" else "Selected Date List",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "$formattedSelected • ${selectedDateCases.size} hearing(s)",
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showHolidayDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selectedHoliday != null) CrimsonDocket.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (selectedHoliday != null) CrimsonDocket else MaterialTheme.colorScheme.primary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("calendar_mark_holiday_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.EventBusy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (selectedHoliday != null) "Edit Holiday" else "Mark Holiday",
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }
@@ -410,6 +470,7 @@ private fun MyCasesCalendarContent(
                                     val isSelected = cellDate == selectedDate
                                     val isToday = cellDate == LocalDate.now()
                                     val count = countsByDate[cellDate] ?: 0
+                                    val isHoliday = holidaysByDate.containsKey(cellDate)
 
                                     Box(
                                         modifier = Modifier
@@ -420,6 +481,7 @@ private fun MyCasesCalendarContent(
                                             .background(
                                                 when {
                                                     isSelected -> JudicialNavy
+                                                    isHoliday -> CrimsonDocket.copy(alpha = 0.16f)
                                                     isToday -> MaterialTheme.colorScheme.secondaryContainer
                                                     else -> Color.Transparent
                                                 }
@@ -430,9 +492,10 @@ private fun MyCasesCalendarContent(
                                         Text(
                                             text = dayNumber.toString(),
                                             style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
+                                            fontWeight = if (isSelected || isToday || isHoliday) FontWeight.Bold else FontWeight.Normal,
                                             color = when {
                                                 isSelected -> Color.White
+                                                isHoliday -> CrimsonDocket
                                                 dow == 0 -> CrimsonDocket
                                                 else -> MaterialTheme.colorScheme.onSurface
                                             }
@@ -455,9 +518,176 @@ private fun MyCasesCalendarContent(
                                                 )
                                             }
                                         }
+                                        if (isHoliday) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(bottom = 3.dp)
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isSelected) BurnishedGold else CrimsonDocket)
+                                            )
+                                        }
                                     }
                                 } else {
                                     Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(BurnishedGold)
+                            )
+                            Text(
+                                text = "Scheduled Hearings",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(CrimsonDocket)
+                            )
+                            Text(
+                                text = "Court Holiday (${holidays.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Court Holiday Reason Banner + Hearing Conflict Warning
+        if (selectedHoliday != null) {
+            item(key = "holiday_banner_${selectedHoliday.dateIso}") {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = CrimsonDocket.copy(alpha = 0.10f)
+                    ),
+                    border = BorderStroke(1.dp, CrimsonDocket.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("calendar_holiday_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.EventBusy,
+                                    contentDescription = "Court Holiday",
+                                    tint = CrimsonDocket,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Court Holiday — $formattedSelected",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CrimsonDocket
+                                    )
+                                    Text(
+                                        text = selectedHoliday.reason,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (!selectedHoliday.courtScope.isNullOrBlank()) {
+                                        Text(
+                                            text = "Court: ${selectedHoliday.courtScope}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Row {
+                                IconButton(
+                                    onClick = { showHolidayDialog = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("calendar_edit_holiday_icon")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = "Edit Holiday",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveHoliday(selectedHoliday.dateIso) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("calendar_remove_holiday_icon")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = "Remove Holiday",
+                                        tint = CrimsonDocket
+                                    )
+                                }
+                            }
+                        }
+
+                        if (selectedDateCases.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = BurnishedGold.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("calendar_holiday_conflict_warning")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.WarningAmber,
+                                        contentDescription = "Hearing Conflict Warning",
+                                        tint = BurnishedGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Hearing Conflict: ${selectedDateCases.size} saved case(s) scheduled on this holiday. Verify with court registry or update hearing date.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }
@@ -978,3 +1208,96 @@ private fun CaseDetailView(
         }
     }
 }
+
+@Composable
+private fun MarkHolidayDialog(
+    dateIso: String,
+    formattedDate: String,
+    existingHoliday: CalendarHoliday?,
+    onDismiss: () -> Unit,
+    onSave: (reason: String, courtScope: String?) -> Unit,
+    onRemove: () -> Unit
+) {
+    var reason by remember(existingHoliday, dateIso) {
+        mutableStateOf(existingHoliday?.reason.orEmpty())
+    }
+    var courtScope by remember(existingHoliday, dateIso) {
+        mutableStateOf(existingHoliday?.courtScope.orEmpty())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (existingHoliday != null) "Edit Court Holiday" else "Mark Court Holiday",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Date: $formattedDate ($dateIso)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = CrimsonDocket
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(200) },
+                    label = { Text("Holiday Reason *") },
+                    placeholder = { Text("e.g. Holi, Summer Vacation, Bar Resolution") },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("holiday_reason_input")
+                )
+                OutlinedTextField(
+                    value = courtScope,
+                    onValueChange = { courtScope = it.take(120) },
+                    label = { Text("Court Scope (Optional)") },
+                    placeholder = { Text("e.g. Palwal District Court or All Courts") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("holiday_scope_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanReason = reason.trim()
+                    if (cleanReason.isNotBlank()) {
+                        onSave(cleanReason, courtScope.trim().takeIf { it.isNotBlank() })
+                    }
+                },
+                enabled = reason.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = JudicialNavy,
+                    contentColor = OnJudicialNavy
+                ),
+                modifier = Modifier.testTag("holiday_save_button")
+            ) {
+                Text("Save Holiday")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (existingHoliday != null) {
+                    TextButton(
+                        onClick = onRemove,
+                        colors = ButtonDefaults.textButtonColors(contentColor = CrimsonDocket),
+                        modifier = Modifier.testTag("holiday_delete_button")
+                    ) {
+                        Text("Remove")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
+}
+

@@ -289,3 +289,57 @@ test("Preferences profile document creation, update, and ID enforcement", async 
     })
   );
 });
+
+function validHolidayPayload(uid, dateIso = "2027-01-26", overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    userId: uid,
+    dateIso,
+    reason: "Republic Day Court Holiday",
+    courtScope: "All Courts",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("Calendar holidays: owner CRUD succeeds, unauthenticated/cross-user/invalid payloads fail", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const aliceHolidays = aliceDb.collection("users").doc(ALICE_UID).collection("holidays");
+
+  // Unauthenticated denied
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("holidays").doc("2027-01-26").set(validHolidayPayload(ALICE_UID))
+  );
+
+  // Invalid doc ID / mismatched dateIso denied
+  await assertFails(aliceHolidays.doc("not-a-date").set(validHolidayPayload(ALICE_UID, "2027-01-26")));
+  await assertFails(aliceHolidays.doc("2027-01-27").set(validHolidayPayload(ALICE_UID, "2027-01-26")));
+
+  // Empty reason or shadow field denied
+  await assertFails(aliceHolidays.doc("2027-01-26").set(validHolidayPayload(ALICE_UID, "2027-01-26", { reason: "" })));
+  await assertFails(aliceHolidays.doc("2027-01-26").set(validHolidayPayload(ALICE_UID, "2027-01-26", { extraFlag: true })));
+
+  // Valid create, list, update, delete
+  await assertSucceeds(aliceHolidays.doc("2027-01-26").set(validHolidayPayload(ALICE_UID, "2027-01-26")));
+  await assertSucceeds(aliceHolidays.get());
+  await assertSucceeds(
+    aliceHolidays.doc("2027-01-26").update({
+      reason: "Republic Day (Gazetted Holiday)",
+      courtScope: "District Court, Palwal",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Cross-user read/update/delete denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("holidays").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("holidays").doc("2027-01-26").delete()
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(aliceHolidays.doc("2027-01-26").delete());
+});

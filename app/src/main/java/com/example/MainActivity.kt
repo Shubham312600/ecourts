@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -160,6 +161,7 @@ private fun AuthenticatedECourtsApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val casesState by viewModel.casesState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferencesState.collectAsStateWithLifecycle()
+    val holidays by viewModel.holidaysState.collectAsStateWithLifecycle()
 
     val savedCases = (casesState as? UiState.Success)?.data.orEmpty()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -182,6 +184,39 @@ private fun AuthenticatedECourtsApp(
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
+        }
+    }
+
+    // Google Drive OAuth Consent Launcher (Identity.getAuthorizationClient)
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDriveConsentIntentResult(
+            context = context,
+            resultCode = result.resultCode,
+            data = result.data,
+            accountEmail = userEmail
+        )
+    }
+
+    LaunchedEffect(uiState.pendingDriveConsentIntent) {
+        val pending = uiState.pendingDriveConsentIntent
+        if (pending != null) {
+            viewModel.consumePendingDriveConsentIntent()
+            runCatching {
+                driveConsentLauncher.launch(IntentSenderRequest.Builder(pending).build())
+            }.onFailure { err ->
+                viewModel.showMessage("Could not open Google Drive authorization: ${err.localizedMessage ?: "error"}")
+            }
+        }
+    }
+
+    // Zero-Permission SAF Document Picker for AI Chat (PDF, Image, Excel, CSV, Word)
+    val aiAttachmentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addAiAttachmentsFromUris(context, uris)
         }
     }
 
@@ -326,6 +361,9 @@ private fun AuthenticatedECourtsApp(
                                         onOpenOrderInAppViewer = { rec, order ->
                                             viewModel.openOrderInAppViewer(context, rec, order, fromCaseHistory = true)
                                         },
+                                        onSaveCaseToDrive = { rec ->
+                                            viewModel.saveCaseToDrive(context, rec, includeOrderPdf = true)
+                                        },
                                         onShowMessage = viewModel::showMessage
                                     )
                                 }
@@ -346,6 +384,9 @@ private fun AuthenticatedECourtsApp(
                                         maskedPersonalGeminiApiKey = uiState.maskedPersonalGeminiApiKey,
                                         isTestingAiConnection = uiState.isTestingAiConnection,
                                         aiConnectionTestResult = uiState.aiConnectionTestResult,
+                                        driveState = uiState.driveState,
+                                        onConnectGoogleDrive = { viewModel.connectGoogleDrive(context, userEmail) },
+                                        onDisconnectGoogleDrive = { viewModel.disconnectGoogleDrive(context) },
                                         onBack = viewModel::closeDrawerDestination,
                                         onLocatorQueryChange = viewModel::updateLocatorSearchQuery,
                                         onSavePreferences = viewModel::saveUserPreferences,
@@ -390,6 +431,9 @@ private fun AuthenticatedECourtsApp(
                                             captchaBitmap = uiState.captchaBitmap,
                                             aiCaptchaInput = uiState.aiCaptchaInput,
                                             isLoadingCaptcha = uiState.isLoadingCaptcha,
+                                            driveState = uiState.driveState,
+                                            pendingAttachments = uiState.pendingAiAttachments,
+                                            isLoadingAttachments = uiState.isLoadingAttachments,
                                             onSelectState = viewModel::selectStateByLabel,
                                             onSelectDistrict = viewModel::selectDistrictByLabel,
                                             onSelectComplex = viewModel::selectComplexByLabel,
@@ -418,11 +462,30 @@ private fun AuthenticatedECourtsApp(
                                             onDownloadOrderToDevice = { cnr, orderNum ->
                                                 viewModel.downloadAiOrderCardToDownloads(context, cnr, orderNum)
                                             },
+                                            onSaveOrderCardToDrive = { cnr, orderNum ->
+                                                viewModel.saveAiOrderCardToDrive(context, cnr, orderNum)
+                                            },
                                             onExplainOlderOrder = { cnr, orderNum ->
                                                 viewModel.explainOlderOrderInChat(context, cnr, orderNum)
                                             },
                                             onOpenCaseHistoryByCnr = viewModel::openAiFetchedCaseHistory,
-                                            onSendPrompt = viewModel::sendAiPrompt,
+                                            onPickAttachments = {
+                                                aiAttachmentPickerLauncher.launch(
+                                                    arrayOf(
+                                                        "application/pdf",
+                                                        "image/*",
+                                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                        "application/vnd.ms-excel",
+                                                        "text/csv",
+                                                        "text/comma-separated-values",
+                                                        "text/plain",
+                                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                                    )
+                                                )
+                                            },
+                                            onRemoveAttachment = viewModel::removeAiAttachment,
+                                            onConnectGoogleDrive = { viewModel.connectGoogleDrive(context, userEmail) },
+                                            onSendPrompt = { prompt -> viewModel.sendAiPrompt(prompt, context) },
                                             onNavigateToTab = viewModel::selectTab,
                                             onTestAiConnection = viewModel::testAiConnection,
                                             onOpenAiSettings = viewModel::openAiSettings,
@@ -543,6 +606,7 @@ private fun AuthenticatedECourtsApp(
 
                                         AppTab.MY_CASES -> MyCasesScreen(
                                             casesState = casesState,
+                                            holidays = holidays,
                                             subView = uiState.myCasesSubView,
                                             groupBy = uiState.myCasesGroupBy,
                                             selectedCalendarDate = uiState.selectedCalendarDate,
@@ -564,7 +628,9 @@ private fun AuthenticatedECourtsApp(
                                             onUpdateCase = viewModel::updateExistingCase,
                                             onDeleteSingleCase = viewModel::deleteSingleCase,
                                             onAskAiAboutCase = viewModel::askAiAboutCase,
-                                            onOpenFullHistory = viewModel::openCaseHistory
+                                            onOpenFullHistory = viewModel::openCaseHistory,
+                                            onMarkHoliday = viewModel::markCalendarHoliday,
+                                            onRemoveHoliday = viewModel::removeCalendarHoliday
                                         )
                                     }
                                 }

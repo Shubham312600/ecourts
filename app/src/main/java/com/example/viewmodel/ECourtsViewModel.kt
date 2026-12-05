@@ -1,22 +1,32 @@
 package com.example.viewmodel
 
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiAttachmentExtractor
 import com.example.ai.AiCourtController
 import com.example.ai.AiToolCall
+import com.example.ai.LoadedAiAttachment
 import com.example.data.ActiveOrderViewerState
 import com.example.data.AdvocateSearchBy
 import com.example.data.AiCaseSearchResultsCard
+import com.example.data.AiChatAttachment
 import com.example.data.AiChatMessage
+import com.example.data.AiDriveUploadCard
+import com.example.data.AiDriveUploadedFile
 import com.example.data.AiLookupStep
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiOrderOfferItem
 import com.example.data.AiPendingCaseLookup
 import com.example.data.AiSessionSyncState
 import com.example.data.AppTab
+import com.example.data.CalendarHoliday
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
 import com.example.data.CaseStatus
@@ -29,6 +39,7 @@ import com.example.data.CaveatSearchType
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DrawerDestination
+import com.example.data.DriveConnectionState
 import com.example.data.ECourtsOption
 import com.example.data.ExecutedAction
 import com.example.data.FirType
@@ -45,6 +56,14 @@ import com.example.data.UserPreferences
 import com.example.data.parseCaseStatus
 import com.example.data.parseCourtTier
 import com.example.data.parseThemeMode
+import com.example.drive.CaseDocxBuilder
+import com.example.drive.DEFAULT_DRIVE_ROOT_FOLDER
+import com.example.drive.DriveAuthManager
+import com.example.drive.DriveAuthOutcome
+import com.example.drive.DriveUnauthorizedException
+import com.example.drive.GoogleDriveClient
+import com.example.drive.MIME_DOCX
+import com.example.drive.MIME_PDF
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsPortalRoute
 import com.example.network.ECourtsSessionDiagnostics
@@ -176,11 +195,15 @@ data class AppUiState(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI. All states, districts, court complexes, judge rosters, cause lists, and case searches sync live with official Indian Government eCourts servers. Ask me to find case details or explain court orders using any option — CNR, Case Number, Party Name, Filing Number, FIR Number, Advocate, Act, Case Type, Caveat, or Pre-Trial Application."
+            text = "Welcome to eCourts AI. Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive under your case title folder, count hearings on any date, or mark court holidays on your calendar."
         )
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,
     val aiCaptchaInput: String = "",
+    val pendingAiAttachments: List<AiChatAttachment> = emptyList(),
+    val isLoadingAttachments: Boolean = false,
+    val driveState: DriveConnectionState = DriveConnectionState(),
+    val pendingDriveConsentIntent: PendingIntent? = null,
     val isAiBusy: Boolean = false,
     val lastAiErrorRaw: String? = null,
     val hasPersonalGeminiApiKey: Boolean = false,
@@ -243,6 +266,21 @@ class ECourtsViewModel(
             initialValue = UserPreferences(userId = currentUserId)
         )
 
+    val holidaysState: StateFlow<List<CalendarHoliday>> = repository.observeHolidays(currentUserId)
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing holidays", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
+
     private data class CachedOrderPdf(
         val bytes: ByteArray,
         val isOfficialPdf: Boolean,
@@ -253,7 +291,16 @@ class ECourtsViewModel(
 
     private val conversationHistory = mutableListOf<Content>()
     private val aiFetchedHistoriesByCnr = mutableMapOf<String, CaseHistoryRecord>()
+    private val latestOrderExplanationByCnr = mutableMapOf<String, String>()
     private val orderPdfCache = LinkedHashMap<String, CachedOrderPdf>()
+    private val driveClient = GoogleDriveClient()
+    private val loadedAttachmentsById = LinkedHashMap<String, LoadedAiAttachment>()
+    private var lastSentAttachments: List<LoadedAiAttachment> = emptyList()
+    private var lastAiDocumentAnalysisText: String? = null
+    private var lastActiveCaseKey: String? = null
+    private var cachedDriveAccessToken: String? = null
+    private var pendingDriveContinuation: (suspend (String) -> Unit)? = null
+    private var pendingDriveActionLabel: String? = null
     private var appliedInitialPreferences = false
     private var cascadeJob: Job? = null
     private var captchaJob: Job? = null
@@ -1513,8 +1560,10 @@ class ECourtsViewModel(
                 courtComplex = record.courtComplex,
                 fallbackCaseNumber = record.caseNumber
             ).onSuccess { fullRecord ->
-                cacheFetchedHistory(fullRecord, extraKey = record.caseNumber)
-                _uiState.update { it.copy(isLoadingCaseHistory = false, activeCaseHistory = fullRecord) }
+                val enriched = mergeDirectoryPartyFallback(fullRecord, record)
+                cacheFetchedHistory(enriched, extraKey = record.caseNumber)
+                lastActiveCaseKey = enriched.cnrNumber.ifBlank { enriched.registrationNumber }
+                _uiState.update { it.copy(isLoadingCaseHistory = false, activeCaseHistory = enriched) }
             }.onFailure { err ->
                 Log.w(TAG, "Live history fetch failed, showing summary record", err)
                 _uiState.update {
@@ -2511,8 +2560,9 @@ class ECourtsViewModel(
             fallbackCaseNumber = record.caseNumber
         )
         if (firstAttempt.isSuccess) {
-            val fetched = firstAttempt.getOrThrow()
+            val fetched = mergeDirectoryPartyFallback(firstAttempt.getOrThrow(), record)
             cacheFetchedHistory(fetched, extraKey = record.caseNumber)
+            lastActiveCaseKey = fetched.cnrNumber.ifBlank { fetched.registrationNumber }
             return Result.success(fetched)
         }
 
@@ -2525,9 +2575,53 @@ class ECourtsViewModel(
             courtComplex = record.courtComplex,
             fallbackCaseNumber = record.caseNumber
         )
-        return secondAttempt.onSuccess { fetched ->
-            cacheFetchedHistory(fetched, extraKey = record.caseNumber)
+        return secondAttempt.map { fetched ->
+            val enriched = mergeDirectoryPartyFallback(fetched, record)
+            cacheFetchedHistory(enriched, extraKey = record.caseNumber)
+            lastActiveCaseKey = enriched.cnrNumber.ifBlank { enriched.registrationNumber }
+            enriched
         }
+    }
+
+    private fun mergeDirectoryPartyFallback(
+        fetched: CaseHistoryRecord,
+        source: DirectoryCaseRecord
+    ): CaseHistoryRecord {
+        val sourceHasRealPet = source.petitioner.isNotBlank() &&
+            !source.petitioner.equals("Petitioner", ignoreCase = true)
+        val sourceHasRealResp = source.respondent.isNotBlank() &&
+            !source.respondent.equals("Respondent", ignoreCase = true)
+        val splitFromTitle = if (!sourceHasRealPet && !sourceHasRealResp &&
+            source.title.isNotBlank() &&
+            !source.title.equals("Petitioner Vs Respondent", ignoreCase = true)
+        ) {
+            val parts = source.title.replace("\n", " ").split(Regex("\\s+(?:vs\\.?|versus|v\\.)\\s+", RegexOption.IGNORE_CASE), limit = 2)
+            parts.getOrNull(0)?.trim().orEmpty() to parts.getOrNull(1)?.trim().orEmpty()
+        } else {
+            "" to ""
+        }
+        val fallbackPet = source.petitioner.takeIf { sourceHasRealPet } ?: splitFromTitle.first
+        val fallbackResp = source.respondent.takeIf { sourceHasRealResp } ?: splitFromTitle.second
+
+        val fetchedPetGeneric = fetched.petitioners.isEmpty() ||
+            fetched.petitioners.first().first.equals("Petitioner", ignoreCase = true)
+        val fetchedRespGeneric = fetched.respondents.isEmpty() ||
+            fetched.respondents.first().first.equals("Respondent", ignoreCase = true)
+
+        val pets = if (fetchedPetGeneric && fallbackPet.isNotBlank()) {
+            listOf(fallbackPet to source.advocate)
+        } else {
+            fetched.petitioners
+        }
+        val resps = if (fetchedRespGeneric && fallbackResp.isNotBlank()) {
+            listOf(fallbackResp to "")
+        } else {
+            fetched.respondents
+        }
+        return fetched.copy(
+            petitioners = pets,
+            respondents = resps
+        )
     }
 
     fun fetchAndExplainOrderFromAiResult(context: Context, record: DirectoryCaseRecord) {
@@ -3150,6 +3244,8 @@ class ECourtsViewModel(
             }
 
             val fullFinalText = summaryHeader + explanation
+            latestOrderExplanationByCnr[cnr] = explanation
+            lastActiveCaseKey = cnr
             updateAiMessage(
                 id = msgId,
                 text = fullFinalText,
@@ -3186,37 +3282,849 @@ class ECourtsViewModel(
         }
     }
 
+    // --- AI Multimodal File Attachments (PDF, Images, Excel, Word) ---
+
+    fun addAiAttachmentsFromUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val existingCount = _uiState.value.pendingAiAttachments.size
+        val remainingSlots = (3 - existingCount).coerceAtLeast(0)
+        if (remainingSlots <= 0) {
+            showMessage("You can attach up to 3 files per message.")
+            return
+        }
+        val appContext = context.applicationContext
+        val toLoad = uris.take(remainingSlots)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAttachments = true) }
+            val loadedList = mutableListOf<AiChatAttachment>()
+            val errors = mutableListOf<String>()
+            for (uri in toLoad) {
+                AiAttachmentExtractor.loadFromUri(appContext, uri)
+                    .onSuccess { loaded ->
+                        loadedAttachmentsById[loaded.meta.id] = loaded
+                        loadedList.add(loaded.meta)
+                    }
+                    .onFailure { err ->
+                        errors.add(err.localizedMessage ?: "Unsupported file")
+                    }
+            }
+            _uiState.update { st ->
+                st.copy(
+                    pendingAiAttachments = st.pendingAiAttachments + loadedList,
+                    isLoadingAttachments = false
+                )
+            }
+            if (errors.isNotEmpty()) {
+                showMessage(errors.first())
+            } else if (uris.size > remainingSlots) {
+                showMessage("Attached $remainingSlots file(s) (maximum 3 per message).")
+            }
+        }
+    }
+
+    fun removeAiAttachment(attachmentId: String) {
+        loadedAttachmentsById.remove(attachmentId)?.let { removed ->
+            removed.renderedBitmaps.forEach { bmp -> runCatching { if (!bmp.isRecycled) bmp.recycle() } }
+        }
+        _uiState.update { st ->
+            st.copy(pendingAiAttachments = st.pendingAiAttachments.filterNot { it.id == attachmentId })
+        }
+    }
+
+    fun clearPendingAiAttachments() {
+        val ids = _uiState.value.pendingAiAttachments.map { it.id }
+        ids.forEach { id ->
+            loadedAttachmentsById.remove(id)?.renderedBitmaps?.forEach { bmp ->
+                runCatching { if (!bmp.isRecycled) bmp.recycle() }
+            }
+        }
+        _uiState.update { it.copy(pendingAiAttachments = emptyList()) }
+    }
+
+    // --- Google Drive Authorization & Archiving (DOCX + Order PDF + Folder Rename) ---
+
+    fun connectGoogleDrive(context: Context, accountEmail: String? = null) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    driveState = it.driveState.copy(
+                        isAuthorizing = true,
+                        errorMessage = null,
+                        accountEmail = accountEmail ?: it.driveState.accountEmail
+                    )
+                )
+            }
+            when (val outcome = DriveAuthManager.requestDriveAccess(appContext)) {
+                is DriveAuthOutcome.Authorized -> {
+                    onDriveTokenReady(appContext, outcome.accessToken, accountEmail)
+                }
+                is DriveAuthOutcome.NeedsConsent -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingDriveConsentIntent = outcome.pendingIntent,
+                            driveState = it.driveState.copy(isAuthorizing = false)
+                        )
+                    }
+                }
+                is DriveAuthOutcome.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            driveState = it.driveState.copy(
+                                isAuthorizing = false,
+                                errorMessage = outcome.message
+                            )
+                        )
+                    }
+                    showMessage(outcome.message)
+                }
+            }
+        }
+    }
+
+    fun consumePendingDriveConsentIntent() {
+        _uiState.update { it.copy(pendingDriveConsentIntent = null) }
+    }
+
+    fun onDriveConsentIntentResult(
+        context: Context,
+        resultCode: Int,
+        data: Intent?,
+        accountEmail: String? = null
+    ) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            if (resultCode != Activity.RESULT_OK) {
+                pendingDriveContinuation = null
+                pendingDriveActionLabel = null
+                val msg = "Google Drive consent was cancelled."
+                _uiState.update {
+                    it.copy(
+                        driveState = it.driveState.copy(
+                            isAuthorizing = false,
+                            isUploading = false,
+                            errorMessage = msg
+                        )
+                    )
+                }
+                showMessage(msg)
+                return@launch
+            }
+            DriveAuthManager.parseConsentResult(appContext, data)
+                .onSuccess { token ->
+                    onDriveTokenReady(appContext, token, accountEmail)
+                }
+                .onFailure { err ->
+                    pendingDriveContinuation = null
+                    pendingDriveActionLabel = null
+                    val msg = err.localizedMessage ?: "Google Drive consent failed."
+                    _uiState.update {
+                        it.copy(
+                            driveState = it.driveState.copy(
+                                isAuthorizing = false,
+                                isUploading = false,
+                                errorMessage = msg
+                            )
+                        )
+                    }
+                    showMessage(msg)
+                }
+        }
+    }
+
+    private suspend fun onDriveTokenReady(
+        appContext: Context,
+        accessToken: String,
+        accountEmail: String?
+    ) {
+        cachedDriveAccessToken = accessToken
+        val rootFolder = runCatching {
+            driveClient.findOrCreateFolder(accessToken, DEFAULT_DRIVE_ROOT_FOLDER)
+        }.getOrNull()
+
+        _uiState.update { st ->
+            st.copy(
+                driveState = st.driveState.copy(
+                    isConnected = true,
+                    isAuthorizing = false,
+                    accountEmail = accountEmail ?: st.driveState.accountEmail,
+                    rootFolderWebUrl = rootFolder?.webViewLink ?: st.driveState.rootFolderWebUrl,
+                    errorMessage = null
+                )
+            )
+        }
+
+        val queued = pendingDriveContinuation
+        pendingDriveContinuation = null
+        pendingDriveActionLabel = null
+        if (queued != null) {
+            queued(accessToken)
+        } else {
+            showMessage("Google Drive connected! Root folder '$DEFAULT_DRIVE_ROOT_FOLDER' is ready.")
+        }
+    }
+
+    fun disconnectGoogleDrive(context: Context) {
+        val appContext = context.applicationContext
+        val tokenToClear = cachedDriveAccessToken
+        cachedDriveAccessToken = null
+        pendingDriveContinuation = null
+        pendingDriveActionLabel = null
+        viewModelScope.launch {
+            if (!tokenToClear.isNullOrBlank()) {
+                DriveAuthManager.clearToken(appContext, tokenToClear)
+            }
+            _uiState.update { it.copy(driveState = DriveConnectionState()) }
+            showMessage("Google Drive disconnected on this device.")
+        }
+    }
+
+    private fun runWithDriveToken(
+        context: Context,
+        actionLabel: String,
+        onError: (String) -> Unit = { showMessage(it) },
+        block: suspend (String) -> Unit
+    ) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = true, errorMessage = null)) }
+            val existingToken = cachedDriveAccessToken
+            if (!existingToken.isNullOrBlank()) {
+                try {
+                    block(existingToken)
+                    _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false)) }
+                    return@launch
+                } catch (_: DriveUnauthorizedException) {
+                    DriveAuthManager.clearToken(appContext, existingToken)
+                    cachedDriveAccessToken = null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: "Google Drive upload failed."
+                    _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false, errorMessage = msg)) }
+                    onError(msg)
+                    return@launch
+                }
+            }
+
+            when (val outcome = DriveAuthManager.requestDriveAccess(appContext)) {
+                is DriveAuthOutcome.Authorized -> {
+                    cachedDriveAccessToken = outcome.accessToken
+                    _uiState.update {
+                        it.copy(driveState = it.driveState.copy(isConnected = true, errorMessage = null))
+                    }
+                    try {
+                        block(outcome.accessToken)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val msg = e.localizedMessage ?: "Google Drive operation failed."
+                        _uiState.update { it.copy(driveState = it.driveState.copy(errorMessage = msg)) }
+                        onError(msg)
+                    } finally {
+                        _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false)) }
+                    }
+                }
+                is DriveAuthOutcome.NeedsConsent -> {
+                    pendingDriveActionLabel = actionLabel
+                    pendingDriveContinuation = { freshToken ->
+                        _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = true)) }
+                        try {
+                            block(freshToken)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            val msg = e.localizedMessage ?: "Google Drive operation failed."
+                            _uiState.update { it.copy(driveState = it.driveState.copy(errorMessage = msg)) }
+                            onError(msg)
+                        } finally {
+                            _uiState.update { it.copy(driveState = it.driveState.copy(isUploading = false)) }
+                        }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            pendingDriveConsentIntent = outcome.pendingIntent,
+                            driveState = it.driveState.copy(isUploading = false)
+                        )
+                    }
+                }
+                is DriveAuthOutcome.Error -> {
+                    _uiState.update {
+                        it.copy(driveState = it.driveState.copy(isUploading = false, errorMessage = outcome.message))
+                    }
+                    onError(outcome.message)
+                }
+            }
+        }
+    }
+
+    fun saveCaseToDrive(
+        context: Context,
+        record: CaseHistoryRecord,
+        order: InterimOrderEntry? = null,
+        customFolderName: String? = null,
+        renameFromFolderName: String? = null,
+        includeOrderPdf: Boolean = true,
+        messageIdForCard: String? = null
+    ) {
+        val appContext = context.applicationContext
+        val targetOrder = order ?: record.interimOrders.maxByOrNull { it.orderNumber }
+        val resolvedTitle = customFolderName?.takeIf { it.isNotBlank() }
+            ?: resolveCleanCaseTitle(record)
+        runWithDriveToken(
+            context = appContext,
+            actionLabel = "Save $resolvedTitle to Google Drive",
+            onError = { err ->
+                if (messageIdForCard != null) {
+                    updateAiMessage(
+                        id = messageIdForCard,
+                        text = "Google Drive error: $err",
+                        actions = emptyList(),
+                        isStreaming = false,
+                        isError = true
+                    )
+                } else {
+                    showMessage(err)
+                }
+            }
+        ) { accessToken ->
+            val card = uploadCaseRecordToDriveSuspend(
+                context = appContext,
+                accessToken = accessToken,
+                record = record,
+                targetOrder = targetOrder,
+                folderTitle = resolvedTitle,
+                renameFromFolderName = renameFromFolderName,
+                includeOrderPdf = includeOrderPdf
+            )
+            _uiState.update { st ->
+                st.copy(
+                    driveState = st.driveState.copy(
+                        isConnected = true,
+                        rootFolderWebUrl = st.driveState.rootFolderWebUrl ?: card.folderWebUrl,
+                        lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}",
+                        errorMessage = null
+                    )
+                )
+            }
+            if (messageIdForCard != null) {
+                val action = ExecutedAction(
+                    toolName = "saveCaseToGoogleDrive",
+                    label = "Saved to Google Drive",
+                    detail = card.folderPath
+                )
+                val summary = buildString {
+                    append("Saved **${card.uploadedFiles.joinToString(" & ") { it.badge }}** to Google Drive folder **${card.folderPath}**.")
+                    if (card.wasFolderRenamed && !card.previousFolderName.isNullOrBlank()) {
+                        append(" Renamed existing folder '${card.previousFolderName}' to '${card.folderName}'.")
+                    }
+                }
+                updateAiMessage(
+                    id = messageIdForCard,
+                    text = summary,
+                    actions = listOf(action),
+                    isStreaming = false,
+                    isError = false,
+                    driveCard = card
+                )
+            } else {
+                showMessage("Uploaded ${card.uploadedFiles.size} file(s) to Google Drive: ${card.folderPath}")
+            }
+        }
+    }
+
+    fun saveAiOrderCardToDrive(context: Context, cnrNumber: String, orderNumber: Int) {
+        val record = findCachedHistory(cnrNumber)
+            ?: _uiState.value.activeCaseHistory?.takeIf {
+                it.cnrNumber.equals(cnrNumber, ignoreCase = true) ||
+                    it.registrationNumber.equals(cnrNumber, ignoreCase = true)
+            }
+        if (record == null) {
+            showMessage("Case data is no longer cached. Fetch $cnrNumber again to save to Drive.")
+            return
+        }
+        val order = record.interimOrders.firstOrNull { it.orderNumber == orderNumber }
+            ?: record.interimOrders.maxByOrNull { it.orderNumber }
+        val msgId = UUID.randomUUID().toString()
+        _uiState.update { st ->
+            st.copy(
+                chatMessages = st.chatMessages + AiChatMessage(
+                    id = msgId,
+                    isUser = false,
+                    text = "Preparing formatted DOCX and official Order PDF for Google Drive (${resolveCleanCaseTitle(record)})…",
+                    isStreaming = true
+                )
+            )
+        }
+        saveCaseToDrive(
+            context = context,
+            record = record,
+            order = order,
+            includeOrderPdf = true,
+            messageIdForCard = msgId
+        )
+    }
+
+    private fun resolveCleanCaseTitle(record: CaseHistoryRecord): String {
+        val rawTitle = record.title.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
+        val isGeneric = rawTitle.isBlank() || rawTitle.equals("Petitioner Vs Respondent", ignoreCase = true)
+        if (!isGeneric) return rawTitle.take(90)
+        val p = record.petitioners.firstOrNull()?.first.orEmpty().trim()
+        val r = record.respondents.firstOrNull()?.first.orEmpty().trim()
+        if (p.isNotBlank() || r.isNotBlank()) {
+            return listOf(p, r).filter { it.isNotBlank() }.joinToString(" Vs ").take(90)
+        }
+        return record.registrationNumber.ifBlank { record.cnrNumber }.ifBlank { "Court Case" }
+    }
+
+    private suspend fun uploadCaseRecordToDriveSuspend(
+        context: Context,
+        accessToken: String,
+        record: CaseHistoryRecord,
+        targetOrder: InterimOrderEntry?,
+        folderTitle: String,
+        renameFromFolderName: String?,
+        includeOrderPdf: Boolean
+    ): AiDriveUploadCard {
+        val cnrKey = record.cnrNumber.ifBlank { record.registrationNumber }.trim().uppercase()
+        val explanation = latestOrderExplanationByCnr[cnrKey]
+
+        val folderResult = driveClient.ensureCaseFolder(
+            accessToken = accessToken,
+            caseTitleFolderName = folderTitle,
+            renameExistingFolderName = renameFromFolderName,
+            alternateExistingNames = listOfNotNull(
+                record.registrationNumber.takeIf { it.isNotBlank() },
+                record.cnrNumber.takeIf { it.isNotBlank() }
+            )
+        )
+        val rootFolder = folderResult.rootFolder
+        val caseFolder = folderResult.caseFolder
+
+        val uploadedFiles = mutableListOf<AiDriveUploadedFile>()
+
+        // 1. Build and upload professionally formatted .docx (Case Details + Order + AI Explanation)
+        val docxBytes = withContext(Dispatchers.Default) {
+            CaseDocxBuilder.buildCaseDetailsAndOrderDocx(
+                record = record,
+                order = targetOrder,
+                aiOrderExplanation = explanation
+            )
+        }
+        val safeBase = folderTitle
+            .replace(Regex("[^A-Za-z0-9._\\- ]"), "")
+            .replace(Regex("\\s+"), "_")
+            .take(55)
+            .ifBlank { "Case_Details" }
+        val docxFileName = "${safeBase}_Details_and_Order.docx"
+        val uploadedDocx = driveClient.uploadMultipartFile(
+            accessToken = accessToken,
+            parentFolderId = caseFolder.id,
+            fileName = docxFileName,
+            mimeType = MIME_DOCX,
+            bytes = docxBytes
+        )
+        uploadedFiles.add(
+            AiDriveUploadedFile(
+                fileName = uploadedDocx.name,
+                badge = "DOCX",
+                webViewLink = uploadedDocx.webViewLink
+            )
+        )
+
+        // 2. Upload official Court Order PDF if requested and available
+        if (includeOrderPdf && targetOrder != null) {
+            val cachedPdf = fetchOrderPdfBytesForView(context, record, targetOrder).getOrNull()
+            if (cachedPdf != null && cachedPdf.bytes.isNotEmpty()) {
+                val uploadedPdf = driveClient.uploadMultipartFile(
+                    accessToken = accessToken,
+                    parentFolderId = caseFolder.id,
+                    fileName = cachedPdf.fileName,
+                    mimeType = MIME_PDF,
+                    bytes = cachedPdf.bytes
+                )
+                uploadedFiles.add(
+                    AiDriveUploadedFile(
+                        fileName = uploadedPdf.name,
+                        badge = if (cachedPdf.isOfficialPdf) "Official PDF" else "Order PDF",
+                        webViewLink = uploadedPdf.webViewLink
+                    )
+                )
+            }
+        }
+
+        return AiDriveUploadCard(
+            folderName = caseFolder.name,
+            folderPath = "${rootFolder.name} / ${caseFolder.name}",
+            folderWebUrl = caseFolder.webViewLink,
+            uploadedFiles = uploadedFiles,
+            wasFolderRenamed = folderResult.wasRenamed,
+            previousFolderName = folderResult.previousName ?: renameFromFolderName.takeIf { folderResult.wasRenamed }
+        )
+    }
+
+    private suspend fun uploadSavedCaseToDriveSuspend(
+        accessToken: String,
+        savedCase: SavedCase,
+        folderTitle: String,
+        renameFromFolderName: String?
+    ): AiDriveUploadCard {
+        val folderResult = driveClient.ensureCaseFolder(
+            accessToken = accessToken,
+            caseTitleFolderName = folderTitle,
+            renameExistingFolderName = renameFromFolderName,
+            alternateExistingNames = listOfNotNull(
+                savedCase.caseNumber.takeIf { it.isNotBlank() },
+                savedCase.cnrNumber?.takeIf { it.isNotBlank() }
+            )
+        )
+        val rootFolder = folderResult.rootFolder
+        val caseFolder = folderResult.caseFolder
+        val docxBytes = withContext(Dispatchers.Default) {
+            CaseDocxBuilder.buildSavedCaseDocx(savedCase)
+        }
+        val safeBase = folderTitle
+            .replace(Regex("[^A-Za-z0-9._\\- ]"), "")
+            .replace(Regex("\\s+"), "_")
+            .take(55)
+            .ifBlank { "Case_Details" }
+        val uploadedDocx = driveClient.uploadMultipartFile(
+            accessToken = accessToken,
+            parentFolderId = caseFolder.id,
+            fileName = "${safeBase}_Details.docx",
+            mimeType = MIME_DOCX,
+            bytes = docxBytes
+        )
+        return AiDriveUploadCard(
+            folderName = caseFolder.name,
+            folderPath = "${rootFolder.name} / ${caseFolder.name}",
+            folderWebUrl = caseFolder.webViewLink,
+            uploadedFiles = listOf(
+                AiDriveUploadedFile(
+                    fileName = uploadedDocx.name,
+                    badge = "DOCX",
+                    webViewLink = uploadedDocx.webViewLink
+                )
+            ),
+            wasFolderRenamed = folderResult.wasRenamed,
+            previousFolderName = folderResult.previousName ?: renameFromFolderName.takeIf { folderResult.wasRenamed }
+        )
+    }
+
+    private suspend fun uploadAttachmentsToDriveSuspend(
+        accessToken: String,
+        attachments: List<LoadedAiAttachment>,
+        folderTitle: String,
+        aiSummaryText: String?,
+        createSummaryDocx: Boolean
+    ): AiDriveUploadCard {
+        val folderResult = driveClient.ensureCaseFolder(
+            accessToken = accessToken,
+            caseTitleFolderName = folderTitle
+        )
+        val rootFolder = folderResult.rootFolder
+        val caseFolder = folderResult.caseFolder
+        val uploadedFiles = mutableListOf<AiDriveUploadedFile>()
+        attachments.forEach { loaded ->
+            if (loaded.rawBytes.isNotEmpty()) {
+                val uploaded = driveClient.uploadMultipartFile(
+                    accessToken = accessToken,
+                    parentFolderId = caseFolder.id,
+                    fileName = loaded.meta.displayName,
+                    mimeType = loaded.meta.mimeType,
+                    bytes = loaded.rawBytes
+                )
+                uploadedFiles.add(
+                    AiDriveUploadedFile(
+                        fileName = uploaded.name,
+                        badge = loaded.meta.kind.badge,
+                        webViewLink = uploaded.webViewLink
+                    )
+                )
+            }
+        }
+        if (createSummaryDocx && !aiSummaryText.isNullOrBlank()) {
+            val docxBytes = withContext(Dispatchers.Default) {
+                CaseDocxBuilder.buildGeneralReportDocx(
+                    title = folderTitle,
+                    subtitle = "AI Analysis Report",
+                    bodyText = aiSummaryText,
+                    attachmentNames = attachments.map { it.meta.displayName }
+                )
+            }
+            val safeBase = folderTitle
+                .replace(Regex("[^A-Za-z0-9._\\- ]"), "")
+                .replace(Regex("\\s+"), "_")
+                .take(45)
+                .ifBlank { "Document" }
+            val uploadedDocx = driveClient.uploadMultipartFile(
+                accessToken = accessToken,
+                parentFolderId = caseFolder.id,
+                fileName = "${safeBase}_AI_Summary.docx",
+                mimeType = MIME_DOCX,
+                bytes = docxBytes
+            )
+            uploadedFiles.add(
+                AiDriveUploadedFile(
+                    fileName = uploadedDocx.name,
+                    badge = "DOCX",
+                    webViewLink = uploadedDocx.webViewLink
+                )
+            )
+        }
+        return AiDriveUploadCard(
+            folderName = caseFolder.name,
+            folderPath = "${rootFolder.name} / ${caseFolder.name}",
+            folderWebUrl = caseFolder.webViewLink,
+            uploadedFiles = uploadedFiles
+        )
+    }
+
+    // --- Calendar Court Holidays (Firestore Synced + Hearing Conflict Detection) ---
+
+    fun markCalendarHoliday(
+        dateIso: String,
+        reason: String,
+        courtScope: String? = null
+    ) {
+        val cleanDate = parseFlexibleIsoDate(dateIso)
+        if (cleanDate == null) {
+            showMessage("Please enter a valid holiday date.")
+            return
+        }
+        val cleanReason = reason.trim().take(200)
+        if (cleanReason.isBlank()) {
+            showMessage("Please provide a holiday reason.")
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.upsertHoliday(currentUserId, cleanDate, cleanReason, courtScope)
+            if (res.isSuccess) {
+                val conflicts = currentCasesList().filter { it.nextHearingDate == cleanDate }
+                if (conflicts.isNotEmpty()) {
+                    showMessage("Marked $cleanDate as holiday ($cleanReason). Warning: ${conflicts.size} case(s) scheduled on this date!")
+                } else {
+                    showMessage("Marked $cleanDate as Court Holiday: $cleanReason")
+                }
+            } else {
+                showMessage("Could not save holiday: ${res.exceptionOrNull()?.localizedMessage ?: "error"}")
+            }
+        }
+    }
+
+    fun removeCalendarHoliday(dateIso: String) {
+        val cleanDate = parseFlexibleIsoDate(dateIso) ?: return
+        viewModelScope.launch {
+            val res = repository.deleteHoliday(currentUserId, cleanDate)
+            if (res.isSuccess) {
+                showMessage("Removed Court Holiday on $cleanDate.")
+            } else {
+                showMessage("Could not remove holiday: ${res.exceptionOrNull()?.localizedMessage ?: "error"}")
+            }
+        }
+    }
+
+    private fun parseFlexibleIsoDate(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isBlank()) return null
+        val lower = text.lowercase()
+        val today = LocalDate.now()
+        if (lower == "today") return today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        if (lower == "tomorrow") return today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+        if (lower == "yesterday") return today.minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+
+        val formatters = listOf(
+            DateTimeFormatter.ISO_LOCAL_DATE,
+            DateTimeFormatter.ofPattern("dd-MM-yyyy"),
+            DateTimeFormatter.ofPattern("d-M-yyyy"),
+            DateTimeFormatter.ofPattern("dd/MM/yyyy"),
+            DateTimeFormatter.ofPattern("d/M/yyyy"),
+            DateTimeFormatter.ofPattern("dd.MM.yyyy"),
+            DateTimeFormatter.ofPattern("d.M.yyyy")
+        )
+        for (fmt in formatters) {
+            val parsed = runCatching { LocalDate.parse(text, fmt) }.getOrNull()
+            if (parsed != null) return parsed.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        }
+        return null
+    }
+
+    private fun resolveTargetCaseForDrive(call: AiToolCall): Pair<CaseHistoryRecord?, SavedCase?> {
+        val lookup = listOfNotNull(call.cnrNumber, call.caseIdOrNumber, call.caseNumber, call.query, call.title)
+            .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (lookup.isNotBlank()) {
+            val cached = findCachedHistory(lookup)
+                ?: aiFetchedHistoriesByCnr.values.firstOrNull {
+                    it.registrationNumber.contains(lookup, true) || it.title.contains(lookup, true)
+                }
+            if (cached != null) return cached to null
+            val saved = findSavedCase(lookup)
+            if (saved != null) return null to saved
+        }
+        val activeHistory = _uiState.value.activeCaseHistory
+        if (activeHistory != null) return activeHistory to null
+        val latestKey = lastActiveCaseKey
+        if (!latestKey.isNullOrBlank()) {
+            val cached = findCachedHistory(latestKey)
+            if (cached != null) return cached to null
+        }
+        val mostRecentHistory = aiFetchedHistoriesByCnr.values.lastOrNull()
+        if (mostRecentHistory != null) return mostRecentHistory to null
+        val firstSaved = currentCasesList().firstOrNull()
+        return null to firstSaved
+    }
+
     // --- Full-App AI Command Center ---
 
-    fun sendAiPrompt(rawPrompt: String) {
-        val prompt = rawPrompt.trim()
-        if (prompt.isBlank() || _uiState.value.isAiBusy) return
+    fun sendAiPrompt(rawPrompt: String, context: Context? = null) {
+        val rawTrimmed = rawPrompt.trim()
+        val pendingMeta = _uiState.value.pendingAiAttachments
+        if ((rawTrimmed.isBlank() && pendingMeta.isEmpty()) || _uiState.value.isAiBusy) return
+
+        val prompt = rawTrimmed.ifBlank {
+            "Explain and summarize the attached document(s) in simple English."
+        }
+        val attachedLoaded = pendingMeta.mapNotNull { loadedAttachmentsById[it.id] }
+        pendingMeta.forEach { loadedAttachmentsById.remove(it.id) }
 
         val userMsg = AiChatMessage(
             id = UUID.randomUUID().toString(),
             isUser = true,
-            text = prompt
+            text = prompt,
+            attachments = pendingMeta
         )
         val pendingAiId = UUID.randomUUID().toString()
         val thinkingMsg = AiChatMessage(
             id = pendingAiId,
             isUser = false,
-            text = "",
+            text = if (attachedLoaded.isNotEmpty()) {
+                "Reading ${attachedLoaded.size} attached file(s)…"
+            } else {
+                ""
+            },
             isStreaming = true
         )
 
         _uiState.update {
             it.copy(
                 chatMessages = it.chatMessages + userMsg + thinkingMsg,
+                pendingAiAttachments = emptyList(),
                 isAiBusy = true
             )
         }
 
         viewModelScope.launch {
             try {
+                // Multimodal Document Analysis path when user attaches PDF / Image / Excel / Word files
+                if (attachedLoaded.isNotEmpty()) {
+                    lastSentAttachments = attachedLoaded
+                    val contextSummary = buildLiveContextSummary()
+                    val analysisAction = ExecutedAction(
+                        toolName = "analyzeAttachments",
+                        label = "Analyzed ${attachedLoaded.size} File(s)",
+                        detail = attachedLoaded.joinToString(", ") { it.meta.displayName }
+                    )
+                    val finalReply = aiController.analyzeAttachmentsAndRespond(
+                        userPrompt = prompt,
+                        attachments = attachedLoaded,
+                        liveContextSummary = contextSummary,
+                        onPartialText = { partial ->
+                            updateAiMessage(
+                                id = pendingAiId,
+                                text = partial,
+                                actions = listOf(analysisAction),
+                                isStreaming = true,
+                                isError = false
+                            )
+                        }
+                    ).ifBlank { "I reviewed the attached file(s), but could not extract a response." }
+
+                    lastAiDocumentAnalysisText = finalReply
+                    updateAiMessage(
+                        id = pendingAiId,
+                        text = finalReply,
+                        actions = listOf(analysisAction),
+                        isStreaming = false,
+                        isError = false
+                    )
+                    _uiState.update { it.copy(lastAiErrorRaw = null) }
+                    conversationHistory.add(
+                        content("user") {
+                            text("$prompt [Attached: ${attachedLoaded.joinToString(", ") { it.meta.displayName }}]")
+                        }
+                    )
+                    conversationHistory.add(content("model") { text(finalReply) })
+                    if (conversationHistory.size > 16) {
+                        conversationHistory.subList(0, conversationHistory.size - 16).clear()
+                    }
+
+                    // If user also asked to save uploaded file(s) / DOCX to Google Drive, trigger seamlessly
+                    val wantsDriveSave = context != null && Regex(
+                        "\\b(google\\s+drive|to\\s+drive|in\\s+drive|into\\s+drive|save\\s+to\\s+drive|upload\\s+to\\s+drive|make\\s+a?\\s*docx)\\b",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(prompt)
+                    if (wantsDriveSave && context != null) {
+                        val activeRecord = _uiState.value.activeCaseHistory
+                            ?: lastActiveCaseKey?.let { findCachedHistory(it) }
+                        val targetFolder = activeRecord?.let { resolveCleanCaseTitle(it) }
+                            ?: attachedLoaded.first().meta.displayName.substringBeforeLast('.').ifBlank { "Uploaded Documents" }
+                        val driveMsgId = UUID.randomUUID().toString()
+                        _uiState.update { st ->
+                            st.copy(
+                                chatMessages = st.chatMessages + AiChatMessage(
+                                    id = driveMsgId,
+                                    isUser = false,
+                                    text = "Uploading attached file(s) & AI summary DOCX to Google Drive ($DEFAULT_DRIVE_ROOT_FOLDER / $targetFolder)…",
+                                    isStreaming = true
+                                )
+                            )
+                        }
+                        runWithDriveToken(
+                            context = context,
+                            actionLabel = "Save uploaded files to Google Drive",
+                            onError = { err ->
+                                updateAiMessage(
+                                    id = driveMsgId,
+                                    text = "Could not upload to Google Drive: $err",
+                                    actions = emptyList(),
+                                    isStreaming = false,
+                                    isError = true
+                                )
+                            }
+                        ) { token ->
+                            val card = uploadAttachmentsToDriveSuspend(
+                                accessToken = token,
+                                attachments = attachedLoaded,
+                                folderTitle = targetFolder,
+                                aiSummaryText = finalReply,
+                                createSummaryDocx = true
+                            )
+                            _uiState.update { st ->
+                                st.copy(
+                                    driveState = st.driveState.copy(
+                                        isConnected = true,
+                                        lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
+                                    )
+                                )
+                            }
+                            updateAiMessage(
+                                id = driveMsgId,
+                                text = "Uploaded ${card.uploadedFiles.size} file(s) to Google Drive folder **${card.folderPath}**.",
+                                actions = listOf(
+                                    ExecutedAction("saveAttachmentToGoogleDrive", "Saved to Google Drive", card.folderPath)
+                                ),
+                                isStreaming = false,
+                                isError = false,
+                                driveCard = card
+                            )
+                        }
+                    }
+                    return@launch
+                }
+
                 // Direct instant shortcut when user provides a 16-char CNR number
                 val cnrInPrompt = Regex("\\b[A-Za-z]{4}[0-9A-Za-z]{12}\\b").find(prompt)?.value?.uppercase()
-                val wantsCnrLookup = cnrInPrompt != null && (
+                val wantsCnrLookup = cnrInPrompt != null && !prompt.contains("drive", ignoreCase = true) && (
                     prompt.contains("order", ignoreCase = true) ||
                         prompt.contains("copy", ignoreCase = true) ||
                         prompt.contains("pdf", ignoreCase = true) ||
@@ -3240,7 +4148,7 @@ class ECourtsViewModel(
                             CourtTier.DISTRICT_COURT.name
                         }
                     )
-                    val (actionBadge, reportLine) = executeAiToolCall(directCall, pendingAiId, prompt)
+                    val (actionBadge, reportLine) = executeAiToolCall(directCall, pendingAiId, prompt, context)
                     updateAiMessage(
                         id = pendingAiId,
                         text = reportLine,
@@ -3264,14 +4172,25 @@ class ECourtsViewModel(
                 val executedActions = mutableListOf<ExecutedAction>()
                 val executionLog = StringBuilder()
                 var triggeredInlineLookup = false
+                var triggeredAsyncDriveFlow = false
 
                 for (call in plan.toolCalls) {
-                    val (actionBadge, reportLine) = executeAiToolCall(call, pendingAiId, prompt)
+                    val (actionBadge, reportLine) = executeAiToolCall(call, pendingAiId, prompt, context)
                     if (call.functionName == "fetchAndExplainOrder" || call.functionName == "lookupCaseAndOrderInChat") {
                         triggeredInlineLookup = true
                     }
+                    if (call.functionName in setOf("saveCaseToGoogleDrive", "renameDriveFolder", "saveAttachmentToGoogleDrive")) {
+                        triggeredAsyncDriveFlow = true
+                    }
                     executedActions.add(actionBadge)
                     executionLog.appendLine(reportLine)
+                }
+
+                if (triggeredAsyncDriveFlow) {
+                    // Drive flow updates pendingAiId directly once token/upload completes
+                    conversationHistory.add(content("user") { text(prompt) })
+                    conversationHistory.add(content("model") { text(executionLog.toString().trim().ifBlank { plan.assistantMessage }) })
+                    return@launch
                 }
 
                 val hasDataHeavyTools = !triggeredInlineLookup && plan.toolCalls.any {
@@ -3283,7 +4202,11 @@ class ECourtsViewModel(
                         "addCaseToMyCases",
                         "updateCaseDetails",
                         "deleteCaseFromMyCases",
-                        "openCaseHistory"
+                        "openCaseHistory",
+                        "countCasesOnDate",
+                        "markCalendarHoliday",
+                        "removeCalendarHoliday",
+                        "listCalendarHolidays"
                     )
                 }
 
@@ -3371,7 +4294,8 @@ class ECourtsViewModel(
         isStreaming: Boolean,
         isError: Boolean,
         orderCard: AiOrderExplanationCard? = null,
-        searchResultsCard: AiCaseSearchResultsCard? = null
+        searchResultsCard: AiCaseSearchResultsCard? = null,
+        driveCard: AiDriveUploadCard? = null
     ) {
         _uiState.update { st ->
             st.copy(
@@ -3383,7 +4307,8 @@ class ECourtsViewModel(
                             isStreaming = isStreaming,
                             isError = isError,
                             orderCard = orderCard ?: msg.orderCard,
-                            searchResultsCard = searchResultsCard ?: msg.searchResultsCard
+                            searchResultsCard = searchResultsCard ?: msg.searchResultsCard,
+                            driveCard = driveCard ?: msg.driveCard
                         )
                     } else msg
                 }
@@ -3394,11 +4319,22 @@ class ECourtsViewModel(
     private fun buildLiveContextSummary(): String {
         val st = _uiState.value
         val cases = currentCasesList()
+        val holidays = holidaysState.value
         val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         val todaysCases = cases.filter { it.nextHearingDate == todayIso }
-        val caseListBrief = cases.take(15).joinToString("\n") { c ->
+        val caseListBrief = cases.take(40).joinToString("\n") { c ->
             "- [${c.id}] ${c.caseNumber} | ${c.title} | ${c.courtTier} | ${c.state}/${c.district} | Status=${c.status} | NextHearing=${c.nextHearingDate ?: "Undated"} | Stage=${c.stage ?: "-"}"
         }.ifBlank { "No saved cases yet." }
+
+        val holidaysBrief = holidays.take(30).joinToString("\n") { h ->
+            "- ${h.dateIso}: ${h.reason}${h.courtScope?.let { " ($it)" } ?: ""}"
+        }.ifBlank { "No court holidays marked yet." }
+
+        val cachedCasesBrief = aiFetchedHistoriesByCnr.values.distinctBy { it.cnrNumber.ifBlank { it.registrationNumber } }
+            .takeLast(6)
+            .joinToString("\n") { rec ->
+                "- ${rec.registrationNumber} | Title=${resolveCleanCaseTitle(rec)} | CNR=${rec.cnrNumber} | Orders=${rec.interimOrders.size} | Next=${rec.nextHearingDate}"
+            }.ifBlank { "None fetched in this session yet." }
 
         val liveCauseListBrief = if (st.causeListResults.isNotEmpty()) {
             st.causeListResults.take(25).joinToString("\n") { e ->
@@ -3420,11 +4356,16 @@ class ECourtsViewModel(
             Current Date: $todayIso
             Active Court Tier: ${st.courtTier.name}
             Active Tab: ${st.activeTab.name}
+            Google Drive Connected: ${st.driveState.isConnected} (Root Folder: ${st.driveState.rootFolderName})
             Live Synced Jurisdiction: ${st.selectedState.ifBlank { "Syncing…" }} / ${st.selectedDistrict.ifBlank { "-" }} / ${st.selectedComplex.ifBlank { "-" }}
             Selected Cause List Court: ${st.selectedCourtHall.ifBlank { "-" }} (Date: ${st.causeListDateIso})
+            Recently Viewed Live Cases (ready for Google Drive DOCX + Order PDF export):
+            $cachedCasesBrief
             Saved Cases Count: ${cases.size} (Today's Hearings: ${todaysCases.size})
             Saved Cases:
             $caseListBrief
+            Marked Court Holidays (${holidays.size}):
+            $holidaysBrief
             Currently Loaded Live Cause List (${st.causeListResults.size} total):
             $liveCauseListBrief
             Currently Loaded Live Case Status Results (${st.caseStatusResults.size} total):
@@ -3788,11 +4729,406 @@ class ECourtsViewModel(
     private suspend fun executeAiToolCall(
         call: AiToolCall,
         pendingMessageId: String,
-        userPrompt: String = ""
+        userPrompt: String = "",
+        context: Context? = null
     ): Pair<ExecutedAction, String> {
         return when (call.functionName) {
             "fetchAndExplainOrder", "lookupCaseAndOrderInChat" -> {
                 prepareAiCaseLookupInChat(call, pendingMessageId, userPrompt)
+            }
+
+            "saveCaseToGoogleDrive" -> {
+                if (context == null) {
+                    updateAiMessage(
+                        id = pendingMessageId,
+                        text = "Unable to access Google Drive context right now. Please try tapping Save to Drive on the order card.",
+                        actions = emptyList(),
+                        isStreaming = false,
+                        isError = true
+                    )
+                    return ExecutedAction(call.functionName, "Drive Context Missing", "Retry from chat") to
+                        "Missing Android context for Google Drive."
+                }
+                val (historyRecord, savedCase) = resolveTargetCaseForDrive(call)
+                if (historyRecord == null && savedCase == null) {
+                    updateAiMessage(
+                        id = pendingMessageId,
+                        text = "No case is currently loaded or saved yet. Search a case first (or save one in My Cases) and then ask me to export its DOCX & order PDF to Google Drive.",
+                        actions = emptyList(),
+                        isStreaming = false,
+                        isError = false
+                    )
+                    return ExecutedAction(call.functionName, "No Case Selected", "Fetch or save a case first") to
+                        "No live or saved case available to save to Google Drive."
+                }
+                val desiredFolder = call.folderName?.takeIf { it.isNotBlank() }
+                    ?: call.newFolderName?.takeIf { it.isNotBlank() }
+                    ?: historyRecord?.let { resolveCleanCaseTitle(it) }
+                    ?: savedCase?.title?.ifBlank { savedCase.caseNumber }
+                    ?: "Court Case"
+                val renameFrom = call.currentFolderName?.takeIf { it.isNotBlank() }
+                val includePdf = call.includeOrderPdf ?: true
+
+                updateAiMessage(
+                    id = pendingMessageId,
+                    text = "Connecting to Google Drive and building formatted DOCX${if (includePdf && historyRecord != null) " + Official Order PDF" else ""} for **$DEFAULT_DRIVE_ROOT_FOLDER / $desiredFolder**…",
+                    actions = emptyList(),
+                    isStreaming = true,
+                    isError = false
+                )
+
+                if (historyRecord != null) {
+                    saveCaseToDrive(
+                        context = context,
+                        record = historyRecord,
+                        order = historyRecord.interimOrders.maxByOrNull { it.orderNumber },
+                        customFolderName = desiredFolder,
+                        renameFromFolderName = renameFrom,
+                        includeOrderPdf = includePdf,
+                        messageIdForCard = pendingMessageId
+                    )
+                } else if (savedCase != null) {
+                    runWithDriveToken(
+                        context = context,
+                        actionLabel = "Save $desiredFolder to Google Drive",
+                        onError = { err ->
+                            updateAiMessage(
+                                id = pendingMessageId,
+                                text = "Google Drive error: $err",
+                                actions = emptyList(),
+                                isStreaming = false,
+                                isError = true
+                            )
+                        }
+                    ) { token ->
+                        val card = uploadSavedCaseToDriveSuspend(
+                            accessToken = token,
+                            savedCase = savedCase,
+                            folderTitle = desiredFolder,
+                            renameFromFolderName = renameFrom
+                        )
+                        _uiState.update { st ->
+                            st.copy(
+                                driveState = st.driveState.copy(
+                                    isConnected = true,
+                                    lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
+                                )
+                            )
+                        }
+                        updateAiMessage(
+                            id = pendingMessageId,
+                            text = "Saved case details **DOCX** to Google Drive folder **${card.folderPath}**.",
+                            actions = listOf(ExecutedAction(call.functionName, "Saved to Google Drive", card.folderPath)),
+                            isStreaming = false,
+                            isError = false,
+                            driveCard = card
+                        )
+                    }
+                }
+                ExecutedAction(
+                    toolName = call.functionName,
+                    label = "Saving to Google Drive",
+                    detail = "$DEFAULT_DRIVE_ROOT_FOLDER / $desiredFolder"
+                ) to "Uploading case DOCX${if (includePdf) " and Order PDF" else ""} to Google Drive folder $DEFAULT_DRIVE_ROOT_FOLDER / $desiredFolder."
+            }
+
+            "renameDriveFolder" -> {
+                if (context == null) {
+                    updateAiMessage(
+                        id = pendingMessageId,
+                        text = "Unable to access Google Drive right now. Please try again.",
+                        actions = emptyList(),
+                        isStreaming = false,
+                        isError = true
+                    )
+                    return ExecutedAction(call.functionName, "Drive Unavailable", "Retry") to "Missing context."
+                }
+                val (historyRecord, savedCase) = resolveTargetCaseForDrive(call)
+                val targetNewName = call.newFolderName?.takeIf { it.isNotBlank() }
+                    ?: call.folderName?.takeIf { it.isNotBlank() }
+                    ?: historyRecord?.let { resolveCleanCaseTitle(it) }
+                    ?: savedCase?.title?.ifBlank { savedCase.caseNumber }
+                    ?: "Case Folder"
+                val currentName = call.currentFolderName?.takeIf { it.isNotBlank() }
+                    ?: historyRecord?.registrationNumber?.takeIf { it.isNotBlank() }
+                    ?: savedCase?.caseNumber?.takeIf { it.isNotBlank() }
+                    ?: "Untitled Case"
+
+                updateAiMessage(
+                    id = pendingMessageId,
+                    text = "Renaming Google Drive folder '$currentName' to **$targetNewName** inside $DEFAULT_DRIVE_ROOT_FOLDER…",
+                    actions = emptyList(),
+                    isStreaming = true,
+                    isError = false
+                )
+                runWithDriveToken(
+                    context = context,
+                    actionLabel = "Rename Google Drive folder to $targetNewName",
+                    onError = { err ->
+                        updateAiMessage(
+                            id = pendingMessageId,
+                            text = "Could not rename Google Drive folder: $err",
+                            actions = emptyList(),
+                            isStreaming = false,
+                            isError = true
+                        )
+                    }
+                ) { token ->
+                    val folderResult = driveClient.ensureCaseFolder(
+                        accessToken = token,
+                        caseTitleFolderName = targetNewName,
+                        renameExistingFolderName = currentName
+                    )
+                    val rootFolder = folderResult.rootFolder
+                    val folder = folderResult.caseFolder
+                    val card = AiDriveUploadCard(
+                        folderName = folder.name,
+                        folderPath = "${rootFolder.name} / ${folder.name}",
+                        folderWebUrl = folder.webViewLink,
+                        uploadedFiles = emptyList(),
+                        wasFolderRenamed = folderResult.wasRenamed,
+                        previousFolderName = folderResult.previousName ?: currentName.takeIf { folderResult.wasRenamed }
+                    )
+                    val text = if (folderResult.wasRenamed) {
+                        "Renamed Google Drive folder **'${card.previousFolderName ?: currentName}'** to **'${folder.name}'** inside **${rootFolder.name}**."
+                    } else {
+                        "Folder **'${folder.name}'** is ready inside **${rootFolder.name}** in Google Drive."
+                    }
+                    updateAiMessage(
+                        id = pendingMessageId,
+                        text = text,
+                        actions = listOf(ExecutedAction(call.functionName, "Updated Drive Folder", card.folderPath)),
+                        isStreaming = false,
+                        isError = false,
+                        driveCard = card
+                    )
+                }
+                ExecutedAction(call.functionName, "Renaming Drive Folder", targetNewName) to
+                    "Renaming Drive folder to $targetNewName."
+            }
+
+            "saveAttachmentToGoogleDrive" -> {
+                if (context == null || lastSentAttachments.isEmpty()) {
+                    val msg = if (lastSentAttachments.isEmpty()) {
+                        "Attach a PDF, image, Excel, or Word file first using the paperclip button below, then ask me to save it to Google Drive."
+                    } else {
+                        "Unable to access Google Drive right now."
+                    }
+                    updateAiMessage(
+                        id = pendingMessageId,
+                        text = msg,
+                        actions = emptyList(),
+                        isStreaming = false,
+                        isError = false
+                    )
+                    return ExecutedAction(call.functionName, "No Attachment Found", "Attach a file first") to msg
+                }
+                val activeRecord = _uiState.value.activeCaseHistory
+                    ?: lastActiveCaseKey?.let { findCachedHistory(it) }
+                val targetFolder = call.folderName?.takeIf { it.isNotBlank() }
+                    ?: activeRecord?.let { resolveCleanCaseTitle(it) }
+                    ?: lastSentAttachments.first().meta.displayName.substringBeforeLast('.').ifBlank { "Uploaded Documents" }
+                val includeSummary = call.createSummaryDocx ?: true
+                val attachmentsToSave = lastSentAttachments
+                val summaryBody = lastAiDocumentAnalysisText
+
+                updateAiMessage(
+                    id = pendingMessageId,
+                    text = "Uploading ${attachmentsToSave.size} file(s) to Google Drive folder **$DEFAULT_DRIVE_ROOT_FOLDER / $targetFolder**…",
+                    actions = emptyList(),
+                    isStreaming = true,
+                    isError = false
+                )
+                runWithDriveToken(
+                    context = context,
+                    actionLabel = "Save uploaded files to Google Drive",
+                    onError = { err ->
+                        updateAiMessage(
+                            id = pendingMessageId,
+                            text = "Google Drive upload failed: $err",
+                            actions = emptyList(),
+                            isStreaming = false,
+                            isError = true
+                        )
+                    }
+                ) { token ->
+                    val card = uploadAttachmentsToDriveSuspend(
+                        accessToken = token,
+                        attachments = attachmentsToSave,
+                        folderTitle = targetFolder,
+                        aiSummaryText = summaryBody,
+                        createSummaryDocx = includeSummary
+                    )
+                    _uiState.update { st ->
+                        st.copy(
+                            driveState = st.driveState.copy(
+                                isConnected = true,
+                                lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
+                            )
+                        )
+                    }
+                    updateAiMessage(
+                        id = pendingMessageId,
+                        text = "Uploaded ${card.uploadedFiles.size} file(s) to Google Drive folder **${card.folderPath}**.",
+                        actions = listOf(ExecutedAction(call.functionName, "Saved to Google Drive", card.folderPath)),
+                        isStreaming = false,
+                        isError = false,
+                        driveCard = card
+                    )
+                }
+                ExecutedAction(call.functionName, "Saving Files to Drive", targetFolder) to
+                    "Uploading attached files to $DEFAULT_DRIVE_ROOT_FOLDER / $targetFolder."
+            }
+
+            "countCasesOnDate" -> {
+                val startIso = parseFlexibleIsoDate(call.date) ?: LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                val endIso = parseFlexibleIsoDate(call.endDate)
+                val cases = currentCasesList()
+                val holidays = holidaysState.value
+
+                val matchedCases = if (endIso != null && endIso >= startIso) {
+                    cases.filter { c ->
+                        val d = c.nextHearingDate.orEmpty()
+                        d.isNotBlank() && d >= startIso && d <= endIso
+                    }.sortedBy { it.nextHearingDate }
+                } else {
+                    cases.filter { it.nextHearingDate == startIso }
+                }
+
+                val matchedHolidays = if (endIso != null && endIso >= startIso) {
+                    holidays.filter { h -> h.dateIso >= startIso && h.dateIso <= endIso }
+                } else {
+                    holidays.filter { it.dateIso == startIso }
+                }
+
+                // Also jump calendar selection to startIso so user can inspect immediately if they open My Cases
+                runCatching { LocalDate.parse(startIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()?.let { parsed ->
+                    _uiState.update { st ->
+                        st.copy(selectedCalendarDate = parsed, displayedMonth = YearMonth.from(parsed))
+                    }
+                }
+
+                val rangeLabel = if (endIso != null && endIso > startIso) "$startIso to $endIso" else startIso
+                val report = buildString {
+                    appendLine("Exact Calendar Count for $rangeLabel: ${matchedCases.size} case(s) scheduled (out of ${cases.size} total saved cases).")
+                    if (matchedHolidays.isNotEmpty()) {
+                        appendLine("Court Holiday(s) on $rangeLabel:")
+                        matchedHolidays.forEach { h ->
+                            appendLine("  - HOLIDAY ${h.dateIso}: ${h.reason}${h.courtScope?.let { " ($it)" } ?: ""}")
+                        }
+                        if (matchedCases.isNotEmpty()) {
+                            appendLine("CONFLICT WARNING: ${matchedCases.size} hearing(s) overlap with a marked Court Holiday!")
+                        }
+                    }
+                    if (matchedCases.isEmpty()) {
+                        appendLine("No saved hearings listed on $rangeLabel.")
+                    } else {
+                        matchedCases.forEachIndexed { idx, c ->
+                            appendLine("  ${idx + 1}. ${c.caseNumber} — ${c.title} | Date: ${c.nextHearingDate} | Court: ${c.courtComplex ?: c.district} | Stage: ${c.stage ?: c.status}")
+                        }
+                    }
+                }.trim()
+
+                ExecutedAction(
+                    toolName = call.functionName,
+                    label = "${matchedCases.size} Case(s) on $rangeLabel",
+                    detail = if (matchedHolidays.isNotEmpty()) "Court Holiday: ${matchedHolidays.first().reason}" else "Checked My Cases Calendar",
+                    targetTab = AppTab.MY_CASES
+                ) to report
+            }
+
+            "markCalendarHoliday" -> {
+                val dateIso = parseFlexibleIsoDate(call.date)
+                if (dateIso == null) {
+                    return ExecutedAction(call.functionName, "Invalid Holiday Date", "Specify a date like 2026-03-14") to
+                        "Please specify the exact date to mark as a Court Holiday (for example, 14-03-2026 or tomorrow)."
+                }
+                val reason = call.reason?.trim().takeIf { !it.isNullOrBlank() }
+                    ?: call.notes?.trim().takeIf { !it.isNullOrBlank() }
+                    ?: "Court Holiday"
+                val scope = call.courtScope?.trim()?.takeIf { it.isNotBlank() }
+                    ?: _uiState.value.selectedComplex.takeIf { it.isNotBlank() }
+
+                val result = repository.upsertHoliday(currentUserId, dateIso, reason, scope)
+                if (result.isSuccess) {
+                    val conflicts = currentCasesList().filter { it.nextHearingDate == dateIso }
+                    runCatching { LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()?.let { parsed ->
+                        _uiState.update { st ->
+                            st.copy(selectedCalendarDate = parsed, displayedMonth = YearMonth.from(parsed))
+                        }
+                    }
+                    val report = buildString {
+                        appendLine("Successfully marked $dateIso as a Court Holiday in Firestore.")
+                        appendLine("Reason: $reason")
+                        if (!scope.isNullOrBlank()) appendLine("Court Scope: $scope")
+                        if (conflicts.isNotEmpty()) {
+                            appendLine("HEARING CONFLICT WARNING: You have ${conflicts.size} saved case(s) scheduled on $dateIso:")
+                            conflicts.forEach { c ->
+                                appendLine("  - ${c.caseNumber} (${c.title})")
+                            }
+                        } else {
+                            appendLine("No hearing conflicts found on $dateIso.")
+                        }
+                    }.trim()
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Marked Holiday: $dateIso",
+                        detail = if (conflicts.isNotEmpty()) "$reason • ⚠️ ${conflicts.size} conflict(s)" else reason,
+                        targetTab = AppTab.MY_CASES
+                    ) to report
+                } else {
+                    val err = result.exceptionOrNull()?.localizedMessage ?: "Firestore write failed"
+                    ExecutedAction(call.functionName, "Holiday Save Failed", err) to
+                        "Could not mark $dateIso as a holiday: $err"
+                }
+            }
+
+            "removeCalendarHoliday" -> {
+                val dateIso = parseFlexibleIsoDate(call.date)
+                if (dateIso == null) {
+                    return ExecutedAction(call.functionName, "Invalid Date", "Specify the holiday date to remove") to
+                        "Please provide the exact date of the holiday you want to remove."
+                }
+                val result = repository.deleteHoliday(currentUserId, dateIso)
+                if (result.isSuccess) {
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Removed Holiday: $dateIso",
+                        detail = "Updated My Cases Calendar",
+                        targetTab = AppTab.MY_CASES
+                    ) to "Removed the Court Holiday on $dateIso from your calendar."
+                } else {
+                    val err = result.exceptionOrNull()?.localizedMessage ?: "Delete failed"
+                    ExecutedAction(call.functionName, "Remove Failed", err) to
+                        "Could not remove holiday on $dateIso: $err"
+                }
+            }
+
+            "listCalendarHolidays" -> {
+                val startIso = parseFlexibleIsoDate(call.date)
+                val endIso = parseFlexibleIsoDate(call.endDate)
+                val all = holidaysState.value
+                val filtered = all.filter { h ->
+                    val afterStart = startIso == null || h.dateIso >= startIso
+                    val beforeEnd = endIso == null || h.dateIso <= endIso
+                    afterStart && beforeEnd
+                }
+                val report = if (filtered.isEmpty()) {
+                    "No Court Holidays are marked${if (startIso != null) " for the requested period" else ""} yet."
+                } else {
+                    "Found ${filtered.size} marked Court Holiday(s):\n" +
+                        filtered.joinToString("\n") { h ->
+                            val conflicts = currentCasesList().count { it.nextHearingDate == h.dateIso }
+                            val conflictNote = if (conflicts > 0) " [⚠️ $conflicts case conflict(s)]" else ""
+                            "- ${h.dateIso}: ${h.reason}${h.courtScope?.let { " ($it)" } ?: ""}$conflictNote"
+                        }
+                }
+                ExecutedAction(
+                    toolName = call.functionName,
+                    label = "${filtered.size} Court Holiday(s)",
+                    detail = "Synced on My Cases Calendar",
+                    targetTab = AppTab.MY_CASES
+                ) to report
             }
 
             "switchCourtTier" -> {

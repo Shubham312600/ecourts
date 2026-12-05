@@ -706,28 +706,71 @@ object ECourtsHtmlParser {
     }
 
     private fun parsePartyAdvocateSection(html: String, isRespondent: Boolean): List<Pair<String, String>> {
-        val marker = if (isRespondent) "Respondent and Advocate" else "Petitioner and Advocate"
-        val classHint = if (isRespondent) "Respondent_Advocate_table" else "Petitioner_Advocate_table"
+        val markers = if (isRespondent) {
+            listOf("Respondent and Advocate", "Respondents and Advocates", "Respondent(s)")
+        } else {
+            listOf("Petitioner and Advocate", "Petitioners and Advocates", "Petitioner(s)")
+        }
+        val classHints = if (isRespondent) {
+            listOf("Respondent_Advocate_table", "Respondent_Advocate", "respondent_advocate")
+        } else {
+            listOf("Petitioner_Advocate_table", "Petitioner_Advocate", "petitioner_advocate")
+        }
 
-        val tableRegex = Regex(
-            """<table[^>]*class=["'][^"']*$classHint[^"']*["'][^>]*>(.*?)</table>""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        )
-        val block = tableRegex.find(html)?.groupValues?.getOrNull(1) ?: run {
-            val idx = html.indexOf(marker, ignoreCase = true)
-            if (idx < 0) return emptyList()
-            val after = html.substring(idx)
-            val tableStart = after.indexOf("<table", ignoreCase = true)
-            val tableEnd = after.indexOf("</table>", ignoreCase = true)
-            val candidate = if (tableStart in 0 until tableEnd) after.substring(tableStart, tableEnd) else ""
-            val lowerCand = candidate.lowercase()
-            val isWrongSection = lowerCand.contains("under act") ||
-                lowerCand.contains("under section") ||
-                lowerCand.contains("hearing date") ||
-                lowerCand.contains("business on date") ||
-                lowerCand.contains("order number") ||
-                lowerCand.contains("police station")
-            if (isWrongSection) "" else candidate
+        fun looksLikeWrongSection(candidate: String): Boolean {
+            val lower = candidate.lowercase()
+            return lower.contains("under act") ||
+                lower.contains("under section") ||
+                lower.contains("hearing date") ||
+                lower.contains("business on date") ||
+                lower.contains("order number") ||
+                lower.contains("police station")
+        }
+
+        var block = ""
+        for (hint in classHints) {
+            val tableRegex = Regex(
+                """<(?:table|div|ul)[^>]*class=["'][^"']*$hint[^"']*["'][^>]*>(.*?)</(?:table|div|ul)>""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            )
+            val candidate = tableRegex.find(html)?.groupValues?.getOrNull(1).orEmpty()
+            if (candidate.isNotBlank() && !looksLikeWrongSection(candidate)) {
+                block = candidate
+                break
+            }
+        }
+
+        if (block.isBlank()) {
+            val markerIdx = markers.mapNotNull { m ->
+                val i = html.indexOf(m, ignoreCase = true)
+                if (i >= 0) i to m.length else null
+            }.minByOrNull { it.first }
+
+            if (markerIdx != null) {
+                val afterMarker = html.substring((markerIdx.first + markerIdx.second).coerceAtMost(html.length))
+                // Bound search before the next major section heading so Acts/History tables are never accidentally captured
+                val stopMarkers = if (isRespondent) {
+                    listOf("Acts", "Under Act", "FIR Details", "Case History", "Interim Orders", "Subordinate Court")
+                } else {
+                    listOf("Respondent and Advocate", "Respondents and Advocates", "Respondent(s)", "Acts", "Under Act")
+                }
+                val sectionEnd = stopMarkers.mapNotNull { stop ->
+                    val idx = afterMarker.indexOf(stop, ignoreCase = true)
+                    if (idx > 0) idx else null
+                }.minOrNull() ?: afterMarker.length.coerceAtMost(3500)
+
+                val boundedSlice = afterMarker.substring(0, sectionEnd)
+                val tableStart = boundedSlice.indexOf("<table", ignoreCase = true)
+                val tableEnd = boundedSlice.indexOf("</table>", ignoreCase = true)
+                val candidate = if (tableStart in 0 until tableEnd) {
+                    boundedSlice.substring(tableStart, tableEnd)
+                } else {
+                    boundedSlice
+                }
+                if (!looksLikeWrongSection(candidate)) {
+                    block = candidate
+                }
+            }
         }
         if (block.isBlank()) return emptyList()
 
@@ -737,11 +780,17 @@ object ECourtsHtmlParser {
         var currentAdv = ""
 
         fun flush() {
-            if (currentParty.isNotBlank()) {
-                out.add(currentParty to currentAdv)
-                currentParty = ""
-                currentAdv = ""
+            val cleanedParty = currentParty.trim()
+            if (cleanedParty.isNotBlank() &&
+                !cleanedParty.equals("Petitioner and Advocate", ignoreCase = true) &&
+                !cleanedParty.equals("Respondent and Advocate", ignoreCase = true) &&
+                !cleanedParty.equals("Petitioner", ignoreCase = true) &&
+                !cleanedParty.equals("Respondent", ignoreCase = true)
+            ) {
+                out.add(cleanedParty to currentAdv.trim())
             }
+            currentParty = ""
+            currentAdv = ""
         }
 
         for (rawLine in text.lines()) {

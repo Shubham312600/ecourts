@@ -216,6 +216,23 @@ data class UserPreferences(
     val themeEnum: ThemeMode get() = parseThemeMode(themeMode)
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CalendarHoliday(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dateIso: String = "",
+    val reason: String = "",
+    val courtScope: String? = null,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    val parsedDate: LocalDate?
+        get() = dateIso.takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDate.parse(it, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        }
+}
+
 data class GroupedCourtItem(
     val label: String,
     val isHeader: Boolean = false,
@@ -565,6 +582,59 @@ data class AiPendingCnrLookup(
     val errorMessage: String? = null
 )
 
+enum class AiAttachmentKind(val badge: String) {
+    PDF("PDF"),
+    IMAGE("IMG"),
+    SPREADSHEET("XLS"),
+    DOCUMENT("DOC")
+}
+
+data class AiChatAttachment(
+    val id: String,
+    val displayName: String,
+    val mimeType: String,
+    val kind: AiAttachmentKind,
+    val sizeBytes: Long,
+    val uriString: String = "",
+    val pageCount: Int = 0
+) {
+    val sizeLabel: String
+        get() = when {
+            sizeBytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", sizeBytes / (1024f * 1024f))
+            sizeBytes >= 1024L -> "${sizeBytes / 1024L} KB"
+            else -> "$sizeBytes B"
+        }
+}
+
+data class AiDriveUploadedFile(
+    val fileName: String,
+    val badge: String,
+    val webViewLink: String
+)
+
+data class AiDriveUploadCard(
+    val folderName: String,
+    val folderPath: String,
+    val folderWebUrl: String,
+    val uploadedFiles: List<AiDriveUploadedFile> = emptyList(),
+    val wasFolderRenamed: Boolean = false,
+    val previousFolderName: String? = null
+)
+
+data class DriveConnectionState(
+    val isConnected: Boolean = false,
+    val accountEmail: String? = null,
+    val rootFolderName: String = "eCourts AI",
+    val rootFolderWebUrl: String? = null,
+    val isAuthorizing: Boolean = false,
+    val isUploading: Boolean = false,
+    val lastSyncSummary: String? = null,
+    val errorMessage: String? = null
+) {
+    val isBusy: Boolean
+        get() = isAuthorizing || isUploading
+}
+
 data class AiChatMessage(
     val id: String,
     val isUser: Boolean,
@@ -574,6 +644,8 @@ data class AiChatMessage(
     val isError: Boolean = false,
     val orderCard: AiOrderExplanationCard? = null,
     val searchResultsCard: AiCaseSearchResultsCard? = null,
+    val driveCard: AiDriveUploadCard? = null,
+    val attachments: List<AiChatAttachment> = emptyList(),
     val pendingCnrLookupCnr: String? = null
 )
 

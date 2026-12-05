@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
@@ -120,6 +121,7 @@ fun CaseHistoryScreen(
     onAskAiAboutCase: (CaseHistoryRecord) -> Unit,
     onExplainOrderWithAi: (CaseHistoryRecord, InterimOrderEntry) -> Unit,
     onOpenOrderInAppViewer: (CaseHistoryRecord, InterimOrderEntry) -> Unit,
+    onSaveCaseToDrive: (CaseHistoryRecord) -> Unit,
     onOpenLivePortal: (LivePortalRequest) -> Unit,
     onDownloadOrderPdf: suspend (CaseHistoryRecord, InterimOrderEntry) -> Result<SavedPdfResult>,
     onShowMessage: (String) -> Unit
@@ -211,6 +213,18 @@ fun CaseHistoryScreen(
                             imageVector = Icons.Outlined.LocationOn,
                             contentDescription = "Court Complex Location",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSaveCaseToDrive(record) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("case_history_drive_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudUpload,
+                            contentDescription = "Save Case DOCX and Order to Google Drive",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(

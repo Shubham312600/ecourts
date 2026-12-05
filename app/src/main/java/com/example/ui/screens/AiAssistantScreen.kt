@@ -41,17 +41,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -101,19 +106,24 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AiAttachmentKind
+import com.example.data.AiChatAttachment
 import com.example.data.AiChatMessage
+import com.example.data.AiDriveUploadCard
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiPendingCaseLookup
 import com.example.data.AppTab
 import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
+import com.example.data.DriveConnectionState
 import com.example.data.ExecutedAction
 import com.example.data.SavedCase
 import com.example.firebase.AppCheckDiagnostics
 import com.example.network.ECourtsSessionDiagnostics
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.ui.theme.BurnishedGold
+import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.EmeraldGrant
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.JudicialNavyLight
@@ -155,6 +165,9 @@ fun AiAssistantScreen(
     captchaBitmap: Bitmap?,
     aiCaptchaInput: String,
     isLoadingCaptcha: Boolean,
+    driveState: DriveConnectionState,
+    pendingAttachments: List<AiChatAttachment>,
+    isLoadingAttachments: Boolean,
     onSelectState: (String) -> Unit,
     onSelectDistrict: (String) -> Unit,
     onSelectComplex: (String) -> Unit,
@@ -177,8 +190,12 @@ fun AiAssistantScreen(
     onExplainOrderFromAiResult: (DirectoryCaseRecord) -> Unit,
     onViewOrderInApp: (String, Int) -> Unit,
     onDownloadOrderToDevice: (String, Int) -> Unit,
+    onSaveOrderCardToDrive: (String, Int) -> Unit,
     onExplainOlderOrder: (String, Int) -> Unit,
     onOpenCaseHistoryByCnr: (String) -> Unit,
+    onPickAttachments: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onConnectGoogleDrive: () -> Unit,
     onSendPrompt: (String) -> Unit,
     onNavigateToTab: (AppTab) -> Unit,
     onTestAiConnection: () -> Unit,
@@ -198,15 +215,16 @@ fun AiAssistantScreen(
     val quickCommands = listOf(
         QuickCommand("Order by CNR", "Get the latest court order copy and explain it for CNR "),
         QuickCommand("Search by Party", "Find case details and latest order for party name "),
+        QuickCommand("Save to Drive", "Make a DOCX with case details and latest order and save it to Google Drive in the case title folder"),
+        QuickCommand("Cases on Date", "Tell me total number of cases on $todayIso"),
+        QuickCommand("Mark Holiday", "Mark holiday on calendar for ${LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)} with reason "),
         QuickCommand("Search by FIR", "Find case details and order for FIR number "),
-        QuickCommand("Search by Filing No", "Find case details and order for filing number "),
         QuickCommand("Today's Hearings", "Show my cases scheduled for today ($todayIso) and open the calendar"),
         QuickCommand("Prepare Civil Cause List", "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim()),
-        QuickCommand("Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}", "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}"),
-        QuickCommand("Add New Case", "Add a new case to My Cases for ${LocalDate.now().plusDays(5).format(DateTimeFormatter.ISO_LOCAL_DATE)}")
+        QuickCommand("Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}", "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}")
     )
 
-    val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Search by Filing No")
+    val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday")
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -515,6 +533,7 @@ fun AiAssistantScreen(
                     onExplainOrderFromAiResult = onExplainOrderFromAiResult,
                     onViewOrderInApp = onViewOrderInApp,
                     onDownloadOrderToDevice = onDownloadOrderToDevice,
+                    onSaveOrderCardToDrive = onSaveOrderCardToDrive,
                     onExplainOlderOrder = onExplainOlderOrder,
                     onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
                     onActionClick = { action ->
@@ -571,7 +590,49 @@ fun AiAssistantScreen(
             }
         }
 
-        // Bottom Composer with Voice + Send
+        // Pending File Attachment Preview Tray (PDF, Images, Excel, Word)
+        AnimatedVisibility(visible = pendingAttachments.isNotEmpty() || isLoadingAttachments) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isLoadingAttachments) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = BurnishedGold
+                        )
+                        Text(
+                            text = "Reading file…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(pendingAttachments, key = { it.id }) { att ->
+                            AttachmentPreviewChip(
+                                attachment = att,
+                                onRemove = { onRemoveAttachment(att.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom Composer with Attach + Voice + Send
+        val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 3.dp,
@@ -582,10 +643,27 @@ fun AiAssistantScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                IconButton(
+                    onClick = onPickAttachments,
+                    enabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("ai_attach_file_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AttachFile,
+                        contentDescription = "Attach PDF, Image, or Excel file"
+                    )
+                }
+
                 IconButton(
                     onClick = {
                         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -622,7 +700,11 @@ fun AiAssistantScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            text = stringResource(R.string.ai_placeholder),
+                            text = if (pendingAttachments.isNotEmpty()) {
+                                "Ask AI what to do with attached file(s)…"
+                            } else {
+                                stringResource(R.string.ai_placeholder)
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -633,7 +715,7 @@ fun AiAssistantScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
-                            if (inputText.isNotBlank() && !isBusy) {
+                            if (canSend) {
                                 val textToSend = inputText
                                 inputText = ""
                                 onSendPrompt(textToSend)
@@ -651,13 +733,13 @@ fun AiAssistantScreen(
 
                 IconButton(
                     onClick = {
-                        if (inputText.isNotBlank() && !isBusy) {
+                        if (canSend) {
                             val textToSend = inputText
                             inputText = ""
                             onSendPrompt(textToSend)
                         }
                     },
-                    enabled = inputText.isNotBlank() && !isBusy,
+                    enabled = canSend,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = JudicialNavy,
                         contentColor = BurnishedGold
@@ -727,6 +809,7 @@ private fun ChatBubbleItem(
     onExplainOrderFromAiResult: (DirectoryCaseRecord) -> Unit,
     onViewOrderInApp: (String, Int) -> Unit,
     onDownloadOrderToDevice: (String, Int) -> Unit,
+    onSaveOrderCardToDrive: (String, Int) -> Unit,
     onExplainOlderOrder: (String, Int) -> Unit,
     onOpenCaseHistoryByCnr: (String) -> Unit,
     onActionClick: (ExecutedAction) -> Unit,
@@ -817,6 +900,41 @@ private fun ChatBubbleItem(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (message.attachments.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            message.attachments.forEach { att ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (message.isUser) {
+                                        OnJudicialNavy.copy(alpha = 0.14f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = att.kind.badge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BurnishedGold
+                                        )
+                                        Text(
+                                            text = "${att.displayName} (${att.sizeLabel})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (message.isUser) OnJudicialNavy else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -929,7 +1047,7 @@ private fun ChatBubbleItem(
                 )
             }
 
-            // In-App Order Viewer + Optional Download + Older Orders Picker Card
+            // In-App Order Viewer + Optional Download + Save to Drive + Older Orders Picker Card
             val orderCard = message.orderCard
             if (orderCard != null) {
                 OrderCopyExplanationCard(
@@ -941,6 +1059,9 @@ private fun ChatBubbleItem(
                     onDownloadOrderToDevice = {
                         onDownloadOrderToDevice(orderCard.cnrNumber, orderCard.orderNumber)
                     },
+                    onSaveToDrive = {
+                        onSaveOrderCardToDrive(orderCard.cnrNumber, orderCard.orderNumber)
+                    },
                     onExplainOlderOrder = { orderNum ->
                         onExplainOlderOrder(orderCard.cnrNumber, orderNum)
                     },
@@ -949,6 +1070,234 @@ private fun ChatBubbleItem(
                     },
                     onNotify = onNotify
                 )
+            }
+
+            // Google Drive Export / Folder Rename Confirmation Card
+            val driveCard = message.driveCard
+            if (driveCard != null) {
+                AiDriveUploadCardView(
+                    card = driveCard,
+                    onNotify = onNotify
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentPreviewChip(
+    attachment: AiChatAttachment,
+    onRemove: () -> Unit
+) {
+    val badgeColor = when (attachment.kind) {
+        AiAttachmentKind.PDF -> CrimsonDocket
+        AiAttachmentKind.IMAGE -> BurnishedGold
+        AiAttachmentKind.SPREADSHEET -> EmeraldGrant
+        AiAttachmentKind.DOCUMENT -> JudicialNavy
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f)),
+        modifier = Modifier.testTag("ai_attachment_chip_${attachment.id}")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = badgeColor.copy(alpha = 0.16f)
+            ) {
+                Text(
+                    text = attachment.kind.badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = badgeColor,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            Column(modifier = Modifier.widthIn(max = 150.dp)) {
+                Text(
+                    text = attachment.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = attachment.sizeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Remove ${attachment.displayName}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiDriveUploadCardView(
+    card: AiDriveUploadCard,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        ),
+        border = BorderStroke(1.dp, EmeraldGrant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_drive_upload_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmeraldGrant.copy(alpha = 0.16f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = "Saved to Google Drive",
+                        tint = EmeraldGrant,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Google Drive Folder Ready",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Folder,
+                            contentDescription = null,
+                            tint = BurnishedGold,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = card.folderPath,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (card.wasFolderRenamed && !card.previousFolderName.isNullOrBlank()) {
+                        Text(
+                            text = "Renamed from: ${card.previousFolderName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldGrant
+                        )
+                    }
+                }
+            }
+
+            if (card.uploadedFiles.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    card.uploadedFiles.forEach { file ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(file.webViewLink)))
+                                    }.onFailure {
+                                        onNotify("Could not open ${file.fileName} in Drive.")
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (file.badge.contains("PDF", true)) {
+                                        CrimsonDocket.copy(alpha = 0.14f)
+                                    } else {
+                                        JudicialNavy.copy(alpha = 0.14f)
+                                    }
+                                ) {
+                                    Text(
+                                        text = file.badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (file.badge.contains("PDF", true)) CrimsonDocket else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    text = file.fileName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInNew,
+                                    contentDescription = "Open ${file.fileName}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.folderWebUrl)))
+                    }.onFailure {
+                        onNotify("Unable to launch Google Drive link.")
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = JudicialNavy,
+                    contentColor = OnJudicialNavy
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ai_open_drive_folder_button")
+            ) {
+                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Open Folder in Google Drive", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -960,6 +1309,7 @@ private fun OrderCopyExplanationCard(
     isAiBusy: Boolean,
     onViewOrderInApp: () -> Unit,
     onDownloadOrderToDevice: () -> Unit,
+    onSaveToDrive: () -> Unit,
     onExplainOlderOrder: (Int) -> Unit,
     onOpenCaseHistory: () -> Unit,
     onNotify: (String) -> Unit
@@ -1130,6 +1480,29 @@ private fun OrderCopyExplanationCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Share", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
+            }
+
+            OutlinedButton(
+                onClick = onSaveToDrive,
+                enabled = !isAiBusy,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, EmeraldGrant.copy(alpha = 0.6f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldGrant),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ai_save_order_to_drive_button_${card.orderNumber}")
+            ) {
+                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Save Case DOCX + Order PDF to Google Drive",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             OutlinedButton(

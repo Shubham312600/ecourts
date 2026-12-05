@@ -89,7 +89,16 @@ data class AiToolCall(
     val advocateSearchBy: String? = null,
     val caveatSearchType: String? = null,
     val caveatee: String? = null,
-    val wantsOrder: Boolean? = null
+    val wantsOrder: Boolean? = null,
+    val endDate: String? = null,
+    val reason: String? = null,
+    val courtScope: String? = null,
+    val folderName: String? = null,
+    val currentFolderName: String? = null,
+    val newFolderName: String? = null,
+    val fileName: String? = null,
+    val includeOrderPdf: Boolean? = null,
+    val createSummaryDocx: Boolean? = null
 )
 
 data class AiCommandPlan(
@@ -126,7 +135,14 @@ class AiCourtController(
         "updatePersonalization",
         "openCaseHistory",
         "fetchAndExplainOrder",
-        "lookupCaseAndOrderInChat"
+        "lookupCaseAndOrderInChat",
+        "saveCaseToGoogleDrive",
+        "renameDriveFolder",
+        "saveAttachmentToGoogleDrive",
+        "countCasesOnDate",
+        "markCalendarHoliday",
+        "removeCalendarHoliday",
+        "listCalendarHolidays"
     )
 
     private val plannerSystemPromptText = """
@@ -156,10 +172,19 @@ class AiCourtController(
               * Party Name searches like "Babita Devi 2025" or "find case of Rajesh Kumar": set `searchMode` to PARTY_NAME, `query` to the clean party name ("Babita Devi", "Rajesh Kumar"), and `year` to the 4-digit year if mentioned.
               * Advocate, Act/Under Section, Case Type, Caveat, Pre-Trial, or 16-char CNR: populate `advocate`, `actName`, `underSection`, `caseType`, `caveatee`, `policeStation`, `cnrNumber`, `status` (PENDING/DISPOSED/BOTH), and `year` whenever present.
             - Automatically uses the user's currently active court and opens the live eCourts CAPTCHA card directly (with inline Edit available), displays clickable matching case cards, fetches full live Case History & official order PDFs, and explains orders in simple English.
+        17. saveCaseToGoogleDrive(caseIdOrNumber?, cnrNumber?, query?, folderName?, currentFolderName?, includeOrderPdf?): Generate a formatted Word document (.docx) containing complete case details, order sheet, and AI explanation PLUS upload the official court order PDF into Google Drive under `eCourts AI / <Case Title>` (if `currentFolderName` is provided, renames that existing folder to the Case Title / `folderName`). Defaults `includeOrderPdf` to true. Use whenever the user asks to save a case, make a docx of case details/order, or store a case in Google Drive!
+        18. renameDriveFolder(currentFolderName?, newFolderName, caseIdOrNumber?, cnrNumber?): Rename an existing folder inside `eCourts AI` in Google Drive to `newFolderName` (typically the Case Title).
+        19. saveAttachmentToGoogleDrive(folderName?, fileName?, createSummaryDocx?): Upload recently attached document(s) (PDF, image, Excel, Word) and optionally an AI-generated `.docx` report to Google Drive under `eCourts AI / <folderName>`.
+        20. countCasesOnDate(date, endDate?): Count the exact total number of saved cases scheduled on a specific ISO date (`YYYY-MM-DD`) or date range (`date` to `endDate`), listing every matching case and checking whether a court holiday is marked on that date. Always use this when the user asks "how many cases", "total number of cases", "cases on <date>", "hearings tomorrow/next week", etc.
+        21. markCalendarHoliday(date, reason, courtScope?): Mark a specific ISO date (`YYYY-MM-DD`) as a Court Holiday on the user's cloud-synced My Cases calendar with its reason (e.g. "Holi", "Summer Vacation", "District Bar Resolution") and optional `courtScope` (e.g. "Palwal District Court"). Automatically checks and warns if any saved hearings conflict with that holiday.
+        22. removeCalendarHoliday(date): Remove a previously marked Court Holiday from the calendar on ISO date (`YYYY-MM-DD`).
+        23. listCalendarHolidays(date?, endDate?): List marked court holidays on the calendar (all upcoming or filtered by date range).
 
         Rules:
         - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` whenever the user asks to find case details, check status, get an order copy, or explain an order using Party Name, FIR Number, Filing Number, Case Number, Advocate, Act, Case Type, Caveat, Pre Trial Application, or CNR Number! Stay in AI chat (do NOT call `navigateToTab`).
         - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message. If the user did NOT mention a court/district/state, omit those fields — the app will automatically use the currently active court shown in `[LIVE APP CONTEXT]` and open the CAPTCHA card right away. Do NOT tell the user to confirm the court when an active court is already synced.
+        - Whenever the user asks about total number of cases on a date, hearings on a date, or wants to mark/remove/check a holiday on the calendar, ALWAYS call `countCasesOnDate`, `markCalendarHoliday`, `removeCalendarHoliday`, or `listCalendarHolidays` with exact ISO `YYYY-MM-DD` dates computed from Current Date in `[LIVE APP CONTEXT]`.
+        - Whenever the user asks to make a `.docx`, save case details/order to Google Drive, or rename a Drive folder with the case title, ALWAYS call `saveCaseToGoogleDrive` or `renameDriveFolder` directly!
         - Keep `assistantMessage` crisp, authoritative, and natural (2-3 sentences).
         - Never invent fake cases, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
@@ -189,6 +214,15 @@ class AiCourtController(
         - Only state facts actually visible in the court order images or provided case metadata. Never fabricate names, dates, or directions.
         - If the PDF image is partially scanned or faint, note only what is clearly legible.
         - End with one short sentence: "Note: This is an AI explanation for easy understanding; always rely on the attached official court order PDF for legal action."
+    """.trimIndent()
+
+    private val documentAnalyzerSystemPromptText = """
+        You are eCourts AI, a sharp Indian legal and document analyst helping advocates and litigants inspect uploaded PDFs, court notices, images/photos, Excel spreadsheets (.xlsx/.csv), and Word documents.
+        Follow the user's exact instruction on the attached file(s):
+        - If they ask to explain/summarize a PDF, legal notice, order, or photo: break down (1) Document Overview, (2) Key Facts, Dates, Parties & Amounts, (3) Important Clauses / Directions / Legal Terms Explained Simply, and (4) Recommended Next Steps.
+        - If they attach an Excel or CSV table: analyze every row accurately, compute totals/counts/dates carefully, highlight anomalies or upcoming deadlines, and present clean bullet points.
+        - Only cite facts, figures, names, and dates visibly present in the attached file(s) or provided live app context. Never invent missing text.
+        - Keep formatting crisp, scannable, and practical for an Indian advocate or litigant.
     """.trimIndent()
 
     private val toolCallSchema = Schema.obj(
@@ -273,7 +307,16 @@ class AiCourtController(
                 description = "Caveat search type."
             ),
             "caveatee" to Schema.string(description = "Optional caveatee name for Caveat search."),
-            "wantsOrder" to Schema.boolean(description = "True if the user wants court order copy or explanation.")
+            "wantsOrder" to Schema.boolean(description = "True if the user wants court order copy or explanation."),
+            "endDate" to Schema.string(description = "Optional end ISO date YYYY-MM-DD for date range queries."),
+            "reason" to Schema.string(description = "Holiday reason e.g. Holi, Summer Vacation, Bar Strike."),
+            "courtScope" to Schema.string(description = "Optional court scope for a calendar holiday e.g. Palwal District Court."),
+            "folderName" to Schema.string(description = "Target Google Drive subfolder name under eCourts AI (usually Case Title)."),
+            "currentFolderName" to Schema.string(description = "Existing Google Drive folder name to rename."),
+            "newFolderName" to Schema.string(description = "New Google Drive folder name (usually Case Title)."),
+            "fileName" to Schema.string(description = "Optional file name for Google Drive upload."),
+            "includeOrderPdf" to Schema.boolean(description = "Whether to also upload the official court order PDF alongside the DOCX."),
+            "createSummaryDocx" to Schema.boolean(description = "Whether to generate and upload an AI summary DOCX report to Google Drive.")
         ),
         optionalProperties = listOf(
             "courtTier", "tab", "myCasesSubView", "groupBy", "searchMode", "query",
@@ -281,7 +324,9 @@ class AiCourtController(
             "caseNumber", "title", "cnrNumber", "petitioner", "respondent", "advocate",
             "caseType", "stage", "status", "notes", "caseIdOrNumber", "drawerTool",
             "themeMode", "year", "policeStation", "preTrialType", "underSection",
-            "actName", "advocateSearchBy", "caveatSearchType", "caveatee", "wantsOrder"
+            "actName", "advocateSearchBy", "caveatSearchType", "caveatee", "wantsOrder",
+            "endDate", "reason", "courtScope", "folderName", "currentFolderName",
+            "newFolderName", "fileName", "includeOrderPdf", "createSummaryDocx"
         )
     )
 
@@ -300,6 +345,7 @@ class AiCourtController(
     private val plannerSystemInstruction: Content = content { text(plannerSystemPromptText) }
     private val summarizerSystemInstruction: Content = content { text(summarizerSystemPromptText) }
     private val orderExplainerSystemInstruction: Content = content { text(orderExplainerSystemPromptText) }
+    private val documentAnalyzerSystemInstruction: Content = content { text(documentAnalyzerSystemPromptText) }
 
     private fun plannerConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
@@ -363,6 +409,26 @@ class AiCourtController(
 
     private val fallbackOrderExplainerModel: GenerativeModel by lazy {
         createOrderExplainerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
+    }
+
+    private fun createDocumentAnalyzerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                maxOutputTokens = 3072
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            },
+            systemInstruction = documentAnalyzerSystemInstruction
+        )
+
+    private val primaryDocumentAnalyzerModel: GenerativeModel by lazy {
+        createDocumentAnalyzerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
+    }
+
+    private val fallbackDocumentAnalyzerModel: GenerativeModel by lazy {
+        createDocumentAnalyzerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -587,6 +653,139 @@ class AiCourtController(
                     apiKey = apiKey,
                     modelName = DIRECT_FALLBACK_MODEL,
                     systemInstructionText = orderExplainerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        }
+    }
+
+    /**
+     * Analyzes user-uploaded files (PDF page bitmaps, images, Excel/CSV tables, Word documents)
+     * according to the user's instruction. Supports both Firebase AI Logic and Personal Gemini API Key.
+     */
+    suspend fun analyzeAttachmentsAndRespond(
+        userPrompt: String,
+        attachments: List<LoadedAiAttachment>,
+        liveContextSummary: String,
+        onPartialText: (String) -> Unit
+    ): String {
+        val textSections = StringBuilder()
+        textSections.appendLine("[LIVE APP CONTEXT]")
+        textSections.appendLine(liveContextSummary)
+        textSections.appendLine()
+        textSections.appendLine("[ATTACHED FILES (${attachments.size})]")
+        val allBitmaps = mutableListOf<Bitmap>()
+
+        attachments.forEachIndexed { index, item ->
+            val pageNote = if (item.meta.pageCount > 0) ", ${item.meta.pageCount} page(s)" else ""
+            textSections.appendLine(
+                "File ${index + 1}: ${item.meta.displayName} " +
+                    "(${item.meta.kind.badge}, ${item.meta.sizeLabel}$pageNote)"
+            )
+            if (item.extractedText.isNotBlank()) {
+                textSections.appendLine("--- Extracted Content of ${item.meta.displayName} ---")
+                textSections.appendLine(item.extractedText)
+                textSections.appendLine("--- End of ${item.meta.displayName} ---")
+            }
+            if (item.renderedBitmaps.isNotEmpty()) {
+                textSections.appendLine(
+                    "Visual pages/images attached for ${item.meta.displayName}: ${item.renderedBitmaps.size}"
+                )
+                item.renderedBitmaps.forEach { bmp ->
+                    if (allBitmaps.size < 8) {
+                        allBitmaps.add(bmp)
+                    }
+                }
+            }
+            textSections.appendLine()
+        }
+
+        textSections.appendLine("[USER INSTRUCTION]")
+        textSections.appendLine(userPrompt.ifBlank { "Explain and summarize the attached document(s) clearly." })
+
+        val finalPromptText = textSections.toString().trim()
+        val personalKey = personalApiKeyProvider()?.trim().orEmpty()
+        if (personalKey.isNotBlank()) {
+            val text = analyzeAttachmentsWithPersonalApiKey(
+                apiKey = personalKey,
+                bitmaps = allBitmaps,
+                promptText = finalPromptText
+            )
+            if (text.isNotBlank()) {
+                onPartialText(text)
+            }
+            return text
+        }
+
+        val multimodalContent = content {
+            allBitmaps.forEach { bmp -> image(bmp) }
+            text(finalPromptText)
+        }
+
+        return runWithFallback(primaryDocumentAnalyzerModel, fallbackDocumentAnalyzerModel) { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(multimodalContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                    onPartialText(accumulated.toString())
+                }
+            }
+            accumulated.toString()
+        }
+    }
+
+    private suspend fun analyzeAttachmentsWithPersonalApiKey(
+        apiKey: String,
+        bitmaps: List<Bitmap>,
+        promptText: String
+    ): String {
+        val parts = JSONArray()
+        withContext(Dispatchers.Default) {
+            bitmaps.forEach { bmp ->
+                val baos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                parts.put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", "image/jpeg")
+                            .put("data", b64)
+                    )
+                )
+            }
+        }
+        parts.put(JSONObject().put("text", promptText))
+        val contentsArray = JSONArray().put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", parts)
+        )
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS + 12_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = documentAnalyzerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+                throw e
+            }
+            Log.w(TAG, "Direct document analyzer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
+            withTimeout(FALLBACK_TIMEOUT_MS + 12_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = documentAnalyzerSystemPromptText,
                     contentsArray = contentsArray,
                     jsonResponseSchema = null
                 )
@@ -834,6 +1033,15 @@ class AiCourtController(
             put("caveatSearchType", enumSchema(listOf("ANYWHERE", "STARTING_WITH", "SUBORDINATE_COURT", "CAVEAT_NUMBER"), "Caveat search type."))
             put("caveatee", stringSchema("Optional caveatee name."))
             put("wantsOrder", JSONObject().put("type", "BOOLEAN").put("description", "Whether user wants order copy/explanation."))
+            put("endDate", stringSchema("Optional end ISO date YYYY-MM-DD for range queries."))
+            put("reason", stringSchema("Holiday reason e.g. Holi, Summer Vacation."))
+            put("courtScope", stringSchema("Optional court scope for a holiday."))
+            put("folderName", stringSchema("Target Google Drive folder name under eCourts AI."))
+            put("currentFolderName", stringSchema("Existing Google Drive folder name to rename."))
+            put("newFolderName", stringSchema("New Google Drive folder name."))
+            put("fileName", stringSchema("Optional file name for Google Drive upload."))
+            put("includeOrderPdf", JSONObject().put("type", "BOOLEAN").put("description", "Whether to upload official order PDF with DOCX."))
+            put("createSummaryDocx", JSONObject().put("type", "BOOLEAN").put("description", "Whether to generate and upload a summary DOCX."))
         }
 
         val toolItemSchema = JSONObject()
@@ -909,7 +1117,16 @@ class AiCourtController(
                         advocateSearchBy = obj.optString("advocateSearchBy").takeIf { it.isNotBlank() },
                         caveatSearchType = obj.optString("caveatSearchType").takeIf { it.isNotBlank() },
                         caveatee = obj.optString("caveatee").takeIf { it.isNotBlank() },
-                        wantsOrder = if (obj.has("wantsOrder")) obj.optBoolean("wantsOrder") else null
+                        wantsOrder = if (obj.has("wantsOrder")) obj.optBoolean("wantsOrder") else null,
+                        endDate = obj.optString("endDate").takeIf { it.isNotBlank() },
+                        reason = obj.optString("reason").takeIf { it.isNotBlank() },
+                        courtScope = obj.optString("courtScope").takeIf { it.isNotBlank() },
+                        folderName = obj.optString("folderName").takeIf { it.isNotBlank() },
+                        currentFolderName = obj.optString("currentFolderName").takeIf { it.isNotBlank() },
+                        newFolderName = obj.optString("newFolderName").takeIf { it.isNotBlank() },
+                        fileName = obj.optString("fileName").takeIf { it.isNotBlank() },
+                        includeOrderPdf = if (obj.has("includeOrderPdf")) obj.optBoolean("includeOrderPdf") else null,
+                        createSummaryDocx = if (obj.has("createSummaryDocx")) obj.optBoolean("createSummaryDocx") else null
                     )
                 )
             }

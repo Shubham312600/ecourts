@@ -89,6 +89,23 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // Validation helper for CalendarHoliday
+    function isValidCalendarHoliday(data, userId, holidayId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             isValidIsoDate(data.dateIso) &&
+             data.dateIso == holidayId &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200 &&
+             optionalString(data, 'courtScope', 120) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // User-scoped Saved Cases subcollection
     match /users/{userId}/cases/{caseId} {
       allow list: if isOwner(userId);
@@ -174,6 +191,34 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(prefId);
+    }
+
+    // User-scoped Court Holidays subcollection (document ID == YYYY-MM-DD)
+    match /users/{userId}/holidays/{holidayId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidIsoDate(holidayId);
+
+      allow create: if isOwner(userId) &&
+                       isValidIsoDate(holidayId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'dateIso', 'reason', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'dateIso', 'reason', 'courtScope', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCalendarHoliday(incoming(), userId, holidayId);
+
+      allow update: if isOwner(userId) &&
+                       isValidIsoDate(holidayId) &&
+                       isValidCalendarHoliday(incoming(), userId, holidayId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().dateIso == existing().dateIso &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'reason', 'courtScope', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidIsoDate(holidayId);
     }
   }
 }

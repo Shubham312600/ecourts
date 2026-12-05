@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">eCourts AI</string>
-    <string name="app_version_label">App Version : 1.0.0</string>
+    <string name="app_version_label">App Version : 1.0.6</string>
     <string name="tier_district_court">DISTRICT COURT</string>
     <string name="tier_high_court">HIGH COURT</string>
     <string name="tab_ai">AI Assistant</string>

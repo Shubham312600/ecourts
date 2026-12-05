@@ -103,6 +103,32 @@ class CasesRepository(
         )
     }
 
+    fun observeHolidays(userId: String): Flow<List<CalendarHoliday>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/holidays"
+        emitAll(
+            db.collection("users").document(uid).collection("holidays")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CalendarHoliday::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy { it.dateIso }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     suspend fun addCase(userId: String, caseInput: SavedCase): Result<String> {
         var docPath = "users/$userId/cases"
         return try {
@@ -258,6 +284,73 @@ class CasesRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertHoliday(
+        userId: String,
+        dateIso: String,
+        reason: String,
+        courtScope: String? = null
+    ): Result<Unit> {
+        val cleanDate = dateIso.trim()
+        val docPath = "users/$userId/holidays/$cleanDate"
+        return try {
+            val uid = requireUserId(userId)
+            require(Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(cleanDate)) {
+                "Holiday date must be in YYYY-MM-DD format."
+            }
+            val cleanReason = reason.trim().take(200)
+            require(cleanReason.isNotBlank()) { "Holiday reason is required." }
+            val cleanScope = courtScope?.trim()?.takeIf { it.isNotEmpty() }?.take(120)
+
+            val docRef = db.collection("users").document(uid).collection("holidays").document(cleanDate)
+            val existingSnap = docRef.get().await()
+            if (existingSnap.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "reason" to cleanReason,
+                    "courtScope" to (cleanScope ?: ""),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.update(updates).await()
+            } else {
+                val rawMap: Map<String, Any?> = mapOf(
+                    "userId" to uid,
+                    "dateIso" to cleanDate,
+                    "reason" to cleanReason,
+                    "courtScope" to cleanScope,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHoliday(userId: String, dateIso: String): Result<Unit> {
+        val cleanDate = dateIso.trim()
+        val docPath = "users/$userId/holidays/$cleanDate"
+        return try {
+            val uid = requireUserId(userId)
+            require(Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(cleanDate)) {
+                "Holiday date must be in YYYY-MM-DD format."
+            }
+            db.collection("users").document(uid).collection("holidays").document(cleanDate)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
