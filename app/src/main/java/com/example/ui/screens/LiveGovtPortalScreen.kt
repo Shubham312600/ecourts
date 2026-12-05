@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.URLUtil
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -167,6 +171,7 @@ fun LiveGovtPortalScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding()
     ) {
         // Official Portal Header Bar
         Surface(
@@ -437,14 +442,25 @@ fun LiveGovtPortalScreen(
             }
         }
 
-        // Embedded Official Government Portal WebView
+        // Embedded Official Government Portal WebView with full-touch ownership for smooth scrolling
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("live_govt_portal_webview"),
                 factory = { ctx ->
-                    WebView(ctx).apply {
+                    PortalScrollWebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        isVerticalScrollBarEnabled = true
+                        isHorizontalScrollBarEnabled = true
+                        isScrollbarFadingEnabled = true
+                        overScrollMode = View.OVER_SCROLL_ALWAYS
+                        isNestedScrollingEnabled = false
+                        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         settings.apply {
@@ -497,8 +513,36 @@ fun LiveGovtPortalScreen(
                 },
                 update = { view ->
                     webViewRef = view
+                },
+                onRelease = { view ->
+                    view.stopLoading()
+                    view.destroy()
+                    if (webViewRef === view) {
+                        webViewRef = null
+                    }
                 }
             )
         }
+    }
+}
+
+/**
+ * Custom WebView that prevents parent Compose containers (such as ModalNavigationDrawer)
+ * from intercepting vertical/horizontal scroll and fling touch gestures inside the portal.
+ */
+private class PortalScrollWebView(context: Context) : WebView(context) {
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return super.onTouchEvent(event)
     }
 }

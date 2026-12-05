@@ -69,6 +69,9 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -97,6 +100,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.example.alarm.ReminderAlarmScheduler
 import com.example.data.AppTab
 import com.example.data.CalendarReminder
 import com.example.data.CaseStatus
@@ -2235,6 +2239,82 @@ fun AddReminderDialog(
                         .fillMaxWidth()
                         .testTag("add_reminder_notes_input")
                 )
+
+                val exactAllowed = remember(context) { ReminderAlarmScheduler.canScheduleExactAlarms(context) }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ecColors.iceSurface,
+                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VolumeUp,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Rings aloud like an alarm with sound & vibration at ${formatReminderTime12h(timeText)}.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    ReminderAlarmScheduler.triggerTestAlarmNow(
+                                        context = context,
+                                        title = title.trim().ifBlank { "Test Reminder Alarm" }
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Test Alarm Sound",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = RoyalBlue
+                                )
+                            }
+                            if (!exactAllowed) {
+                                OutlinedButton(
+                                    onClick = { ReminderAlarmScheduler.openExactAlarmSettings(context) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text(
+                                        text = "Enable Exact Alarm",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DeepJudicialNavy
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (validationError != null) {
                     Text(

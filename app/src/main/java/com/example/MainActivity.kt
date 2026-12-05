@@ -1,5 +1,8 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -8,22 +11,37 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AlarmOff
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -44,13 +62,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.alarm.ReminderAlarmService
+import com.example.alarm.ReminderAlarmState
 import com.example.auth.signOutUser
 import com.example.data.AppTab
 import com.example.data.CasesRepository
@@ -58,6 +81,7 @@ import com.example.data.GroupedCourtItem
 import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
 import com.example.data.UiState
+import com.example.data.formatReminderTime12h
 import com.example.firebase.configureAppCheck
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsWebViewBridge
@@ -159,6 +183,7 @@ private fun AuthenticatedECourtsApp(
                     currentUserId = currentUserId,
                     localSettings = localSettings,
                     localUserDataStore = localUserData,
+                    appContext = app,
                     liveClient = liveClient
                 )
             }
@@ -169,6 +194,23 @@ private fun AuthenticatedECourtsApp(
     val casesState by viewModel.casesState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferencesState.collectAsStateWithLifecycle()
     val holidays by viewModel.holidaysState.collectAsStateWithLifecycle()
+    val activeRingingAlarm by ReminderAlarmState.activeAlarm.collectAsStateWithLifecycle()
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Permission granted or denied; alarm sound still rings via AlarmManager */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     val savedCases = (casesState as? UiState.Success)?.data.orEmpty()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -277,9 +319,14 @@ private fun AuthenticatedECourtsApp(
         )
     }
 
+    val isOverlayActive = uiState.activeCaseHistory != null || uiState.activeLivePortal != null
+
     ECourtsAiTheme(themeMode = preferences.themeEnum) {
         ModalNavigationDrawer(
             drawerState = drawerState,
+            // Disable left-edge swipe gestures while browsing the Live Govt Portal or Case History
+            // so vertical/horizontal scrolling inside WebView never gets hijacked by the drawer.
+            gesturesEnabled = drawerState.isOpen || !isOverlayActive,
             drawerContent = {
                 ECourtsDrawerSheet(
                     userEmail = userEmail,
@@ -716,6 +763,94 @@ private fun AuthenticatedECourtsApp(
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
+                                        }
+                                    }
+                                }
+                            }
+
+                            activeRingingAlarm?.let { ringing ->
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Color(0xFF071B49),
+                                    border = BorderStroke(1.5.dp, Color(0xFF00D5E8)),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.NotificationsActive,
+                                                contentDescription = null,
+                                                tint = Color(0xFF00D5E8),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Alarm Ringing • ${formatReminderTime12h(ringing.timeText)}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF00D5E8)
+                                                )
+                                                Text(
+                                                    text = ringing.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (ringing.reminderId != "test_alarm_preview") {
+                                                Button(
+                                                    onClick = { ReminderAlarmService.completeActiveAlarm(context, ringing) },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = Color(0xFF168653),
+                                                        contentColor = Color.White
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    modifier = Modifier.weight(1f).height(38.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Done", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { ReminderAlarmService.snoozeActiveAlarm(context, ringing) },
+                                                    border = BorderStroke(1.dp, Color(0xFF00D5E8)),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    modifier = Modifier.height(38.dp)
+                                                ) {
+                                                    Text("Snooze 5m", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                            Button(
+                                                onClick = { ReminderAlarmService.stopActiveAlarm(context) },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFFDC3545),
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.weight(1f).height(38.dp)
+                                            ) {
+                                                Icon(Icons.Filled.AlarmOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Stop", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                 }

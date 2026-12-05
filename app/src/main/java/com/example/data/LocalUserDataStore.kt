@@ -90,6 +90,80 @@ class LocalUserDataStore(context: Context) {
         }
     }
 
+    @Synchronized
+    fun loadAllStoredReminders(): List<CalendarReminder> {
+        val files = appFilesDir.listFiles { file ->
+            file.isFile && file.name.startsWith("ecourts_reminders_") && file.name.endsWith(".json")
+        }.orEmpty()
+        return files.flatMap { file ->
+            runCatching {
+                val arr = JSONArray(file.readText(Charsets.UTF_8))
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        val title = obj.optString("title").trim()
+                        val dateIso = obj.optString("dateIso").trim()
+                        val uid = obj.optString("userId").trim()
+                        if (id.isBlank() || title.isBlank() || dateIso.isBlank()) continue
+                        add(
+                            CalendarReminder(
+                                id = id,
+                                userId = uid,
+                                title = title,
+                                dateIso = dateIso,
+                                timeText = normalizeReminderTime24h(obj.optString("timeText", "10:00")),
+                                notes = obj.optString("notes").takeIf { it.isNotBlank() },
+                                isCompleted = obj.optBoolean("isCompleted", false),
+                                completedAtMillis = if (obj.has("completedAtMillis") && !obj.isNull("completedAtMillis")) {
+                                    obj.optLong("completedAtMillis")
+                                } else {
+                                    null
+                                },
+                                createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    @Synchronized
+    fun markReminderCompleted(userId: String, reminderId: String): Boolean {
+        if (reminderId.isBlank()) return false
+        val targetFiles = if (userId.isNotBlank()) {
+            listOf(remindersFile(userId))
+        } else {
+            appFilesDir.listFiles { file ->
+                file.isFile && file.name.startsWith("ecourts_reminders_") && file.name.endsWith(".json")
+            }.orEmpty().toList()
+        }
+        var changed = false
+        val now = System.currentTimeMillis()
+        targetFiles.forEach { file ->
+            if (!file.exists()) return@forEach
+            val uidFromFile = file.name
+                .removePrefix("ecourts_reminders_")
+                .removeSuffix(".json")
+            val effectiveUid = userId.ifBlank { uidFromFile }
+            val current = loadReminders(effectiveUid)
+            if (current.any { it.id == reminderId && !it.isCompleted }) {
+                val updated = current.map { r ->
+                    if (r.id == reminderId) {
+                        r.copy(isCompleted = true, completedAtMillis = now, updatedAtMillis = now)
+                    } else {
+                        r
+                    }
+                }
+                saveReminders(effectiveUid, updated)
+                changed = true
+            }
+        }
+        return changed
+    }
+
     // --- AI Chat History Sessions ---
 
     @Synchronized

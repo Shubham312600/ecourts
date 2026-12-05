@@ -13,6 +13,8 @@ import com.example.ai.AiAttachmentExtractor
 import com.example.ai.AiCourtController
 import com.example.ai.AiToolCall
 import com.example.ai.LoadedAiAttachment
+import com.example.alarm.ReminderAlarmScheduler
+import com.example.alarm.ReminderAlarmState
 import com.example.data.ActiveOrderViewerState
 import com.example.data.AdvocateSearchBy
 import com.example.data.AiCaseSearchResultsCard
@@ -235,6 +237,7 @@ class ECourtsViewModel(
     private val currentUserId: String,
     private val localSettings: LocalSettingsStore? = null,
     private val localUserDataStore: LocalUserDataStore? = null,
+    private val appContext: Context? = null,
     private val aiController: AiCourtController = AiCourtController(
         personalApiKeyProvider = { localSettings?.getPersonalGeminiApiKey() }
     ),
@@ -372,7 +375,17 @@ class ECourtsViewModel(
                 )
             )
         }
+        appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, initialReminders) }
         syncRemindersAndChatsFromCloudBestEffort()
+
+        viewModelScope.launch {
+            ReminderAlarmState.completedReminderEvents.collect { completedId ->
+                val target = _uiState.value.reminders.firstOrNull { it.id == completedId }
+                if (target != null && !target.isCompleted) {
+                    toggleReminderCompleted(completedId, completed = true)
+                }
+            }
+        }
 
         viewModelScope.launch {
             liveClient.sessionDiagnostics.collect { diag ->
@@ -4512,6 +4525,7 @@ class ECourtsViewModel(
                         compareBy<CalendarReminder>({ it.dateIso }, { it.timeText }, { it.createdAtMillis })
                     )
                     localUserDataStore?.saveReminders(currentUserId, merged)
+                    appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, merged) }
                     _uiState.update { it.copy(reminders = merged) }
                 }
             }
@@ -4611,12 +4625,16 @@ class ECourtsViewModel(
                 editingReminder = null
             )
         }
+        val alarmScheduled = appContext?.let {
+            ReminderAlarmScheduler.scheduleReminderAlarm(it, reminder)
+        } == true
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveReminders(currentUserId, updatedList)
             repository.upsertReminderInCloud(currentUserId, reminder)
         }
         val verb = if (existing != null) "Updated" else "Added"
-        showMessage("$verb reminder \"$cleanTitle\" for $cleanDate at ${reminder.formattedTime12h}.")
+        val alarmNote = if (alarmScheduled) " (Alarm set)" else ""
+        showMessage("$verb reminder \"$cleanTitle\" for $cleanDate at ${reminder.formattedTime12h}$alarmNote.")
     }
 
     fun toggleReminderCompleted(reminderId: String, completed: Boolean? = null) {
@@ -4630,6 +4648,13 @@ class ECourtsViewModel(
         )
         val updatedList = _uiState.value.reminders.map { if (it.id == reminderId) updated else it }
         _uiState.update { it.copy(reminders = updatedList) }
+        appContext?.let { ctx ->
+            if (nextDone) {
+                ReminderAlarmScheduler.cancelReminderAlarm(ctx, reminderId)
+            } else {
+                ReminderAlarmScheduler.scheduleReminderAlarm(ctx, updated)
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveReminders(currentUserId, updatedList)
             repository.upsertReminderInCloud(currentUserId, updated)
@@ -4644,6 +4669,7 @@ class ECourtsViewModel(
         val existing = _uiState.value.reminders.firstOrNull { it.id == reminderId } ?: return
         val updatedList = _uiState.value.reminders.filterNot { it.id == reminderId }
         _uiState.update { it.copy(reminders = updatedList) }
+        appContext?.let { ReminderAlarmScheduler.cancelReminderAlarm(it, reminderId) }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveReminders(currentUserId, updatedList)
             repository.deleteReminderInCloud(currentUserId, reminderId)
