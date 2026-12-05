@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -52,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -69,12 +74,21 @@ import com.example.data.LivePortalSection
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.components.ECourtsFieldLabel
 import com.example.ui.components.GroupedCourtDropdownField
+import com.example.ui.components.JudicialCircleIconBadge
+import com.example.ui.components.JudicialGradientButton
 import com.example.ui.components.LiveCaptchaCard
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
+import com.example.ui.theme.CyanHighlight
+import com.example.ui.theme.DeepJudicialNavy
+import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.ErrorRedDeep
 import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SuccessGreen
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -198,79 +212,120 @@ fun CauseListScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Cause List",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = if (isAnySyncing) {
-                                "Syncing live from eCourts India…"
-                            } else if (!lastSyncedTime.isNullOrBlank()) {
-                                "Live Govt Sync • $lastSyncedTime"
-                            } else {
-                                "Live eCourts India Cause List"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isAnySyncing) MaterialTheme.colorScheme.primary else ecColors.orderLinkGreen
-                        )
-                    }
-                }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(
-                        onClick = onRefreshLiveJurisdiction,
-                        enabled = !isAnySyncing,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("cause_list_sync_jurisdiction_button")
-                    ) {
-                        if (isAnySyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
+                    JudicialCircleIconBadge(
+                        icon = Icons.Filled.Balance,
+                        size = 48.dp,
+                        iconSize = 26.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Cause List",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isAnySyncing) RoyalBlue else SuccessGreen)
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Sync,
-                                contentDescription = "Re-sync Live Courts",
-                                tint = MaterialTheme.colorScheme.primary
+                            Text(
+                                text = if (isAnySyncing) {
+                                    "Syncing live from eCourts India…"
+                                } else if (!lastSyncedTime.isNullOrBlank()) {
+                                    "Live Govt Sync • $lastSyncedTime"
+                                } else {
+                                    "Live Govt Sync • Ready"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isAnySyncing) RoyalBlue else ecColors.orderLinkGreen,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                LivePortalSection.HIGH_COURT
-                            } else {
-                                LivePortalSection.CAUSE_LIST
-                            }
-                            onOpenLivePortal(
-                                LivePortalRequest(
-                                    section = section,
-                                    queryHint = "$selectedComplex • $judgeName"
-                                )
-                            )
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("cause_list_live_portal_button")
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ecColors.cardBorder),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clickable(enabled = !isAnySyncing, onClick = onRefreshLiveJurisdiction)
+                            .testTag("cause_list_sync_jurisdiction_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = "Open Official Govt Cause List",
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Portal", style = MaterialTheme.typography.labelMedium)
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isAnySyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RoyalBlue
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Sync,
+                                    contentDescription = "Re-sync Live Courts",
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ecColors.cardBorder),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .clickable {
+                                val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                    LivePortalSection.HIGH_COURT
+                                } else {
+                                    LivePortalSection.CAUSE_LIST
+                                }
+                                onOpenLivePortal(
+                                    LivePortalRequest(
+                                        section = section,
+                                        queryHint = "$selectedComplex • $judgeName"
+                                    )
+                                )
+                            }
+                            .testTag("cause_list_live_portal_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = "Open Official Govt Cause List",
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Portal",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
+                            )
+                        }
                     }
                 }
             }
@@ -314,14 +369,15 @@ fun CauseListScreen(
         // Court Complex*, Select Court* (Live eCourts Roster), Cause List Date*, Live CAPTCHA, CIVIL | CRIMINAL
         item {
             Card(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                border = BorderStroke(1.dp, ecColors.cardBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     SearchableDropdownField(
                         label = "Court Complex",
@@ -339,6 +395,7 @@ fun CauseListScreen(
                             else -> "Court Complexes for $selectedDistrict did not load yet. Tap Retry Live Sync."
                         },
                         onRetryEmpty = if (selectedDistrict.isNotBlank()) onRetryDropdownSync else null,
+                        leadingLabelIcon = Icons.Filled.AccountBalance,
                         testTagName = "cause_list_complex_dropdown"
                     )
 
@@ -356,16 +413,21 @@ fun CauseListScreen(
                             else -> "Courts/Judges for $selectedComplex did not load yet. Tap Retry Live Sync."
                         },
                         onRetryEmpty = if (selectedComplex.isNotBlank()) onRetryDropdownSync else null,
+                        leadingLabelIcon = Icons.Filled.Gavel,
                         testTagName = "cause_list_court_dropdown"
                     )
 
                     Column {
-                        ECourtsFieldLabel(label = "Cause List Date", required = true)
+                        ECourtsFieldLabel(
+                            label = "Cause List Date",
+                            required = true,
+                            leadingIcon = Icons.Filled.CalendarMonth
+                        )
                         Spacer(modifier = Modifier.height(6.dp))
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            shape = RoundedCornerShape(12.dp),
+                            color = ecColors.fieldFill,
+                            border = BorderStroke(1.dp, ecColors.cardBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showDatePicker = true }
@@ -374,20 +436,20 @@ fun CauseListScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
                                     text = formattedDisplayDate,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Icon(
                                     imageVector = Icons.Filled.CalendarMonth,
                                     contentDescription = "Pick Cause List Date",
-                                    tint = ecColors.cyanAccent
+                                    tint = RoyalBlue
                                 )
                             }
                         }
@@ -404,7 +466,7 @@ fun CauseListScreen(
 
                     if (!liveSyncError.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -432,52 +494,36 @@ fun CauseListScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Button(
+                        JudicialGradientButton(
+                            text = "CIVIL",
                             onClick = { onFetchCauseList(CauseListType.CIVIL) },
                             enabled = !isSubmitting && !isAnySyncing,
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ecColors.cyanAccent,
-                                contentColor = ecColors.onCyanAccent
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("cause_list_civil_button")
-                        ) {
-                            if (isSubmitting && selectedType == CauseListType.CIVIL) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = ecColors.onCyanAccent
-                                )
-                            } else {
-                                Text("CIVIL", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Button(
+                            isLoading = isSubmitting && selectedType == CauseListType.CIVIL,
+                            leadingIcon = Icons.Filled.Search,
+                            showDividerAfterLeading = false,
+                            showTrailingChevron = false,
+                            height = 48.dp,
+                            cornerRadius = 24.dp,
+                            gradientColors = listOf(Color(0xFF0088F5), RoyalBlue, Color(0xFF0746B5)),
+                            borderColor = CyanHighlight,
+                            testTagName = "cause_list_civil_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                        JudicialGradientButton(
+                            text = "CRIMINAL",
                             onClick = { onFetchCauseList(CauseListType.CRIMINAL) },
                             enabled = !isSubmitting && !isAnySyncing,
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CrimsonDocket,
-                                contentColor = OnJudicialNavy
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("cause_list_criminal_button")
-                        ) {
-                            if (isSubmitting && selectedType == CauseListType.CRIMINAL) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = OnJudicialNavy
-                                )
-                            } else {
-                                Text("CRIMINAL", fontWeight = FontWeight.Bold)
-                            }
-                        }
+                            isLoading = isSubmitting && selectedType == CauseListType.CRIMINAL,
+                            leadingIcon = Icons.Filled.Gavel,
+                            showDividerAfterLeading = false,
+                            showTrailingChevron = false,
+                            height = 48.dp,
+                            cornerRadius = 24.dp,
+                            gradientColors = listOf(ErrorRed, ErrorRedDeep),
+                            borderColor = Color(0xFFFF7A85),
+                            testTagName = "cause_list_criminal_button",
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }

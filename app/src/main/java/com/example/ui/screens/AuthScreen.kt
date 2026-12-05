@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -75,10 +76,13 @@ import com.example.auth.AuthErrorDetails
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.resetSignInCacheAndRetry
-import com.example.ui.theme.BurnishedGold
-import com.example.ui.theme.JudicialNavy
-import com.example.ui.theme.JudicialNavyLight
-import com.example.ui.theme.OnJudicialNavy
+import com.example.ui.components.JudicialCircleIconBadge
+import com.example.ui.components.JudicialGradientButton
+import com.example.ui.theme.CyanHighlight
+import com.example.ui.theme.DeepJudicialNavy
+import com.example.ui.theme.LocalECourtsColors
+import com.example.ui.theme.PremiumNavy
+import com.example.ui.theme.PureWhite
 
 @Composable
 fun AuthScreen(
@@ -112,12 +116,14 @@ fun AuthScreen(
 
     val isBusy = isLoading || isClearingCache || isCheckingSession
 
+    val ecColors = LocalECourtsColors.current
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(JudicialNavy, JudicialNavyLight, MaterialTheme.colorScheme.background)
+                    colors = listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2F7A), MaterialTheme.colorScheme.background)
                 )
             )
             .safeDrawingPadding()
@@ -133,50 +139,50 @@ fun AuthScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = JudicialNavy,
-                border = BorderStroke(1.5.dp, BurnishedGold.copy(alpha = 0.65f)),
-                shadowElevation = 12.dp,
-                modifier = Modifier.size(92.dp)
+                color = DeepJudicialNavy,
+                border = BorderStroke(1.8.dp, CyanHighlight.copy(alpha = 0.72f)),
+                shadowElevation = 14.dp,
+                modifier = Modifier.size(96.dp)
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.ic_launcher_art_1796293662976),
-                    contentDescription = "eCourts AI Emblem",
+                    painter = painterResource(id = R.drawable.ic_ecourts_logo),
+                    contentDescription = "eCourts Logo",
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(24.dp))
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = stringResource(R.string.app_name),
+                text = "eCourts AI",
                 style = MaterialTheme.typography.displaySmall,
-                color = OnJudicialNavy
+                fontWeight = FontWeight.ExtraBold,
+                color = PureWhite
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = stringResource(R.string.auth_headline),
                 style = MaterialTheme.typography.titleMedium,
-                color = BurnishedGold,
+                color = CyanHighlight,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.auth_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
-                color = OnJudicialNavy.copy(alpha = 0.88f),
+                color = PureWhite.copy(alpha = 0.90f),
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(26.dp))
 
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                border = BorderStroke(1.dp, ecColors.cardBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -258,7 +264,13 @@ fun AuthScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    Button(
+                    JudicialGradientButton(
+                        text = when {
+                            isCheckingSession -> "Checking session…"
+                            isClearingCache -> "Clearing sign-in cache…"
+                            isLoading -> "Signing in…"
+                            else -> stringResource(R.string.sign_in_with_google)
+                        },
                         onClick = {
                             errorDetails = null
                             copiedDiagnostics = false
@@ -284,50 +296,14 @@ fun AuthScreen(
                             )
                         },
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.2.dp, BurnishedGold.copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = JudicialNavyLight,
-                            contentColor = OnJudicialNavy,
-                            disabledContainerColor = JudicialNavy.copy(alpha = 0.7f),
-                            disabledContentColor = OnJudicialNavy.copy(alpha = 0.75f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("google_sign_in_button")
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = BurnishedGold,
-                                strokeWidth = 2.5.dp
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = when {
-                                    isCheckingSession -> "Checking session…"
-                                    isClearingCache -> "Clearing sign-in cache…"
-                                    else -> "Signing in…"
-                                },
-                                color = OnJudicialNavy,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Login,
-                                contentDescription = null,
-                                tint = BurnishedGold
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.sign_in_with_google),
-                                color = OnJudicialNavy,
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                    }
+                        isLoading = isBusy,
+                        leadingIcon = Icons.Filled.Login,
+                        showDividerAfterLeading = true,
+                        showTrailingChevron = true,
+                        height = 54.dp,
+                        cornerRadius = 18.dp,
+                        testTagName = "google_sign_in_button"
+                    )
                 }
             }
         }
@@ -519,29 +495,22 @@ private fun FeatureRow(
     title: String,
     description: String
 ) {
+    val ecColors = LocalECourtsColors.current
     Row(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.secondaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        JudicialCircleIconBadge(
+            icon = icon,
+            size = 40.dp,
+            iconSize = 20.dp
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                fontWeight = FontWeight.Bold,
+                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
             )
             Text(
                 text = description,

@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -88,7 +89,9 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Configure App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
 
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
 
         setContent {
             ECourtsRoot()
@@ -288,9 +291,22 @@ private fun AuthenticatedECourtsApp(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWideScreen = maxWidth >= 600.dp
                 val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                val showChromeNav = uiState.activeDrawerDestination == null &&
-                    uiState.activeCaseHistory == null &&
-                    uiState.activeLivePortal == null
+                val isOverlayScreen = uiState.activeCaseHistory != null || uiState.activeLivePortal != null
+                val showChromeNav = !isOverlayScreen
+                val activeDrawerDest = uiState.activeDrawerDestination
+                val showCourtTierSelector = activeDrawerDest == null &&
+                    !isOverlayScreen &&
+                    uiState.activeTab != AppTab.MY_CASES
+                val showBrandBanner = activeDrawerDest != null ||
+                    isOverlayScreen ||
+                    uiState.activeTab != AppTab.AI
+                val headerBrandTitle = if (activeDrawerDest != null) "eCourts AI" else "eCourts"
+                val handleSelectBottomTab: (AppTab) -> Unit = { tab ->
+                    if (uiState.activeDrawerDestination != null) {
+                        viewModel.closeDrawerDestination()
+                    }
+                    viewModel.selectTab(tab)
+                }
 
                 Scaffold(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -305,7 +321,10 @@ private fun AuthenticatedECourtsApp(
                                 viewModel.refreshLiveJurisdiction()
                                 viewModel.showMessage("Syncing live eCourts data & cloud cases (${savedCases.size})…")
                             },
-                            onSignOutClick = performSignOut
+                            onSignOutClick = performSignOut,
+                            showCourtTierSelector = showCourtTierSelector,
+                            showBrandBanner = showBrandBanner,
+                            brandTitle = headerBrandTitle
                         )
                     },
                     bottomBar = {
@@ -313,7 +332,7 @@ private fun AuthenticatedECourtsApp(
                             ECourtsBottomBar(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
-                                onSelectTab = viewModel::selectTab
+                                onSelectTab = handleSelectBottomTab
                             )
                         }
                     }
@@ -328,7 +347,7 @@ private fun AuthenticatedECourtsApp(
                             ECourtsNavigationRail(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
-                                onSelectTab = viewModel::selectTab
+                                onSelectTab = handleSelectBottomTab
                             )
                         }
 

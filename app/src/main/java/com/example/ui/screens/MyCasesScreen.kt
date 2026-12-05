@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,8 +33,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -48,6 +51,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +69,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -78,11 +84,21 @@ import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
 import com.example.data.SavedCase
 import com.example.data.UiState
+import com.example.ui.components.JudicialCircleIconBadge
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
+import com.example.ui.theme.CyanHighlight
+import com.example.ui.theme.DeepJudicialNavy
+import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldGrant
+import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.JudicialNavy
+import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
+import com.example.ui.theme.PremiumNavy
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlue
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -142,13 +158,12 @@ fun MyCasesScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Toggle Bar: CALENDAR | MY CASES (matching Screenshots 1 & 3)
+            // Top Toggle Bar: CALENDAR | MY CASES (matching Screen 4 rounded pill toggles)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SubViewToggleButton(
                     selected = subView == MyCasesSubView.CALENDAR,
@@ -241,21 +256,35 @@ fun MyCasesScreen(
             }
         }
 
-        FloatingActionButton(
-            onClick = {
-                val datePrefill = if (subView == MyCasesSubView.CALENDAR) {
-                    selectedCalendarDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                } else null
-                onOpenAddCase(datePrefill)
-            },
-            containerColor = JudicialNavy,
-            contentColor = BurnishedGold,
+        // Glowing circular deep-navy-to-royal-blue FAB with cyan ring border
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .testTag("my_cases_add_fab")
+                .padding(end = 18.dp, bottom = 18.dp)
+                .size(60.dp)
+                .shadow(10.dp, CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(RoyalBlue, DeepJudicialNavy)
+                    )
+                )
+                .border(2.dp, CyanHighlight, CircleShape)
+                .clickable {
+                    val datePrefill = if (subView == MyCasesSubView.CALENDAR) {
+                        selectedCalendarDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                    } else null
+                    onOpenAddCase(datePrefill)
+                }
+                .testTag("my_cases_add_fab"),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(imageVector = Icons.Filled.Add, contentDescription = "Add New Case")
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = "Add New Case",
+                tint = PureWhite,
+                modifier = Modifier.size(30.dp)
+            )
         }
     }
 }
@@ -268,30 +297,54 @@ private fun SubViewToggleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) JudicialNavy else MaterialTheme.colorScheme.surfaceVariant,
-        border = if (selected) BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)) else null,
+    val ecColors = LocalECourtsColors.current
+    val shape = RoundedCornerShape(26.dp)
+    Box(
         modifier = modifier
             .height(48.dp)
-            .clickable(onClick = onClick)
+            .shadow(if (selected) 6.dp else 3.dp, shape, clip = false)
+            .clip(shape)
+            .background(
+                if (selected) {
+                    Brush.horizontalGradient(
+                        colors = listOf(RoyalBlue, DeepJudicialNavy, DeepJudicialNavy)
+                    )
+                } else {
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.surface,
+                            MaterialTheme.colorScheme.surface
+                        )
+                    )
+                }
+            )
+            .border(
+                width = if (selected) 1.8.dp else 1.dp,
+                color = if (selected) CyanHighlight else ecColors.cardBorder,
+                shape = shape
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) BurnishedGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                tint = if (selected) GoldAccent else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                modifier = Modifier.size(19.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) OnJudicialNavy else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Bold,
+                color = if (selected) PureWhite else if (ecColors.isDark) PureWhite else DeepJudicialNavy,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -347,231 +400,317 @@ private fun MyCasesCalendarContent(
         )
     }
 
+    val ecColors = LocalECourtsColors.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Today's Case List | DD-MM-YYYY + Mark Holiday button
+        // Frosted Today's Case List Card Strip + Mark Holiday Pill
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, ecColors.cardBorder),
+                shadowElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (selectedDate == LocalDate.now()) "Today's Case List" else "Selected Date List",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "$formattedSelected • ${selectedDateCases.size} hearing(s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = { showHolidayDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (selectedHoliday != null) CrimsonDocket.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
-                    ),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (selectedHoliday != null) CrimsonDocket else MaterialTheme.colorScheme.primary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                Row(
                     modifier = Modifier
-                        .height(48.dp)
-                        .testTag("calendar_mark_holiday_button")
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.EventBusy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (selectedHoliday != null) "Edit Holiday" else "Mark Holiday",
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        JudicialCircleIconBadge(
+                            icon = Icons.Filled.CalendarMonth,
+                            size = 44.dp,
+                            iconSize = 23.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (selectedDate == LocalDate.now()) "Today's Case List" else "Selected Date List",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$formattedSelected • ${selectedDateCases.size} hearing(s)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedHoliday != null) ErrorRed.copy(alpha = 0.55f) else ecColors.cardBorder
+                        ),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .clickable { showHolidayDialog = true }
+                            .testTag("calendar_mark_holiday_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (selectedHoliday != null) Icons.Filled.EventBusy else Icons.Filled.EventAvailable,
+                                contentDescription = null,
+                                tint = if (selectedHoliday != null) ErrorRed else RoyalBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (selectedHoliday != null) "Edit Holiday" else "Mark Holiday",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedHoliday != null) ErrorRed else RoyalBlue,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Interactive Monthly Calendar Card
+        // Interactive Monthly Calendar Card with Deep Blue Gradient Header & Grid Hairlines
         item {
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(1.dp, ecColors.cardBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    // < Month Year >
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Full-width Navy-to-Royal-Blue Gradient Month Header
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(Color(0xFF0077E6), RoyalBlue, DeepJudicialNavy)
+                                )
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         IconButton(
                             onClick = { onShiftMonth(-1) },
-                            modifier = Modifier.size(48.dp).testTag("calendar_prev_month")
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("calendar_prev_month")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous Month")
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Previous Month",
+                                tint = PureWhite,
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                         Text(
                             text = monthHeader,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PureWhite
                         )
                         IconButton(
                             onClick = { onShiftMonth(1) },
-                            modifier = Modifier.size(48.dp).testTag("calendar_next_month")
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("calendar_next_month")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next Month")
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Next Month",
+                                tint = PureWhite,
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Sun..Sat labels
+                    // Ice-blue Sun..Sat Weekday Strip
                     val weekdays = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ecColors.iceSurface)
+                            .padding(vertical = 10.dp)
+                    ) {
                         weekdays.forEach { day ->
                             Text(
                                 text = day,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (day == "Sun") CrimsonDocket else MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (day == "Sun") ErrorRed else if (ecColors.isDark) PureWhite else DeepJudicialNavy,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
+                    HorizontalDivider(color = ecColors.cardBorderSoft)
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Calendar Grid
+                    // Calendar Grid with subtle cell dividers
                     val firstOfMonth = displayedMonth.atDay(1)
                     val startOffset = firstOfMonth.dayOfWeek.value % 7 // Sunday = 0
                     val daysInMonth = displayedMonth.lengthOfMonth()
                     val totalCells = ((startOffset + daysInMonth + 6) / 7) * 7
+                    val weeksCount = totalCells / 7
 
-                    for (week in 0 until (totalCells / 7)) {
+                    for (week in 0 until weeksCount) {
                         Row(modifier = Modifier.fillMaxWidth()) {
                             for (dow in 0 until 7) {
                                 val cellIndex = week * 7 + dow
                                 val dayNumber = cellIndex - startOffset + 1
-                                if (dayNumber in 1..daysInMonth) {
-                                    val cellDate = displayedMonth.atDay(dayNumber)
-                                    val isSelected = cellDate == selectedDate
-                                    val isToday = cellDate == LocalDate.now()
-                                    val count = countsByDate[cellDate] ?: 0
-                                    val isHoliday = holidaysByDate.containsKey(cellDate)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1.06f)
+                                        .border(0.4.dp, ecColors.cardBorderSoft.copy(alpha = 0.55f))
+                                        .padding(3.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (dayNumber in 1..daysInMonth) {
+                                        val cellDate = displayedMonth.atDay(dayNumber)
+                                        val isSelected = cellDate == selectedDate
+                                        val isToday = cellDate == LocalDate.now()
+                                        val count = countsByDate[cellDate] ?: 0
+                                        val isHoliday = holidaysByDate.containsKey(cellDate)
+                                        val cellShape = RoundedCornerShape(12.dp)
 
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .aspectRatio(1f)
-                                            .padding(2.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                when {
-                                                    isSelected -> JudicialNavy
-                                                    isHoliday -> CrimsonDocket.copy(alpha = 0.16f)
-                                                    isToday -> MaterialTheme.colorScheme.secondaryContainer
-                                                    else -> Color.Transparent
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .then(
+                                                    if (isSelected) {
+                                                        Modifier
+                                                            .shadow(4.dp, cellShape, clip = false)
+                                                            .clip(cellShape)
+                                                            .background(
+                                                                Brush.linearGradient(
+                                                                    colors = listOf(RoyalBlue, DeepJudicialNavy)
+                                                                )
+                                                            )
+                                                            .border(1.8.dp, CyanHighlight, cellShape)
+                                                    } else {
+                                                        Modifier
+                                                            .clip(cellShape)
+                                                            .background(
+                                                                when {
+                                                                    isHoliday -> ErrorRed.copy(alpha = 0.14f)
+                                                                    isToday -> ecColors.iceSurface
+                                                                    else -> Color.Transparent
+                                                                }
+                                                            )
+                                                    }
+                                                )
+                                                .clickable { onSelectDate(cellDate) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = dayNumber.toString(),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = if (isSelected || isToday || isHoliday || dow == 0) FontWeight.Bold else FontWeight.SemiBold,
+                                                color = when {
+                                                    isSelected -> PureWhite
+                                                    isHoliday || dow == 0 -> ErrorRed
+                                                    else -> if (ecColors.isDark) PureWhite else DeepJudicialNavy
                                                 }
                                             )
-                                            .clickable { onSelectDate(cellDate) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = dayNumber.toString(),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isSelected || isToday || isHoliday) FontWeight.Bold else FontWeight.Normal,
-                                            color = when {
-                                                isSelected -> Color.White
-                                                isHoliday -> CrimsonDocket
-                                                dow == 0 -> CrimsonDocket
-                                                else -> MaterialTheme.colorScheme.onSurface
+                                            if (count > 0) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(2.dp)
+                                                        .size(16.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFF5A623)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = count.toString(),
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = DeepJudicialNavy
+                                                    )
+                                                }
                                             }
-                                        )
-                                        if (count > 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(2.dp)
-                                                    .size(16.dp)
-                                                    .clip(CircleShape)
-                                                    .background(BurnishedGold),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = count.toString(),
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = JudicialNavy
+                                            if (isHoliday) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .padding(bottom = 3.dp)
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isSelected) CyanHighlight else ErrorRed)
                                                 )
                                             }
                                         }
-                                        if (isHoliday) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomCenter)
-                                                    .padding(bottom = 3.dp)
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isSelected) BurnishedGold else CrimsonDocket)
-                                            )
-                                        }
                                     }
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    // Bottom Legend Strip
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ecColors.iceSurface.copy(alpha = 0.55f))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(BurnishedGold)
+                                    .background(Color(0xFFF5A623))
                             )
                             Text(
                                 text = "Scheduled Hearings",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                        Spacer(modifier = Modifier.width(22.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(CrimsonDocket)
+                                    .background(ErrorRed)
                             )
                             Text(
                                 text = "Court Holiday (${holidays.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -700,25 +839,57 @@ private fun MyCasesCalendarContent(
         if (selectedDateCases.isEmpty()) {
             item {
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "No hearings listed for $formattedSelected",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        TextButton(onClick = { onAddCaseForDate(selectedDate) }) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Schedule a Case on This Date")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            JudicialCircleIconBadge(
+                                icon = Icons.Filled.Campaign,
+                                size = 44.dp,
+                                iconSize = 23.dp
+                            )
+                            Text(
+                                text = "No hearings listed for $formattedSelected",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                            )
+                        }
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onAddCaseForDate(selectedDate) }
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarMonth,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "+ Schedule a Case on This Date",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
+                            )
                         }
                     }
                 }

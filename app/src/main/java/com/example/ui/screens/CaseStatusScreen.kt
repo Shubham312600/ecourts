@@ -29,17 +29,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -56,6 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,6 +74,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,12 +94,20 @@ import com.example.ui.components.ECourtsFieldLabel
 import com.example.ui.components.ECourtsGoResetRow
 import com.example.ui.components.ECourtsHorizontalRadioRow
 import com.example.ui.components.ECourtsVerticalRadioGroup
+import com.example.ui.components.JudicialCircleIconBadge
+import com.example.ui.components.JudicialSubScreenWaveHeader
+import com.example.ui.components.JudicialWatermarkBackdrop
 import com.example.ui.components.LiveCaptchaCard
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
+import com.example.ui.theme.CyanHighlight
+import com.example.ui.theme.DeepJudicialNavy
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SuccessGreen
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -216,211 +227,243 @@ fun CaseStatusScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         if (activeSearchMode == null) {
-            // Mode Selection Grid View
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Case Status",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = if (isAnySyncing) {
-                                "Syncing live from eCourts India…"
-                            } else if (!lastSyncedTime.isNullOrBlank()) {
-                                "Live Govt Sync • $lastSyncedTime"
-                            } else {
-                                "10 live lookup modes for ${courtTier.label.lowercase().replaceFirstChar { it.uppercase() }}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isAnySyncing) MaterialTheme.colorScheme.primary else ecColors.orderLinkGreen
-                        )
-                    }
+            // Mode Selection Grid View over subtle courthouse dome & cyan wave watermark
+            Box(modifier = Modifier.fillMaxSize()) {
+                JudicialWatermarkBackdrop(
+                    showChakra = false,
+                    showCourtDome = true,
+                    showBottomWave = true
+                )
 
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = onRefreshLiveJurisdiction,
-                            enabled = !isAnySyncing,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("case_status_sync_button")
-                        ) {
-                            if (isAnySyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Sync,
-                                    contentDescription = "Re-sync Live Courts",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                    LivePortalSection.HIGH_COURT
-                                } else {
-                                    LivePortalSection.CASE_STATUS
-                                }
-                                onOpenLivePortal(
-                                    LivePortalRequest(
-                                        section = section,
-                                        queryHint = "$selectedState • $selectedDistrict"
-                                    )
-                                )
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("official_portal_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.OpenInNew,
-                                contentDescription = "Open Official eCourts Portal",
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Portal", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CourtDropdownSelector(
-                        label = stateLabel,
-                        selectedValue = selectedState,
-                        options = states,
-                        onSelect = onSelectState,
-                        isLoading = isLoadingStates,
-                        emptyStatusMessage = liveSyncError ?: "Official eCourts States list has not loaded yet. Tap Retry Live Sync.",
-                        onRetryEmpty = onRefreshLiveJurisdiction,
-                        modifier = Modifier.weight(1f),
-                        testTagName = "case_status_state_dropdown"
-                    )
-                    CourtDropdownSelector(
-                        label = districtLabel,
-                        selectedValue = selectedDistrict,
-                        options = districts,
-                        onSelect = onSelectDistrict,
-                        isLoading = isLoadingDistricts,
-                        emptyStatusMessage = when {
-                            selectedState.isBlank() -> "Please select a State first to load its live Districts from official eCourts."
-                            !liveSyncError.isNullOrBlank() -> liveSyncError
-                            else -> "Districts for $selectedState did not load yet. Tap Retry Live Sync."
-                        },
-                        onRetryEmpty = if (selectedState.isNotBlank()) onRetryDropdownSync else null,
-                        modifier = Modifier.weight(1f),
-                        testTagName = "case_status_district_dropdown"
-                    )
-                }
-
-                if (!liveSyncError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = liveSyncError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
+                            JudicialCircleIconBadge(
+                                icon = Icons.Filled.Balance,
+                                size = 48.dp,
+                                iconSize = 26.dp
                             )
-                            TextButton(onClick = onRefreshLiveJurisdiction) {
-                                Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Case Status",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isAnySyncing) RoyalBlue else SuccessGreen)
+                                    )
+                                    Text(
+                                        text = if (isAnySyncing) {
+                                            "Syncing live from eCourts India…"
+                                        } else if (!lastSyncedTime.isNullOrBlank()) {
+                                            "Live Govt Sync • $lastSyncedTime"
+                                        } else {
+                                            "Live Govt Sync • Ready"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isAnySyncing) RoyalBlue else ecColors.orderLinkGreen,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, ecColors.cardBorder),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clickable(enabled = !isAnySyncing, onClick = onRefreshLiveJurisdiction)
+                                    .testTag("case_status_sync_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isAnySyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = RoyalBlue
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Sync,
+                                            contentDescription = "Re-sync Live Courts",
+                                            tint = RoyalBlue,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(26.dp)
+                                    .background(ecColors.cardBorder)
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, ecColors.cardBorder),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .clickable {
+                                        val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                            LivePortalSection.HIGH_COURT
+                                        } else {
+                                            LivePortalSection.CASE_STATUS
+                                        }
+                                        onOpenLivePortal(
+                                            LivePortalRequest(
+                                                section = section,
+                                                queryHint = "$selectedState • $selectedDistrict"
+                                            )
+                                        )
+                                    }
+                                    .testTag("official_portal_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.OpenInNew,
+                                        contentDescription = "Open Official eCourts Portal",
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Portal",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = RoyalBlue
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(CaseSearchMode.entries) { mode ->
-                        SearchModeCard(
-                            mode = mode,
-                            onClick = { onOpenMode(mode) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CourtDropdownSelector(
+                            label = stateLabel,
+                            selectedValue = selectedState,
+                            options = states,
+                            onSelect = onSelectState,
+                            isLoading = isLoadingStates,
+                            emptyStatusMessage = liveSyncError ?: "Official eCourts States list has not loaded yet. Tap Retry Live Sync.",
+                            onRetryEmpty = onRefreshLiveJurisdiction,
+                            modifier = Modifier.weight(1f),
+                            testTagName = "case_status_state_dropdown"
                         )
+                        CourtDropdownSelector(
+                            label = districtLabel,
+                            selectedValue = selectedDistrict,
+                            options = districts,
+                            onSelect = onSelectDistrict,
+                            isLoading = isLoadingDistricts,
+                            emptyStatusMessage = when {
+                                selectedState.isBlank() -> "Please select a State first to load its live Districts from official eCourts."
+                                !liveSyncError.isNullOrBlank() -> liveSyncError
+                                else -> "Districts for $selectedState did not load yet. Tap Retry Live Sync."
+                            },
+                            onRetryEmpty = if (selectedState.isNotBlank()) onRetryDropdownSync else null,
+                            modifier = Modifier.weight(1f),
+                            testTagName = "case_status_district_dropdown"
+                        )
+                    }
+
+                    if (!liveSyncError.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = liveSyncError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onRefreshLiveJurisdiction) {
+                                    Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(CaseSearchMode.entries) { mode ->
+                            SearchModeCard(
+                                mode = mode,
+                                onClick = { onOpenMode(mode) }
+                            )
+                        }
                     }
                 }
             }
         } else {
-            // Dedicated Search Form matching official eCourts layout
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        IconButton(
-                            onClick = onCloseMode,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("case_status_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back to Case Status Modes",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = activeSearchMode.formTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    TextButton(
-                        onClick = {
+            // Dedicated Search Form with curved sky-blue wave header
+            JudicialSubScreenWaveHeader(
+                title = activeSearchMode.formTitle,
+                onBack = onCloseMode,
+                backButtonTestTag = "case_status_back_button",
+                trailingContent = {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ecColors.cardBorder),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.clickable {
                             val section = if (courtTier == CourtTier.HIGH_COURT) {
                                 LivePortalSection.HIGH_COURT
                             } else {
@@ -446,16 +489,27 @@ fun CaseStatusScreen(
                             )
                         }
                     ) {
-                        Text("Live Portal", color = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Icon(
-                            imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = "Official Portal",
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = "Official Portal",
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Portal",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
+                            )
+                        }
                     }
                 }
-            }
+            )
 
             LazyColumn(
                 modifier = Modifier
@@ -1186,6 +1240,7 @@ private fun ECourtsLabeledTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     testTagName: String
 ) {
+    val ecColors = LocalECourtsColors.current
     Column(modifier = Modifier.fillMaxWidth()) {
         ECourtsFieldLabel(label = label, required = required)
         Spacer(modifier = Modifier.height(6.dp))
@@ -1194,7 +1249,13 @@ private fun ECourtsLabeledTextField(
             onValueChange = onValueChange,
             placeholder = { Text(placeholder) },
             singleLine = true,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = ecColors.fieldFill,
+                unfocusedContainerColor = ecColors.fieldFill,
+                focusedBorderColor = RoyalBlue,
+                unfocusedBorderColor = ecColors.cardBorder
+            ),
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1208,11 +1269,12 @@ private fun SearchModeCard(
     mode: CaseSearchMode,
     onClick: () -> Unit
 ) {
+    val ecColors = LocalECourtsColors.current
     val icon: ImageVector = when (mode) {
         CaseSearchMode.CASE_NUMBER -> Icons.Filled.Tag
         CaseSearchMode.PARTY_NAME -> Icons.Filled.Person
-        CaseSearchMode.FILING_NUMBER -> Icons.Filled.FolderOpen
-        CaseSearchMode.FIR_NUMBER -> Icons.Filled.LocalPolice
+        CaseSearchMode.FILING_NUMBER -> Icons.Filled.Folder
+        CaseSearchMode.FIR_NUMBER -> Icons.Filled.Shield
         CaseSearchMode.ADVOCATE -> Icons.Filled.AccountBalance
         CaseSearchMode.ACT -> Icons.Filled.Description
         CaseSearchMode.CASE_TYPE -> Icons.Filled.Category
@@ -1222,10 +1284,10 @@ private fun SearchModeCard(
     }
 
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        border = BorderStroke(1.dp, ecColors.cardBorder),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -1234,39 +1296,54 @@ private fun SearchModeCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 16.dp),
+                .padding(horizontal = 12.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = mode.title,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(23.dp)
-                )
-            }
+            JudicialCircleIconBadge(
+                icon = icon,
+                size = 52.dp,
+                iconSize = 26.dp
+            )
             Text(
                 text = mode.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = mode.subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = mode.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(ecColors.iconBadgeFill),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = if (ecColors.isDark) CyanHighlight else RoyalBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }

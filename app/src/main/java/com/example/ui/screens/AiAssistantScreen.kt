@@ -12,8 +12,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +43,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -51,6 +55,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -59,7 +64,11 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
@@ -125,17 +134,43 @@ import com.example.drive.LocalCaseVaultManager
 import com.example.firebase.AppCheckDiagnostics
 import com.example.network.ECourtsSessionDiagnostics
 import com.example.pdf.CourtOrderPdfExporter
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.sp
+import com.example.ui.components.JudicialAiAvatarBadge
+import com.example.ui.components.JudicialGoldenCrest
+import com.example.ui.components.JudicialScalesCornerAccent
+import com.example.ui.components.JudicialWatermarkBackdrop
+import com.example.ui.components.drawCourtDomeArchitecture
+import com.example.ui.components.drawHeaderCyanWave
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
+import com.example.ui.theme.CyanHighlight
+import com.example.ui.theme.DeepJudicialNavy
+import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldGrant
+import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.JudicialNavyLight
+import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
+import com.example.ui.theme.PremiumNavy
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.TurquoiseAccent
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private data class QuickCommand(val label: String, val prompt: String)
+private data class QuickCommand(
+    val label: String,
+    val prompt: String,
+    val icon: ImageVector,
+    val iconTint: Color
+)
 
 @Composable
 fun AiAssistantScreen(
@@ -218,15 +253,60 @@ fun AiAssistantScreen(
         .ifBlank { "Syncing live…" }
 
     val quickCommands = listOf(
-        QuickCommand("Order by CNR", "Get the latest court order copy and explain it for CNR "),
-        QuickCommand("Search by Party", "Find case details and latest order for party name "),
-        QuickCommand("Save to Drive", "Make a DOCX with case details and latest order and save it to Google Drive in the case title folder"),
-        QuickCommand("Cases on Date", "Tell me total number of cases on $todayIso"),
-        QuickCommand("Mark Holiday", "Mark holiday on calendar for ${LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)} with reason "),
-        QuickCommand("Search by FIR", "Find case details and order for FIR number "),
-        QuickCommand("Today's Hearings", "Show my cases scheduled for today ($todayIso) and open the calendar"),
-        QuickCommand("Prepare Civil Cause List", "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim()),
-        QuickCommand("Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}", "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}")
+        QuickCommand(
+            label = "Order by CNR",
+            prompt = "Get the latest court order copy and explain it for CNR ",
+            icon = Icons.AutoMirrored.Filled.TrendingUp,
+            iconTint = Color(0xFFE69A1A)
+        ),
+        QuickCommand(
+            label = "Search by Party",
+            prompt = "Find case details and latest order for party name ",
+            icon = Icons.Filled.Search,
+            iconTint = RoyalBlue
+        ),
+        QuickCommand(
+            label = "Save to Drive",
+            prompt = "Make a DOCX with case details and latest order and save it to Google Drive in the case title folder",
+            icon = Icons.Filled.CalendarMonth,
+            iconTint = Color(0xFF6B4FE0)
+        ),
+        QuickCommand(
+            label = "Cases on Date",
+            prompt = "Tell me total number of cases on $todayIso",
+            icon = Icons.Filled.Today,
+            iconTint = ElectricBlue
+        ),
+        QuickCommand(
+            label = "Mark Holiday",
+            prompt = "Mark holiday on calendar for ${LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)} with reason ",
+            icon = Icons.Filled.EventBusy,
+            iconTint = ErrorRed
+        ),
+        QuickCommand(
+            label = "Search by FIR",
+            prompt = "Find case details and order for FIR number ",
+            icon = Icons.Filled.Shield,
+            iconTint = RoyalBlue
+        ),
+        QuickCommand(
+            label = "Today's Hearings",
+            prompt = "Show my cases scheduled for today ($todayIso) and open the calendar",
+            icon = Icons.Filled.Today,
+            iconTint = SuccessGreen
+        ),
+        QuickCommand(
+            label = "Prepare Civil Cause List",
+            prompt = "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim(),
+            icon = Icons.Filled.Description,
+            iconTint = DeepJudicialNavy
+        ),
+        QuickCommand(
+            label = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
+            prompt = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
+            icon = Icons.Filled.SwapHoriz,
+            iconTint = TurquoiseAccent
+        )
     )
 
     val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday")
@@ -255,24 +335,51 @@ fun AiAssistantScreen(
         }
     }
 
+    val ecColors = LocalECourtsColors.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Judicial AI Command Banner
+        // Judicial AI Command Center Banner (seamless continuation of ECourtsTopBar)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(JudicialNavy, JudicialNavyLight)
+                    Brush.linearGradient(
+                        colors = listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
                     )
                 )
-                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(ElectricBlue.copy(alpha = 0.28f), Color.Transparent),
+                        center = Offset(w * 0.80f, h * 0.45f),
+                        radius = w * 0.42f
+                    ),
+                    radius = w * 0.42f,
+                    center = Offset(w * 0.80f, h * 0.45f)
+                )
+                drawCourtDomeArchitecture(
+                    originX = w * 0.56f,
+                    baseY = h - 10.dp.toPx(),
+                    archWidth = w * 0.46f,
+                    archHeight = h * 0.84f,
+                    primaryColor = Color(0xFF42A5F5).copy(alpha = 0.30f),
+                    accentColor = Color(0xFFB5E4FF).copy(alpha = 0.48f),
+                    windowColor = DeepJudicialNavy.copy(alpha = 0.60f)
+                )
+                drawHeaderCyanWave(w, h)
+            }
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -281,30 +388,26 @@ fun AiAssistantScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
+                    JudicialGoldenCrest(size = 44.dp)
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(BurnishedGold.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = "eCourts AI Controller",
-                            tint = BurnishedGold,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column {
+                            .width(1.2.dp)
+                            .height(38.dp)
+                            .background(PureWhite.copy(alpha = 0.48f))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "AI Command Center",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = OnJudicialNavy
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${courtTier.label} • $jurisdictionLabel",
                             style = MaterialTheme.typography.bodySmall,
-                            color = OnJudicialNavy.copy(alpha = 0.85f),
+                            color = PureWhite.copy(alpha = 0.88f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -313,39 +416,52 @@ fun AiAssistantScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(
-                        onClick = { showDiagnosticsDialog = true },
+                    val hasDiagError = lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null
+                    Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .testTag("ai_diagnostics_button")
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (hasDiagError) ErrorRed.copy(alpha = 0.25f) else PureWhite)
+                            .clickable { showDiagnosticsDialog = true }
+                            .testTag("ai_diagnostics_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Info,
                             contentDescription = "AI & App Check Diagnostics",
-                            tint = if (lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                OnJudicialNavy.copy(alpha = 0.9f)
-                            }
+                            tint = if (hasDiagError) Color(0xFFFFB4AB) else DeepJudicialNavy,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = BurnishedGold.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.6f)),
+                        color = Color(0xFF0A2454).copy(alpha = 0.86f),
+                        border = BorderStroke(1.2.dp, Color(0xFF2CD889)),
                         modifier = Modifier
                             .clickable { onNavigateToTab(AppTab.MY_CASES) }
                             .testTag("ai_today_hearings_pill")
                     ) {
-                        Text(
-                            text = "$todaysCount Today",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = BurnishedGold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF2CE88D))
+                            )
+                            Text(
+                                text = if (todaysCount > 0) "$todaysCount Today" else "Today",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF56F5AB)
+                            )
+                        }
                     }
                 }
             }
@@ -485,123 +601,140 @@ fun AiAssistantScreen(
             )
         }
 
-        // Chat Stream
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        // Chat Stream + Quick Action Chips layered over Judicial Ashoka Chakra & Court Dome Watermark
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            items(messages, key = { it.id }) { msg ->
-                val isInlineLookupTarget = pendingLookup != null && pendingLookup.messageId == msg.id
-                ChatBubbleItem(
-                    message = msg,
-                    isAiBusy = isBusy,
-                    inlineLookup = if (isInlineLookupTarget) pendingLookup else null,
-                    currentState = currentState,
-                    currentDistrict = currentDistrict,
-                    currentComplex = currentComplex,
-                    states = states,
-                    districts = districts,
-                    complexes = complexes,
-                    caseTypes = caseTypes,
-                    policeStations = policeStations,
-                    acts = acts,
-                    isLoadingStates = isLoadingStates,
-                    isLoadingDistricts = isLoadingDistricts,
-                    isLoadingComplexes = isLoadingComplexes,
-                    isLoadingComplexMetadata = isLoadingComplexMetadata,
-                    captchaBitmap = captchaBitmap,
-                    aiCaptchaInput = aiCaptchaInput,
-                    isLoadingCaptcha = isLoadingCaptcha,
-                    onSelectState = onSelectState,
-                    onSelectDistrict = onSelectDistrict,
-                    onSelectComplex = onSelectComplex,
-                    onConfirmLookupCourt = onConfirmLookupCourt,
-                    onEditLookupCourt = onEditLookupCourt,
-                    onUpdateLookupQuery = onUpdateLookupQuery,
-                    onUpdateLookupYear = onUpdateLookupYear,
-                    onUpdateLookupUnderSection = onUpdateLookupUnderSection,
-                    onUpdateLookupCaveatee = onUpdateLookupCaveatee,
-                    onUpdateLookupStatusFilter = onUpdateLookupStatusFilter,
-                    onUpdateLookupCaseType = onUpdateLookupCaseType,
-                    onUpdateLookupPoliceStation = onUpdateLookupPoliceStation,
-                    onUpdateLookupAct = onUpdateLookupAct,
-                    onRetryLookupDropdownSync = onRetryLookupDropdownSync,
-                    onAiCaptchaInputChange = onAiCaptchaInputChange,
-                    onRefreshAiCaptcha = onRefreshAiCaptcha,
-                    onSubmitAiLookupCaptcha = onSubmitAiLookupCaptcha,
-                    onCancelAiLookup = onCancelAiLookup,
-                    onOpenCaseDetailsFromAiResult = onOpenCaseDetailsFromAiResult,
-                    onExplainOrderFromAiResult = onExplainOrderFromAiResult,
-                    onViewOrderInApp = onViewOrderInApp,
-                    onDownloadOrderToDevice = onDownloadOrderToDevice,
-                    onSaveOrderCardToDrive = onSaveOrderCardToDrive,
-                    onExplainOlderOrder = onExplainOlderOrder,
-                    onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
-                    onActionClick = { action ->
-                        if (action.toolName == "openAiCaseHistory" && !msg.pendingCnrLookupCnr.isNullOrBlank()) {
-                            onOpenCaseHistoryByCnr(msg.pendingCnrLookupCnr)
-                        } else {
-                            action.targetTab?.let(onNavigateToTab)
-                        }
-                    },
-                    onOpenAiSettings = onOpenAiSettings,
-                    onSavePendingToCaseVault = onSavePendingToCaseVault,
-                    onRetryPendingDriveUpload = onRetryPendingDriveUpload,
-                    onNotify = onVoiceError
-                )
-            }
-        }
+            JudicialWatermarkBackdrop(
+                showChakra = true,
+                showCourtDome = true,
+                showBottomWave = true
+            )
 
-        // Quick Action Chips Row
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(quickCommands) { cmd ->
-                AssistChip(
-                    onClick = {
-                        if (!isBusy) {
-                            if (cmd.label in prefillChipLabels) {
-                                inputText = cmd.prompt
-                            } else {
-                                onSendPrompt(cmd.prompt)
+            Column(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    items(messages, key = { it.id }) { msg ->
+                        val isInlineLookupTarget = pendingLookup != null && pendingLookup.messageId == msg.id
+                        ChatBubbleItem(
+                            message = msg,
+                            isAiBusy = isBusy,
+                            inlineLookup = if (isInlineLookupTarget) pendingLookup else null,
+                            currentState = currentState,
+                            currentDistrict = currentDistrict,
+                            currentComplex = currentComplex,
+                            states = states,
+                            districts = districts,
+                            complexes = complexes,
+                            caseTypes = caseTypes,
+                            policeStations = policeStations,
+                            acts = acts,
+                            isLoadingStates = isLoadingStates,
+                            isLoadingDistricts = isLoadingDistricts,
+                            isLoadingComplexes = isLoadingComplexes,
+                            isLoadingComplexMetadata = isLoadingComplexMetadata,
+                            captchaBitmap = captchaBitmap,
+                            aiCaptchaInput = aiCaptchaInput,
+                            isLoadingCaptcha = isLoadingCaptcha,
+                            onSelectState = onSelectState,
+                            onSelectDistrict = onSelectDistrict,
+                            onSelectComplex = onSelectComplex,
+                            onConfirmLookupCourt = onConfirmLookupCourt,
+                            onEditLookupCourt = onEditLookupCourt,
+                            onUpdateLookupQuery = onUpdateLookupQuery,
+                            onUpdateLookupYear = onUpdateLookupYear,
+                            onUpdateLookupUnderSection = onUpdateLookupUnderSection,
+                            onUpdateLookupCaveatee = onUpdateLookupCaveatee,
+                            onUpdateLookupStatusFilter = onUpdateLookupStatusFilter,
+                            onUpdateLookupCaseType = onUpdateLookupCaseType,
+                            onUpdateLookupPoliceStation = onUpdateLookupPoliceStation,
+                            onUpdateLookupAct = onUpdateLookupAct,
+                            onRetryLookupDropdownSync = onRetryLookupDropdownSync,
+                            onAiCaptchaInputChange = onAiCaptchaInputChange,
+                            onRefreshAiCaptcha = onRefreshAiCaptcha,
+                            onSubmitAiLookupCaptcha = onSubmitAiLookupCaptcha,
+                            onCancelAiLookup = onCancelAiLookup,
+                            onOpenCaseDetailsFromAiResult = onOpenCaseDetailsFromAiResult,
+                            onExplainOrderFromAiResult = onExplainOrderFromAiResult,
+                            onViewOrderInApp = onViewOrderInApp,
+                            onDownloadOrderToDevice = onDownloadOrderToDevice,
+                            onSaveOrderCardToDrive = onSaveOrderCardToDrive,
+                            onExplainOlderOrder = onExplainOlderOrder,
+                            onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
+                            onActionClick = { action ->
+                                if (action.toolName == "openAiCaseHistory" && !msg.pendingCnrLookupCnr.isNullOrBlank()) {
+                                    onOpenCaseHistoryByCnr(msg.pendingCnrLookupCnr)
+                                } else {
+                                    action.targetTab?.let(onNavigateToTab)
+                                }
+                            },
+                            onOpenAiSettings = onOpenAiSettings,
+                            onSavePendingToCaseVault = onSavePendingToCaseVault,
+                            onRetryPendingDriveUpload = onRetryPendingDriveUpload,
+                            onNotify = onVoiceError
+                        )
+                    }
+                }
+
+                // Quick Action Chips Row (elevated white judicial pills floating over wave)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(quickCommands) { cmd ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, ecColors.cardBorder),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier
+                                .clickable(enabled = !isBusy) {
+                                    if (cmd.label in prefillChipLabels) {
+                                        inputText = cmd.prompt
+                                    } else {
+                                        onSendPrompt(cmd.prompt)
+                                    }
+                                }
+                                .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = cmd.icon,
+                                    contentDescription = null,
+                                    tint = cmd.iconTint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = cmd.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
                         }
-                    },
-                    label = {
-                        Text(
-                            text = cmd.label,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = BurnishedGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        labelColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
-                )
+                    }
+                }
             }
         }
 
         // Pending File Attachment Preview Tray (PDF, Images, Excel, Word)
         AnimatedVisibility(visible = pendingAttachments.isNotEmpty() || isLoadingAttachments) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = ecColors.iceSurface,
+                border = BorderStroke(0.5.dp, ecColors.cardBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -615,7 +748,7 @@ fun AiAssistantScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = BurnishedGold
+                            color = RoyalBlue
                         )
                         Text(
                             text = "Reading file…",
@@ -638,67 +771,71 @@ fun AiAssistantScreen(
             }
         }
 
-        // Bottom Composer with Attach + Voice + Send
+        // Bottom Composer Bar with Attach + Voice + Pill Input + Circular Royal Blue Send
         val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
+            color = if (ecColors.isDark) MaterialTheme.colorScheme.surface else Color(0xFFF3F8FF),
             shadowElevation = 6.dp,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(0.8.dp, ecColors.cardBorderSoft),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(
-                    onClick = onPickAttachments,
-                    enabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.primary
-                    ),
+                val attachEnabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3
+                Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("ai_attach_file_button")
+                        .size(46.dp)
+                        .shadow(2.dp, CircleShape, clip = false)
+                        .clip(CircleShape)
+                        .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
+                        .border(1.dp, ecColors.cardBorder, CircleShape)
+                        .clickable(enabled = attachEnabled, onClick = onPickAttachments)
+                        .testTag("ai_attach_file_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AttachFile,
-                        contentDescription = "Attach PDF, Image, or Excel file"
+                        contentDescription = "Attach PDF, Image, or Excel file",
+                        tint = if (attachEnabled) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(
-                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                            )
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
-                        }
-                        try {
-                            voiceLauncher.launch(intent)
-                        } catch (_: Exception) {
-                            onVoiceError("Voice recognition is unavailable on this device.")
-                        }
-                    },
-                    enabled = !isBusy,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    ),
+                Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("ai_voice_button")
+                        .size(46.dp)
+                        .shadow(2.dp, CircleShape, clip = false)
+                        .clip(CircleShape)
+                        .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
+                        .border(1.dp, ecColors.cardBorder, CircleShape)
+                        .clickable(enabled = !isBusy) {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(
+                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                )
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+                            }
+                            try {
+                                voiceLauncher.launch(intent)
+                            } catch (_: Exception) {
+                                onVoiceError("Voice recognition is unavailable on this device.")
+                            }
+                        }
+                        .testTag("ai_voice_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Mic,
-                        contentDescription = "Voice Command"
+                        contentDescription = "Voice Command",
+                        tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
@@ -713,12 +850,13 @@ fun AiAssistantScreen(
                                 stringResource(R.string.ai_placeholder)
                             },
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
                     singleLine = false,
                     maxLines = 3,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(26.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
@@ -730,41 +868,53 @@ fun AiAssistantScreen(
                         }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = RoyalBlue,
+                        unfocusedBorderColor = ecColors.cardBorder
                     ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("ai_command_input")
                 )
 
-                IconButton(
-                    onClick = {
-                        if (canSend) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .shadow(if (canSend) 4.dp else 1.dp, CircleShape, clip = false)
+                        .clip(CircleShape)
+                        .background(
+                            if (canSend) {
+                                Brush.linearGradient(listOf(ElectricBlue, RoyalBlue, Color(0xFF0642A8)))
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        RoyalBlue.copy(alpha = 0.45f),
+                                        DeepJudicialNavy.copy(alpha = 0.45f)
+                                    )
+                                )
+                            }
+                        )
+                        .clickable(enabled = canSend) {
                             val textToSend = inputText
                             inputText = ""
                             onSendPrompt(textToSend)
                         }
-                    },
-                    enabled = canSend,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = JudicialNavy,
-                        contentColor = BurnishedGold
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("ai_send_button")
+                        .testTag("ai_send_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     if (isBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
-                            color = BurnishedGold,
-                            strokeWidth = 2.dp
+                            color = PureWhite,
+                            strokeWidth = 2.2.dp
                         )
                     } else {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send AI Command"
+                            contentDescription = "Send AI Command",
+                            tint = PureWhite,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -887,118 +1037,218 @@ private fun ChatBubbleItem(
                 }
             }
 
-            // Message Bubble
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = 16.dp,
-                    topEnd = 16.dp,
-                    bottomStart = if (message.isUser) 16.dp else 4.dp,
-                    bottomEnd = if (message.isUser) 4.dp else 16.dp
-                ),
-                color = when {
-                    message.isError -> MaterialTheme.colorScheme.errorContainer
-                    message.isUser -> JudicialNavy
-                    else -> MaterialTheme.colorScheme.surface
-                },
-                border = if (!message.isUser && !message.isError) {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                } else null,
-                tonalElevation = if (message.isUser) 0.dp else 2.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Message Bubble (special floating hero Welcome Card for initial welcome message)
+            val ecColorsBubble = LocalECourtsColors.current
+            if (message.id == "welcome" && !message.isUser && !message.isError) {
+                val welcomeBody = message.text
+                    .removePrefix("Welcome to eCourts AI.")
+                    .removePrefix("Welcome to eCourts AI")
+                    .trim()
+                    .ifBlank { message.text }
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, ecColorsBubble.cardBorder),
+                    shadowElevation = 5.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (message.attachments.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            message.attachments.forEach { att ->
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (message.isUser) {
-                                        OnJudicialNavy.copy(alpha = 0.14f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        // Flowing blue bottom wave accent inside Welcome card
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val lightWave = Path().apply {
+                                moveTo(0f, h * 0.72f)
+                                cubicTo(w * 0.28f, h * 0.96f, w * 0.72f, h * 0.92f, w, h * 0.68f)
+                                lineTo(w, h)
+                                lineTo(0f, h)
+                                close()
+                            }
+                            drawPath(
+                                path = lightWave,
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        ElectricBlue.copy(alpha = 0.22f),
+                                        CyanHighlight.copy(alpha = 0.16f),
+                                        ElectricBlue.copy(alpha = 0.28f)
+                                    )
+                                )
+                            )
+                            val deepWave = Path().apply {
+                                moveTo(0f, h * 0.84f)
+                                cubicTo(w * 0.26f, h * 1.04f, w * 0.70f, h * 0.94f, w, h * 0.80f)
+                                lineTo(w, h)
+                                lineTo(0f, h)
+                                close()
+                            }
+                            drawPath(
+                                path = deepWave,
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(RoyalBlue, ElectricBlue, RoyalBlue)
+                                )
+                            )
+                        }
+
+                        // Translucent judicial scales corner accent
+                        JudicialScalesCornerAccent(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 6.dp, bottom = 14.dp)
+                                .size(66.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            JudicialAiAvatarBadge(size = 62.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Welcome to eCourts AI",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (ecColorsBubble.isDark) PureWhite else DeepJudicialNavy
+                                )
+                                Text(
+                                    text = welcomeBody,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(
+                        topStart = 18.dp,
+                        topEnd = 18.dp,
+                        bottomStart = if (message.isUser) 18.dp else 6.dp,
+                        bottomEnd = if (message.isUser) 6.dp else 18.dp
+                    ),
+                    color = when {
+                        message.isError -> MaterialTheme.colorScheme.errorContainer
+                        message.isUser -> DeepJudicialNavy
+                        else -> MaterialTheme.colorScheme.surface
+                    },
+                    border = if (!message.isUser && !message.isError) {
+                        BorderStroke(1.dp, ecColorsBubble.cardBorder)
+                    } else null,
+                    shadowElevation = if (message.isUser) 2.dp else 3.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .then(
+                                if (message.isUser) {
+                                    Modifier.background(
+                                        Brush.horizontalGradient(
+                                            listOf(DeepJudicialNavy, RoyalBlue)
+                                        )
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (message.attachments.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                message.attachments.forEach { att ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (message.isUser) {
+                                            PureWhite.copy(alpha = 0.16f)
+                                        } else {
+                                            ecColorsBubble.iceSurface
+                                        }
                                     ) {
-                                        Text(
-                                            text = att.kind.badge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = BurnishedGold
-                                        )
-                                        Text(
-                                            text = "${att.displayName} (${att.sizeLabel})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (message.isUser) OnJudicialNavy else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = att.kind.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (message.isUser) CyanHighlight else RoyalBlue
+                                            )
+                                            Text(
+                                                text = "${att.displayName} (${att.sizeLabel})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (message.isUser) PureWhite else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (message.isError) {
-                            Icon(
-                                imageVector = Icons.Filled.ErrorOutline,
-                                contentDescription = "Error",
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (message.isStreaming && message.text.isBlank()) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = BurnishedGold
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Executing command…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Text(
-                                text = message.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = when {
-                                    message.isError -> MaterialTheme.colorScheme.onErrorContainer
-                                    message.isUser -> OnJudicialNavy
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                }
-                            )
-                        }
-                    }
-
-                    val showKeyShortcut = message.isError && (
-                        message.text.contains("App Check", ignoreCase = true) ||
-                            message.text.contains("token is invalid", ignoreCase = true) ||
-                            message.text.contains("403", ignoreCase = true)
-                        )
-                    if (showKeyShortcut) {
-                        OutlinedButton(
-                            onClick = onOpenAiSettings,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add Personal Gemini API Key in Settings", style = MaterialTheme.typography.labelMedium)
+                            if (message.isError) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = "Error",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (message.isStreaming && message.text.isBlank()) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RoyalBlue
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Executing command…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Text(
+                                    text = message.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = when {
+                                        message.isError -> MaterialTheme.colorScheme.onErrorContainer
+                                        message.isUser -> PureWhite
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+                        }
+
+                        val showKeyShortcut = message.isError && (
+                            message.text.contains("App Check", ignoreCase = true) ||
+                                message.text.contains("token is invalid", ignoreCase = true) ||
+                                message.text.contains("403", ignoreCase = true)
+                            )
+                        if (showKeyShortcut) {
+                            OutlinedButton(
+                                onClick = onOpenAiSettings,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add Personal Gemini API Key in Settings", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
