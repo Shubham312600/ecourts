@@ -230,6 +230,81 @@ object ReminderAlarmScheduler {
         }
     }
 
+    /**
+     * Automatically schedules evening-before and morning-of AlarmManager alarms
+     * for upcoming saved court hearings (Feature 1: Auto Hearing Alarms).
+     */
+    fun syncAutoHearingAlarms(
+        context: Context,
+        hearings: List<com.example.data.CachedHearingAlarmTarget>,
+        config: com.example.data.AutoHearingAlarmConfig
+    ): Int {
+        val appContext = context.applicationContext
+        val today = LocalDate.now()
+        var scheduledCount = 0
+
+        hearings.forEach { target ->
+            val eveId = "auto_eve_${target.caseId}"
+            val mornId = "auto_morn_${target.caseId}"
+
+            if (!config.enabled) {
+                cancelReminderAlarm(appContext, eveId)
+                cancelReminderAlarm(appContext, mornId)
+                return@forEach
+            }
+
+            val hearingDate = runCatching {
+                LocalDate.parse(target.nextHearingDateIso.trim(), DateTimeFormatter.ISO_LOCAL_DATE)
+            }.getOrNull()
+
+            if (hearingDate == null || hearingDate.isBefore(today)) {
+                cancelReminderAlarm(appContext, eveId)
+                cancelReminderAlarm(appContext, mornId)
+                return@forEach
+            }
+
+            val courtDetail = listOf(target.courtHall, target.stage)
+                .filter { it.isNotBlank() }
+                .joinToString(" • ")
+
+            if (config.eveningBeforeEnabled) {
+                val eveDateIso = hearingDate.minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                val eveReminder = CalendarReminder(
+                    id = eveId,
+                    userId = "",
+                    title = "Tomorrow's Hearing: ${target.caseNumber} (${target.title})",
+                    dateIso = eveDateIso,
+                    timeText = config.eveningBeforeTime,
+                    notes = if (courtDetail.isNotBlank()) "Prepare brief • $courtDetail" else "Hearing tomorrow — review case file & orders."
+                )
+                if (scheduleReminderAlarm(appContext, eveReminder)) scheduledCount++
+            } else {
+                cancelReminderAlarm(appContext, eveId)
+            }
+
+            if (config.morningOfEnabled) {
+                val mornReminder = CalendarReminder(
+                    id = mornId,
+                    userId = "",
+                    title = "Hearing Today: ${target.caseNumber} (${target.title})",
+                    dateIso = target.nextHearingDateIso,
+                    timeText = config.morningOfTime,
+                    notes = if (courtDetail.isNotBlank()) courtDetail else "Court hearing scheduled today."
+                )
+                if (scheduleReminderAlarm(appContext, mornReminder)) scheduledCount++
+            } else {
+                cancelReminderAlarm(appContext, mornId)
+            }
+        }
+        return scheduledCount
+    }
+
+    fun cancelAutoHearingAlarmsForCase(context: Context, caseId: String) {
+        val appContext = context.applicationContext
+        cancelReminderAlarm(appContext, "auto_eve_$caseId")
+        cancelReminderAlarm(appContext, "auto_morn_$caseId")
+    }
+
     fun triggerTestAlarmNow(context: Context, title: String = "Test Reminder Alarm") {
         val appContext = context.applicationContext
         val intent = Intent(appContext, ReminderAlarmService::class.java).apply {

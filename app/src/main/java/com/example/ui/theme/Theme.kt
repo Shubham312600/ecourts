@@ -158,6 +158,8 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFF4D0A14)
 )
 
+val LocalReadingFontScale = staticCompositionLocalOf { 1.0f }
+
 val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
@@ -169,6 +171,7 @@ val AppShapes = Shapes(
 @Composable
 fun ECourtsAiTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    readingFontScale: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -178,7 +181,10 @@ fun ECourtsAiTheme(
     }
     val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
 
-    CompositionLocalProvider(LocalECourtsColors provides extendedColors) {
+    CompositionLocalProvider(
+        LocalECourtsColors provides extendedColors,
+        LocalReadingFontScale provides readingFontScale.coerceIn(0.85f, 1.40f)
+    ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
             typography = AppTypography,

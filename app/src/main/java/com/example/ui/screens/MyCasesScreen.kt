@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,6 +59,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,8 +68,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -88,12 +94,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
+import com.example.data.CaseAdvocateExtras
 import com.example.data.CaseStatus
+import com.example.data.CaseVoiceNote
+import com.example.data.DrawerDestination
 import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
 import com.example.data.SavedCase
 import com.example.data.UiState
+import com.example.ui.components.AdvocateCaseToolsSection
+import com.example.ui.components.CaseListShimmerSkeleton
 import com.example.ui.components.JudicialCircleIconBadge
+import com.example.ui.components.TodaysCommandStrip
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.CyanHighlight
@@ -147,23 +159,47 @@ fun MyCasesScreen(
     onAskAiAboutCase: (SavedCase) -> Unit,
     onOpenFullHistory: (SavedCase) -> Unit,
     onMarkHoliday: (dateIso: String, reason: String, courtScope: String?) -> Unit,
-    onRemoveHoliday: (dateIso: String) -> Unit
+    onRemoveHoliday: (dateIso: String) -> Unit,
+    caseExtrasById: Map<String, CaseAdvocateExtras> = emptyMap(),
+    isBatchRefreshing: Boolean = false,
+    onRequestMorningBrief: () -> Unit = {},
+    onOpenAdvocateTool: (DrawerDestination) -> Unit = {},
+    onSaveCaseExtras: (CaseAdvocateExtras) -> Unit = {},
+    onOpenDraftingForCase: (String) -> Unit = {},
+    onSummarizeVoiceNoteWithAi: (SavedCase, CaseVoiceNote) -> Unit = { _, _ -> },
+    onCreateReminderFromNote: (title: String, dateIso: String, notes: String) -> Unit = { _, _, _ -> },
+    onBatchRefreshCases: () -> Unit = {},
+    onDismissCaseChangeAlert: (String) -> Unit = {},
+    onClearAllChangeAlerts: () -> Unit = {},
+    onShareWhatsAppUpdate: (SavedCase) -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     val allCases = (casesState as? UiState.Success)?.data.orEmpty()
     val detailCase = detailCaseId?.let { id -> allCases.firstOrNull { it.id == id } }
     var fabExpanded by remember { mutableStateOf(false) }
+    val unreadAlertsCount = remember(caseExtrasById) {
+        caseExtrasById.values.count { it.hasUnreadChangeAlert }
+    }
 
     if (detailCase != null) {
         BackHandler { onCloseCaseDetail() }
+        val detailExtras = caseExtrasById[detailCase.id] ?: CaseAdvocateExtras(caseId = detailCase.id)
         CaseDetailView(
             savedCase = detailCase,
+            extras = detailExtras,
             onBack = onCloseCaseDetail,
             onSaveUpdate = { date, stage, status, notes ->
                 onUpdateCase(detailCase, date, stage, status, notes)
             },
             onDelete = { onDeleteSingleCase(detailCase.id) },
             onAskAi = { onAskAiAboutCase(detailCase) },
-            onOpenFullHistory = { onOpenFullHistory(detailCase) }
+            onOpenFullHistory = { onOpenFullHistory(detailCase) },
+            onSaveExtras = onSaveCaseExtras,
+            onOpenDraftingForCase = onOpenDraftingForCase,
+            onSummarizeVoiceNoteWithAi = onSummarizeVoiceNoteWithAi,
+            onCreateReminderFromNote = onCreateReminderFromNote,
+            onDismissChangeAlert = { onDismissCaseChangeAlert(detailCase.id) },
+            onShowMessage = onShowMessage
         )
         return
     }
@@ -203,12 +239,7 @@ fun MyCasesScreen(
 
             when (casesState) {
                 is UiState.Loading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = BurnishedGold)
-                    }
+                    CaseListShimmerSkeleton(modifier = Modifier.fillMaxSize())
                 }
 
                 is UiState.Error -> {
@@ -244,6 +275,8 @@ fun MyCasesScreen(
                             cases = allCases,
                             holidays = holidays,
                             reminders = reminders,
+                            caseExtrasById = caseExtrasById,
+                            unreadAlertsCount = unreadAlertsCount,
                             selectedDate = selectedCalendarDate,
                             displayedMonth = displayedMonth,
                             onSelectDate = onSelectCalendarDate,
@@ -261,12 +294,19 @@ fun MyCasesScreen(
                             onToggleReminderCompleted = onToggleReminderCompleted,
                             onDeleteReminder = onDeleteReminder,
                             onMarkHoliday = onMarkHoliday,
-                            onRemoveHoliday = onRemoveHoliday
+                            onRemoveHoliday = onRemoveHoliday,
+                            onRequestMorningBrief = onRequestMorningBrief,
+                            onOpenAdvocateTool = onOpenAdvocateTool,
+                            onAskAiAboutCase = onAskAiAboutCase,
+                            onShareWhatsAppUpdate = onShareWhatsAppUpdate
                         )
                     } else {
                         MyCasesListContent(
                             cases = allCases,
                             reminders = reminders,
+                            caseExtrasById = caseExtrasById,
+                            unreadAlertsCount = unreadAlertsCount,
+                            isBatchRefreshing = isBatchRefreshing,
                             groupBy = groupBy,
                             searchQuery = searchQuery,
                             selectedIdsForDelete = selectedIdsForDelete,
@@ -275,11 +315,15 @@ fun MyCasesScreen(
                             onToggleDeleteSelection = onToggleDeleteSelection,
                             onDeleteSelected = onDeleteSelected,
                             onRefreshSync = onRefreshSync,
+                            onBatchRefreshCases = onBatchRefreshCases,
+                            onClearAllChangeAlerts = onClearAllChangeAlerts,
                             onOpenCase = onOpenCaseDetail,
                             onAddReminder = { onOpenAddReminder(null, null) },
                             onEditReminder = { onOpenAddReminder(it.dateIso, it) },
                             onToggleReminderCompleted = onToggleReminderCompleted,
-                            onDeleteReminder = onDeleteReminder
+                            onDeleteReminder = onDeleteReminder,
+                            onAskAiAboutCase = onAskAiAboutCase,
+                            onShareWhatsAppUpdate = onShareWhatsAppUpdate
                         )
                     }
                 }
@@ -464,6 +508,8 @@ private fun MyCasesCalendarContent(
     cases: List<SavedCase>,
     holidays: List<CalendarHoliday>,
     reminders: List<CalendarReminder>,
+    caseExtrasById: Map<String, CaseAdvocateExtras>,
+    unreadAlertsCount: Int,
     selectedDate: LocalDate,
     displayedMonth: YearMonth,
     onSelectDate: (LocalDate) -> Unit,
@@ -475,7 +521,11 @@ private fun MyCasesCalendarContent(
     onToggleReminderCompleted: (String) -> Unit,
     onDeleteReminder: (String) -> Unit,
     onMarkHoliday: (dateIso: String, reason: String, courtScope: String?) -> Unit,
-    onRemoveHoliday: (dateIso: String) -> Unit
+    onRemoveHoliday: (dateIso: String) -> Unit,
+    onRequestMorningBrief: () -> Unit,
+    onOpenAdvocateTool: (DrawerDestination) -> Unit,
+    onAskAiAboutCase: (SavedCase) -> Unit,
+    onShareWhatsAppUpdate: (SavedCase) -> Unit
 ) {
     var showHolidayDialog by remember { mutableStateOf(false) }
 
@@ -526,6 +576,17 @@ private fun MyCasesCalendarContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Feature 9: Today's Command Strip (At-a-Glance Advocate Docket Hero)
+        item(key = "todays_command_strip_item") {
+            TodaysCommandStrip(
+                savedCases = cases,
+                reminders = reminders,
+                unreadAlertsCount = unreadAlertsCount,
+                onRequestMorningBrief = onRequestMorningBrief,
+                onOpenTool = onOpenAdvocateTool
+            )
+        }
+
         // Frosted Today's Case List Card Strip + Mark Holiday Pill
         item {
             Surface(
@@ -1179,14 +1240,18 @@ private fun MyCasesCalendarContent(
                     savedCase = item,
                     selectable = false,
                     selected = false,
+                    hasUnreadUpdate = caseExtrasById[item.id]?.hasUnreadChangeAlert == true,
                     onToggleSelect = {},
-                    onClick = { onOpenCase(item.id) }
+                    onClick = { onOpenCase(item.id) },
+                    onSwipeWhatsApp = { onShareWhatsAppUpdate(item) },
+                    onSwipeAskAi = { onAskAiAboutCase(item) }
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CalendarReminderItemRow(
     reminder: CalendarReminder,
@@ -1207,6 +1272,75 @@ private fun CalendarReminderItemRow(
         ecColors.cardBorder
     }
 
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { target ->
+            when (target) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    onToggleComplete()
+                    false
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                    onDelete()
+                    false
+                }
+                SwipeToDismissBoxValue.Settled -> false
+            }
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
+            val containerColor = when (direction) {
+                SwipeToDismissBoxValue.StartToEnd -> SuccessGreen
+                SwipeToDismissBoxValue.EndToStart -> CrimsonDocket
+                SwipeToDismissBoxValue.Settled -> Color.Transparent
+            }
+            val alignment = when (direction) {
+                SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                SwipeToDismissBoxValue.Settled -> Alignment.Center
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(containerColor)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = alignment
+            ) {
+                if (direction == SwipeToDismissBoxValue.StartToEnd) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = PureWhite, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = if (reminder.isCompleted) "Mark Pending" else "Complete",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite
+                        )
+                    }
+                } else if (direction == SwipeToDismissBoxValue.EndToStart) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Delete",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite
+                        )
+                        Icon(Icons.Filled.Delete, contentDescription = null, tint = PureWhite, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
@@ -1334,12 +1468,16 @@ private fun CalendarReminderItemRow(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun MyCasesListContent(
     cases: List<SavedCase>,
     reminders: List<CalendarReminder>,
+    caseExtrasById: Map<String, CaseAdvocateExtras>,
+    unreadAlertsCount: Int,
+    isBatchRefreshing: Boolean,
     groupBy: MyCasesGroupBy,
     searchQuery: String,
     selectedIdsForDelete: Set<String>,
@@ -1348,11 +1486,15 @@ private fun MyCasesListContent(
     onToggleDeleteSelection: (String) -> Unit,
     onDeleteSelected: () -> Unit,
     onRefreshSync: () -> Unit,
+    onBatchRefreshCases: () -> Unit,
+    onClearAllChangeAlerts: () -> Unit,
     onOpenCase: (String) -> Unit,
     onAddReminder: () -> Unit,
     onEditReminder: (CalendarReminder) -> Unit,
     onToggleReminderCompleted: (String) -> Unit,
-    onDeleteReminder: (String) -> Unit
+    onDeleteReminder: (String) -> Unit,
+    onAskAiAboutCase: (SavedCase) -> Unit,
+    onShareWhatsAppUpdate: (SavedCase) -> Unit
 ) {
     val expandedSections = remember { mutableStateMapOf<String, Boolean>() }
     var remindersExpanded by remember { mutableStateOf(true) }
@@ -1488,6 +1630,103 @@ private fun MyCasesListContent(
             }
         }
 
+        // Feature 7: Batch "Check All Saved Cases" & Unread Change Alerts Strip
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (unreadAlertsCount > 0) {
+                GoldAccent.copy(alpha = 0.14f)
+            } else {
+                LocalECourtsColors.current.iceSurface.copy(alpha = 0.72f)
+            },
+            border = BorderStroke(
+                1.dp,
+                if (unreadAlertsCount > 0) GoldAccent.copy(alpha = 0.65f) else LocalECourtsColors.current.cardBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 8.dp)
+                .testTag("batch_refresh_alerts_strip")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (unreadAlertsCount > 0) {
+                            "$unreadAlertsCount Case Update Alert(s)"
+                        } else {
+                            "Docket Change Monitor (${cases.size} cases)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (unreadAlertsCount > 0) {
+                            "Hearing date, stage, or order changed since last check."
+                        } else {
+                            "Swipe right on a case to WhatsApp client • Swipe left for AI Brief"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (unreadAlertsCount > 0) {
+                        TextButton(
+                            onClick = onClearAllChangeAlerts,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("Mark Read", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        onClick = { if (!isBatchRefreshing) onBatchRefreshCases() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = DeepJudicialNavy,
+                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.75f)),
+                        modifier = Modifier.testTag("batch_refresh_all_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (isBatchRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = CyanHighlight
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Sync,
+                                    contentDescription = null,
+                                    tint = CyanHighlight,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isBatchRefreshing) "Checking…" else "Refresh All",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (grouped.isEmpty() && filteredReminders.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(32.dp),
@@ -1620,8 +1859,11 @@ private fun MyCasesListContent(
                                 savedCase = item,
                                 selectable = true,
                                 selected = selectedIdsForDelete.contains(item.id),
+                                hasUnreadUpdate = caseExtrasById[item.id]?.hasUnreadChangeAlert == true,
                                 onToggleSelect = { onToggleDeleteSelection(item.id) },
-                                onClick = { onOpenCase(item.id) }
+                                onClick = { onOpenCase(item.id) },
+                                onSwipeWhatsApp = { onShareWhatsAppUpdate(item) },
+                                onSwipeAskAi = { onAskAiAboutCase(item) }
                             )
                         }
                     }
@@ -1631,86 +1873,183 @@ private fun MyCasesListContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SavedCaseRowCard(
     savedCase: SavedCase,
     selectable: Boolean,
     selected: Boolean,
+    hasUnreadUpdate: Boolean = false,
     onToggleSelect: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onSwipeWhatsApp: () -> Unit = {},
+    onSwipeAskAi: () -> Unit = {}
 ) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) CrimsonDocket else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag("saved_case_card_${savedCase.id}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (selectable) {
-                Checkbox(
-                    checked = selected,
-                    onCheckedChange = { onToggleSelect() }
-                )
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { target ->
+            when (target) {
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    onSwipeWhatsApp()
+                    false
+                }
+                SwipeToDismissBoxValue.EndToStart -> {
+                    onSwipeAskAi()
+                    false
+                }
+                SwipeToDismissBoxValue.Settled -> false
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
+            val containerColor = when (direction) {
+                SwipeToDismissBoxValue.StartToEnd -> SuccessGreen
+                SwipeToDismissBoxValue.EndToStart -> DeepJudicialNavy
+                SwipeToDismissBoxValue.Settled -> Color.Transparent
+            }
+            val alignment = when (direction) {
+                SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                SwipeToDismissBoxValue.Settled -> Alignment.Center
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(containerColor)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = alignment
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = savedCase.caseNumber,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (savedCase.statusEnum == CaseStatus.DISPOSED) {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        }
+                if (direction == SwipeToDismissBoxValue.StartToEnd) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, tint = PureWhite, modifier = Modifier.size(18.dp))
                         Text(
-                            text = savedCase.statusEnum.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            text = "WhatsApp Client",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PureWhite
                         )
                     }
+                } else if (direction == SwipeToDismissBoxValue.EndToStart) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Ask AI Brief",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = GoldAccent
+                        )
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                    }
                 }
-                Text(
-                    text = savedCase.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${savedCase.district}, ${savedCase.state} • ${savedCase.nextHearingDate ?: "Undated"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (!savedCase.stage.isNullOrBlank()) {
-                    Text(
-                        text = savedCase.stage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = EmeraldGrant
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(
+                width = if (selected || hasUnreadUpdate) 1.5.dp else 1.dp,
+                color = when {
+                    selected -> CrimsonDocket
+                    hasUnreadUpdate -> GoldAccent
+                    else -> MaterialTheme.colorScheme.outlineVariant
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .testTag("saved_case_card_${savedCase.id}")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (selectable) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onToggleSelect() }
                     )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = savedCase.caseNumber,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (hasUnreadUpdate) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = GoldAccent
+                                ) {
+                                    Text(
+                                        text = "UPDATED",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = DeepJudicialNavy,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (savedCase.statusEnum == CaseStatus.DISPOSED) {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                }
+                            ) {
+                                Text(
+                                    text = savedCase.statusEnum.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = savedCase.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${savedCase.district}, ${savedCase.state} • ${savedCase.nextHearingDate ?: "Undated"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!savedCase.stage.isNullOrBlank()) {
+                        Text(
+                            text = savedCase.stage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldGrant
+                        )
+                    }
                 }
             }
         }
@@ -1720,11 +2059,18 @@ private fun SavedCaseRowCard(
 @Composable
 private fun CaseDetailView(
     savedCase: SavedCase,
+    extras: CaseAdvocateExtras,
     onBack: () -> Unit,
     onSaveUpdate: (String?, String?, CaseStatus, String?) -> Unit,
     onDelete: () -> Unit,
     onAskAi: () -> Unit,
-    onOpenFullHistory: () -> Unit
+    onOpenFullHistory: () -> Unit,
+    onSaveExtras: (CaseAdvocateExtras) -> Unit,
+    onOpenDraftingForCase: (String) -> Unit,
+    onSummarizeVoiceNoteWithAi: (SavedCase, CaseVoiceNote) -> Unit,
+    onCreateReminderFromNote: (title: String, dateIso: String, notes: String) -> Unit,
+    onDismissChangeAlert: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     var nextHearing by remember(savedCase.id) { mutableStateOf(savedCase.nextHearingDate.orEmpty()) }
     var stage by remember(savedCase.id) { mutableStateOf(savedCase.stage.orEmpty()) }
@@ -1757,6 +2103,38 @@ private fun CaseDetailView(
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = BurnishedGold, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("AI Brief")
+            }
+        }
+
+        if (extras.hasUnreadChangeAlert && !extras.changeAlertSummary.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = GoldAccent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, GoldAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Case Update Detected",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = extras.changeAlertSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = onDismissChangeAlert) {
+                        Text("Dismiss", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
 
@@ -1884,6 +2262,19 @@ private fun CaseDetailView(
                 }
             }
         }
+
+        // Features 3 & 5: Client Details + WhatsApp Update + Fee Ledger + Post-Hearing Voice Diary
+        AdvocateCaseToolsSection(
+            savedCase = savedCase,
+            extras = extras,
+            onSaveExtras = onSaveExtras,
+            onOpenDraftingForCase = onOpenDraftingForCase,
+            onSummarizeVoiceNoteWithAi = onSummarizeVoiceNoteWithAi,
+            onCreateReminderFromNote = onCreateReminderFromNote,
+            onShowMessage = onShowMessage
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 

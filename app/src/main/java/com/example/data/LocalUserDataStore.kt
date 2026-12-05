@@ -281,6 +281,204 @@ class LocalUserDataStore(context: Context) {
         }
     }
 
+    // --- v2.0 Case Advocate Extras (Client Details, Fee Ledger, Voice Notes, Change Alerts) ---
+
+    private fun caseExtrasFile(userId: String): File =
+        File(appFilesDir, "ecourts_case_extras_${safeUserKey(userId)}.json")
+
+    private fun widgetDocketFile(): File =
+        File(appFilesDir, "ecourts_widget_docket_snapshot.json")
+
+    @Synchronized
+    fun loadCaseExtras(userId: String): Map<String, CaseAdvocateExtras> {
+        val file = caseExtrasFile(userId)
+        if (!file.exists()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+            val result = linkedMapOf<String, CaseAdvocateExtras>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val caseId = keys.next()
+                val obj = root.optJSONObject(caseId) ?: continue
+                val feesArr = obj.optJSONArray("feeEntries") ?: JSONArray()
+                val feeEntries = buildList {
+                    for (i in 0 until feesArr.length()) {
+                        val f = feesArr.optJSONObject(i) ?: continue
+                        val typeName = f.optString("type", FeeEntryType.FEE_BILLED.name)
+                        val type = FeeEntryType.entries.firstOrNull { it.name == typeName }
+                            ?: FeeEntryType.FEE_BILLED
+                        add(
+                            CaseFeeEntry(
+                                id = f.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                                dateIso = f.optString("dateIso"),
+                                description = f.optString("description"),
+                                amountInr = f.optDouble("amountInr", 0.0),
+                                type = type,
+                                paymentMode = f.optString("paymentMode")
+                            )
+                        )
+                    }
+                }
+                val notesArr = obj.optJSONArray("voiceNotes") ?: JSONArray()
+                val voiceNotes = buildList {
+                    for (i in 0 until notesArr.length()) {
+                        val n = notesArr.optJSONObject(i) ?: continue
+                        add(
+                            CaseVoiceNote(
+                                id = n.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                                hearingDateIso = n.optString("hearingDateIso"),
+                                createdAtMillis = n.optLong("createdAtMillis", System.currentTimeMillis()),
+                                rawTranscript = n.optString("rawTranscript"),
+                                aiSummary = n.optString("aiSummary").takeIf { it.isNotBlank() }
+                            )
+                        )
+                    }
+                }
+                result[caseId] = CaseAdvocateExtras(
+                    caseId = caseId,
+                    clientName = obj.optString("clientName"),
+                    clientPhone = obj.optString("clientPhone"),
+                    clientEmail = obj.optString("clientEmail"),
+                    agreedFeeInr = obj.optDouble("agreedFeeInr", 0.0),
+                    feeEntries = feeEntries,
+                    voiceNotes = voiceNotes,
+                    lastKnownHearingDate = obj.optString("lastKnownHearingDate").takeIf { it.isNotBlank() },
+                    lastKnownStage = obj.optString("lastKnownStage").takeIf { it.isNotBlank() },
+                    lastKnownOrderCount = obj.optInt("lastKnownOrderCount", 0),
+                    hasUnreadChangeAlert = obj.optBoolean("hasUnreadChangeAlert", false),
+                    changeAlertSummary = obj.optString("changeAlertSummary").takeIf { it.isNotBlank() },
+                    lastCheckedAtMillis = obj.optLong("lastCheckedAtMillis", 0L)
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    @Synchronized
+    fun saveCaseExtras(userId: String, extrasByCaseId: Map<String, CaseAdvocateExtras>) {
+        runCatching {
+            val root = JSONObject()
+            extrasByCaseId.forEach { (caseId, ext) ->
+                if (caseId.isBlank()) return@forEach
+                val feesArr = JSONArray()
+                ext.feeEntries.forEach { fee ->
+                    feesArr.put(
+                        JSONObject().apply {
+                            put("id", fee.id)
+                            put("dateIso", fee.dateIso)
+                            put("description", fee.description.take(200))
+                            put("amountInr", fee.amountInr)
+                            put("type", fee.type.name)
+                            put("paymentMode", fee.paymentMode.take(40))
+                        }
+                    )
+                }
+                val notesArr = JSONArray()
+                ext.voiceNotes.take(40).forEach { note ->
+                    notesArr.put(
+                        JSONObject().apply {
+                            put("id", note.id)
+                            put("hearingDateIso", note.hearingDateIso)
+                            put("createdAtMillis", note.createdAtMillis)
+                            put("rawTranscript", note.rawTranscript.take(4000))
+                            if (!note.aiSummary.isNullOrBlank()) put("aiSummary", note.aiSummary.take(4000))
+                        }
+                    )
+                }
+                root.put(
+                    caseId,
+                    JSONObject().apply {
+                        put("clientName", ext.clientName.take(120))
+                        put("clientPhone", ext.clientPhone.take(32))
+                        put("clientEmail", ext.clientEmail.take(120))
+                        put("agreedFeeInr", ext.agreedFeeInr)
+                        put("feeEntries", feesArr)
+                        put("voiceNotes", notesArr)
+                        if (!ext.lastKnownHearingDate.isNullOrBlank()) put("lastKnownHearingDate", ext.lastKnownHearingDate)
+                        if (!ext.lastKnownStage.isNullOrBlank()) put("lastKnownStage", ext.lastKnownStage)
+                        put("lastKnownOrderCount", ext.lastKnownOrderCount)
+                        put("hasUnreadChangeAlert", ext.hasUnreadChangeAlert)
+                        if (!ext.changeAlertSummary.isNullOrBlank()) put("changeAlertSummary", ext.changeAlertSummary.take(400))
+                        put("lastCheckedAtMillis", ext.lastCheckedAtMillis)
+                    }
+                )
+            }
+            caseExtrasFile(userId).writeText(root.toString(), Charsets.UTF_8)
+        }
+    }
+
+    // --- v2.0 Android Home Screen Widget & Boot Alarm Snapshot ---
+
+    @Synchronized
+    fun saveWidgetDocketSnapshot(snapshot: WidgetDocketSnapshot) {
+        runCatching {
+            val hearingsArr = JSONArray()
+            snapshot.upcomingHearings.take(60).forEach { h ->
+                hearingsArr.put(
+                    JSONObject().apply {
+                        put("caseId", h.caseId)
+                        put("caseNumber", h.caseNumber)
+                        put("title", h.title)
+                        put("nextHearingDateIso", h.nextHearingDateIso)
+                        put("courtHall", h.courtHall)
+                        put("stage", h.stage)
+                    }
+                )
+            }
+            val obj = JSONObject().apply {
+                put("updatedDateIso", snapshot.updatedDateIso)
+                put("todaysHearingsCount", snapshot.todaysHearingsCount)
+                put("pendingRemindersCount", snapshot.pendingRemindersCount)
+                put("totalSavedCasesCount", snapshot.totalSavedCasesCount)
+                put("nextHearingTitle", snapshot.nextHearingTitle)
+                put("nextHearingSubtitle", snapshot.nextHearingSubtitle)
+                put("nextReminderTitle", snapshot.nextReminderTitle)
+                put("nextReminderTimeLabel", snapshot.nextReminderTimeLabel)
+                put("upcomingHearings", hearingsArr)
+            }
+            widgetDocketFile().writeText(obj.toString(), Charsets.UTF_8)
+        }
+    }
+
+    @Synchronized
+    fun loadWidgetDocketSnapshot(): WidgetDocketSnapshot {
+        val file = widgetDocketFile()
+        if (!file.exists()) return WidgetDocketSnapshot()
+        return runCatching {
+            val obj = JSONObject(file.readText(Charsets.UTF_8))
+            val arr = obj.optJSONArray("upcomingHearings") ?: JSONArray()
+            val hearings = buildList {
+                for (i in 0 until arr.length()) {
+                    val h = arr.optJSONObject(i) ?: continue
+                    val id = h.optString("caseId").trim()
+                    val dateIso = h.optString("nextHearingDateIso").trim()
+                    if (id.isBlank() || dateIso.isBlank()) continue
+                    add(
+                        CachedHearingAlarmTarget(
+                            caseId = id,
+                            caseNumber = h.optString("caseNumber"),
+                            title = h.optString("title"),
+                            nextHearingDateIso = dateIso,
+                            courtHall = h.optString("courtHall"),
+                            stage = h.optString("stage")
+                        )
+                    )
+                }
+            }
+            WidgetDocketSnapshot(
+                updatedDateIso = obj.optString("updatedDateIso"),
+                todaysHearingsCount = obj.optInt("todaysHearingsCount", 0),
+                pendingRemindersCount = obj.optInt("pendingRemindersCount", 0),
+                totalSavedCasesCount = obj.optInt("totalSavedCasesCount", 0),
+                nextHearingTitle = obj.optString("nextHearingTitle"),
+                nextHearingSubtitle = obj.optString("nextHearingSubtitle"),
+                nextReminderTitle = obj.optString("nextReminderTitle"),
+                nextReminderTimeLabel = obj.optString("nextReminderTimeLabel"),
+                upcomingHearings = hearings
+            )
+        }.getOrDefault(WidgetDocketSnapshot())
+    }
+
     companion object {
         private const val MAX_STORED_SESSIONS = 60
         private const val MAX_MESSAGES_PER_SESSION = 80

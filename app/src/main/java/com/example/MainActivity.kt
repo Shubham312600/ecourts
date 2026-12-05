@@ -1,6 +1,8 @@
 package com.example
 
 import android.Manifest
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +13,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +74,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -91,6 +101,8 @@ import com.example.ui.components.ECourtsBottomBar
 import com.example.ui.components.ECourtsNavigationRail
 import com.example.ui.components.ECourtsTopBar
 import com.example.ui.components.InAppOrderViewerDialog
+import com.example.ui.components.SmartClipboardCnrBanner
+import com.example.ui.components.WhatsNewV2Dialog
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CaseHistoryScreen
@@ -319,9 +331,41 @@ private fun AuthenticatedECourtsApp(
         )
     }
 
+    // Feature 11: Smart Clipboard CNR Detector on app resume
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var detectedClipboardCnr by remember { mutableStateOf<String?>(null) }
+    var dismissedClipboardCnr by remember { mutableStateOf<String?>(null) }
+    val cnrClipboardRegex = remember { Regex("\\b[A-Z]{4}[0-9A-Z]{2}[0-9]{10}\\b") }
+
+    fun scanClipboardForCnr() {
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            val clip = cm.primaryClip ?: return
+            if (clip.itemCount <= 0) return
+            val raw = clip.getItemAt(0)?.coerceToText(context)?.toString()?.uppercase().orEmpty()
+            val match = cnrClipboardRegex.find(raw)?.value
+            if (!match.isNullOrBlank() && match != dismissedClipboardCnr && match != uiState.caseStatusQuery.trim().uppercase()) {
+                detectedClipboardCnr = match
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scanClipboardForCnr()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val isOverlayActive = uiState.activeCaseHistory != null || uiState.activeLivePortal != null
 
-    ECourtsAiTheme(themeMode = preferences.themeEnum) {
+    ECourtsAiTheme(
+        themeMode = preferences.themeEnum,
+        readingFontScale = uiState.readingFontScale
+    ) {
         ModalNavigationDrawer(
             drawerState = drawerState,
             // Disable left-edge swipe gestures while browsing the Live Govt Portal or Case History
@@ -444,7 +488,9 @@ private fun AuthenticatedECourtsApp(
                                         onSaveCaseToDrive = { rec ->
                                             viewModel.saveCaseToDrive(context, rec, includeOrderPdf = true)
                                         },
-                                        onShowMessage = viewModel::showMessage
+                                        onShowMessage = viewModel::showMessage,
+                                        readingFontScale = uiState.readingFontScale,
+                                        onUpdateReadingFontScale = viewModel::updateReadingFontScale
                                     )
                                 }
 
@@ -477,12 +523,34 @@ private fun AuthenticatedECourtsApp(
                                         onTestAiConnection = viewModel::testAiConnection,
                                         onLaunchImport = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
                                         onLaunchExport = { exportLauncher.launch("ecourts_ai_cases.json") },
-                                        onSignOut = performSignOut
+                                        onSignOut = performSignOut,
+                                        savedCases = savedCases,
+                                        caseExtrasById = uiState.caseExtrasById,
+                                        holidays = holidays,
+                                        draftPrefillCaseId = uiState.draftPrefillCaseId,
+                                        autoHearingAlarmConfig = uiState.autoHearingAlarmConfig,
+                                        readingFontScale = uiState.readingFontScale,
+                                        courtroomLowGlareMode = uiState.courtroomLowGlareMode,
+                                        onUpdateAutoHearingAlarmConfig = viewModel::updateAutoHearingAlarmConfig,
+                                        onUpdateReadingFontScale = viewModel::updateReadingFontScale,
+                                        onToggleCourtroomLowGlare = viewModel::toggleCourtroomLowGlare,
+                                        onAskAiFromTool = { prompt -> viewModel.askAiFromTool(prompt, context) },
+                                        onEnhanceLegalDraftWithAi = { tpl, c, txt ->
+                                            viewModel.enhanceLegalDraftWithAi(tpl, c, txt, context)
+                                        },
+                                        onScheduleLimitationAlarm = viewModel::scheduleQuickReminderAlarm,
+                                        onShowWhatsNewV2 = viewModel::openWhatsNewV2,
+                                        onShowMessage = viewModel::showMessage
                                     )
                                 }
 
                                 else -> {
-                                    when (uiState.activeTab) {
+                                    AnimatedContent(
+                                        targetState = uiState.activeTab,
+                                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
+                                        label = "main_tab_transition"
+                                    ) { currentTab ->
+                                    when (currentTab) {
                                         AppTab.AI -> AiAssistantScreen(
                                             courtTier = uiState.courtTier,
                                             currentState = uiState.selectedState,
@@ -734,10 +802,43 @@ private fun AuthenticatedECourtsApp(
                                             onAskAiAboutCase = viewModel::askAiAboutCase,
                                             onOpenFullHistory = viewModel::openCaseHistory,
                                             onMarkHoliday = viewModel::markCalendarHoliday,
-                                            onRemoveHoliday = viewModel::removeCalendarHoliday
+                                            onRemoveHoliday = viewModel::removeCalendarHoliday,
+                                            caseExtrasById = uiState.caseExtrasById,
+                                            isBatchRefreshing = uiState.isBatchRefreshingCases,
+                                            onRequestMorningBrief = { viewModel.requestTodaysCourtBrief(context) },
+                                            onOpenAdvocateTool = viewModel::openDrawerDestination,
+                                            onSaveCaseExtras = viewModel::saveCaseAdvocateExtras,
+                                            onOpenDraftingForCase = viewModel::openLegalDraftingForCase,
+                                            onSummarizeVoiceNoteWithAi = { c, note ->
+                                                viewModel.summarizeVoiceNoteWithAi(c, note, context)
+                                            },
+                                            onCreateReminderFromNote = viewModel::scheduleQuickReminderAlarm,
+                                            onBatchRefreshCases = viewModel::batchRefreshSavedCases,
+                                            onDismissCaseChangeAlert = viewModel::dismissCaseChangeAlert,
+                                            onClearAllChangeAlerts = viewModel::clearAllCaseChangeAlerts,
+                                            onShareWhatsAppUpdate = { c -> viewModel.shareCaseWhatsAppUpdate(context, c) },
+                                            onShowMessage = viewModel::showMessage
                                         )
                                     }
+                                    }
                                 }
+                            }
+
+                            // Feature 11: Floating Smart Clipboard CNR Detector Pill
+                            if (!isOverlayScreen) {
+                                SmartClipboardCnrBanner(
+                                    detectedCnr = detectedClipboardCnr,
+                                    onSearchCnr = { cnr ->
+                                        dismissedClipboardCnr = cnr
+                                        detectedClipboardCnr = null
+                                        viewModel.searchClipboardCnr(cnr)
+                                    },
+                                    onDismiss = {
+                                        dismissedClipboardCnr = detectedClipboardCnr
+                                        detectedClipboardCnr = null
+                                    },
+                                    modifier = Modifier.align(Alignment.BottomCenter)
+                                )
                             }
 
                             if (uiState.isLoadingCaseHistory) {
@@ -903,7 +1004,19 @@ private fun AuthenticatedECourtsApp(
                 onExplainOrderWithAi = { rec, order ->
                     viewModel.explainOrderFromCaseHistory(context, rec, order)
                 },
-                onNotify = viewModel::showMessage
+                onNotify = viewModel::showMessage,
+                lowGlareMode = uiState.courtroomLowGlareMode,
+                onToggleLowGlare = viewModel::toggleCourtroomLowGlare
+            )
+        }
+
+        if (uiState.showWhatsNewV2Dialog) {
+            WhatsNewV2Dialog(
+                onDismiss = viewModel::dismissWhatsNewV2,
+                onOpenTool = { dest ->
+                    viewModel.dismissWhatsNewV2()
+                    viewModel.openDrawerDestination(dest)
+                }
             )
         }
     }

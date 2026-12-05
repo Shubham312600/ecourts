@@ -32,10 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Balance
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -53,11 +58,13 @@ import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,12 +104,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.AutoHearingAlarmConfig
+import com.example.data.CalendarHoliday
+import com.example.data.CaseAdvocateExtras
 import com.example.data.CourtTier
 import com.example.data.DrawerDestination
 import com.example.data.DriveConnectionState
 import com.example.data.IndianCourtDirectory
+import com.example.data.LegalDraftTemplate
+import com.example.data.SavedCase
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
+import com.example.data.formatReminderTime12h
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
 import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
 import com.example.drive.GOOGLE_CLOUD_PROJECT_ID
@@ -408,6 +421,9 @@ fun ECourtsDrawerSheet(
 }
 
 private fun drawerIconFor(dest: DrawerDestination): ImageVector = when (dest) {
+    DrawerDestination.LAW_CONVERTER -> Icons.Filled.Balance
+    DrawerDestination.LEGAL_DRAFTING -> Icons.Filled.Description
+    DrawerDestination.LIMITATION_CALCULATOR -> Icons.Filled.Calculate
     DrawerDestination.IMPORT -> Icons.Filled.CloudDownload
     DrawerDestination.EXPORT -> Icons.Filled.CloudUpload
     DrawerDestination.SETTINGS -> Icons.Filled.Settings
@@ -453,7 +469,22 @@ fun DrawerToolScreen(
     onTestAiConnection: () -> Unit,
     onLaunchImport: () -> Unit,
     onLaunchExport: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    savedCases: List<SavedCase> = emptyList(),
+    caseExtrasById: Map<String, CaseAdvocateExtras> = emptyMap(),
+    holidays: List<CalendarHoliday> = emptyList(),
+    draftPrefillCaseId: String? = null,
+    autoHearingAlarmConfig: AutoHearingAlarmConfig = AutoHearingAlarmConfig(),
+    readingFontScale: Float = 1.0f,
+    courtroomLowGlareMode: Boolean = false,
+    onUpdateAutoHearingAlarmConfig: (AutoHearingAlarmConfig) -> Unit = {},
+    onUpdateReadingFontScale: (Float) -> Unit = {},
+    onToggleCourtroomLowGlare: (Boolean) -> Unit = {},
+    onAskAiFromTool: (String) -> Unit = {},
+    onEnhanceLegalDraftWithAi: (LegalDraftTemplate, SavedCase?, String) -> Unit = { _, _, _ -> },
+    onScheduleLimitationAlarm: (title: String, dateIso: String, notes: String) -> Unit = { _, _, _ -> },
+    onShowWhatsNewV2: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -469,6 +500,22 @@ fun DrawerToolScreen(
         )
 
         when (destination) {
+            DrawerDestination.LAW_CONVERTER -> LawConverterContent(
+                onAskAiSectionComparison = onAskAiFromTool,
+                onShowMessage = onShowMessage
+            )
+            DrawerDestination.LEGAL_DRAFTING -> LegalDraftingContent(
+                savedCases = savedCases,
+                caseExtrasById = caseExtrasById,
+                prefillCaseId = draftPrefillCaseId,
+                onEnhanceWithAi = onEnhanceLegalDraftWithAi,
+                onShowMessage = onShowMessage
+            )
+            DrawerDestination.LIMITATION_CALCULATOR -> LimitationCalculatorContent(
+                holidays = holidays,
+                onScheduleDeadlineAlarm = onScheduleLimitationAlarm,
+                onShowMessage = onShowMessage
+            )
             DrawerDestination.IMPORT -> ImportToolContent(onLaunchImport = onLaunchImport)
             DrawerDestination.EXPORT -> ExportToolContent(
                 savedCasesCount = savedCasesCount,
@@ -483,6 +530,13 @@ fun DrawerToolScreen(
                 isTestingAiConnection = isTestingAiConnection,
                 aiConnectionTestResult = aiConnectionTestResult,
                 driveState = driveState,
+                autoHearingAlarmConfig = autoHearingAlarmConfig,
+                readingFontScale = readingFontScale,
+                courtroomLowGlareMode = courtroomLowGlareMode,
+                onUpdateAutoHearingAlarmConfig = onUpdateAutoHearingAlarmConfig,
+                onUpdateReadingFontScale = onUpdateReadingFontScale,
+                onToggleCourtroomLowGlare = onToggleCourtroomLowGlare,
+                onShowWhatsNewV2 = onShowWhatsNewV2,
                 onConnectGoogleDrive = onConnectGoogleDrive,
                 onDisconnectGoogleDrive = onDisconnectGoogleDrive,
                 onPickCaseVaultFolder = onPickCaseVaultFolder,
@@ -712,6 +766,13 @@ private fun SettingsToolContent(
     isTestingAiConnection: Boolean,
     aiConnectionTestResult: String?,
     driveState: DriveConnectionState,
+    autoHearingAlarmConfig: AutoHearingAlarmConfig = AutoHearingAlarmConfig(),
+    readingFontScale: Float = 1.0f,
+    courtroomLowGlareMode: Boolean = false,
+    onUpdateAutoHearingAlarmConfig: (AutoHearingAlarmConfig) -> Unit = {},
+    onUpdateReadingFontScale: (Float) -> Unit = {},
+    onToggleCourtroomLowGlare: (Boolean) -> Unit = {},
+    onShowWhatsNewV2: () -> Unit = {},
     onConnectGoogleDrive: () -> Unit,
     onDisconnectGoogleDrive: () -> Unit,
     onPickCaseVaultFolder: () -> Unit,
@@ -1195,6 +1256,128 @@ private fun SettingsToolContent(
                     onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
                     onTestAiConnection = onTestAiConnection
                 )
+
+                // v2.0 Auto Hearing Alarms & Courtroom Reading Mode Card
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Alarm, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Auto Hearing Alarms (v2.0)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Automatic Hearing Alarms", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Auto-ring before upcoming saved hearings (${formatReminderTime12h(autoHearingAlarmConfig.eveningBeforeTime)} eve & ${formatReminderTime12h(autoHearingAlarmConfig.morningOfTime)} morning)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoHearingAlarmConfig.enabled,
+                                onCheckedChange = { onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(enabled = it)) }
+                            )
+                        }
+                        if (autoHearingAlarmConfig.enabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Evening-Before Brief Alarm (8:00 PM)", style = MaterialTheme.typography.bodySmall)
+                                Switch(
+                                    checked = autoHearingAlarmConfig.eveningBeforeEnabled,
+                                    onCheckedChange = { onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(eveningBeforeEnabled = it)) }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Morning-Of Hearing Alarm (8:30 AM)", style = MaterialTheme.typography.bodySmall)
+                                Switch(
+                                    checked = autoHearingAlarmConfig.morningOfEnabled,
+                                    onCheckedChange = { onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(morningOfEnabled = it)) }
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.TextFields, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Courtroom Reading Mode",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Low-Glare PDF Order Filter", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Dims harsh white court PDFs for dimly lit courtrooms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = courtroomLowGlareMode,
+                                onCheckedChange = onToggleCourtroomLowGlare
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Case History Reading Size: ${(readingFontScale * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Slider(
+                                value = readingFontScale,
+                                onValueChange = onUpdateReadingFontScale,
+                                valueRange = 0.85f..1.40f
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onShowWhatsNewV2,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.NewReleases, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("What's New in eCourts AI v2.0.0", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
 
                 // AI Voice & Interface + App Theme + Signed-in Account
                 AiVoiceInterfaceAndAccountSection(

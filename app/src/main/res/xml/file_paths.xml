@@ -2,5 +2,6 @@
 <paths>
     <cache-path name="court_orders_cache" path="orders/" />
     <cache-path name="case_vault_exports" path="exports/" />
+    <cache-path name="legal_drafts_cache" path="drafts/" />
     <external-files-path name="court_orders_external" path="Download/eCourts_Orders/" />
 </paths>

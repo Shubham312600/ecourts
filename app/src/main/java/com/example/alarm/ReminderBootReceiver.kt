@@ -22,9 +22,17 @@ class ReminderBootReceiver : BroadcastReceiver() {
         if (!allowed) return
 
         runCatching {
-            val reminders = LocalUserDataStore(context.applicationContext).loadAllStoredReminders()
-            ReminderAlarmScheduler.rescheduleAllReminders(context.applicationContext, reminders)
-            Log.i(TAG, "Rescheduled ${reminders.count { !it.isCompleted }} pending reminder alarm(s) on $action")
+            val appCtx = context.applicationContext
+            val store = LocalUserDataStore(appCtx)
+            val reminders = store.loadAllStoredReminders()
+            ReminderAlarmScheduler.rescheduleAllReminders(appCtx, reminders)
+
+            val docket = store.loadWidgetDocketSnapshot()
+            val alarmConfig = com.example.data.LocalSettingsStore(appCtx).getAutoHearingAlarmConfig()
+            val autoCount = ReminderAlarmScheduler.syncAutoHearingAlarms(appCtx, docket.upcomingHearings, alarmConfig)
+
+            com.example.widget.TodayDocketWidgetProvider.updateAllWidgets(appCtx)
+            Log.i(TAG, "Rescheduled ${reminders.count { !it.isCompleted }} reminders & $autoCount auto hearing alarms on $action")
         }.onFailure { err ->
             Log.w(TAG, "Failed to reschedule reminder alarms on $action", err)
         }

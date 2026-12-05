@@ -29,13 +29,17 @@ import com.example.data.AiOrderOfferItem
 import com.example.data.AiPendingCaseLookup
 import com.example.data.AiSessionSyncState
 import com.example.data.AppTab
+import com.example.data.AutoHearingAlarmConfig
+import com.example.data.CachedHearingAlarmTarget
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
+import com.example.data.CaseAdvocateExtras
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
 import com.example.data.CaseStatus
 import com.example.data.CaseStatusFilter
 import com.example.data.CaseStatusSearchParams
+import com.example.data.CaseVoiceNote
 import com.example.data.CasesRepository
 import com.example.data.CauseListEntry
 import com.example.data.CauseListType
@@ -49,6 +53,7 @@ import com.example.data.ExecutedAction
 import com.example.data.FirType
 import com.example.data.IndianCourtDirectory
 import com.example.data.InterimOrderEntry
+import com.example.data.LegalDraftTemplate
 import com.example.data.LivePortalRequest
 import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
@@ -58,6 +63,7 @@ import com.example.data.PreTrialType
 import com.example.data.SavedCase
 import com.example.data.UiState
 import com.example.data.UserPreferences
+import com.example.data.WidgetDocketSnapshot
 import com.example.data.formatReminderTime12h
 import com.example.data.normalizeReminderTime24h
 import com.example.data.parseCaseStatus
@@ -69,6 +75,7 @@ import com.example.drive.DriveAuthManager
 import com.example.drive.DriveAuthOutcome
 import com.example.drive.DriveUnauthorizedException
 import com.example.drive.GoogleDriveClient
+import com.example.drive.LegalDraftBuilder
 import com.example.drive.LocalCaseVaultManager
 import com.example.drive.MIME_DOCX
 import com.example.drive.MIME_PDF
@@ -79,6 +86,7 @@ import com.example.network.ECourtsSessionDiagnostics
 import com.example.network.ECourtsSessionResetException
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
+import com.example.widget.TodayDocketWidgetProvider
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -97,6 +105,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -229,7 +238,16 @@ data class AppUiState(
     val isTestingAiConnection: Boolean = false,
     val aiConnectionTestResult: String? = null,
     val sessionDiagnostics: ECourtsSessionDiagnostics = ECourtsSessionDiagnostics(),
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+
+    // eCourts AI v2.0 Major Release Advocate Suite state
+    val caseExtrasById: Map<String, CaseAdvocateExtras> = emptyMap(),
+    val autoHearingAlarmConfig: AutoHearingAlarmConfig = AutoHearingAlarmConfig(),
+    val readingFontScale: Float = 1.0f,
+    val courtroomLowGlareMode: Boolean = false,
+    val showWhatsNewV2Dialog: Boolean = false,
+    val draftPrefillCaseId: String? = null,
+    val isBatchRefreshingCases: Boolean = false
 )
 
 class ECourtsViewModel(
@@ -365,10 +383,20 @@ class ECourtsViewModel(
         val savedVaultLabel = localSettings?.getCaseVaultFolderLabel() ?: "Downloads / eCourts AI"
         val initialReminders = localUserDataStore?.loadReminders(currentUserId).orEmpty()
         val initialChatSessions = localUserDataStore?.loadChatSessions(currentUserId).orEmpty()
+        val initialCaseExtras = localUserDataStore?.loadCaseExtras(currentUserId).orEmpty()
+        val initialAlarmConfig = localSettings?.getAutoHearingAlarmConfig() ?: AutoHearingAlarmConfig()
+        val initialFontScale = localSettings?.getReadingFontScale() ?: 1.0f
+        val initialLowGlare = localSettings?.isCourtroomLowGlareEnabled() ?: false
+        val shouldShowWhatsNewV2 = localSettings != null && !localSettings.hasSeenWhatsNewV2()
         _uiState.update { st ->
             st.copy(
                 reminders = initialReminders,
                 chatSessions = initialChatSessions,
+                caseExtrasById = initialCaseExtras,
+                autoHearingAlarmConfig = initialAlarmConfig,
+                readingFontScale = initialFontScale,
+                courtroomLowGlareMode = initialLowGlare,
+                showWhatsNewV2Dialog = shouldShowWhatsNewV2,
                 driveState = st.driveState.copy(
                     vaultTreeUri = savedVaultUri,
                     vaultFolderLabel = savedVaultLabel
@@ -377,6 +405,42 @@ class ECourtsViewModel(
         }
         appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, initialReminders) }
         syncRemindersAndChatsFromCloudBestEffort()
+
+        viewModelScope.launch {
+            casesState.collect { state ->
+                if (state is UiState.Success) {
+                    val cases = state.data
+                    val st = _uiState.value
+                    syncAutoHearingAlarmsAndWidget(cases, st.reminders, st.autoHearingAlarmConfig)
+                    // Ensure baseline tracking exists for change alerts
+                    var changedExtras = false
+                    val updatedMap = st.caseExtrasById.toMutableMap()
+                    cases.forEach { c ->
+                        val existing = updatedMap[c.id]
+                        if (existing == null) {
+                            updatedMap[c.id] = CaseAdvocateExtras(
+                                caseId = c.id,
+                                lastKnownHearingDate = c.nextHearingDate,
+                                lastKnownStage = c.stage
+                            )
+                            changedExtras = true
+                        } else if (existing.lastKnownHearingDate == null && existing.lastKnownStage == null) {
+                            updatedMap[c.id] = existing.copy(
+                                lastKnownHearingDate = c.nextHearingDate,
+                                lastKnownStage = c.stage
+                            )
+                            changedExtras = true
+                        }
+                    }
+                    if (changedExtras) {
+                        _uiState.update { it.copy(caseExtrasById = updatedMap) }
+                        viewModelScope.launch(Dispatchers.IO) {
+                            localUserDataStore?.saveCaseExtras(currentUserId, updatedMap)
+                        }
+                    }
+                }
+            }
+        }
 
         viewModelScope.launch {
             ReminderAlarmState.completedReminderEvents.collect { completedId ->
@@ -4632,6 +4696,7 @@ class ECourtsViewModel(
             localUserDataStore?.saveReminders(currentUserId, updatedList)
             repository.upsertReminderInCloud(currentUserId, reminder)
         }
+        syncAutoHearingAlarmsAndWidget(currentCasesList(), updatedList, _uiState.value.autoHearingAlarmConfig)
         val verb = if (existing != null) "Updated" else "Added"
         val alarmNote = if (alarmScheduled) " (Alarm set)" else ""
         showMessage("$verb reminder \"$cleanTitle\" for $cleanDate at ${reminder.formattedTime12h}$alarmNote.")
@@ -4659,6 +4724,7 @@ class ECourtsViewModel(
             localUserDataStore?.saveReminders(currentUserId, updatedList)
             repository.upsertReminderInCloud(currentUserId, updated)
         }
+        syncAutoHearingAlarmsAndWidget(currentCasesList(), updatedList, _uiState.value.autoHearingAlarmConfig)
         showMessage(
             if (nextDone) "Completed reminder: ${updated.title}"
             else "Marked reminder pending: ${updated.title}"
@@ -4674,6 +4740,7 @@ class ECourtsViewModel(
             localUserDataStore?.saveReminders(currentUserId, updatedList)
             repository.deleteReminderInCloud(currentUserId, reminderId)
         }
+        syncAutoHearingAlarmsAndWidget(currentCasesList(), updatedList, _uiState.value.autoHearingAlarmConfig)
         showMessage("Deleted reminder: ${existing.title}")
     }
 
@@ -6742,5 +6809,378 @@ class ECourtsViewModel(
                 it.caseNumber.contains(lookup, ignoreCase = true) ||
                     it.title.contains(lookup, ignoreCase = true)
             }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════
+    // eCOURTS AI v2.0 MAJOR RELEASE — ADVOCATE SUITE, ALARMS, WIDGET & SMART TOOLS
+    // ═══════════════════════════════════════════════════════════════════════════════
+
+    fun dismissWhatsNewV2() {
+        localSettings?.markWhatsNewV2Seen()
+        _uiState.update { it.copy(showWhatsNewV2Dialog = false) }
+    }
+
+    fun openWhatsNewV2() {
+        _uiState.update { it.copy(showWhatsNewV2Dialog = true) }
+    }
+
+    fun updateAutoHearingAlarmConfig(config: AutoHearingAlarmConfig) {
+        localSettings?.saveAutoHearingAlarmConfig(config)
+        _uiState.update { it.copy(autoHearingAlarmConfig = config) }
+        val scheduledCount = syncAutoHearingAlarmsAndWidget(
+            cases = currentCasesList(),
+            reminders = _uiState.value.reminders,
+            config = config
+        )
+        showMessage(
+            if (config.enabled) {
+                "Auto Hearing Alarms enabled ($scheduledCount upcoming alarm(s) scheduled)."
+            } else {
+                "Auto Hearing Alarms paused."
+            }
+        )
+    }
+
+    fun updateReadingFontScale(scale: Float) {
+        val clamped = scale.coerceIn(0.85f, 1.35f)
+        localSettings?.saveReadingFontScale(clamped)
+        _uiState.update { it.copy(readingFontScale = clamped) }
+    }
+
+    fun toggleCourtroomLowGlare(enabled: Boolean) {
+        localSettings?.setCourtroomLowGlareEnabled(enabled)
+        _uiState.update { it.copy(courtroomLowGlareMode = enabled) }
+    }
+
+    fun saveCaseAdvocateExtras(extras: CaseAdvocateExtras) {
+        if (extras.caseId.isBlank()) return
+        val updated = _uiState.value.caseExtrasById.toMutableMap().apply {
+            put(extras.caseId, extras)
+        }
+        _uiState.update { it.copy(caseExtrasById = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveCaseExtras(currentUserId, updated)
+        }
+    }
+
+    fun openLegalDraftingForCase(caseId: String) {
+        _uiState.update {
+            it.copy(
+                draftPrefillCaseId = caseId,
+                activeDrawerDestination = DrawerDestination.LEGAL_DRAFTING
+            )
+        }
+    }
+
+    fun askAiFromTool(prompt: String, context: Context? = null) {
+        _uiState.update {
+            it.copy(
+                activeDrawerDestination = null,
+                activeCaseHistory = null,
+                activeLivePortal = null,
+                activeTab = AppTab.AI
+            )
+        }
+        sendAiPrompt(prompt, context ?: appContext)
+    }
+
+    fun requestTodaysCourtBrief(context: Context? = null) {
+        val today = LocalDate.now()
+        val todayIso = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val tomorrowIso = today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val allCases = currentCasesList()
+        val todayCases = allCases.filter { it.nextHearingDate == todayIso }
+        val tomorrowCases = allCases.filter { it.nextHearingDate == tomorrowIso }
+        val pendingReminders = _uiState.value.reminders.filter { !it.isCompleted }
+        val todayReminders = pendingReminders.filter { it.dateIso == todayIso }
+        val todayHoliday = holidaysState.value.firstOrNull { it.dateIso == todayIso }
+        val unreadUpdates = _uiState.value.caseExtrasById.values.count { it.hasUnreadChangeAlert }
+
+        val prompt = buildString {
+            appendLine("Prepare my structured Morning Court Docket Brief for today ($todayIso).")
+            if (todayHoliday != null) {
+                appendLine("NOTE: Today is marked as a Court Holiday (${todayHoliday.reason}). Warn me about any hearings scheduled today.")
+            }
+            appendLine("Today's Hearings (${todayCases.size}):")
+            if (todayCases.isEmpty()) {
+                appendLine("- None scheduled for today.")
+            } else {
+                todayCases.forEach { c ->
+                    appendLine("- ${c.caseNumber} (${c.title}) at ${c.courtComplex ?: c.district} | Stage: ${c.stage ?: "TBD"} | Notes: ${c.notes ?: "None"}")
+                }
+            }
+            appendLine("Tomorrow's Hearings (${tomorrowCases.size}):")
+            tomorrowCases.take(5).forEach { c ->
+                appendLine("- ${c.caseNumber} (${c.title}) | Stage: ${c.stage ?: "TBD"}")
+            }
+            appendLine("Today's Pending Reminders (${todayReminders.size}) / Total Pending (${pendingReminders.size}):")
+            todayReminders.forEach { r ->
+                appendLine("- [${r.formattedTime12h}] ${r.title}${r.notes?.let { ": $it" }.orEmpty()}")
+            }
+            if (unreadUpdates > 0) {
+                appendLine("Unread Case Change Alerts: $unreadUpdates case(s) have updated dates/stages.")
+            }
+            appendLine("Give me a crisp courtroom-ready priority checklist, preparation points per hearing, and urgent filing/reminder actions.")
+        }
+        askAiFromTool(prompt, context)
+    }
+
+    fun enhanceLegalDraftWithAi(
+        template: LegalDraftTemplate,
+        savedCase: SavedCase?,
+        draftText: String,
+        context: Context? = null
+    ) {
+        val caseLabel = savedCase?.let { "${it.caseNumber} (${it.title})" } ?: "a fresh Indian court matter"
+        val prompt = buildString {
+            appendLine("Polish and strengthen this Indian court ${template.title} draft for $caseLabel.")
+            appendLine("Keep proper Indian court formatting, prayer clause, verification, and cite relevant current BNS/BNSS/BSA or CPC provisions where helpful.")
+            appendLine()
+            append(draftText.take(3500))
+        }
+        askAiFromTool(prompt, context)
+    }
+
+    fun summarizeVoiceNoteWithAi(
+        savedCase: SavedCase,
+        note: CaseVoiceNote,
+        context: Context? = null
+    ) {
+        val prompt = buildString {
+            appendLine("Structure my post-hearing voice note for case ${savedCase.caseNumber} (${savedCase.title}, CNR: ${savedCase.cnrNumber ?: "N/A"}) dated ${note.hearingDateIso} into:")
+            appendLine("1. Concise Courtroom Hearing Minutes")
+            appendLine("2. Directions / Orders Passed")
+            appendLine("3. Next Action Items & Client Update summary")
+            appendLine()
+            appendLine("Voice Note Transcript:")
+            append(note.rawTranscript)
+        }
+        askAiFromTool(prompt, context)
+    }
+
+    fun scheduleQuickReminderAlarm(title: String, dateIso: String, notes: String) {
+        saveReminder(
+            title = title,
+            dateIso = dateIso,
+            timeText = "09:00",
+            notes = notes
+        )
+    }
+
+    fun shareCaseWhatsAppUpdate(context: Context, savedCase: SavedCase) {
+        val extras = _uiState.value.caseExtrasById[savedCase.id] ?: CaseAdvocateExtras(caseId = savedCase.id)
+        val message = LegalDraftBuilder.buildWhatsAppClientUpdate(savedCase, extras)
+        val cleanPhone = extras.clientPhone.filter { it.isDigit() }
+        val waPhone = if (cleanPhone.length == 10) "91$cleanPhone" else cleanPhone
+        val openedWa = if (waPhone.length >= 10) {
+            runCatching {
+                val encoded = URLEncoder.encode(message, "UTF-8")
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waPhone?text=$encoded")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }.isSuccess
+        } else {
+            false
+        }
+        if (!openedWa) {
+            runCatching {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                }
+                context.startActivity(
+                    Intent.createChooser(share, "Share Client Hearing Update").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }.onFailure {
+                showMessage("Could not open share sheet on this device.")
+            }
+        }
+    }
+
+    fun batchRefreshSavedCases() {
+        val cases = currentCasesList()
+        if (cases.isEmpty()) {
+            showMessage("No saved cases yet to refresh.")
+            return
+        }
+        _uiState.update { it.copy(isBatchRefreshingCases = true) }
+        viewModelScope.launch {
+            try {
+                val now = System.currentTimeMillis()
+                val currentExtras = _uiState.value.caseExtrasById.toMutableMap()
+                var changedCount = 0
+
+                cases.forEach { saved ->
+                    val prev = currentExtras[saved.id] ?: CaseAdvocateExtras(
+                        caseId = saved.id,
+                        lastKnownHearingDate = saved.nextHearingDate,
+                        lastKnownStage = saved.stage
+                    )
+                    // Check if any freshly fetched AI/History record exists for this CNR or case number
+                    val fetchedHistory = saved.cnrNumber?.let { aiFetchedHistoriesByCnr[it.uppercase()] }
+                    val liveHearingIso = fetchedHistory?.nextHearingDate?.let { parseFlexibleIsoDate(it) }
+                    val effectiveHearing = liveHearingIso ?: saved.nextHearingDate
+                    val effectiveStage = fetchedHistory?.caseStage?.takeIf { it.isNotBlank() } ?: saved.stage
+
+                    val diffs = mutableListOf<String>()
+                    if (!prev.lastKnownHearingDate.isNullOrBlank() &&
+                        !effectiveHearing.isNullOrBlank() &&
+                        prev.lastKnownHearingDate != effectiveHearing
+                    ) {
+                        diffs += "Hearing Date: ${prev.lastKnownHearingDate} → $effectiveHearing"
+                    }
+                    if (!prev.lastKnownStage.isNullOrBlank() &&
+                        !effectiveStage.isNullOrBlank() &&
+                        !prev.lastKnownStage.equals(effectiveStage, ignoreCase = true)
+                    ) {
+                        diffs += "Stage: ${prev.lastKnownStage} → $effectiveStage"
+                    }
+                    if (fetchedHistory != null && fetchedHistory.interimOrders.size > prev.lastKnownOrderCount && prev.lastKnownOrderCount > 0) {
+                        diffs += "New Interim Order(s): ${prev.lastKnownOrderCount} → ${fetchedHistory.interimOrders.size}"
+                    }
+
+                    if (diffs.isNotEmpty()) {
+                        changedCount++
+                        currentExtras[saved.id] = prev.copy(
+                            hasUnreadChangeAlert = true,
+                            changeAlertSummary = diffs.joinToString(" • "),
+                            lastCheckedAtMillis = now,
+                            lastKnownHearingDate = effectiveHearing,
+                            lastKnownStage = effectiveStage,
+                            lastKnownOrderCount = fetchedHistory?.interimOrders?.size ?: prev.lastKnownOrderCount
+                        )
+                    } else {
+                        currentExtras[saved.id] = prev.copy(
+                            lastCheckedAtMillis = now,
+                            lastKnownHearingDate = effectiveHearing,
+                            lastKnownStage = effectiveStage,
+                            lastKnownOrderCount = fetchedHistory?.interimOrders?.size ?: prev.lastKnownOrderCount
+                        )
+                    }
+                }
+
+                _uiState.update {
+                    it.copy(
+                        caseExtrasById = currentExtras,
+                        isBatchRefreshingCases = false
+                    )
+                }
+                withContext(Dispatchers.IO) {
+                    localUserDataStore?.saveCaseExtras(currentUserId, currentExtras)
+                }
+                syncAutoHearingAlarmsAndWidget(cases, _uiState.value.reminders, _uiState.value.autoHearingAlarmConfig)
+                showMessage(
+                    if (changedCount > 0) {
+                        "Checked ${cases.size} case(s): $changedCount update alert(s) detected!"
+                    } else {
+                        "Checked ${cases.size} saved case(s) — all hearings, alarms & widget are up to date."
+                    }
+                )
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isBatchRefreshingCases = false) }
+                showMessage("Could not complete batch check: ${e.localizedMessage ?: "error"}")
+            }
+        }
+    }
+
+    fun dismissCaseChangeAlert(caseId: String) {
+        val prev = _uiState.value.caseExtrasById[caseId] ?: return
+        val updated = _uiState.value.caseExtrasById.toMutableMap().apply {
+            put(caseId, prev.copy(hasUnreadChangeAlert = false))
+        }
+        _uiState.update { it.copy(caseExtrasById = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveCaseExtras(currentUserId, updated)
+        }
+    }
+
+    fun clearAllCaseChangeAlerts() {
+        val updated = _uiState.value.caseExtrasById.mapValues { (_, extras) ->
+            extras.copy(hasUnreadChangeAlert = false)
+        }
+        _uiState.update { it.copy(caseExtrasById = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveCaseExtras(currentUserId, updated)
+        }
+        showMessage("All case change alerts marked as reviewed.")
+    }
+
+    fun searchClipboardCnr(cnr: String) {
+        val cleanCnr = cnr.trim().uppercase()
+        if (cleanCnr.length < 16) return
+        _uiState.update {
+            it.copy(
+                activeDrawerDestination = null,
+                activeCaseHistory = null,
+                activeLivePortal = null,
+                activeTab = AppTab.CASE_STATUS,
+                activeSearchMode = CaseSearchMode.CNR_NUMBER,
+                caseStatusQuery = cleanCnr,
+                caseStatusValidationError = null
+            )
+        }
+        openCaseSearchMode(CaseSearchMode.CNR_NUMBER)
+        _uiState.update { it.copy(caseStatusQuery = cleanCnr) }
+        showMessage("Loaded CNR $cleanCnr — enter CAPTCHA to fetch live case status.")
+    }
+
+    private fun syncAutoHearingAlarmsAndWidget(
+        cases: List<SavedCase>,
+        reminders: List<CalendarReminder>,
+        config: AutoHearingAlarmConfig
+    ): Int {
+        val ctx = appContext ?: return 0
+        val today = LocalDate.now()
+        val todayIso = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+
+        val upcomingTargets = cases.mapNotNull { c ->
+            val dateIso = c.nextHearingDate?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val parsed = runCatching { LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+                ?: return@mapNotNull null
+            if (parsed.isBefore(today)) return@mapNotNull null
+            CachedHearingAlarmTarget(
+                caseId = c.id,
+                caseNumber = c.caseNumber,
+                title = c.title,
+                nextHearingDateIso = dateIso,
+                courtHall = c.courtComplex ?: c.district,
+                stage = c.stage.orEmpty()
+            )
+        }.sortedBy { it.nextHearingDateIso }
+
+        val scheduledCount = ReminderAlarmScheduler.syncAutoHearingAlarms(ctx, upcomingTargets, config)
+
+        val todayCases = upcomingTargets.filter { it.nextHearingDateIso == todayIso }
+        val nextHearing = todayCases.firstOrNull() ?: upcomingTargets.firstOrNull()
+        val pendingReminders = reminders.filter { !it.isCompleted }
+        val nextReminder = pendingReminders
+            .sortedWith(compareBy<CalendarReminder>({ it.dateIso }, { it.timeText }))
+            .firstOrNull { it.dateIso >= todayIso }
+
+        val snapshot = WidgetDocketSnapshot(
+            updatedDateIso = todayIso,
+            todaysHearingsCount = todayCases.size,
+            pendingRemindersCount = pendingReminders.size,
+            totalSavedCasesCount = cases.size,
+            nextHearingTitle = nextHearing?.let { "${it.caseNumber} • ${it.title}" }.orEmpty(),
+            nextHearingSubtitle = nextHearing?.let {
+                listOf(it.nextHearingDateIso, it.courtHall, it.stage).filter { s -> s.isNotBlank() }.joinToString(" • ")
+            }.orEmpty(),
+            nextReminderTitle = nextReminder?.title.orEmpty(),
+            nextReminderTimeLabel = nextReminder?.let {
+                if (it.dateIso == todayIso) it.formattedTime12h else "${it.dateIso} ${it.formattedTime12h}"
+            }.orEmpty(),
+            upcomingHearings = upcomingTargets.take(30)
+        )
+
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveWidgetDocketSnapshot(snapshot)
+            TodayDocketWidgetProvider.updateAllWidgets(ctx)
+        }
+        return scheduledCount
     }
 }

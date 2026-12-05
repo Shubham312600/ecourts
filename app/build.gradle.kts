@@ -12,8 +12,8 @@ android {
         applicationId = "com.aistudio.ecourtsai.kvnrtx"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 20
+        versionName = "2.0.0"
     }
 
     signingConfigs {

@@ -36,6 +36,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brightness4
+import androidx.compose.material.icons.filled.Brightness7
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -67,6 +69,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -101,12 +105,28 @@ fun InAppOrderViewerDialog(
     onRetry: () -> Unit,
     onSwitchOrder: (InterimOrderEntry) -> Unit,
     onExplainOrderWithAi: (CaseHistoryRecord, InterimOrderEntry) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    lowGlareMode: Boolean = false,
+    onToggleLowGlare: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     var renderedPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var isRenderingPages by remember { mutableStateOf(false) }
     var renderError by remember { mutableStateOf<String?>(null) }
+    var isLowGlare by remember(lowGlareMode) { mutableStateOf(lowGlareMode) }
+    val lowGlareColorFilter = remember {
+        // Warm matte parchment filter: cuts harsh courtroom PDF glare while keeping black ink razor sharp
+        ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    0.86f, 0f, 0f, 0f, 8f,
+                    0f, 0.82f, 0f, 0f, 6f,
+                    0f, 0f, 0.72f, 0f, 4f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+    }
 
     var zoomScale by remember(state.cacheKey) { mutableFloatStateOf(1f) }
     var panOffset by remember(state.cacheKey) { mutableStateOf(Offset.Zero) }
@@ -235,6 +255,24 @@ fun InAppOrderViewerDialog(
                             color = OnJudicialNavy.copy(alpha = 0.82f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            val next = !isLowGlare
+                            isLowGlare = next
+                            onToggleLowGlare(next)
+                            onNotify(if (next) "Low-Glare Courtroom Mode enabled" else "Standard bright PDF view enabled")
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("order_viewer_low_glare_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isLowGlare) Icons.Filled.Brightness7 else Icons.Filled.Brightness4,
+                            contentDescription = if (isLowGlare) "Disable Low-Glare Mode" else "Enable Low-Glare Courtroom Mode",
+                            tint = if (isLowGlare) BurnishedGold else OnJudicialNavy
                         )
                     }
 
@@ -436,7 +474,7 @@ fun InAppOrderViewerDialog(
                                         .coerceIn(0.45f, 1.8f)
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
-                                        color = Color.White,
+                                        color = if (isLowGlare) Color(0xFFE0D6C1) else Color.White,
                                         shadowElevation = 6.dp,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -445,6 +483,7 @@ fun InAppOrderViewerDialog(
                                                 bitmap = bitmap.asImageBitmap(),
                                                 contentDescription = "Court Order Page ${index + 1} of ${renderedPages.size}",
                                                 contentScale = ContentScale.FillWidth,
+                                                colorFilter = if (isLowGlare) lowGlareColorFilter else null,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .aspectRatio(aspectRatio)

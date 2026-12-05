@@ -271,6 +271,12 @@ fun AiAssistantScreen(
 
     val quickCommands = listOf(
         QuickCommand(
+            label = "Today's Brief",
+            prompt = "Give me my Morning Court Docket Brief for $todayIso with today's hearings, pending reminders, and urgent preparation steps",
+            icon = Icons.Filled.Today,
+            iconTint = Color(0xFFF5A623)
+        ),
+        QuickCommand(
             label = "Order by CNR",
             prompt = "Get the latest court order copy and explain it for CNR ",
             icon = Icons.AutoMirrored.Filled.TrendingUp,

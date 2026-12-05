@@ -95,6 +95,9 @@ enum class MyCasesGroupBy {
 }
 
 enum class DrawerDestination(val title: String) {
+    LAW_CONVERTER("Law Converter (IPC↔BNS)"),
+    LEGAL_DRAFTING("Legal Drafting (.docx)"),
+    LIMITATION_CALCULATOR("Limitation Calculator"),
     IMPORT("Import"),
     EXPORT("Export"),
     SETTINGS("Settings"),
@@ -733,4 +736,126 @@ sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// eCOURTS AI v2.0 — ADVOCATE PRODUCTIVITY MODELS
+// ═══════════════════════════════════════════════════════════════════════════════
+
+enum class FeeEntryType(val label: String) {
+    FEE_BILLED("Fee Billed"),
+    PAYMENT_RECEIVED("Payment Received"),
+    COURT_EXPENSE("Court Expense")
+}
+
+data class CaseFeeEntry(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val dateIso: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
+    val description: String = "",
+    val amountInr: Double = 0.0,
+    val type: FeeEntryType = FeeEntryType.FEE_BILLED,
+    val paymentMode: String = ""
+)
+
+data class CaseVoiceNote(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val hearingDateIso: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val rawTranscript: String = "",
+    val aiSummary: String? = null
+)
+
+data class CaseAdvocateExtras(
+    val caseId: String = "",
+    val clientName: String = "",
+    val clientPhone: String = "",
+    val clientEmail: String = "",
+    val agreedFeeInr: Double = 0.0,
+    val feeEntries: List<CaseFeeEntry> = emptyList(),
+    val voiceNotes: List<CaseVoiceNote> = emptyList(),
+    val lastKnownHearingDate: String? = null,
+    val lastKnownStage: String? = null,
+    val lastKnownOrderCount: Int = 0,
+    val hasUnreadChangeAlert: Boolean = false,
+    val changeAlertSummary: String? = null,
+    val lastCheckedAtMillis: Long = 0L
+) {
+    val totalBilledInr: Double
+        get() = feeEntries.filter { it.type == FeeEntryType.FEE_BILLED }.sumOf { it.amountInr }
+            .let { billed -> if (billed <= 0.0 && agreedFeeInr > 0.0) agreedFeeInr else billed }
+
+    val totalReceivedInr: Double
+        get() = feeEntries.filter { it.type == FeeEntryType.PAYMENT_RECEIVED }.sumOf { it.amountInr }
+
+    val totalExpensesInr: Double
+        get() = feeEntries.filter { it.type == FeeEntryType.COURT_EXPENSE }.sumOf { it.amountInr }
+
+    val balanceDueInr: Double
+        get() = (totalBilledInr + totalExpensesInr - totalReceivedInr).coerceAtLeast(0.0)
+}
+
+data class AutoHearingAlarmConfig(
+    val enabled: Boolean = true,
+    val eveningBeforeEnabled: Boolean = true,
+    val eveningBeforeTime: String = "20:00",
+    val morningOfEnabled: Boolean = true,
+    val morningOfTime: String = "08:30"
+)
+
+data class WidgetDocketSnapshot(
+    val updatedDateIso: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
+    val todaysHearingsCount: Int = 0,
+    val pendingRemindersCount: Int = 0,
+    val totalSavedCasesCount: Int = 0,
+    val nextHearingTitle: String = "",
+    val nextHearingSubtitle: String = "",
+    val nextReminderTitle: String = "",
+    val nextReminderTimeLabel: String = "",
+    val upcomingHearings: List<CachedHearingAlarmTarget> = emptyList()
+)
+
+data class CachedHearingAlarmTarget(
+    val caseId: String,
+    val caseNumber: String,
+    val title: String,
+    val nextHearingDateIso: String,
+    val courtHall: String = "",
+    val stage: String = ""
+)
+
+enum class LegalDraftTemplate(
+    val title: String,
+    val subtitle: String,
+    val shortBadge: String
+) {
+    VAKALATNAMA(
+        title = "Vakalatnama",
+        subtitle = "Advocate appearance & authority memo",
+        shortBadge = "VAKALAT"
+    ),
+    ADJOURNMENT_APPLICATION(
+        title = "Adjournment Application",
+        subtitle = "Prayer for short date / personal exemption",
+        shortBadge = "ADJOURN"
+    ),
+    LEGAL_NOTICE(
+        title = "Legal Demand Notice",
+        subtitle = "Statutory notice u/s 80 CPC / 138 NI Act / Civil",
+        shortBadge = "NOTICE"
+    ),
+    BAIL_APPLICATION(
+        title = "Bail Application",
+        subtitle = "Regular or Anticipatory Bail u/s 480/482/483 BNSS",
+        shortBadge = "BAIL"
+    ),
+    CASE_SYNOPSIS(
+        title = "Case Synopsis & List of Dates",
+        subtitle = "Chronological brief for arguments & hearings",
+        shortBadge = "SYNOPSIS"
+    ),
+    CLIENT_STATUS_MEMO(
+        title = "Client Case Status Report",
+        subtitle = "Formal client update with stage, fees & next steps",
+        shortBadge = "MEMO"
+    )
 }

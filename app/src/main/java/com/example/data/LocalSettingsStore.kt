@@ -106,6 +106,51 @@ class LocalSettingsStore(context: Context) {
             .apply()
     }
 
+    // --- v2.0 Auto Hearing Alarms ---
+
+    fun getAutoHearingAlarmConfig(): AutoHearingAlarmConfig = AutoHearingAlarmConfig(
+        enabled = prefs.getBoolean(KEY_AUTO_HEARING_ALARMS_ENABLED, true),
+        eveningBeforeEnabled = prefs.getBoolean(KEY_AUTO_ALARM_EVENING_ENABLED, true),
+        eveningBeforeTime = normalizeReminderTime24h(prefs.getString(KEY_AUTO_ALARM_EVENING_TIME, "20:00")),
+        morningOfEnabled = prefs.getBoolean(KEY_AUTO_ALARM_MORNING_ENABLED, true),
+        morningOfTime = normalizeReminderTime24h(prefs.getString(KEY_AUTO_ALARM_MORNING_TIME, "08:30"))
+    )
+
+    fun saveAutoHearingAlarmConfig(config: AutoHearingAlarmConfig) {
+        prefs.edit()
+            .putBoolean(KEY_AUTO_HEARING_ALARMS_ENABLED, config.enabled)
+            .putBoolean(KEY_AUTO_ALARM_EVENING_ENABLED, config.eveningBeforeEnabled)
+            .putString(KEY_AUTO_ALARM_EVENING_TIME, normalizeReminderTime24h(config.eveningBeforeTime))
+            .putBoolean(KEY_AUTO_ALARM_MORNING_ENABLED, config.morningOfEnabled)
+            .putString(KEY_AUTO_ALARM_MORNING_TIME, normalizeReminderTime24h(config.morningOfTime))
+            .apply()
+    }
+
+    // --- v2.0 Courtroom Reading Mode & Font Size ---
+
+    fun getReadingFontScale(): Float =
+        prefs.getFloat(KEY_READING_FONT_SCALE, 1.0f).coerceIn(0.85f, 1.40f)
+
+    fun saveReadingFontScale(scale: Float) {
+        prefs.edit().putFloat(KEY_READING_FONT_SCALE, scale.coerceIn(0.85f, 1.40f)).apply()
+    }
+
+    fun isCourtroomLowGlareEnabled(): Boolean =
+        prefs.getBoolean(KEY_COURTROOM_LOW_GLARE, false)
+
+    fun setCourtroomLowGlareEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_COURTROOM_LOW_GLARE, enabled).apply()
+    }
+
+    // --- v2.0 Major Release Announcement ---
+
+    fun hasSeenWhatsNewV2(): Boolean =
+        prefs.getBoolean(KEY_SEEN_WHATS_NEW_V2, false)
+
+    fun markWhatsNewV2Seen() {
+        prefs.edit().putBoolean(KEY_SEEN_WHATS_NEW_V2, true).apply()
+    }
+
     private fun prefixFor(tier: CourtTier): String =
         if (tier == CourtTier.HIGH_COURT) "hc_" else "dc_"
 
@@ -115,5 +160,13 @@ class LocalSettingsStore(context: Context) {
         private const val KEY_PERSONAL_GEMINI_API_KEY = "personal_gemini_api_key"
         private const val KEY_CASE_VAULT_TREE_URI = "case_vault_tree_uri"
         private const val KEY_CASE_VAULT_FOLDER_LABEL = "case_vault_folder_label"
+        private const val KEY_AUTO_HEARING_ALARMS_ENABLED = "auto_hearing_alarms_enabled"
+        private const val KEY_AUTO_ALARM_EVENING_ENABLED = "auto_alarm_evening_enabled"
+        private const val KEY_AUTO_ALARM_EVENING_TIME = "auto_alarm_evening_time"
+        private const val KEY_AUTO_ALARM_MORNING_ENABLED = "auto_alarm_morning_enabled"
+        private const val KEY_AUTO_ALARM_MORNING_TIME = "auto_alarm_morning_time"
+        private const val KEY_READING_FONT_SCALE = "reading_font_scale"
+        private const val KEY_COURTROOM_LOW_GLARE = "courtroom_low_glare"
+        private const val KEY_SEEN_WHATS_NEW_V2 = "seen_whats_new_v2_0_0"
     }
 }

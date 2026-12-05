@@ -76,6 +76,7 @@ import com.example.ui.components.ECourtsFieldLabel
 import com.example.ui.components.GroupedCourtDropdownField
 import com.example.ui.components.JudicialCircleIconBadge
 import com.example.ui.components.JudicialGradientButton
+import com.example.ui.components.JurisdictionShimmerSkeleton
 import com.example.ui.components.LiveCaptchaCard
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
@@ -332,6 +333,13 @@ fun CauseListScreen(
         }
 
         // State & District live cascading dropdown row
+        if ((isLoadingStates && states.isEmpty()) || (isLoadingDistricts && districts.isEmpty())) {
+            item(key = "cause_list_jurisdiction_shimmer") {
+                JurisdictionShimmerSkeleton(
+                    label = if (isLoadingStates) "Syncing official eCourts States…" else "Syncing live Districts for $selectedState…"
+                )
+            }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

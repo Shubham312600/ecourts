@@ -98,6 +98,7 @@ import com.example.ui.components.ECourtsVerticalRadioGroup
 import com.example.ui.components.JudicialCircleIconBadge
 import com.example.ui.components.JudicialSubScreenWaveHeader
 import com.example.ui.components.JudicialWatermarkBackdrop
+import com.example.ui.components.JurisdictionShimmerSkeleton
 import com.example.ui.components.LiveCaptchaCard
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
@@ -374,6 +375,13 @@ fun CaseStatusScreen(
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
+
+                    if ((isLoadingStates && states.isEmpty()) || (isLoadingDistricts && districts.isEmpty())) {
+                        JurisdictionShimmerSkeleton(
+                            label = if (isLoadingStates) "Syncing official eCourts States…" else "Syncing live Districts for $selectedState…"
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

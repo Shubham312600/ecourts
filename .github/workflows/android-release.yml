@@ -154,35 +154,52 @@ jobs:
       - name: Build Android Release APK
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare release artifacts
-        run: |
-          mkdir -p release-artifacts
-          cp app/build/outputs/apk/release/app-release.apk release-artifacts/eCourts-AI-release.apk
-
-      - name: Determine release tag
+      - name: Determine release version & tag
         id: release_meta
         run: |
+          APP_VERSION=$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          APP_VERSION="${APP_VERSION:-2.0.0}"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
             TAG="${{ github.event.inputs.release_tag }}"
           else
-            TAG="v1.0.0-latest"
+            TAG="v${APP_VERSION}"
           fi
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release artifacts
+        run: |
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/release/app-release.apk "release-artifacts/eCourts-AI-v${{ steps.release_meta.outputs.version }}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk release-artifacts/eCourts-AI-release.apk
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
-          name: "eCourts AI (${{ steps.release_meta.outputs.tag }})"
+          name: "eCourts AI v${{ steps.release_meta.outputs.version }} — Major Advocate Edition"
           body: |
-            Automated Android APK build for **eCourts AI**.
+            ## eCourts AI v${{ steps.release_meta.outputs.version }} — Major Release
 
-            - Download `eCourts-AI-release.apk` to install directly on your Android device.
+            ### What's New in 2.0
+            - **Auto Hearing Alarms & Morning Docket Brief**: Automatic evening-before & morning-of audible alarms for saved hearings plus 1-tap AI Today's Court Brief.
+            - **IPC ↔ BNS / CrPC ↔ BNSS / IEA ↔ BSA Law Converter**: Instant offline + AI section mapping and Bare Act quick reference.
+            - **Client Details, Fee Ledger & 1-Tap WhatsApp Updates**: Track client phone, appearance fees, court expenses, balance due, and send formatted WhatsApp hearing updates.
+            - **AI Legal Drafting & Pre-Filled `.docx` Templates**: Generate editable Vakalatnama, Adjournment Application, Legal Notice, Bail Application, and Case Synopsis pre-filled from saved cases.
+            - **Post-Hearing Voice Notes & Case Diary**: Dictate courtroom notes inside any case and structure them into hearing minutes with AI.
+            - **Limitation Period & Filing Deadline Calculator**: Auto-adjusts deadlines for Sundays and your saved Court Holidays (Sec. 4 Limitation Act) with 1-tap deadline alarms.
+            - **Batch Refresh & Change Alerts**: Detect next hearing date changes, stage updates, and new orders across saved cases.
+            - **Android Home Screen Widget**: Live Today's Hearings & Upcoming Alarms widget right on your home screen.
+            - **Major UI & Courtroom Polish**: Today's Command Strip, Visual Judicial Timeline in Case History, Smart Clipboard CNR Detector, Shimmer Skeleton Loaders, Swipe Actions on Reminders & Cases, and Courtroom Low-Glare Reading Mode + Font Size Slider.
+
+            ---
+            - Download `eCourts-AI-v${{ steps.release_meta.outputs.version }}-release.apk` (or `eCourts-AI-release.apk`) to install directly on your Android device.
             - Verified Firebase signing SHA-1: `${{ steps.verify_signing.outputs.sha1 }}`
             - Verified Firebase signing SHA-256: `${{ steps.verify_signing.outputs.sha256 }}`
             - Verified OAuth Web Client ID: `${{ steps.verify_signing.outputs.web_client_summary }}`
           make_latest: true
           files: |
+            release-artifacts/eCourts-AI-v${{ steps.release_meta.outputs.version }}-release.apk
             release-artifacts/eCourts-AI-release.apk

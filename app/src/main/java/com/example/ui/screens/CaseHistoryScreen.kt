@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -41,6 +43,8 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TableRows
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NoteAdd
@@ -58,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -78,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -91,10 +98,12 @@ import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
 import com.example.ui.components.CaseQrCodeCanvas
 import com.example.ui.theme.BurnishedGold
+import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.LocalECourtsColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private val ALL_SECTION_KEYS = listOf(
     "case_details",
@@ -124,11 +133,15 @@ fun CaseHistoryScreen(
     onSaveCaseToDrive: (CaseHistoryRecord) -> Unit,
     onOpenLivePortal: (LivePortalRequest) -> Unit,
     onDownloadOrderPdf: suspend (CaseHistoryRecord, InterimOrderEntry) -> Result<SavedPdfResult>,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    readingFontScale: Float = 1.0f,
+    onUpdateReadingFontScale: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ecColors = LocalECourtsColors.current
+    val baseDensity = LocalDensity.current
+    val effectiveReadingScale = readingFontScale.coerceIn(0.85f, 1.35f)
 
     BackHandler { onBack() }
 
@@ -147,6 +160,7 @@ fun CaseHistoryScreen(
     var activeBusinessDialog by remember { mutableStateOf<HearingHistoryEntry?>(null) }
     var showNoteAiDialog by remember { mutableStateOf(false) }
     var showLocationDialog by remember { mutableStateOf(false) }
+    var showVisualTimeline by remember(record.cnrNumber) { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -260,12 +274,18 @@ fun CaseHistoryScreen(
             )
         }
 
+        CompositionLocalProvider(
+            LocalDensity provides Density(
+                density = baseDensity.density,
+                fontScale = baseDensity.fontScale * effectiveReadingScale
+            )
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Quick Expand All / Collapse All + Ask AI bar
+            // Quick Expand All / Collapse All + Courtroom Font Size + Ask AI bar
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -277,6 +297,7 @@ fun CaseHistoryScreen(
                             val target = !allExpanded
                             ALL_SECTION_KEYS.forEach { expandedSections[it] = target }
                         },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("case_history_toggle_all_button")
                     ) {
                         Icon(
@@ -285,23 +306,84 @@ fun CaseHistoryScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (allExpanded) "Collapse All" else "Expand All Sections")
+                        Text(if (allExpanded) "Collapse" else "Expand All")
                     }
 
-                    OutlinedButton(
-                        onClick = { onAskAiAboutCase(record) },
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("case_history_ask_ai_chip")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = BurnishedGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Ask AI", style = MaterialTheme.typography.labelMedium)
+                        // Courtroom Reading Font Scale Pill
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "A-",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (effectiveReadingScale > 0.86f) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(enabled = effectiveReadingScale > 0.86f) {
+                                            onUpdateReadingFontScale((effectiveReadingScale - 0.10f).coerceAtLeast(0.85f))
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        .testTag("case_history_font_decrease")
+                                )
+                                Text(
+                                    text = "${(effectiveReadingScale * 100f).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clickable { onUpdateReadingFontScale(1.0f) }
+                                        .padding(horizontal = 3.dp)
+                                )
+                                Text(
+                                    text = "A+",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (effectiveReadingScale < 1.34f) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(enabled = effectiveReadingScale < 1.34f) {
+                                            onUpdateReadingFontScale((effectiveReadingScale + 0.10f).coerceAtMost(1.35f))
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        .testTag("case_history_font_increase")
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { onAskAiAboutCase(record) },
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("case_history_ask_ai_chip")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = BurnishedGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Ask AI", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
@@ -573,7 +655,7 @@ fun CaseHistoryScreen(
                 }
             }
 
-            // 8. Case History Table (Judge | Business Date [clickable green] | Next Hearing Date | Purpose of Hearing)
+            // 8. Case History (Visual Judicial Timeline + Classic Table Toggle)
             item {
                 CollapsibleHistorySection(
                     title = if (record.history.isNotEmpty()) "Case History (${record.history.size})" else "Case History",
@@ -581,95 +663,316 @@ fun CaseHistoryScreen(
                     onToggle = { expandedSections["case_history"] = !(expandedSections["case_history"] ?: false) },
                     testTagName = "section_case_history_table"
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                    ) {
+                    if (record.history.isEmpty()) {
+                        Text(
+                            text = "No hearing history rows returned yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                        )
+                    } else {
+                        // Segmented Timeline | Table Toggle Bar
                         Row(
                             modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Judge",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(155.dp)
+                                text = if (showVisualTimeline) "Judicial Timeline" else "Official Table View",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                text = "Business\nDate",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(105.dp)
-                            )
-                            Text(
-                                text = "Next Hearing\nDate",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(110.dp)
-                            )
-                            Text(
-                                text = "Purpose of Hearing",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(140.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(modifier = Modifier.padding(3.dp)) {
+                                    Surface(
+                                        onClick = { showVisualTimeline = true },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (showVisualTimeline) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        modifier = Modifier.testTag("history_mode_timeline")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Timeline,
+                                                contentDescription = null,
+                                                tint = if (showVisualTimeline) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Timeline",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (showVisualTimeline) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { showVisualTimeline = false },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (!showVisualTimeline) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        modifier = Modifier.testTag("history_mode_table")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.TableRows,
+                                                contentDescription = null,
+                                                tint = if (!showVisualTimeline) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Table",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (!showVisualTimeline) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        if (record.history.isEmpty()) {
-                            Text(
-                                text = "No hearing history rows returned yet.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
-                            )
+                        if (showVisualTimeline) {
+                            // Visual Judicial Timeline (newest first for quick courtroom scanning)
+                            val chronological = remember(record.history) { record.history.reversed() }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                chronological.forEachIndexed { idx, h ->
+                                    val isLatest = idx == 0
+                                    val matchedOrder = remember(h.businessDate, record.interimOrders) {
+                                        val normBiz = h.businessDate.trim().replace("/", "-")
+                                        record.interimOrders.firstOrNull {
+                                            it.orderDate.trim().replace("/", "-").equals(normBiz, ignoreCase = true)
+                                        }
+                                    }
+                                    val nodeColor = when {
+                                        isLatest -> BurnishedGold
+                                        matchedOrder != null -> ecColors.orderLinkGreen
+                                        else -> ElectricBlue
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        // Vertical timeline rail + node dot
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.width(24.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(top = 6.dp)
+                                                    .size(if (isLatest) 14.dp else 11.dp)
+                                                    .clip(CircleShape)
+                                                    .background(nodeColor)
+                                            )
+                                            if (idx < chronological.lastIndex) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(2.dp)
+                                                        .height(82.dp)
+                                                        .background(MaterialTheme.colorScheme.outlineVariant)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        // Hearing Timeline Card
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isLatest) {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isLatest) BurnishedGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(bottom = if (idx < chronological.lastIndex) 10.dp else 2.dp)
+                                                .clickable { activeBusinessDialog = h }
+                                                .testTag("timeline_hearing_card_$idx")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(11.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = h.businessDate.ifBlank { "Date N/A" },
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ecColors.orderLinkGreen,
+                                                        textDecoration = TextDecoration.Underline
+                                                    )
+                                                    if (h.nextHearingDate.isNotBlank()) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = MaterialTheme.colorScheme.surface
+                                                        ) {
+                                                            Text(
+                                                                text = "Next → ${h.nextHearingDate}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Text(
+                                                    text = h.purpose.ifBlank { "Hearing / Routine Business" },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (h.judge.isNotBlank()) {
+                                                    Text(
+                                                        text = h.judge,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (matchedOrder != null) {
+                                                    Surface(
+                                                        onClick = { onOpenOrderInAppViewer(record, matchedOrder) },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = ecColors.orderLinkGreen.copy(alpha = 0.14f),
+                                                        border = BorderStroke(1.dp, ecColors.orderLinkGreen.copy(alpha = 0.4f))
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Description,
+                                                                contentDescription = null,
+                                                                tint = ecColors.orderLinkGreen,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Order #${matchedOrder.orderNumber} Uploaded • Tap to Read PDF",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = ecColors.orderLinkGreen
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else {
-                            record.history.forEachIndexed { idx, h ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.Top
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = h.judge,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .width(155.dp)
-                                            .padding(end = 8.dp)
+                                        text = "Judge",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(155.dp)
                                     )
                                     Text(
-                                        text = h.businessDate,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = ecColors.orderLinkGreen,
-                                        textDecoration = TextDecoration.Underline,
-                                        modifier = Modifier
-                                            .width(105.dp)
-                                            .clickable { activeBusinessDialog = h }
-                                            .testTag("history_business_date_$idx")
+                                        text = "Business\nDate",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(105.dp)
                                     )
                                     Text(
-                                        text = h.nextHearingDate,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        text = "Next Hearing\nDate",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.width(110.dp)
                                     )
                                     Text(
-                                        text = h.purpose,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        text = "Purpose of Hearing",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.width(140.dp)
                                     )
                                 }
-                                if (idx < record.history.lastIndex) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                record.history.forEachIndexed { idx, h ->
+                                    Row(
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = h.judge,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .width(155.dp)
+                                                .padding(end = 8.dp)
+                                        )
+                                        Text(
+                                            text = h.businessDate,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ecColors.orderLinkGreen,
+                                            textDecoration = TextDecoration.Underline,
+                                            modifier = Modifier
+                                                .width(105.dp)
+                                                .clickable { activeBusinessDialog = h }
+                                                .testTag("history_business_date_$idx")
+                                        )
+                                        Text(
+                                            text = h.nextHearingDate,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.width(110.dp)
+                                        )
+                                        Text(
+                                            text = h.purpose,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.width(140.dp)
+                                        )
+                                    }
+                                    if (idx < record.history.lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                    }
                                 }
                             }
                         }
@@ -985,6 +1288,7 @@ fun CaseHistoryScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
         }
     }
 
