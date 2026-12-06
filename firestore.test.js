@@ -278,14 +278,23 @@ test("Preferences profile document creation, update, and ID enforcement", async 
   // Non-'profile' doc ID rejected
   await assertFails(prefsCol.doc("other").set(validPrefsPayload(ALICE_UID)));
 
-  // Valid 'profile' create & update
+  // Valid 'profile' create & update including customizationJson
   await assertSucceeds(prefsCol.doc("profile").set(validPrefsPayload(ALICE_UID)));
   await assertSucceeds(
     prefsCol.doc("profile").update({
       defaultCourtTier: "HIGH_COURT",
       themeMode: "DARK",
       voiceAutoSend: false,
+      customizationJson: JSON.stringify({ hiddenTabs: ["CAUSE_LIST"], minimalModeEnabled: false }),
       updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Oversized customizationJson (> 24000 chars) rejected
+  await assertFails(
+    prefsCol.doc("profile").update({
+      customizationJson: "x".repeat(24001),
+      updatedAt: new Date(Date.now() - 200),
     })
   );
 });
