@@ -117,6 +117,7 @@ import com.example.ui.screens.CauseListScreen
 import com.example.ui.screens.DeveloperDebugHudBar
 import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
+import com.example.ui.screens.InjectedUiButtonsDock
 import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
 import com.example.ui.theme.ECourtsAiTheme
@@ -581,7 +582,9 @@ private fun AuthenticatedECourtsApp(
                                         onGenerateAppScriptWithAi = { goal ->
                                             viewModel.generateAndInstallAppScriptWithAi(goal, context)
                                         },
-                                        onClearScriptLogs = viewModel::clearScriptExecutionLogs
+                                        onClearScriptLogs = viewModel::clearScriptExecutionLogs,
+                                        screenSnapshot = uiState.lastScreenSnapshot,
+                                        onInspectLiveScreen = { viewModel.inspectLiveScreenNow() }
                                     )
                                 }
 
@@ -715,6 +718,10 @@ private fun AuthenticatedECourtsApp(
                                             onOpenAppScripts = { viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS) },
                                             onRunAppScript = { scriptId ->
                                                 viewModel.runAppScriptById(scriptId, context)
+                                            },
+                                            injectedUiButtons = uiState.injectedUiButtons,
+                                            onTriggerInjectedUiButton = { btnId ->
+                                                viewModel.triggerInjectedUiButton(btnId, context)
                                             }
                                         )
 
@@ -899,6 +906,18 @@ private fun AuthenticatedECourtsApp(
                                     onOpenScripts = { viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS) },
                                     onOpenSettings = { viewModel.openDrawerDestination(DrawerDestination.SETTINGS) },
                                     modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            }
+
+                            // v3.0.0 Dynamic Custom Script-Injected UI Buttons Dock (works across all tabs)
+                            if (uiState.appConfig.appScriptsEngineEnabled && uiState.injectedUiButtons.isNotEmpty() && !isOverlayScreen) {
+                                InjectedUiButtonsDock(
+                                    buttons = uiState.injectedUiButtons,
+                                    onTriggerButton = { btnId ->
+                                        viewModel.triggerInjectedUiButton(btnId, context)
+                                    },
+                                    onRemoveButton = viewModel::removeInjectedUiButton,
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
                                 )
                             }
 

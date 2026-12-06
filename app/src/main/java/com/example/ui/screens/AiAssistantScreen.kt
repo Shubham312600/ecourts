@@ -146,7 +146,9 @@ import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DriveConnectionState
+import com.example.data.DynamicUiButtonPlacement
 import com.example.data.ExecutedAction
+import com.example.data.InjectedUiButton
 import com.example.data.SavedCase
 import com.example.data.ScriptTriggerEvent
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
@@ -161,8 +163,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.AiJudgeCommandCenterHero
 import com.example.ui.components.AnimatedAiRespondingHeader
 import com.example.ui.components.AnimatedNeuralSendLoader
+import com.example.ui.components.CompactAiJudgeCompanionBar
 import com.example.ui.components.InlineLegalDocumentPreviewCard
 import com.example.ui.components.JudicialAiAvatarBadge
 import com.example.ui.components.JudicialAiThinkingVisualizer
@@ -177,6 +181,7 @@ import com.example.ui.components.animatedJudicialBorderGlow
 import com.example.ui.components.drawCourtDomeArchitecture
 import com.example.ui.components.drawHeaderCyanWave
 import com.example.ui.components.pressSpringScale
+import com.example.ui.components.rememberAiJudgeStateController
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.CyanHighlight
@@ -289,10 +294,13 @@ fun AiAssistantScreen(
     quickActionScripts: List<AppExtensionScript> = emptyList(),
     onOpenAiMemory: () -> Unit = {},
     onOpenAppScripts: () -> Unit = {},
-    onRunAppScript: (String) -> Unit = {}
+    onRunAppScript: (String) -> Unit = {},
+    injectedUiButtons: List<InjectedUiButton> = emptyList(),
+    onTriggerInjectedUiButton: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
+    var isVoiceListeningActive by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showChatHistoryDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -382,6 +390,7 @@ fun AiAssistantScreen(
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        isVoiceListeningActive = false
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -398,6 +407,55 @@ fun AiAssistantScreen(
     }
 
     var studioDocumentState by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+
+    // Event-driven AI Judge state controller bound directly to real app events
+    val lastMsg = messages.lastOrNull()
+    val lastAiMsg = messages.lastOrNull { !it.isUser && it.id != "welcome" }
+    val isLastThinkingPlaceholder = lastMsg != null && !lastMsg.isUser && lastMsg.isStreaming && (
+        lastMsg.text.isBlank() ||
+            lastMsg.text.startsWith("Drafting your") ||
+            lastMsg.text.startsWith("Loading official") ||
+            lastMsg.text.startsWith("Reading court order") ||
+            lastMsg.text.startsWith("Executing") ||
+            lastMsg.text.startsWith("Analyzing ") ||
+            lastMsg.text.startsWith("Fetching ")
+        )
+    val lastUserPromptLower = messages.lastOrNull { it.isUser }?.text?.lowercase().orEmpty()
+    val isSearchContextActive = pendingLookup != null || (
+        isBusy && (
+            lastUserPromptLower.contains("search") ||
+                lastUserPromptLower.contains("find") ||
+                lastUserPromptLower.contains("cause list") ||
+                lastUserPromptLower.contains("order") ||
+                lastUserPromptLower.contains("status") ||
+                lastUserPromptLower.contains("cnr") ||
+                lastUserPromptLower.contains("section") ||
+                lastUserPromptLower.contains("bns") ||
+                lastUserPromptLower.contains("ipc")
+            )
+        )
+    val latestActionSuccessKey = remember(lastAiMsg?.id, lastAiMsg?.actions?.size, lastAiMsg?.isStreaming) {
+        if (lastAiMsg != null && !lastAiMsg.isStreaming && !lastAiMsg.isError && lastAiMsg.actions.isNotEmpty()) {
+            "${lastAiMsg.id}_${lastAiMsg.actions.size}"
+        } else null
+    }
+    val latestResponseKey = remember(lastAiMsg?.id, lastAiMsg?.isStreaming) {
+        if (lastAiMsg != null && !lastAiMsg.isStreaming && !lastAiMsg.isError && lastAiMsg.text.isNotBlank()) {
+            lastAiMsg.id
+        } else null
+    }
+    val judgeController = rememberAiJudgeStateController(
+        isBusy = isBusy,
+        isStreaming = lastMsg?.isStreaming == true && !isLastThinkingPlaceholder,
+        isThinkingPlaceholder = isLastThinkingPlaceholder,
+        isSearching = isSearchContextActive,
+        isTyping = inputText.isNotBlank(),
+        isVoiceActive = isVoiceListeningActive,
+        hasLatestError = lastAiMsg?.isError == true,
+        latestActionSuccessKey = latestActionSuccessKey,
+        latestResponseKey = latestResponseKey
+    )
+    val isFreshHomeHero = messages.size <= 1 && pendingLookup == null && !isBusy
 
     LaunchedEffect(
         messages.size,
@@ -848,27 +906,44 @@ fun AiAssistantScreen(
             )
         }
 
-        // Chat Stream + Quick Action Chips layered over Judicial Ashoka Chakra & Court Dome Watermark
+        // Full-Screen Animated AI Judge Hero + Seamless Chat Stream & Quick Actions
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            JudicialWatermarkBackdrop(
-                showChakra = true,
-                showCourtDome = true,
-                showBottomWave = true
+            AiJudgeCommandCenterHero(
+                controller = judgeController,
+                animationsEnabled = appConfig.judicialAnimationsEnabled,
+                isHeroFullMode = isFreshHomeHero,
+                onTapJudge = {
+                    if (isFreshHomeHero) {
+                        judgeController.transitionTo(
+                            com.example.ui.components.AiJudgeAnimationState.GREETING,
+                            "Welcome! Ask any legal or eCourts question below."
+                        )
+                    }
+                },
+                modifier = Modifier.matchParentSize()
             )
 
             Column(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
+                if (isFreshHomeHero) {
+                    // Preserve unobstructed full-screen AI Judge + Courthouse hero composition
+                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    CompactAiJudgeCompanionBar(
+                        controller = judgeController,
+                        animationsEnabled = appConfig.judicialAnimationsEnabled
+                    )
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
                     items(messages, key = { it.id }) { msg ->
                         StaggeredEntranceItem(
                             index = 0,
@@ -989,8 +1064,9 @@ fun AiAssistantScreen(
                         }
                     }
                 }
+                }
 
-                // Quick Action & Extension Script Chips Row (respects Settings toggle)
+                // Quick Action & Extension Script Chips Row (glowing dark-navy/cyan pills matching reference!)
                 if (appConfig.quickActionChipsEnabled) {
                     val manualScripts = remember(quickActionScripts, appConfig.appScriptsEngineEnabled) {
                         if (appConfig.appScriptsEngineEnabled) {
@@ -999,24 +1075,63 @@ fun AiAssistantScreen(
                             }
                         } else emptyList()
                     }
+                    val aiQuickInjectedButtons = remember(injectedUiButtons, appConfig.appScriptsEngineEnabled) {
+                        if (appConfig.appScriptsEngineEnabled) {
+                            injectedUiButtons.filter { it.placement == DynamicUiButtonPlacement.AI_QUICK_BAR }
+                        } else emptyList()
+                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        items(aiQuickInjectedButtons, key = { "ui_btn_${it.id}" }) { btn ->
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color(0xE0061C4D),
+                                border = BorderStroke(1.2.dp, BurnishedGold.copy(alpha = 0.85f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .pressSpringScale(0.94f, enabled = !isBusy)
+                                    .clickable(enabled = !isBusy) { onTriggerInjectedUiButton(btn.id) }
+                                    .testTag("injected_ai_btn_${btn.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Extension,
+                                        contentDescription = null,
+                                        tint = BurnishedGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = btn.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
                         items(manualScripts, key = { "script_${it.id}" }) { script ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = DeepJudicialNavy,
-                                border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.75f)),
-                                shadowElevation = 3.dp,
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color(0xE0061B4A),
+                                border = BorderStroke(1.2.dp, CyanHighlight.copy(alpha = 0.85f)),
+                                shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .pressSpringScale(0.94f, enabled = !isBusy)
                                     .clickable(enabled = !isBusy) { onRunAppScript(script.id) }
                                     .testTag("quick_script_chip_${script.id}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -1045,9 +1160,12 @@ fun AiAssistantScreen(
                                 slideDistancePx = if (appConfig.judicialAnimationsEnabled) 14f else 0f
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                                    shape = RoundedCornerShape(if (isFreshHomeHero) 22.dp else 14.dp),
+                                    color = if (isFreshHomeHero) Color(0xCC061B4A) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        width = if (isFreshHomeHero) 1.dp else 1.dp,
+                                        color = if (isFreshHomeHero) CyanHighlight.copy(alpha = 0.65f) else ecColors.cardBorder
+                                    ),
                                     shadowElevation = 3.dp,
                                     modifier = Modifier
                                         .pressSpringScale(0.94f, enabled = !isBusy)
@@ -1068,14 +1186,14 @@ fun AiAssistantScreen(
                                         Icon(
                                             imageVector = cmd.icon,
                                             contentDescription = null,
-                                            tint = cmd.iconTint,
+                                            tint = if (isFreshHomeHero) CyanHighlight else cmd.iconTint,
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
                                             text = cmd.label,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = if (isFreshHomeHero) PureWhite else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -1181,8 +1299,10 @@ fun AiAssistantScreen(
                                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
                             }
                             try {
+                                isVoiceListeningActive = true
                                 voiceLauncher.launch(intent)
                             } catch (_: Exception) {
+                                isVoiceListeningActive = false
                                 onVoiceError("Voice recognition is unavailable on this device.")
                             }
                         }

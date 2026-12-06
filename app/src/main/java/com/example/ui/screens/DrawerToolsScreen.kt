@@ -120,6 +120,7 @@ import com.example.data.DriveConnectionState
 import com.example.data.IndianCourtDirectory
 import com.example.data.LegalDraftTemplate
 import com.example.data.SavedCase
+import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptExecutionLog
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
@@ -515,7 +516,9 @@ fun DrawerToolScreen(
     onToggleAppScriptEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onRunAppScriptNow: (String) -> Unit = {},
     onGenerateAppScriptWithAi: (String) -> Unit = {},
-    onClearScriptLogs: () -> Unit = {}
+    onClearScriptLogs: () -> Unit = {},
+    screenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot(),
+    onInspectLiveScreen: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -559,7 +562,9 @@ fun DrawerToolScreen(
                 onDeleteScript = onDeleteAppScript,
                 onGenerateScriptWithAi = onGenerateAppScriptWithAi,
                 onClearLogs = onClearScriptLogs,
-                onNotify = onShowMessage
+                onNotify = onShowMessage,
+                screenSnapshot = screenSnapshot,
+                onInspectLiveScreen = onInspectLiveScreen
             )
             DrawerDestination.LAW_CONVERTER -> LawConverterContent(
                 onAskAiSectionComparison = onAskAiFromTool,

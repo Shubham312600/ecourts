@@ -138,8 +138,59 @@ enum class ScriptTriggerEvent(val label: String, val badge: String, val descript
         label = "On Civil / Criminal Switch",
         badge = "Court Switch",
         description = "Fires whenever the Civil/Criminal Cause List switches courts."
+    ),
+    ON_SCREEN_CHANGE(
+        label = "When Screen View Changes",
+        badge = "Screen Watch",
+        description = "Reads the active screen view automatically whenever content or tabs change."
+    ),
+    ON_TEXT_MATCH_ON_SCREEN(
+        label = "When Screen Text Matches",
+        badge = "Screen Match",
+        description = "Auto-triggers whenever the live screen contains your condition keyword or pattern."
+    ),
+    ON_TIMER_INTERVAL(
+        label = "Auto-Run Interval",
+        badge = "Auto Timer",
+        description = "Runs automatically on a periodic schedule while the app is open."
     )
 }
+
+/**
+ * Placement zones where an App Extension Script can inject real interactive buttons into the UI.
+ */
+enum class DynamicUiButtonPlacement(val label: String) {
+    AI_QUICK_BAR("AI Quick Bar"),
+    FLOATING_DOCK("Floating App Dock"),
+    SCREEN_HEADER("Top Screen Bar")
+}
+
+data class InjectedUiButton(
+    val id: String = UUID.randomUUID().toString(),
+    val scriptId: String,
+    val label: String,
+    val actionPayload: String,
+    val placement: DynamicUiButtonPlacement = DynamicUiButtonPlacement.FLOATING_DOCK,
+    val iconTag: String = "bolt"
+)
+
+/**
+ * Live structured snapshot of everything currently visible on screen so scripts can read
+ * and select specific information (CNRs, Case Numbers, Dates, Parties, Cause List rows, AI replies).
+ */
+data class ScreenViewSnapshot(
+    val activeScreenName: String = "AI Command Center",
+    val activeTabName: String = "AI",
+    val courtHeader: String = "",
+    val visibleText: String = "",
+    val cnrNumbers: List<String> = emptyList(),
+    val caseNumbers: List<String> = emptyList(),
+    val dates: List<String> = emptyList(),
+    val parties: List<String> = emptyList(),
+    val causeListSummary: String = "",
+    val latestAiReply: String = "",
+    val capturedAtMillis: Long = System.currentTimeMillis()
+)
 
 /**
  * Safe sandboxed actions that an App Extension Script can execute inside eCourts AI.
@@ -152,7 +203,22 @@ enum class ScriptActionType(
 ) {
     RUN_AI_PROMPT(
         label = "Run Gemini AI Task",
-        param1Hint = "AI prompt template (supports {{today}}, {{court}}, {{district}}, {{case_number}}, {{saved_count}})"
+        param1Hint = "AI prompt template (supports {{today}}, {{court}}, {{screen_selected}}, {{screen_text}}, {{saved_count}})"
+    ),
+    RUN_CUSTOM_CODE(
+        label = "Run Custom Script Code",
+        param1Hint = "Mini-script DSL: let c = screen.select(\"CNR_NUMBERS\"); ui.toast(c); ai.ask(\"Analyze \" + c)"
+    ),
+    READ_SCREEN_SELECT(
+        label = "Read & Select Screen Info",
+        param1Hint = "Selector: CNR_NUMBERS, CASE_NUMBERS, NEXT_DATES, PARTIES, CAUSE_LIST_ROWS, LATEST_AI_REPLY, ALL_TEXT, REGEX:<pat>, CONTAINS:<word>",
+        param2Hint = "Variable name (default: screen_selected)"
+    ),
+    ADD_UI_BUTTON(
+        label = "Add Custom UI Button",
+        param1Hint = "Button label (e.g. 'Extract CNRs')",
+        param2Hint = "Placement: FLOATING_DOCK, AI_QUICK_BAR, or SCREEN_HEADER",
+        param3Hint = "Action code or AI prompt to run on tap"
     ),
     APPEND_PROMPT_INSTRUCTION(
         label = "Inject AI Brain Rule",
@@ -184,7 +250,7 @@ enum class ScriptActionType(
     ),
     SHOW_ALERT_BANNER(
         label = "Show In-App Alert",
-        param1Hint = "Message text (supports {{court}}, {{case_number}}, {{list_type}}, {{saved_count}})"
+        param1Hint = "Message text (supports {{court}}, {{screen_selected}}, {{case_number}}, {{saved_count}})"
     ),
     SUMMARIZE_CAUSE_LIST(
         label = "AI Summarize Cause List",
@@ -204,6 +270,8 @@ data class AppExtensionScript(
     val name: String,
     val description: String,
     val trigger: ScriptTriggerEvent = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
+    val conditionExpression: String = "",
+    val customCode: String = "",
     val actions: List<ScriptActionStep> = emptyList(),
     val enabled: Boolean = true,
     val isBuiltIn: Boolean = false,
@@ -306,7 +374,7 @@ fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
     ),
     AppExtensionScript(
         id = "builtin_quick_pr_draft",
-        name = "1-Tap PR Bond & Application",
+        name = "1-Tap PR Bond & Adj.",
         description = "One-tap extension that opens AI Chat and drafts a court-ready Personal Recognizance (PR) Application + Bond ready for DOCX/PDF download.",
         trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
         actions = listOf(
@@ -322,6 +390,29 @@ fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
         enabled = true,
         isBuiltIn = true,
         iconTag = "draft"
+    ),
+    AppExtensionScript(
+        id = "builtin_screen_cnr_extractor",
+        name = "Screen Info & CNR Scanner",
+        description = "Reads whatever is currently visible on the app screen, selects all CNRs, Case Numbers & Dates via custom script code, and summarizes them with Gemini AI.",
+        trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
+        customCode = """
+let cnrs = screen.select("CNR_NUMBERS")
+let cases = screen.select("CASE_NUMBERS")
+let dates = screen.select("NEXT_DATES")
+ui.toast("Screen scan: CNRs=" + cnrs + " | Cases=" + cases)
+ai.ask("Analyze these items selected live from my current screen ({{screen_name}}):\nCNRs: " + cnrs + "\nCase Numbers: " + cases + "\nDates: " + dates + "\nGive a crisp action table.")
+        """.trimIndent(),
+        actions = listOf(
+            ScriptActionStep(
+                type = ScriptActionType.READ_SCREEN_SELECT,
+                param1 = "CNR_NUMBERS",
+                param2 = "screen_selected"
+            )
+        ),
+        enabled = true,
+        isBuiltIn = true,
+        iconTag = "radar"
     )
 )
 
@@ -332,6 +423,8 @@ fun AppExtensionScript.toJsonObject(): JSONObject = JSONObject().apply {
     put("name", name)
     put("description", description)
     put("trigger", trigger.name)
+    if (conditionExpression.isNotBlank()) put("conditionExpression", conditionExpression)
+    if (customCode.isNotBlank()) put("customCode", customCode)
     put("enabled", enabled)
     put("isBuiltIn", isBuiltIn)
     put("iconTag", iconTag)
@@ -387,6 +480,8 @@ fun parseAppExtensionScriptObject(obj: JSONObject): AppExtensionScript {
         name = name,
         description = desc,
         trigger = trigger,
+        conditionExpression = obj.optString("conditionExpression").trim(),
+        customCode = obj.optString("customCode").trim(),
         actions = steps,
         enabled = obj.optBoolean("enabled", true),
         isBuiltIn = obj.optBoolean("isBuiltIn", false),

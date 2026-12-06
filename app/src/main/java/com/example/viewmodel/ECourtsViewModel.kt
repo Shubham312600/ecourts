@@ -38,7 +38,10 @@ import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CachedHearingAlarmTarget
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
+import com.example.data.DynamicUiButtonPlacement
+import com.example.data.InjectedUiButton
 import com.example.data.LiveDebugTelemetry
+import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptActionStep
 import com.example.data.ScriptActionType
 import com.example.data.ScriptExecutionLog
@@ -269,7 +272,9 @@ data class AppUiState(
     val scriptExecutionLogs: List<ScriptExecutionLog> = emptyList(),
     val isGeneratingScriptWithAi: Boolean = false,
     val debugTelemetry: LiveDebugTelemetry = LiveDebugTelemetry(),
-    val causeListAutoSwitchBanner: String? = null
+    val causeListAutoSwitchBanner: String? = null,
+    val injectedUiButtons: List<InjectedUiButton> = emptyList(),
+    val lastScreenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot()
 )
 
 class ECourtsViewModel(
@@ -8263,6 +8268,7 @@ class ECourtsViewModel(
         val idx = current.indexOfFirst { it.id == script.id }
         if (idx >= 0) current[idx] = script else current.add(0, script)
         _uiState.update { it.copy(appScripts = current) }
+        syncStaticUiButtonsFromScripts(current)
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, current)
         }
@@ -8281,7 +8287,12 @@ class ECourtsViewModel(
 
     fun deleteAppScript(scriptId: String) {
         val updated = _uiState.value.appScripts.filterNot { it.id == scriptId }
-        _uiState.update { it.copy(appScripts = updated) }
+        _uiState.update { st ->
+            st.copy(
+                appScripts = updated,
+                injectedUiButtons = st.injectedUiButtons.filterNot { it.scriptId == scriptId }
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
@@ -8293,6 +8304,7 @@ class ECourtsViewModel(
             if (it.id == scriptId) it.copy(enabled = enabled) else it
         }
         _uiState.update { it.copy(appScripts = updated) }
+        syncStaticUiButtonsFromScripts(updated)
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
@@ -8306,6 +8318,517 @@ class ECourtsViewModel(
         val script = _uiState.value.appScripts.firstOrNull { it.id == scriptId } ?: return
         val outcome = executeSingleAppScript(script, emptyMap(), context ?: appContext, allowAiPromptDispatch = true)
         showMessage("Script \"${script.name}\": $outcome")
+    }
+
+    /**
+     * Captures a live structured snapshot of everything currently visible in the app so custom scripts
+     * and the Live Screen Inspector can read & select specific data (CNRs, Case Numbers, Dates, Parties, etc.).
+     */
+    fun inspectLiveScreenNow(): ScreenViewSnapshot {
+        val snap = captureLiveScreenSnapshot()
+        _uiState.update { it.copy(lastScreenSnapshot = snap) }
+        return snap
+    }
+
+    fun triggerInjectedUiButton(buttonId: String, context: Context? = null) {
+        val btn = _uiState.value.injectedUiButtons.firstOrNull { it.id == buttonId } ?: return
+        val payload = btn.actionPayload.trim()
+        val snap = inspectLiveScreenNow()
+        val baseVars = buildScreenTemplateVars(snap)
+        val looksLikeCode = payload.contains("screen.") ||
+            payload.contains("ui.") ||
+            payload.contains("ai.") ||
+            payload.contains("nav.") ||
+            payload.contains("reminder.") ||
+            payload.contains("memory.") ||
+            payload.contains("let ")
+        if (looksLikeCode) {
+            val dummyScript = _uiState.value.appScripts.firstOrNull { it.id == btn.scriptId }
+                ?: AppExtensionScript(id = btn.scriptId, name = btn.label, description = "Custom UI Button")
+            val outcomes = executeCustomScriptCode(
+                code = payload,
+                vars = baseVars.toMutableMap(),
+                snapshot = snap,
+                script = dummyScript,
+                context = context ?: appContext,
+                allowAiPromptDispatch = true
+            )
+            val summary = outcomes.joinToString(" • ").ifBlank { "Executed ${btn.label}" }
+            showMessage(summary)
+        } else if (payload.isNotBlank()) {
+            val resolved = resolveScriptTemplate(payload, baseVars)
+            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+            sendAiPrompt(resolved, context ?: appContext)
+        } else {
+            runAppScriptById(btn.scriptId, context)
+        }
+    }
+
+    fun removeInjectedUiButton(buttonId: String) {
+        _uiState.update { st ->
+            st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.id == buttonId })
+        }
+    }
+
+    private fun syncStaticUiButtonsFromScripts(scripts: List<AppExtensionScript>) {
+        val currentDynamic = _uiState.value.injectedUiButtons
+        val enabledIds = scripts.filter { it.enabled }.map { it.id }.toSet()
+        val kept = currentDynamic.filter { it.scriptId in enabledIds }.toMutableList()
+        scripts.filter { it.enabled }.forEach { script ->
+            script.actions.filter { it.type == ScriptActionType.ADD_UI_BUTTON }.forEachIndexed { idx, step ->
+                val label = step.param1.trim().ifBlank { script.name }
+                val placement = DynamicUiButtonPlacement.entries.firstOrNull {
+                    it.name.equals(step.param2.trim(), ignoreCase = true)
+                } ?: DynamicUiButtonPlacement.FLOATING_DOCK
+                val stableId = "static_${script.id}_$idx"
+                if (kept.none { it.id == stableId }) {
+                    kept.add(
+                        InjectedUiButton(
+                            id = stableId,
+                            scriptId = script.id,
+                            label = label,
+                            actionPayload = step.param3.trim(),
+                            placement = placement,
+                            iconTag = script.iconTag
+                        )
+                    )
+                }
+            }
+        }
+        _uiState.update { it.copy(injectedUiButtons = kept) }
+    }
+
+    private fun captureLiveScreenSnapshot(): ScreenViewSnapshot {
+        val st = _uiState.value
+        val screenName = when {
+            st.activeLivePortal != null -> "Live eCourts Portal"
+            st.activeCaseHistory != null -> "Case History: ${st.activeCaseHistory.registrationNumber}"
+            st.activeDrawerDestination != null -> st.activeDrawerDestination.title
+            st.activeTab == AppTab.AI -> "AI Command Center"
+            st.activeTab == AppTab.CASE_STATUS -> "Case Status"
+            st.activeTab == AppTab.CAUSE_LIST -> "Cause List"
+            else -> "My Cases"
+        }
+        val courtHeader = listOf(st.courtTier.label, st.selectedState, st.selectedDistrict, st.selectedComplex, st.selectedCourtHall)
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+
+        val latestAiReply = st.chatMessages.lastOrNull { !it.isUser && !it.isError && it.id != "welcome" }?.text.orEmpty()
+        val causeListRows = st.causeListResults.take(40).joinToString("\n") {
+            "#${it.serialNo} | ${it.caseNumber} | ${it.title} | ${it.stageGroup} | Adv: ${it.advocate}"
+        }
+        val caseStatusSummary = st.caseStatusResults.take(25).joinToString("\n") {
+            "${it.caseNumber} (CNR: ${it.cnrNumber}) | ${it.title} | Next: ${it.nextHearingDate}"
+        }
+        val savedCasesSummary = currentCasesList().take(35).joinToString("\n") {
+            "${it.caseNumber} (CNR: ${it.cnrNumber.orEmpty()}) | ${it.title} | Next: ${it.nextHearingDate.orEmpty()} | ${it.courtComplex.orEmpty()}"
+        }
+        val activeHistoryText = st.activeCaseHistory?.let { h ->
+            "CNR: ${h.cnrNumber} | Case: ${h.registrationNumber} | ${h.title} | Next: ${h.nextHearingDate} | Stage: ${h.caseStage}"
+        }.orEmpty()
+
+        val visibleCombined = buildString {
+            appendLine("Screen: $screenName")
+            if (courtHeader.isNotBlank()) appendLine("Court: $courtHeader")
+            if (activeHistoryText.isNotBlank()) appendLine(activeHistoryText)
+            when (st.activeTab) {
+                AppTab.AI -> {
+                    if (latestAiReply.isNotBlank()) appendLine(latestAiReply.take(2400))
+                    if (savedCasesSummary.isNotBlank()) appendLine(savedCasesSummary.take(1200))
+                }
+                AppTab.CAUSE_LIST -> {
+                    if (causeListRows.isNotBlank()) appendLine(causeListRows)
+                }
+                AppTab.CASE_STATUS -> {
+                    if (caseStatusSummary.isNotBlank()) appendLine(caseStatusSummary)
+                }
+                AppTab.MY_CASES -> {
+                    if (savedCasesSummary.isNotBlank()) appendLine(savedCasesSummary)
+                }
+            }
+        }.trim()
+
+        val cnrRegex = Regex("\\b[A-Z]{4}[0-9A-Z]{2}[0-9]{10}\\b")
+        val caseNumRegex = Regex("\\b[A-Z]{1,6}(?:\\s?[A-Z]{1,4})?[/\\-]\\d{1,6}[/\\-]\\d{4}\\b")
+        val dateRegex = Regex("\\b(?:\\d{4}-\\d{2}-\\d{2}|\\d{2}-\\d{2}-\\d{4}|\\d{2}/\\d{2}/\\d{4})\\b")
+
+        val cnrs = cnrRegex.findAll(visibleCombined.uppercase()).map { it.value }.distinct().take(20).toList()
+        val caseNums = caseNumRegex.findAll(visibleCombined.uppercase()).map { it.value }.distinct().take(30).toList()
+        val dates = dateRegex.findAll(visibleCombined).map { it.value }.distinct().take(20).toList()
+        val parties = buildList {
+            st.activeCaseHistory?.let { if (it.title.isNotBlank()) add(it.title) }
+            st.causeListResults.take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
+            st.caseStatusResults.take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
+            currentCasesList().take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
+        }.distinct().take(20)
+
+        return ScreenViewSnapshot(
+            activeScreenName = screenName,
+            activeTabName = st.activeTab.name,
+            courtHeader = courtHeader,
+            visibleText = visibleCombined,
+            cnrNumbers = cnrs,
+            caseNumbers = caseNums,
+            dates = dates,
+            parties = parties,
+            causeListSummary = causeListRows,
+            latestAiReply = latestAiReply.take(1800)
+        )
+    }
+
+    private fun selectFromScreenSnapshot(snapshot: ScreenViewSnapshot, rawSelector: String): String {
+        val sel = rawSelector.trim()
+        val upper = sel.uppercase()
+        return when {
+            upper == "CNR_NUMBERS" || upper == "CNR" -> snapshot.cnrNumbers.joinToString(", ").ifBlank { "None on screen" }
+            upper == "CASE_NUMBERS" || upper == "CASES" -> snapshot.caseNumbers.joinToString(", ").ifBlank { "None on screen" }
+            upper == "NEXT_DATES" || upper == "DATES" -> snapshot.dates.joinToString(", ").ifBlank { "None on screen" }
+            upper == "PARTIES" -> snapshot.parties.joinToString("; ").ifBlank { "None on screen" }
+            upper == "CAUSE_LIST_ROWS" || upper == "CAUSE_LIST" -> snapshot.causeListSummary.ifBlank { "No cause list loaded" }
+            upper == "LATEST_AI_REPLY" || upper == "AI_REPLY" -> snapshot.latestAiReply.ifBlank { "No AI reply yet" }
+            upper == "ALL_TEXT" || upper.isBlank() -> snapshot.visibleText.take(1600)
+            upper.startsWith("REGEX:") -> {
+                val pattern = sel.substringAfter(":").trim()
+                runCatching {
+                    Regex(pattern, RegexOption.IGNORE_CASE)
+                        .findAll(snapshot.visibleText)
+                        .map { it.value }
+                        .distinct()
+                        .take(20)
+                        .joinToString(", ")
+                }.getOrDefault("").ifBlank { "No regex match" }
+            }
+            upper.startsWith("CONTAINS:") -> {
+                val kw = sel.substringAfter(":").trim()
+                snapshot.visibleText.lines()
+                    .filter { it.contains(kw, ignoreCase = true) }
+                    .take(12)
+                    .joinToString("\n")
+                    .ifBlank { "No lines containing '$kw'" }
+            }
+            else -> {
+                // Smart keyword line selector
+                snapshot.visibleText.lines()
+                    .filter { it.contains(sel, ignoreCase = true) }
+                    .take(10)
+                    .joinToString("\n")
+                    .ifBlank { "No match for '$sel'" }
+            }
+        }
+    }
+
+    private fun buildScreenTemplateVars(snapshot: ScreenViewSnapshot): Map<String, String> = mapOf(
+        "screen_name" to snapshot.activeScreenName,
+        "screen_tab" to snapshot.activeTabName,
+        "screen_text" to snapshot.visibleText.take(1500),
+        "screen_cnrs" to snapshot.cnrNumbers.joinToString(", "),
+        "screen_cases" to snapshot.caseNumbers.joinToString(", "),
+        "screen_dates" to snapshot.dates.joinToString(", "),
+        "screen_selected" to snapshot.cnrNumbers.ifEmpty { snapshot.caseNumbers }.joinToString(", ")
+    )
+
+    private fun evaluateScriptCondition(
+        conditionRaw: String,
+        vars: Map<String, String>,
+        snapshot: ScreenViewSnapshot
+    ): Boolean {
+        val cond = conditionRaw.trim()
+        if (cond.isBlank()) return true
+        val resolved = resolveScriptTemplate(cond, vars)
+        val lower = resolved.lowercase()
+
+        // Support: screen contains 'keyword'
+        val containsMatch = Regex("""(?:screen|text)\s+contains\s+['"](.+?)['"]""", RegexOption.IGNORE_CASE).find(resolved)
+        if (containsMatch != null) {
+            val needle = containsMatch.groupValues[1]
+            return snapshot.visibleText.contains(needle, ignoreCase = true)
+        }
+        // Support: tab == 'CAUSE_LIST'
+        val eqMatch = Regex("""(\w+)\s*==\s*['"]?([^'"]+)['"]?""").find(resolved)
+        if (eqMatch != null) {
+            val lhs = when (eqMatch.groupValues[1].lowercase()) {
+                "tab" -> snapshot.activeTabName
+                "screen" -> snapshot.activeScreenName
+                "tier" -> _uiState.value.courtTier.name
+                else -> vars[eqMatch.groupValues[1]] ?: ""
+            }
+            return lhs.equals(eqMatch.groupValues[2].trim(), ignoreCase = true)
+        }
+        // Support numeric comparisons: saved_count > 0, cause_list_count >= 1
+        val numMatch = Regex("""(\w+)\s*(>=|<=|>|<)\s*(\d+)""").find(resolved)
+        if (numMatch != null) {
+            val key = numMatch.groupValues[1].lowercase()
+            val op = numMatch.groupValues[2]
+            val rhs = numMatch.groupValues[3].toIntOrNull() ?: 0
+            val lhs = when (key) {
+                "saved_count" -> currentCasesList().size
+                "cause_list_count" -> _uiState.value.causeListResults.size
+                "cnr_count" -> snapshot.cnrNumbers.size
+                "case_count" -> snapshot.caseNumbers.size
+                else -> vars[key]?.toIntOrNull() ?: 0
+            }
+            return when (op) {
+                ">" -> lhs > rhs
+                ">=" -> lhs >= rhs
+                "<" -> lhs < rhs
+                "<=" -> lhs <= rhs
+                else -> true
+            }
+        }
+        // Fallback: plain keyword presence on screen
+        return snapshot.visibleText.lowercase().contains(lower)
+    }
+
+    /**
+     * Sandboxed multi-line custom script DSL interpreter.
+     * Supports variables (`let x = ...`), string concatenation (`+`), `if (contains(a, b)) { ... }`,
+     * live screen inspection (`screen.read()`, `screen.select(...)`, `screen.count(...)`),
+     * dynamic UI buttons (`ui.addButton(...)`, `ui.toast(...)`), navigation, memory, reminders, settings, and AI calls.
+     */
+    private fun executeCustomScriptCode(
+        code: String,
+        vars: MutableMap<String, String>,
+        snapshot: ScreenViewSnapshot,
+        script: AppExtensionScript,
+        context: Context?,
+        allowAiPromptDispatch: Boolean
+    ): List<String> {
+        val outcomes = mutableListOf<String>()
+        val env = LinkedHashMap<String, String>(vars)
+        env["screen_name"] = snapshot.activeScreenName
+        env["screen_text"] = snapshot.visibleText.take(1500)
+
+        fun evalExpr(exprRaw: String): String {
+            val expr = exprRaw.trim()
+            if (expr.isBlank()) return ""
+            // Handle '+' string concatenation outside quotes
+            val parts = splitTopLevelPlus(expr)
+            if (parts.size > 1) {
+                return parts.joinToString("") { evalExpr(it) }
+            }
+            if ((expr.startsWith("\"") && expr.endsWith("\"")) || (expr.startsWith("'") && expr.endsWith("'"))) {
+                return resolveScriptTemplate(expr.substring(1, expr.length - 1), env)
+            }
+            if (expr.startsWith("screen.read(", ignoreCase = true) && expr.endsWith(")")) {
+                return snapshot.visibleText.take(1500)
+            }
+            if (expr.startsWith("screen.select(", ignoreCase = true) && expr.endsWith(")")) {
+                val arg = evalExpr(expr.substringAfter("(").substringBeforeLast(")"))
+                return selectFromScreenSnapshot(snapshot, arg)
+            }
+            if (expr.startsWith("screen.count(", ignoreCase = true) && expr.endsWith(")")) {
+                val arg = evalExpr(expr.substringAfter("(").substringBeforeLast(")")).uppercase()
+                return when (arg) {
+                    "CNR", "CNR_NUMBERS" -> snapshot.cnrNumbers.size.toString()
+                    "CASES", "CASE_NUMBERS" -> snapshot.caseNumbers.size.toString()
+                    "CAUSE_LIST" -> _uiState.value.causeListResults.size.toString()
+                    "SAVED", "SAVED_CASES" -> currentCasesList().size.toString()
+                    else -> snapshot.visibleText.lines().count { it.contains(arg, ignoreCase = true) }.toString()
+                }
+            }
+            return env[expr] ?: resolveScriptTemplate(expr, env)
+        }
+
+        fun splitArgs(argListRaw: String): List<String> {
+            val args = mutableListOf<String>()
+            val cur = StringBuilder()
+            var inQuote: Char? = null
+            var depth = 0
+            for (ch in argListRaw) {
+                when {
+                    inQuote != null -> {
+                        cur.append(ch)
+                        if (ch == inQuote) inQuote = null
+                    }
+                    ch == '"' || ch == '\'' -> {
+                        inQuote = ch
+                        cur.append(ch)
+                    }
+                    ch == '(' -> {
+                        depth++
+                        cur.append(ch)
+                    }
+                    ch == ')' -> {
+                        depth = (depth - 1).coerceAtLeast(0)
+                        cur.append(ch)
+                    }
+                    ch == ',' && depth == 0 -> {
+                        args.add(cur.toString().trim())
+                        cur.clear()
+                    }
+                    else -> cur.append(ch)
+                }
+            }
+            if (cur.isNotEmpty()) args.add(cur.toString().trim())
+            return args
+        }
+
+        val lines = code.replace(";", "\n").lines().map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("//") }
+        var skipDepth = 0
+        for (line in lines) {
+            if (line == "}") {
+                if (skipDepth > 0) skipDepth--
+                continue
+            }
+            if (skipDepth > 0) {
+                if (line.endsWith("{")) skipDepth++
+                continue
+            }
+            if (line.startsWith("if", ignoreCase = true) && line.contains("(") && line.contains(")")) {
+                val condInner = line.substringAfter("(").substringBeforeLast(")").trim()
+                val passes = when {
+                    condInner.startsWith("contains(", ignoreCase = true) && condInner.endsWith(")") -> {
+                        val a = splitArgs(condInner.substringAfter("(").substringBeforeLast(")"))
+                        a.size >= 2 && evalExpr(a[0]).contains(evalExpr(a[1]), ignoreCase = true)
+                    }
+                    condInner.contains(">") -> {
+                        val l = evalExpr(condInner.substringBefore(">")).toIntOrNull() ?: 0
+                        val r = evalExpr(condInner.substringAfter(">")).toIntOrNull() ?: 0
+                        l > r
+                    }
+                    condInner.contains("==") -> {
+                        evalExpr(condInner.substringBefore("==")).equals(evalExpr(condInner.substringAfter("==")), ignoreCase = true)
+                    }
+                    else -> evaluateScriptCondition(condInner, env, snapshot)
+                }
+                if (!passes) skipDepth = 1
+                continue
+            }
+            if (line.startsWith("let ", ignoreCase = true) && line.contains("=")) {
+                val varName = line.removePrefix("let ").substringBefore("=").trim()
+                val rhs = line.substringAfter("=").trim()
+                val value = evalExpr(rhs)
+                env[varName] = value
+                vars[varName] = value
+                continue
+            }
+            val callName = line.substringBefore("(").trim().lowercase()
+            val argText = if (line.contains("(") && line.endsWith(")")) {
+                line.substringAfter("(").substringBeforeLast(")")
+            } else ""
+            val args = splitArgs(argText).map { evalExpr(it) }
+
+            when (callName) {
+                "ui.toast", "alert", "log" -> {
+                    val msg = args.firstOrNull().orEmpty()
+                    if (msg.isNotBlank()) {
+                        if (callName != "log") showMessage(msg)
+                        outcomes.add(msg.take(64))
+                    }
+                }
+                "ui.addbutton" -> {
+                    val label = args.getOrNull(0).orEmpty().ifBlank { script.name }
+                    val placementStr = args.getOrNull(1).orEmpty()
+                    val payload = args.getOrNull(2).orEmpty()
+                    val placement = DynamicUiButtonPlacement.entries.firstOrNull {
+                        it.name.equals(placementStr, ignoreCase = true)
+                    } ?: DynamicUiButtonPlacement.FLOATING_DOCK
+                    val newBtn = InjectedUiButton(
+                        id = "dyn_${script.id}_${label.lowercase().hashCode()}",
+                        scriptId = script.id,
+                        label = label,
+                        actionPayload = payload,
+                        placement = placement,
+                        iconTag = script.iconTag
+                    )
+                    _uiState.update { st ->
+                        val filtered = st.injectedUiButtons.filterNot { it.id == newBtn.id }
+                        st.copy(injectedUiButtons = filtered + newBtn)
+                    }
+                    outcomes.add("Added UI button '$label'")
+                }
+                "ui.removebuttons" -> {
+                    _uiState.update { st ->
+                        st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.scriptId == script.id })
+                    }
+                    outcomes.add("Cleared script UI buttons")
+                }
+                "ai.ask" -> {
+                    val prompt = args.firstOrNull().orEmpty()
+                    if (allowAiPromptDispatch && prompt.isNotBlank()) {
+                        _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+                        sendAiPrompt(prompt, context)
+                        outcomes.add("Dispatched AI task")
+                    }
+                }
+                "nav.go" -> {
+                    val tab = AppTab.entries.firstOrNull { it.name.equals(args.firstOrNull().orEmpty(), ignoreCase = true) }
+                    if (tab != null) {
+                        _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
+                        outcomes.add("Opened ${tab.name}")
+                    }
+                }
+                "court.tier" -> {
+                    val tier = parseCourtTier(args.firstOrNull().orEmpty())
+                    switchCourtTier(tier)
+                    outcomes.add("Tier: ${tier.label}")
+                }
+                "memory.save" -> {
+                    val title = args.getOrNull(0).orEmpty().ifBlank { script.name }
+                    val content = args.getOrNull(1).orEmpty().ifBlank { title }
+                    addOrUpdateAiMemory(title = title, content = content, category = AiMemoryCategory.WORKFLOW, source = "AUTO")
+                    outcomes.add("Saved memory '$title'")
+                }
+                "reminder.add" -> {
+                    val title = args.getOrNull(0).orEmpty()
+                    val dateRaw = args.getOrNull(1).orEmpty()
+                    val timeRaw = args.getOrNull(2).orEmpty().ifBlank { "09:00" }
+                    val today = LocalDate.now()
+                    val dateIso = when (dateRaw.uppercase()) {
+                        "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        else -> parseFlexibleIsoDate(dateRaw) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                    }
+                    if (title.isNotBlank()) {
+                        saveReminder(title = title, dateIso = dateIso, timeText = normalizeReminderTime24h(timeRaw), notes = "Script: ${script.name}")
+                        outcomes.add("Reminder set ($dateIso)")
+                    }
+                }
+                "setting.set" -> {
+                    val key = args.getOrNull(0).orEmpty()
+                    val flag = args.getOrNull(1).equals("true", ignoreCase = true)
+                    if (key.isNotBlank()) {
+                        toggleAppSettingByKey(key, flag)
+                        outcomes.add("Set $key=$flag")
+                    }
+                }
+            }
+        }
+        return outcomes
+    }
+
+    private fun splitTopLevelPlus(expr: String): List<String> {
+        val parts = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQuote: Char? = null
+        var depth = 0
+        for (ch in expr) {
+            when {
+                inQuote != null -> {
+                    cur.append(ch)
+                    if (ch == inQuote) inQuote = null
+                }
+                ch == '"' || ch == '\'' -> {
+                    inQuote = ch
+                    cur.append(ch)
+                }
+                ch == '(' -> {
+                    depth++
+                    cur.append(ch)
+                }
+                ch == ')' -> {
+                    depth = (depth - 1).coerceAtLeast(0)
+                    cur.append(ch)
+                }
+                ch == '+' && depth == 0 -> {
+                    parts.add(cur.toString().trim())
+                    cur.clear()
+                }
+                else -> cur.append(ch)
+            }
+        }
+        if (cur.isNotEmpty()) parts.add(cur.toString().trim())
+        return parts
     }
 
     fun generateAndInstallAppScriptWithAi(userGoal: String, context: Context? = null) {
@@ -8325,7 +8848,6 @@ class ECourtsViewModel(
                         showMessage("Gemini created & installed script \"${installed.name}\"!")
                     }
                     .onFailure {
-                        // Safe deterministic fallback if model returned non-JSON text
                         val fallback = AppExtensionScript(
                             name = cleanGoal.take(36),
                             description = cleanGoal,
@@ -8364,14 +8886,35 @@ class ECourtsViewModel(
     ) {
         val st = _uiState.value
         if (!st.appConfig.appScriptsEngineEnabled) return
-        val matching = st.appScripts.filter { it.enabled && it.trigger == event }
+        if (event == ScriptTriggerEvent.ON_APP_LAUNCH) {
+            syncStaticUiButtonsFromScripts(st.appScripts)
+        }
+        val snapshot = captureLiveScreenSnapshot()
+        _uiState.update { it.copy(lastScreenSnapshot = snapshot) }
+        val mergedVars = buildScreenTemplateVars(snapshot) + vars
+
+        val candidateEvents = buildList {
+            add(event)
+            if (event == ScriptTriggerEvent.ON_TAB_SWITCH || event == ScriptTriggerEvent.ON_CAUSE_LIST_LOADED) {
+                add(ScriptTriggerEvent.ON_SCREEN_CHANGE)
+                add(ScriptTriggerEvent.ON_TEXT_MATCH_ON_SCREEN)
+            }
+        }
+
+        val matching = st.appScripts.filter { script ->
+            script.enabled &&
+                script.trigger in candidateEvents &&
+                evaluateScriptCondition(script.conditionExpression, mergedVars, snapshot)
+        }
         if (matching.isEmpty()) return
         matching.forEach { script ->
             executeSingleAppScript(
                 script = script,
-                extraVars = vars,
+                extraVars = mergedVars,
                 context = context ?: appContext,
-                allowAiPromptDispatch = event != ScriptTriggerEvent.ON_AFTER_AI_RESPONSE && event != ScriptTriggerEvent.ON_BEFORE_AI_PROMPT
+                allowAiPromptDispatch = event != ScriptTriggerEvent.ON_AFTER_AI_RESPONSE &&
+                    event != ScriptTriggerEvent.ON_BEFORE_AI_PROMPT &&
+                    script.trigger != ScriptTriggerEvent.ON_SCREEN_CHANGE
             )
         }
     }
@@ -8406,14 +8949,58 @@ class ECourtsViewModel(
         context: Context?,
         allowAiPromptDispatch: Boolean
     ): String {
+        val snapshot = captureLiveScreenSnapshot()
+        _uiState.update { it.copy(lastScreenSnapshot = snapshot) }
+        val runtimeVars = (buildScreenTemplateVars(snapshot) + extraVars).toMutableMap()
         val outcomes = mutableListOf<String>()
         var allOk = true
+
+        // 1. Execute visual Action Steps
         for (step in script.actions) {
-            val p1 = resolveScriptTemplate(step.param1, extraVars).trim()
-            val p2 = resolveScriptTemplate(step.param2, extraVars).trim()
-            val p3 = resolveScriptTemplate(step.param3, extraVars).trim()
+            val p1 = resolveScriptTemplate(step.param1, runtimeVars).trim()
+            val p2 = resolveScriptTemplate(step.param2, runtimeVars).trim()
+            val p3 = resolveScriptTemplate(step.param3, runtimeVars).trim()
             runCatching {
                 when (step.type) {
+                    ScriptActionType.READ_SCREEN_SELECT -> {
+                        val selected = selectFromScreenSnapshot(snapshot, p1.ifBlank { "CNR_NUMBERS" })
+                        val outKey = p2.ifBlank { "screen_selected" }
+                        runtimeVars[outKey] = selected
+                        runtimeVars["screen_selected"] = selected
+                        outcomes.add("Selected $outKey: ${selected.take(36)}")
+                    }
+                    ScriptActionType.RUN_CUSTOM_CODE -> {
+                        if (p1.isNotBlank()) {
+                            outcomes.addAll(
+                                executeCustomScriptCode(
+                                    code = p1,
+                                    vars = runtimeVars,
+                                    snapshot = snapshot,
+                                    script = script,
+                                    context = context,
+                                    allowAiPromptDispatch = allowAiPromptDispatch
+                                )
+                            )
+                        }
+                    }
+                    ScriptActionType.ADD_UI_BUTTON -> {
+                        val btnLabel = p1.ifBlank { script.name }
+                        val placement = DynamicUiButtonPlacement.entries.firstOrNull {
+                            it.name.equals(p2, ignoreCase = true)
+                        } ?: DynamicUiButtonPlacement.FLOATING_DOCK
+                        val btn = InjectedUiButton(
+                            id = "step_${script.id}_${btnLabel.lowercase().hashCode()}",
+                            scriptId = script.id,
+                            label = btnLabel,
+                            actionPayload = p3,
+                            placement = placement,
+                            iconTag = script.iconTag
+                        )
+                        _uiState.update { st ->
+                            st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.id == btn.id } + btn)
+                        }
+                        outcomes.add("Added UI button '$btnLabel'")
+                    }
                     ScriptActionType.RUN_AI_PROMPT -> {
                         if (allowAiPromptDispatch && p1.isNotBlank()) {
                             _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
@@ -8432,7 +9019,7 @@ class ECourtsViewModel(
                             "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
                             "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
                             "HEARING_MINUS_1" -> {
-                                val hRaw = extraVars["hearing_date"].orEmpty().trim()
+                                val hRaw = runtimeVars["hearing_date"].orEmpty().trim()
                                 val parsed = runCatching { LocalDate.parse(hRaw, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
                                 val minusOne = parsed?.minusDays(1)
                                 when {
@@ -8500,6 +9087,25 @@ class ECourtsViewModel(
             }.onFailure { err ->
                 allOk = false
                 outcomes.add("Err: ${err.localizedMessage ?: "failed"}")
+            }
+        }
+
+        // 2. Execute top-level Custom Script DSL Code if defined on the script
+        if (script.customCode.isNotBlank()) {
+            runCatching {
+                outcomes.addAll(
+                    executeCustomScriptCode(
+                        code = script.customCode,
+                        vars = runtimeVars,
+                        snapshot = snapshot,
+                        script = script,
+                        context = context,
+                        allowAiPromptDispatch = allowAiPromptDispatch
+                    )
+                )
+            }.onFailure { err ->
+                allOk = false
+                outcomes.add("Code err: ${err.localizedMessage ?: "failed"}")
             }
         }
 

@@ -1459,20 +1459,22 @@ class AiCourtController(
         liveContextSummary: String
     ): String {
         val promptText = """
-            Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts Engine.
+            Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts & Extensions Engine.
             Return ONLY raw JSON (no markdown fences, no commentary) matching this exact schema:
             {
               "name": "Short Extension Name",
               "description": "1-sentence description",
-              "trigger": "MANUAL_QUICK_BUTTON | ON_APP_LAUNCH | ON_TAB_SWITCH | ON_BEFORE_AI_PROMPT | ON_AFTER_AI_RESPONSE | ON_CASE_SAVED | ON_CAUSE_LIST_LOADED | ON_CIVIL_CRIMINAL_SWITCH",
+              "trigger": "MANUAL_QUICK_BUTTON | ON_APP_LAUNCH | ON_TAB_SWITCH | ON_BEFORE_AI_PROMPT | ON_AFTER_AI_RESPONSE | ON_CASE_SAVED | ON_CAUSE_LIST_LOADED | ON_CIVIL_CRIMINAL_SWITCH | ON_SCREEN_CHANGE | ON_TEXT_MATCH_ON_SCREEN | ON_TIMER_INTERVAL",
+              "conditionExpression": "optional condition filter, e.g. screen contains 'Bail' OR tab == 'CAUSE_LIST' OR saved_count > 0",
+              "customCode": "optional multi-line sandboxed script DSL using: let x = screen.select(\"CNR_NUMBERS\" | \"CASE_NUMBERS\" | \"NEXT_DATES\" | \"PARTIES\" | \"CAUSE_LIST_ROWS\" | \"LATEST_AI_REPLY\" | \"ALL_TEXT\" | \"REGEX:...\"); if (contains(x, \"...\")) { ... }; ui.addButton(\"Label\", \"FLOATING_DOCK | AI_QUICK_BAR | SCREEN_HEADER\", \"prompt or code\"); ui.toast(\"...\"); ai.ask(\"...\"); nav.go(\"AI | CASE_STATUS | CAUSE_LIST | MY_CASES\"); court.tier(\"DISTRICT_COURT | HIGH_COURT\"); memory.save(\"Title\", x); reminder.add(\"Title\", \"TOMORROW\", \"09:00\"); setting.set(\"key\", true); log(\"...\")",
               "enabled": true,
               "iconTag": "bolt | alarm | radar | brief | translate | draft",
               "actions": [
                 {
-                  "type": "RUN_AI_PROMPT | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST",
-                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{case_number}}, {{case_title}}, {{hearing_date}}, {{saved_count}}, {{list_type}}, {{cause_list_count}})",
-                  "param2": "optional secondary value",
-                  "param3": "optional tertiary value (e.g. 09:00 for reminder time)"
+                  "type": "RUN_AI_PROMPT | RUN_CUSTOM_CODE | READ_SCREEN_SELECT | ADD_UI_BUTTON | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST",
+                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{screen_name}}, {{screen_selected}}, {{screen_text}}, {{case_number}}, {{case_title}}, {{hearing_date}}, {{saved_count}}, {{list_type}}, {{cause_list_count}})",
+                  "param2": "optional secondary value (e.g. FLOATING_DOCK / AI_QUICK_BAR for ADD_UI_BUTTON, or variable name for READ_SCREEN_SELECT)",
+                  "param3": "optional tertiary value (e.g. button action payload for ADD_UI_BUTTON, or 09:00 for reminder time)"
                 }
               ]
             }

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -94,7 +96,10 @@ import com.example.data.AiPersonaStyle
 import com.example.data.AppCustomizationConfig
 import com.example.data.AppExtensionScript
 import com.example.data.DrawerDestination
+import com.example.data.DynamicUiButtonPlacement
+import com.example.data.InjectedUiButton
 import com.example.data.LiveDebugTelemetry
+import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptActionStep
 import com.example.data.ScriptActionType
 import com.example.data.ScriptExecutionLog
@@ -1132,7 +1137,9 @@ fun AppScriptsStudioContent(
     onDeleteScript: (String) -> Unit,
     onGenerateScriptWithAi: (String) -> Unit,
     onClearLogs: () -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    screenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot(),
+    onInspectLiveScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ecColors = LocalECourtsColors.current
@@ -1141,6 +1148,7 @@ fun AppScriptsStudioContent(
     var editingScript by remember { mutableStateOf<AppExtensionScript?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportJsonDialog by remember { mutableStateOf(false) }
+    var showScreenInspectorDialog by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
 
     val timeFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
@@ -1366,7 +1374,7 @@ fun AppScriptsStudioContent(
                             ) {
                                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("New Script", fontWeight = FontWeight.SemiBold)
+                                Text("New Script", fontWeight = FontWeight.SemiBold, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -1378,8 +1386,30 @@ fun AppScriptsStudioContent(
                             ) {
                                 Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Import JSON", fontWeight = FontWeight.SemiBold)
+                                Text("Import JSON", fontWeight = FontWeight.SemiBold, maxLines = 1)
                             }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onInspectLiveScreen()
+                                showScreenInspectorDialog = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Visibility,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Inspect Live Screen View & Selectors",
+                                fontWeight = FontWeight.Bold,
+                                color = if (ecColors.isDark) CyanHighlight else RoyalBlue
+                            )
                         }
                     }
                 }
@@ -1700,6 +1730,59 @@ fun AppScriptsStudioContent(
             }
         )
     }
+
+    if (showScreenInspectorDialog) {
+        AlertDialog(
+            onDismissRequest = { showScreenInspectorDialog = false },
+            title = { Text("Live Screen Inspector", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Screen: ${screenSnapshot.activeScreenName} (${screenSnapshot.activeTabName})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = RoyalBlue
+                    )
+                    Text(
+                        text = "Detected CNRs (${screenSnapshot.cnrNumbers.size}): ${screenSnapshot.cnrNumbers.joinToString(", ").ifBlank { "None" }}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Case Numbers (${screenSnapshot.caseNumbers.size}): ${screenSnapshot.caseNumbers.joinToString(", ").ifBlank { "None" }}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Dates (${screenSnapshot.dates.size}): ${screenSnapshot.dates.joinToString(", ").ifBlank { "None" }}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = "Readable Screen Text Preview:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = screenSnapshot.visibleText.take(900).ifBlank { "No text captured yet." },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onInspectLiveScreen()
+                    onNotify("Refreshed live screen snapshot.")
+                }) {
+                    Text("Refresh Scan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showScreenInspectorDialog = false }) { Text("Close") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1708,10 +1791,12 @@ private fun ScriptEditorDialog(
     onDismiss: () -> Unit,
     onSave: (AppExtensionScript) -> Unit
 ) {
-    var modeTab by remember { mutableStateOf(0) } // 0 = Visual Builder, 1 = Raw JSON
+    var modeTab by remember { mutableStateOf(0) } // 0 = Visual Builder, 1 = Custom Code, 2 = Raw JSON
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
     var trigger by remember { mutableStateOf(initial?.trigger ?: ScriptTriggerEvent.MANUAL_QUICK_BUTTON) }
+    var conditionExpression by remember { mutableStateOf(initial?.conditionExpression.orEmpty()) }
+    var customCode by remember { mutableStateOf(initial?.customCode.orEmpty()) }
     val steps = remember {
         mutableStateListOf<ScriptActionStep>().apply {
             if (initial != null && initial.actions.isNotEmpty()) {
@@ -1756,20 +1841,24 @@ private fun ScriptEditorDialog(
                     fontWeight = FontWeight.ExtraBold
                 )
 
-                // Visual Builder vs Raw JSON tabs
+                // Visual Builder vs Custom Code vs Raw JSON tabs
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MemoryFilterChip(
                         label = "Visual Builder",
                         selected = modeTab == 0,
                         onClick = {
-                            if (modeTab == 1) {
+                            if (modeTab == 2) {
                                 parseAppExtensionScriptJson(rawJson).onSuccess { parsed ->
                                     name = parsed.name
                                     description = parsed.description
                                     trigger = parsed.trigger
+                                    conditionExpression = parsed.conditionExpression
+                                    customCode = parsed.customCode
                                     steps.clear()
                                     steps.addAll(parsed.actions)
                                     jsonError = null
@@ -1777,25 +1866,52 @@ private fun ScriptEditorDialog(
                                 }.onFailure { err ->
                                     jsonError = err.localizedMessage ?: "Invalid JSON"
                                 }
+                            } else {
+                                modeTab = 0
+                            }
+                        }
+                    )
+                    MemoryFilterChip(
+                        label = "Custom Code",
+                        selected = modeTab == 1,
+                        onClick = {
+                            if (modeTab == 2) {
+                                parseAppExtensionScriptJson(rawJson).onSuccess { parsed ->
+                                    name = parsed.name
+                                    description = parsed.description
+                                    trigger = parsed.trigger
+                                    conditionExpression = parsed.conditionExpression
+                                    customCode = parsed.customCode
+                                    steps.clear()
+                                    steps.addAll(parsed.actions)
+                                    jsonError = null
+                                    modeTab = 1
+                                }.onFailure { err ->
+                                    jsonError = err.localizedMessage ?: "Invalid JSON"
+                                }
+                            } else {
+                                modeTab = 1
                             }
                         }
                     )
                     MemoryFilterChip(
                         label = "Raw JSON",
-                        selected = modeTab == 1,
+                        selected = modeTab == 2,
                         onClick = {
                             val current = AppExtensionScript(
                                 id = initial?.id ?: UUID.randomUUID().toString(),
                                 name = name.ifBlank { "Custom App Script" },
                                 description = description.ifBlank { "Custom automation script." },
                                 trigger = trigger,
+                                conditionExpression = conditionExpression.trim(),
+                                customCode = customCode.trim(),
                                 actions = steps.toList(),
                                 enabled = initial?.enabled ?: true,
                                 isBuiltIn = initial?.isBuiltIn ?: false
                             )
                             rawJson = current.toJsonObject().toString(2)
                             jsonError = null
-                            modeTab = 1
+                            modeTab = 2
                         }
                     )
                 }
@@ -1844,6 +1960,14 @@ private fun ScriptEditorDialog(
                             text = trigger.description,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = conditionExpression,
+                            onValueChange = { conditionExpression = it },
+                            label = { Text("Auto-Trigger Condition (optional)") },
+                            placeholder = { Text("e.g. screen contains 'Bail'  OR  tab == 'CAUSE_LIST'") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
 
                         HorizontalDivider()
@@ -1943,7 +2067,48 @@ private fun ScriptEditorDialog(
                         }
 
                         Text(
-                            text = "Variables: {{today}}, {{state}}, {{district}}, {{court}}, {{case_number}}, {{case_title}}, {{list_type}}, {{saved_count}}, {{cause_list_count}}",
+                            text = "Variables: {{today}}, {{court}}, {{screen_name}}, {{screen_selected}}, {{screen_cnrs}}, {{screen_cases}}, {{screen_dates}}, {{saved_count}}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (modeTab == 1) {
+                        Text(
+                            text = "Write Custom Script Code (runs automatically on trigger or tap):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "Read CNRs" to "let cnrs = screen.select(\"CNR_NUMBERS\")\n",
+                                "Add UI Button" to "ui.addButton(\"Quick Scan\", \"FLOATING_DOCK\", \"let c = screen.select(\\\"CASE_NUMBERS\\\"); ui.toast(c)\")\n",
+                                "If Match" to "if (contains(screen.read(), \"Bail\")) {\n  ui.toast(\"Bail case detected on screen!\")\n}\n",
+                                "Ask AI" to "ai.ask(\"Analyze these screen items: \" + screen.select(\"CASE_NUMBERS\"))\n"
+                            ).forEach { (chipLabel, snippet) ->
+                                MemoryFilterChip(
+                                    label = "+ $chipLabel",
+                                    selected = false,
+                                    onClick = { customCode = (customCode + "\n" + snippet).trimStart() }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = customCode,
+                            onValueChange = { customCode = it },
+                            placeholder = {
+                                Text("let cnrs = screen.select(\"CNR_NUMBERS\")\nui.addButton(\"Analyze\", \"FLOATING_DOCK\", \"ai.ask('Check ' + screen.select('CNR_NUMBERS'))\")\nui.toast(\"Found: \" + cnrs)")
+                            },
+                            minLines = 10,
+                            maxLines = 16,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "Supported commands: let x = screen.select(\"CNR_NUMBERS\"|\"CASE_NUMBERS\"|\"NEXT_DATES\"|\"PARTIES\"|\"REGEX:...\"), screen.read(), screen.count(...), if (contains(a, b)) { ... }, ui.addButton(label, placement, code), ui.toast(msg), ai.ask(prompt), nav.go(tab), memory.save(k, v), reminder.add(title, date, time), setting.set(key, true/false)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1978,7 +2143,7 @@ private fun ScriptEditorDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            if (modeTab == 1) {
+                            if (modeTab == 2) {
                                 parseAppExtensionScriptJson(rawJson).onSuccess { parsed ->
                                     onSave(parsed.copy(id = initial?.id ?: parsed.id))
                                 }.onFailure { err ->
@@ -1991,6 +2156,8 @@ private fun ScriptEditorDialog(
                                         name = name.trim().ifBlank { "Custom App Script" },
                                         description = description.trim().ifBlank { "Custom automation extension." },
                                         trigger = trigger,
+                                        conditionExpression = conditionExpression.trim(),
+                                        customCode = customCode.trim(),
                                         actions = steps.toList(),
                                         enabled = initial?.enabled ?: true,
                                         isBuiltIn = initial?.isBuiltIn ?: false,
@@ -2004,6 +2171,74 @@ private fun ScriptEditorDialog(
                     ) {
                         Text("Save Script", fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 3B. DYNAMIC SCRIPT-INJECTED UI BUTTONS FLOATING DOCK
+// ═══════════════════════════════════════════════════════════════════════════════
+
+@Composable
+fun InjectedUiButtonsDock(
+    buttons: List<InjectedUiButton>,
+    onTriggerButton: (String) -> Unit,
+    onRemoveButton: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dockButtons = remember(buttons) {
+        buttons.filter {
+            it.placement == DynamicUiButtonPlacement.FLOATING_DOCK ||
+                it.placement == DynamicUiButtonPlacement.SCREEN_HEADER
+        }
+    }
+    if (dockButtons.isEmpty()) return
+
+    LazyRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("injected_ui_buttons_dock"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(dockButtons, key = { it.id }) { btn ->
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xEB071F52),
+                border = BorderStroke(1.2.dp, CyanHighlight.copy(alpha = 0.8f)),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clickable { onTriggerButton(btn.id) }
+                        .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = CyanHighlight,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = btn.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = PureWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Remove custom button",
+                        tint = PureWhite.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clickable { onRemoveButton(btn.id) }
+                    )
                 }
             }
         }
