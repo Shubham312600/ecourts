@@ -243,6 +243,42 @@ class LocalSettingsStore(context: Context) {
         return complex to court
     }
 
+    // --- Smart Action Launcher & Adaptive Input Bar Persistence ---
+
+    fun getSmartActionLastType(): String =
+        prefs.getString(KEY_SMART_ACTION_LAST_TYPE, "NONE").orEmpty().ifBlank { "NONE" }
+
+    fun saveSmartActionLastType(actionType: String) {
+        prefs.edit().putString(KEY_SMART_ACTION_LAST_TYPE, actionType.trim().ifBlank { "NONE" }).apply()
+    }
+
+    fun getSmartLauncherAppPackage(): String =
+        prefs.getString(KEY_SMART_LAUNCHER_APP_PKG, "").orEmpty().trim()
+
+    fun getSmartLauncherAppName(): String =
+        prefs.getString(KEY_SMART_LAUNCHER_APP_NAME, "").orEmpty().trim()
+
+    fun saveSmartLauncherApp(packageName: String, appName: String) {
+        prefs.edit()
+            .putString(KEY_SMART_LAUNCHER_APP_PKG, packageName.trim())
+            .putString(KEY_SMART_LAUNCHER_APP_NAME, appName.trim())
+            .apply()
+    }
+
+    fun clearSmartLauncherApp() {
+        prefs.edit()
+            .remove(KEY_SMART_LAUNCHER_APP_PKG)
+            .remove(KEY_SMART_LAUNCHER_APP_NAME)
+            .apply()
+    }
+
+    fun isAiTtsAutoReadEnabled(): Boolean =
+        prefs.getBoolean(KEY_AI_TTS_AUTO_READ, false)
+
+    fun setAiTtsAutoReadEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AI_TTS_AUTO_READ, enabled).apply()
+    }
+
     private fun prefixFor(tier: CourtTier): String =
         if (tier == CourtTier.HIGH_COURT) "hc_" else "dc_"
 
@@ -284,6 +320,12 @@ class LocalSettingsStore(context: Context) {
         private const val KEY_CFG_DEBUG_HUD = "cfg_live_debug_hud"
         private const val KEY_CFG_VERBOSE_SYNC = "cfg_verbose_sync"
         private const val KEY_CFG_SCRIPTS_ENGINE = "cfg_scripts_engine"
+
+        // Smart Action Launcher & Audio Options Keys
+        private const val KEY_SMART_ACTION_LAST_TYPE = "smart_action_last_type"
+        private const val KEY_SMART_LAUNCHER_APP_PKG = "smart_launcher_app_package"
+        private const val KEY_SMART_LAUNCHER_APP_NAME = "smart_launcher_app_name"
+        private const val KEY_AI_TTS_AUTO_READ = "ai_tts_auto_read_enabled"
     }
 }
 

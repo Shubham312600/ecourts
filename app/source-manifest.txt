@@ -44,6 +44,7 @@ com/example/ui/components/JudicialVisuals.kt
 com/example/ui/components/LegalDocumentStudio.kt
 com/example/ui/components/RichAiResponseRenderer.kt
 com/example/ui/components/ScriptExtensionUiComponents.kt
+com/example/ui/components/SmartActionLauncher.kt
 com/example/ui/screens/AdvocateToolsScreens.kt
 com/example/ui/screens/AiAssistantScreen.kt
 com/example/ui/screens/AiLookupInlineCards.kt

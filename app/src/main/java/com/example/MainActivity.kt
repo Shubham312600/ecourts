@@ -870,6 +870,9 @@ private fun AuthenticatedECourtsApp(
                                             onToggleFullScreen = { enabled ->
                                                 isAiChatFullScreen = enabled
                                             },
+                                            onToggleVoiceAutoSend = { enabled ->
+                                                viewModel.saveUserPreferences(preferences.copy(voiceAutoSend = enabled))
+                                            },
                                             voiceTriggerNonce = aiVoiceTriggerNonce
                                         )
 

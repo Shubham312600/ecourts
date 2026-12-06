@@ -8,6 +8,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -117,6 +119,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -155,6 +158,7 @@ import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DriveConnectionState
 import com.example.data.ExecutedAction
+import com.example.data.LocalSettingsStore
 import com.example.data.SavedCase
 import com.example.data.ScriptTriggerEvent
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
@@ -165,15 +169,25 @@ import com.example.network.ECourtsSessionDiagnostics
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.LegalDocumentExporter
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.AdaptiveQuickActionManager
 import com.example.ui.components.AiJudgeState
 import com.example.ui.components.AnimatedAiJudgeCommandStrip
 import com.example.ui.components.AnimatedAiRespondingHeader
 import com.example.ui.components.AnimatedNeuralSendLoader
+import com.example.ui.components.AppLauncherSelectionDialog
 import com.example.ui.components.InlineLegalDocumentPreviewCard
+import com.example.ui.components.InstalledLaunchableApp
 import com.example.ui.components.JudicialAiAvatarBadge
 import com.example.ui.components.JudicialAiThinkingVisualizer
 import com.example.ui.components.JudicialGoldenCrest
@@ -182,6 +196,9 @@ import com.example.ui.components.JudicialWatermarkBackdrop
 import com.example.ui.components.LegalDocumentStudioDialog
 import com.example.ui.components.PulsingLiveDot
 import com.example.ui.components.RichAiResponseContent
+import com.example.ui.components.SmartActionLauncherControl
+import com.example.ui.components.SmartActionType
+import com.example.ui.components.SmartAudioOptionsDialog
 import com.example.ui.components.StaggeredEntranceItem
 import com.example.ui.components.animatedJudicialBorderGlow
 import com.example.ui.components.drawCourtDomeArchitecture
@@ -304,7 +321,8 @@ fun AiAssistantScreen(
     onRunAppScript: (String) -> Unit = {},
     isFullScreen: Boolean = false,
     onToggleFullScreen: (Boolean) -> Unit = {},
-    voiceTriggerNonce: Long = 0L
+    voiceTriggerNonce: Long = 0L,
+    onToggleVoiceAutoSend: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -323,7 +341,106 @@ fun AiAssistantScreen(
     var activeSearchCursor by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
 
-    BackHandler(enabled = isFullScreen) {
+    // Smart Action Launcher state (restored persistently across app restarts)
+    var smartActionState by remember {
+        mutableStateOf(AdaptiveQuickActionManager.loadInitialState(context))
+    }
+    var isSmartDropdownOpen by remember { mutableStateOf(false) }
+    var showAudioOptionsDialog by remember { mutableStateOf(false) }
+    var showAppLauncherDialog by remember { mutableStateOf(false) }
+    var installedApps by remember { mutableStateOf<List<InstalledLaunchableApp>>(emptyList()) }
+    var isLoadingApps by remember { mutableStateOf(false) }
+    var autoReadReplies by remember {
+        mutableStateOf(LocalSettingsStore(context).isAiTtsAutoReadEnabled())
+    }
+    var isSpeakingReply by remember { mutableStateOf(false) }
+    var ttsReady by remember { mutableStateOf(false) }
+    var lastAutoSpokenMsgId by remember { mutableStateOf<String?>(null) }
+
+    val ttsEngine = remember {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                runCatching { engine?.language = Locale.getDefault() }
+                ttsReady = true
+            }
+        }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                isSpeakingReply = true
+            }
+            override fun onDone(utteranceId: String?) {
+                isSpeakingReply = false
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                isSpeakingReply = false
+            }
+        })
+        engine
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                ttsEngine.stop()
+                ttsEngine.shutdown()
+            }
+        }
+    }
+
+    fun speakTextAloud(rawText: String) {
+        val clean = rawText
+            .replace(Regex("[#*_`>|]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(1800)
+        if (clean.isBlank()) {
+            onVoiceError("No AI reply text available to read aloud.")
+            return
+        }
+        if (!ttsReady) {
+            onVoiceError("Text-to-speech engine is initializing. Tap again in a moment.")
+            return
+        }
+        runCatching {
+            isSpeakingReply = true
+            ttsEngine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "ecourts_ai_reply")
+        }.onFailure {
+            isSpeakingReply = false
+            onVoiceError("Could not start audio playback on this device.")
+        }
+    }
+
+    fun stopSpeakingAloud() {
+        runCatching { ttsEngine.stop() }
+        isSpeakingReply = false
+    }
+
+    LaunchedEffect(messages.lastOrNull()?.id, messages.lastOrNull()?.isStreaming, autoReadReplies) {
+        val latest = messages.lastOrNull()
+        if (autoReadReplies && latest != null && !latest.isUser && !latest.isError &&
+            latest.id != "welcome" && !latest.isStreaming && latest.id != lastAutoSpokenMsgId &&
+            latest.text.isNotBlank()
+        ) {
+            lastAutoSpokenMsgId = latest.id
+            speakTextAloud(latest.text)
+        }
+    }
+
+    LaunchedEffect(showAppLauncherDialog) {
+        if (showAppLauncherDialog) {
+            isLoadingApps = true
+            installedApps = AdaptiveQuickActionManager.loadLaunchableApps(context)
+            isLoadingApps = false
+        }
+    }
+
+    BackHandler(enabled = isSmartDropdownOpen) {
+        isSmartDropdownOpen = false
+    }
+
+    BackHandler(enabled = isFullScreen && !isSmartDropdownOpen) {
         onToggleFullScreen(false)
     }
 
@@ -1302,26 +1419,74 @@ fun AiAssistantScreen(
             )
         }
 
-        // Chat Stream + Quick Action Chips layered over Judicial Ashoka Chakra & Court Dome Watermark
+        // Chat Stream + Quick Action Chips layered seamlessly beneath AI Judge Hero or Judicial Watermark
+        val isWelcomeHeroActive = !isFullScreen && showHeroJudgeStage &&
+            messages.size <= 1 && pendingLookup == null && !showInChatSearch
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .then(
+                    if (isWelcomeHeroActive) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF071E50),
+                                    Color(0xFF0A2B6F),
+                                    Color(0xFF061B4A)
+                                )
+                            )
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
-            JudicialWatermarkBackdrop(
-                showChakra = true,
-                showCourtDome = true,
-                showBottomWave = true
-            )
+            if (isWelcomeHeroActive) {
+                // Soft ambient electric-blue glow flowing directly from AI Judge into the Welcome Card
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                ElectricBlue.copy(alpha = 0.24f),
+                                CyanHighlight.copy(alpha = 0.08f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.25f, size.height * 0.36f),
+                            radius = size.width * 0.65f
+                        ),
+                        radius = size.width * 0.65f,
+                        center = Offset(size.width * 0.25f, size.height * 0.36f)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                CyanHighlight.copy(alpha = 0.16f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.85f, size.height * 0.28f),
+                            radius = size.width * 0.50f
+                        ),
+                        radius = size.width * 0.50f,
+                        center = Offset(size.width * 0.85f, size.height * 0.28f)
+                    )
+                }
+            } else {
+                JudicialWatermarkBackdrop(
+                    showChakra = true,
+                    showCourtDome = true,
+                    showBottomWave = true
+                )
+            }
 
             Column(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(
-                        start = if (isFullScreen) 10.dp else 16.dp,
-                        end = if (isFullScreen) 10.dp else 16.dp,
-                        top = if (isFullScreen) 10.dp else 14.dp,
-                        bottom = 22.dp
+                        start = if (isFullScreen) 10.dp else 14.dp,
+                        end = if (isFullScreen) 10.dp else 14.dp,
+                        top = if (isWelcomeHeroActive) 6.dp else if (isFullScreen) 10.dp else 14.dp,
+                        bottom = if (isWelcomeHeroActive) 8.dp else 22.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
@@ -1433,7 +1598,11 @@ fun AiAssistantScreen(
                                 },
                                 onNotify = onVoiceError,
                                 appConfig = appConfig,
-                                isFullScreen = isFullScreen
+                                isFullScreen = isFullScreen,
+                                onWelcomeArrowClick = {
+                                    showHeroJudgeStage = false
+                                    onNavigateToTab(AppTab.CASE_STATUS)
+                                }
                             )
                         }
                     }
@@ -1500,31 +1669,43 @@ fun AiAssistantScreen(
                         } else emptyList()
                     }
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(
+                            horizontal = 14.dp,
+                            vertical = if (isWelcomeHeroActive) 10.dp else 10.dp
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         items(manualScripts, key = { "script_${it.id}" }) { script ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = DeepJudicialNavy,
-                                border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.75f)),
-                                shadowElevation = 3.dp,
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color(0xFF0A235C).copy(alpha = 0.90f),
+                                border = BorderStroke(
+                                    1.15.dp,
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            CyanHighlight.copy(alpha = 0.80f),
+                                            ElectricBlue.copy(alpha = 0.45f),
+                                            CyanHighlight.copy(alpha = 0.72f)
+                                        )
+                                    )
+                                ),
+                                shadowElevation = 4.dp,
                                 modifier = Modifier
-                                    .pressSpringScale(0.94f, enabled = !isBusy)
+                                    .pressSpringScale(0.95f, enabled = !isBusy)
                                     .clickable(enabled = !isBusy) { onRunAppScript(script.id) }
                                     .testTag("quick_script_chip_${script.id}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Bolt,
                                         contentDescription = null,
                                         tint = CyanHighlight,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                     Text(
                                         text = script.name,
@@ -1533,6 +1714,12 @@ fun AiAssistantScreen(
                                         color = PureWhite,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        tint = CyanHighlight,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -1545,9 +1732,16 @@ fun AiAssistantScreen(
                                 slideDistancePx = if (appConfig.judicialAnimationsEnabled) 14f else 0f
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isWelcomeHeroActive) {
+                                        Color(0xFF0B2763).copy(alpha = 0.84f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isWelcomeHeroActive) CyanHighlight.copy(alpha = 0.55f) else ecColors.cardBorder
+                                    ),
                                     shadowElevation = 3.dp,
                                     modifier = Modifier
                                         .pressSpringScale(0.94f, enabled = !isBusy)
@@ -1561,21 +1755,21 @@ fun AiAssistantScreen(
                                         .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
                                             imageVector = cmd.icon,
                                             contentDescription = null,
-                                            tint = cmd.iconTint,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = if (isWelcomeHeroActive) CyanHighlight else cmd.iconTint,
+                                            modifier = Modifier.size(17.dp)
                                         )
                                         Text(
                                             text = cmd.label,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = if (isWelcomeHeroActive) PureWhite else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -1627,8 +1821,70 @@ fun AiAssistantScreen(
             }
         }
 
-        // Bottom Composer Bar with Attach + Voice + Pill Input + Circular Royal Blue Send
+        // Bottom Composer Bar: [ SMART ACTION LAUNCHER ] [ AI PROMPT INPUT ] [ SEND BUTTON ]
         val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
+        val attachEnabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3
+
+        fun triggerVoiceRecognition() {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+            }
+            try {
+                isVoiceListening = true
+                voiceLauncher.launch(intent)
+            } catch (_: Exception) {
+                isVoiceListening = false
+                onVoiceError("Voice recognition is unavailable on this device.")
+            }
+        }
+
+        fun runAttachmentSmartAction() {
+            isSmartDropdownOpen = false
+            if (!attachEnabled) {
+                onVoiceError("Up to 3 attachments are allowed per message.")
+                return
+            }
+            AdaptiveQuickActionManager.persistLastAction(context, SmartActionType.ATTACHMENT)
+            smartActionState = smartActionState.copy(activeAction = SmartActionType.ATTACHMENT)
+            onPickAttachments()
+        }
+
+        fun runAudioOptionsSmartAction() {
+            isSmartDropdownOpen = false
+            AdaptiveQuickActionManager.persistLastAction(context, SmartActionType.AUDIO)
+            smartActionState = smartActionState.copy(activeAction = SmartActionType.AUDIO)
+            showAudioOptionsDialog = true
+        }
+
+        fun launchSavedAppOrPick() {
+            isSmartDropdownOpen = false
+            val pkg = smartActionState.selectedAppPackage
+            val name = smartActionState.selectedAppName
+            if (pkg.isBlank()) {
+                showAppLauncherDialog = true
+                return
+            }
+            when (val outcome = AdaptiveQuickActionManager.launchSelectedApp(context, pkg, name)) {
+                is AdaptiveQuickActionManager.AppLaunchOutcome.Launched -> {
+                    AdaptiveQuickActionManager.persistLastAction(context, SmartActionType.APP_LAUNCHER)
+                    smartActionState = smartActionState.copy(activeAction = SmartActionType.APP_LAUNCHER)
+                }
+                is AdaptiveQuickActionManager.AppLaunchOutcome.Debounced -> Unit
+                is AdaptiveQuickActionManager.AppLaunchOutcome.NotInstalled -> {
+                    onVoiceError(outcome.message)
+                    showAppLauncherDialog = true
+                }
+                is AdaptiveQuickActionManager.AppLaunchOutcome.Failed -> {
+                    onVoiceError(outcome.message)
+                }
+            }
+        }
+
         Surface(
             color = if (ecColors.isDark) MaterialTheme.colorScheme.surface else Color(0xFFF3F8FF),
             shadowElevation = 6.dp,
@@ -1643,66 +1899,29 @@ fun AiAssistantScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (appConfig.showAiAttachmentButton) {
-                    val attachEnabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .pressSpringScale(0.92f, enabled = attachEnabled)
-                            .shadow(2.dp, CircleShape, clip = false)
-                            .clip(CircleShape)
-                            .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
-                            .border(1.dp, ecColors.cardBorder, CircleShape)
-                            .clickable(enabled = attachEnabled, onClick = onPickAttachments)
-                            .testTag("ai_attach_file_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AttachFile,
-                            contentDescription = "Attach PDF, Image, or Excel file",
-                            tint = if (attachEnabled) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(21.dp)
-                        )
+                SmartActionLauncherControl(
+                    state = smartActionState,
+                    isDropdownOpen = isSmartDropdownOpen,
+                    enabled = true,
+                    isBusy = isBusy,
+                    attachEnabled = attachEnabled,
+                    onToggleDropdown = { isSmartDropdownOpen = !isSmartDropdownOpen },
+                    onDismissDropdown = { isSmartDropdownOpen = false },
+                    onExecutePrimaryAction = {
+                        when (smartActionState.activeAction) {
+                            SmartActionType.NONE -> isSmartDropdownOpen = true
+                            SmartActionType.ATTACHMENT -> runAttachmentSmartAction()
+                            SmartActionType.AUDIO -> runAudioOptionsSmartAction()
+                            SmartActionType.APP_LAUNCHER -> launchSavedAppOrPick()
+                        }
+                    },
+                    onSelectAttachment = { runAttachmentSmartAction() },
+                    onSelectAudioOptions = { runAudioOptionsSmartAction() },
+                    onSelectAppLauncher = {
+                        isSmartDropdownOpen = false
+                        showAppLauncherDialog = true
                     }
-                }
-
-                if (appConfig.showAiVoiceButton) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .pressSpringScale(0.92f, enabled = !isBusy)
-                            .shadow(2.dp, CircleShape, clip = false)
-                            .clip(CircleShape)
-                            .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
-                            .border(1.dp, ecColors.cardBorder, CircleShape)
-                            .clickable(enabled = !isBusy) {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(
-                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                    )
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
-                                }
-                                try {
-                                    isVoiceListening = true
-                                    voiceLauncher.launch(intent)
-                                } catch (_: Exception) {
-                                    isVoiceListening = false
-                                    onVoiceError("Voice recognition is unavailable on this device.")
-                                }
-                            }
-                            .testTag("ai_voice_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Mic,
-                            contentDescription = "Voice Command",
-                            tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
+                )
 
                 Box(
                     modifier = Modifier
@@ -1808,6 +2027,51 @@ fun AiAssistantScreen(
             }
         }
 
+        if (showAudioOptionsDialog) {
+            val latestAiReply = messages.lastOrNull { !it.isUser && !it.isError && it.text.isNotBlank() }?.text.orEmpty()
+            SmartAudioOptionsDialog(
+                voiceAutoSend = voiceAutoSend,
+                isSpeakingReply = isSpeakingReply,
+                autoReadReplies = autoReadReplies,
+                hasLatestAiReply = latestAiReply.isNotBlank(),
+                onDismiss = { showAudioOptionsDialog = false },
+                onStartVoiceInput = { triggerVoiceRecognition() },
+                onToggleVoiceAutoSend = onToggleVoiceAutoSend,
+                onReadLatestReply = { speakTextAloud(latestAiReply) },
+                onStopSpeaking = { stopSpeakingAloud() },
+                onToggleAutoReadReplies = { enabled ->
+                    autoReadReplies = enabled
+                    LocalSettingsStore(context).setAiTtsAutoReadEnabled(enabled)
+                }
+            )
+        }
+
+        if (showAppLauncherDialog) {
+            AppLauncherSelectionDialog(
+                currentPackage = smartActionState.selectedAppPackage,
+                currentAppName = smartActionState.selectedAppName,
+                currentAppIcon = smartActionState.selectedAppIcon,
+                installedApps = installedApps,
+                isLoadingApps = isLoadingApps,
+                onDismiss = { showAppLauncherDialog = false },
+                onSelectApp = { app, _ ->
+                    AdaptiveQuickActionManager.persistSelectedApp(context, app.packageName, app.appName)
+                    smartActionState = smartActionState.copy(
+                        activeAction = SmartActionType.APP_LAUNCHER,
+                        selectedAppPackage = app.packageName,
+                        selectedAppName = app.appName,
+                        selectedAppIcon = app.iconBitmap ?: AdaptiveQuickActionManager.loadAppIconSafe(context, app.packageName)
+                    )
+                    showAppLauncherDialog = false
+                    onVoiceError("${app.appName} saved to Smart Action Launcher. Tap the icon anytime to launch.")
+                },
+                onLaunchCurrentApp = {
+                    showAppLauncherDialog = false
+                    launchSavedAppOrPick()
+                }
+            )
+        }
+
         val studioDoc = studioDocumentState
         if (studioDoc != null) {
             val (msgId, docText, startInEdit) = studioDoc
@@ -1878,7 +2142,8 @@ private fun ChatBubbleItem(
     onOpenDocumentStudio: (messageId: String, fullText: String, startInEditMode: Boolean) -> Unit,
     onNotify: (String) -> Unit,
     appConfig: AppCustomizationConfig = AppCustomizationConfig(),
-    isFullScreen: Boolean = false
+    isFullScreen: Boolean = false,
+    onWelcomeArrowClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
@@ -1888,7 +2153,7 @@ private fun ChatBubbleItem(
         contentAlignment = alignment
     ) {
         Column(
-            modifier = if (isFullScreen && !message.isUser) {
+            modifier = if ((isFullScreen && !message.isUser) || message.id == "welcome") {
                 Modifier.fillMaxWidth()
             } else {
                 Modifier.widthIn(max = 356.dp)
@@ -1947,93 +2212,15 @@ private fun ChatBubbleItem(
                 }
             }
 
-            // Message Bubble (special floating hero Welcome Card for initial welcome message)
+            // Message Bubble (translucent dark navy frosted glass Welcome Card integrated into AI homepage)
             val ecColorsBubble = LocalECourtsColors.current
             if (message.id == "welcome" && !message.isUser && !message.isError) {
-                val welcomeBody = message.text
-                    .removePrefix("Welcome to eCourts AI.")
-                    .removePrefix("Welcome to eCourts AI")
-                    .trim()
-                    .ifBlank { message.text }
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, ecColorsBubble.cardBorder),
-                    shadowElevation = 5.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        // Flowing blue bottom wave accent inside Welcome card
-                        Canvas(modifier = Modifier.matchParentSize()) {
-                            val w = size.width
-                            val h = size.height
-                            val lightWave = Path().apply {
-                                moveTo(0f, h * 0.72f)
-                                cubicTo(w * 0.28f, h * 0.96f, w * 0.72f, h * 0.92f, w, h * 0.68f)
-                                lineTo(w, h)
-                                lineTo(0f, h)
-                                close()
-                            }
-                            drawPath(
-                                path = lightWave,
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        ElectricBlue.copy(alpha = 0.22f),
-                                        CyanHighlight.copy(alpha = 0.16f),
-                                        ElectricBlue.copy(alpha = 0.28f)
-                                    )
-                                )
-                            )
-                            val deepWave = Path().apply {
-                                moveTo(0f, h * 0.84f)
-                                cubicTo(w * 0.26f, h * 1.04f, w * 0.70f, h * 0.94f, w, h * 0.80f)
-                                lineTo(w, h)
-                                lineTo(0f, h)
-                                close()
-                            }
-                            drawPath(
-                                path = deepWave,
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(RoyalBlue, ElectricBlue, RoyalBlue)
-                                )
-                            )
-                        }
-
-                        // Translucent judicial scales corner accent
-                        JudicialScalesCornerAccent(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 6.dp, bottom = 14.dp)
-                                .size(66.dp)
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 28.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            JudicialAiAvatarBadge(size = 62.dp)
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Welcome to eCourts AI",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (ecColorsBubble.isDark) PureWhite else DeepJudicialNavy
-                                )
-                                Text(
-                                    text = welcomeBody,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
+                val welcomeDescription =
+                    "Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive, manage custom calendar."
+                WelcomeGlassHeroCard(
+                    description = welcomeDescription,
+                    onArrowClick = onWelcomeArrowClick
+                )
             } else {
                 val isStreamingAiBubble = !message.isUser && !message.isError && message.isStreaming
                 val isThinkingPlaceholder = isStreamingAiBubble && (
@@ -3470,3 +3657,349 @@ private fun AiChatHistoryDialog(
         }
     }
 }
+
+@Composable
+private fun WelcomeGlassHeroCard(
+    description: String,
+    onArrowClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 10.dp,
+                shape = cardShape,
+                ambientColor = CyanHighlight.copy(alpha = 0.35f),
+                spotColor = ElectricBlue.copy(alpha = 0.45f)
+            )
+            .clip(cardShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF103F9F).copy(alpha = 0.74f),
+                        Color(0xFF0A2A70).copy(alpha = 0.88f),
+                        Color(0xFF0C368B).copy(alpha = 0.82f)
+                    )
+                )
+            )
+            .border(
+                width = 1.25.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        CyanHighlight.copy(alpha = 0.85f),
+                        ElectricBlue.copy(alpha = 0.52f),
+                        CyanHighlight.copy(alpha = 0.72f)
+                    )
+                ),
+                shape = cardShape
+            )
+            .testTag("welcome_glass_hero_card")
+    ) {
+        // Subtle frosted glass ambient sheen (no harsh neon clutter)
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        CyanHighlight.copy(alpha = 0.22f),
+                        ElectricBlue.copy(alpha = 0.08f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.14f, size.height * 0.46f),
+                    radius = size.width * 0.38f
+                ),
+                radius = size.width * 0.38f,
+                center = Offset(size.width * 0.14f, size.height * 0.46f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        CyanHighlight.copy(alpha = 0.14f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.94f, size.height * 0.50f),
+                    radius = size.width * 0.28f
+                ),
+                radius = size.width * 0.28f,
+                center = Offset(size.width * 0.94f, size.height * 0.50f)
+            )
+            // Soft top glass edge highlight
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        PureWhite.copy(alpha = 0.30f),
+                        CyanHighlight.copy(alpha = 0.35f),
+                        Color.Transparent
+                    )
+                ),
+                start = Offset(size.width * 0.08f, 1.5f),
+                end = Offset(size.width * 0.92f, 1.5f),
+                strokeWidth = 1.5f
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 13.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WelcomeLegalDocumentIllustration(size = 64.dp)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = "Welcome to eCourts AI",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.5.sp,
+                        lineHeight = 22.sp,
+                        letterSpacing = (-0.2).sp
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.5.sp
+                    ),
+                    color = Color(0xFFDDEEFF)
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF0A2B6E).copy(alpha = 0.76f),
+                border = BorderStroke(1.35.dp, CyanHighlight.copy(alpha = 0.88f)),
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                    .size(36.dp)
+                    .pressSpringScale(0.92f)
+                    .clickable(onClick = onArrowClick)
+                    .testTag("welcome_card_arrow_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Explore Indian Courts",
+                        tint = PureWhite,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeLegalDocumentIllustration(
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+
+        // Soft cyan aura behind the legal document
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    CyanHighlight.copy(alpha = 0.42f),
+                    ElectricBlue.copy(alpha = 0.16f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy),
+                radius = w * 0.56f
+            ),
+            radius = w * 0.56f,
+            center = Offset(cx, cy)
+        )
+
+        // Back stacked legal page (translucent electric blue)
+        rotate(degrees = -11f, pivot = Offset(cx, cy)) {
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF2E7CFF).copy(alpha = 0.72f),
+                        Color(0xFF1549B8).copy(alpha = 0.82f)
+                    )
+                ),
+                topLeft = Offset(w * 0.12f, h * 0.14f),
+                size = Size(w * 0.64f, h * 0.74f),
+                cornerRadius = CornerRadius(w * 0.10f, w * 0.10f)
+            )
+        }
+
+        // Front legal document page (crisp frosted ice-white with folded corner)
+        rotate(degrees = -4f, pivot = Offset(cx, cy)) {
+            val left = w * 0.20f
+            val top = h * 0.10f
+            val docW = w * 0.62f
+            val docH = h * 0.74f
+            val fold = w * 0.15f
+            val docRight = left + docW
+            val docBottom = top + docH
+
+            val pagePath = Path().apply {
+                moveTo(left + w * 0.08f, top)
+                lineTo(docRight - fold, top)
+                lineTo(docRight, top + fold)
+                lineTo(docRight, docBottom - w * 0.08f)
+                quadraticTo(docRight, docBottom, docRight - w * 0.08f, docBottom)
+                lineTo(left + w * 0.08f, docBottom)
+                quadraticTo(left, docBottom, left, docBottom - w * 0.08f)
+                lineTo(left, top + w * 0.08f)
+                quadraticTo(left, top, left + w * 0.08f, top)
+                close()
+            }
+            drawPath(
+                path = pagePath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        PureWhite,
+                        Color(0xFFE7F3FF),
+                        Color(0xFFD2E9FF)
+                    )
+                )
+            )
+            drawPath(
+                path = pagePath,
+                color = CyanHighlight.copy(alpha = 0.55f),
+                style = Stroke(width = 1.4f)
+            )
+
+            // Folded top-right corner flap
+            val flapPath = Path().apply {
+                moveTo(docRight - fold, top)
+                lineTo(docRight - fold, top + fold)
+                lineTo(docRight, top + fold)
+                close()
+            }
+            drawPath(path = flapPath, color = Color(0xFFB5D8FF))
+
+            // Scales of Justice emblem inside the document
+            val scaleCx = left + docW * 0.48f
+            val scaleTop = top + docH * 0.22f
+            val scaleBottom = top + docH * 0.62f
+            val beamY = top + docH * 0.31f
+            val halfBeam = docW * 0.28f
+            val scaleColor = Color(0xFF0E4CC9)
+            val strokeW = (w * 0.036f).coerceAtLeast(1.8f)
+
+            // Central pillar + finial + pedestal base
+            drawCircle(
+                color = scaleColor,
+                radius = strokeW * 0.9f,
+                center = Offset(scaleCx, scaleTop)
+            )
+            drawLine(
+                color = scaleColor,
+                start = Offset(scaleCx, scaleTop),
+                end = Offset(scaleCx, scaleBottom),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = scaleColor,
+                start = Offset(scaleCx - docW * 0.16f, scaleBottom),
+                end = Offset(scaleCx + docW * 0.16f, scaleBottom),
+                strokeWidth = strokeW * 1.15f,
+                cap = StrokeCap.Round
+            )
+
+            // Horizontal beam
+            drawLine(
+                color = scaleColor,
+                start = Offset(scaleCx - halfBeam, beamY),
+                end = Offset(scaleCx + halfBeam, beamY),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+
+            // Left & right hanging chains and scale pans
+            val panY = beamY + docH * 0.18f
+            val panHalf = docW * 0.12f
+            for (side in listOf(-1f, 1f)) {
+                val anchorX = scaleCx + side * halfBeam
+                drawLine(
+                    color = scaleColor,
+                    start = Offset(anchorX, beamY),
+                    end = Offset(anchorX - panHalf * 0.85f, panY),
+                    strokeWidth = strokeW * 0.65f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = scaleColor,
+                    start = Offset(anchorX, beamY),
+                    end = Offset(anchorX + panHalf * 0.85f, panY),
+                    strokeWidth = strokeW * 0.65f,
+                    cap = StrokeCap.Round
+                )
+                val panPath = Path().apply {
+                    moveTo(anchorX - panHalf, panY)
+                    quadraticTo(anchorX, panY + docH * 0.10f, anchorX + panHalf, panY)
+                    close()
+                }
+                drawPath(path = panPath, color = scaleColor)
+            }
+
+            // Clean document lines below scales
+            val lineStart = left + docW * 0.16f
+            val line1Y = top + docH * 0.74f
+            val line2Y = top + docH * 0.84f
+            drawLine(
+                color = Color(0xFF4F8DFF).copy(alpha = 0.62f),
+                start = Offset(lineStart, line1Y),
+                end = Offset(left + docW * 0.82f, line1Y),
+                strokeWidth = strokeW * 0.9f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color(0xFF4F8DFF).copy(alpha = 0.45f),
+                start = Offset(lineStart, line2Y),
+                end = Offset(left + docW * 0.60f, line2Y),
+                strokeWidth = strokeW * 0.9f,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Official cyan seal badge at bottom-right of document
+        val sealCenter = Offset(w * 0.76f, h * 0.72f)
+        val sealRadius = w * 0.16f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    CyanHighlight,
+                    ElectricBlue
+                ),
+                center = sealCenter,
+                radius = sealRadius
+            ),
+            radius = sealRadius,
+            center = sealCenter
+        )
+        drawCircle(
+            color = PureWhite.copy(alpha = 0.75f),
+            radius = sealRadius,
+            center = sealCenter,
+            style = Stroke(width = 1.4f)
+        )
+        // Small inner sparkle dot on seal
+        drawCircle(
+            color = PureWhite,
+            radius = sealRadius * 0.28f,
+            center = sealCenter
+        )
+    }
+}
+
