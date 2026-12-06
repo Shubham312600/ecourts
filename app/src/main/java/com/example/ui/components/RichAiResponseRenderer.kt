@@ -439,125 +439,151 @@ private fun JudicialAiDataTable(
     accentGold: Color
 ) {
     val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
-    val colWidth = when (colCount) {
-        1 -> 260.dp
-        2 -> 142.dp
-        3 -> 118.dp
-        else -> 114.dp
+    // Adaptive column widths based on content length so party names & descriptions never clip tightly
+    val colWidths = remember(headers, rows, colCount) {
+        List(colCount) { c ->
+            val maxChars = maxOf(
+                headers.getOrNull(c)?.replace("**", "")?.trim()?.length ?: 0,
+                rows.maxOfOrNull { it.getOrNull(c)?.replace("**", "")?.trim()?.length ?: 0 } ?: 0
+            )
+            when {
+                colCount == 1 -> 260.dp
+                maxChars <= 6 -> 74.dp
+                maxChars <= 14 -> 110.dp
+                maxChars <= 26 -> 142.dp
+                maxChars <= 45 -> 178.dp
+                else -> 212.dp
+            }
+        }
     }
+    val totalTableWidthDp = colWidths.fold(0f) { acc, dp -> acc + dp.value }
+    val scrollState = rememberScrollState()
     val borderColor = if (isDark) Color(0xFF28457B) else Color(0xFFC9DDF5)
     val evenRowBg = if (isDark) Color(0xFF0E2147) else PureWhite
     val oddRowBg = if (isDark) Color(0xFF142B59) else Color(0xFFF3F8FF)
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = evenRowBg,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = evenRowBg,
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Table Header Row
-            Row(
+            Column(
                 modifier = Modifier
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(DeepJudicialNavy, RoyalBlueDeep, Color(0xFF0A4AB2))
-                        )
-                    )
-                    .height(IntrinsicSize.Min)
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState)
             ) {
-                for (c in 0 until colCount) {
-                    val headerText = headers.getOrNull(c).orEmpty()
-                    Box(
-                        modifier = Modifier
-                            .width(colWidth)
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = headerText.replace("**", "").trim(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.3.sp
-                            ),
-                            color = if (c == 0) GoldAccentRich else PureWhite
-                        )
-                    }
-                    if (c < colCount - 1) {
-                        Box(
-                            modifier = Modifier
-                                .width(0.8.dp)
-                                .fillMaxHeight()
-                                .background(PureWhite.copy(alpha = 0.18f))
-                        )
-                    }
-                }
-            }
-
-            // Table Data Rows
-            rows.forEachIndexed { rIdx, row ->
-                HorizontalDivider(color = borderColor, thickness = 0.7.dp)
-                val rowBg = if (rIdx % 2 == 0) evenRowBg else oddRowBg
+                // Table Header Row
                 Row(
                     modifier = Modifier
-                        .background(rowBg)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(DeepJudicialNavy, RoyalBlueDeep, Color(0xFF0A4AB2))
+                            )
+                        )
                         .height(IntrinsicSize.Min)
                 ) {
                     for (c in 0 until colCount) {
-                        val cell = row.getOrNull(c).orEmpty().trim()
-                        val badgeColor = detectSemanticStatusColor(cell)
+                        val headerText = headers.getOrNull(c).orEmpty()
                         Box(
                             modifier = Modifier
-                                .width(colWidth)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .width(colWidths[c])
+                                .padding(horizontal = 11.dp, vertical = 9.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            if (badgeColor != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = badgeColor.copy(alpha = if (isDark) 0.24f else 0.13f),
-                                    border = BorderStroke(0.7.dp, badgeColor.copy(alpha = 0.55f))
-                                ) {
-                                    Text(
-                                        text = cell.replace("**", "").trim(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeColor,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = buildStyledInlineText(
-                                        text = cell,
-                                        baseColor = if (c == 0) (if (isDark) CyanHighlight else DeepJudicialNavy) else baseInk,
-                                        accentBlue = accentBlue,
-                                        accentGold = accentGold,
-                                        isDark = isDark
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = if (c == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                        lineHeight = 18.sp
-                                    )
-                                )
-                            }
+                            Text(
+                                text = headerText.replace("**", "").trim(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.3.sp
+                                ),
+                                color = if (c == 0) GoldAccentRich else PureWhite
+                            )
                         }
                         if (c < colCount - 1) {
                             Box(
                                 modifier = Modifier
-                                    .width(0.7.dp)
+                                    .width(0.8.dp)
                                     .fillMaxHeight()
-                                    .background(borderColor.copy(alpha = 0.7f))
+                                    .background(PureWhite.copy(alpha = 0.18f))
                             )
                         }
                     }
                 }
+
+                // Table Data Rows
+                rows.forEachIndexed { rIdx, row ->
+                    HorizontalDivider(color = borderColor, thickness = 0.7.dp)
+                    val rowBg = if (rIdx % 2 == 0) evenRowBg else oddRowBg
+                    Row(
+                        modifier = Modifier
+                            .background(rowBg)
+                            .height(IntrinsicSize.Min)
+                    ) {
+                        for (c in 0 until colCount) {
+                            val cell = row.getOrNull(c).orEmpty().trim()
+                            val badgeColor = detectSemanticStatusColor(cell)
+                            Box(
+                                modifier = Modifier
+                                    .width(colWidths[c])
+                                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (badgeColor != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = badgeColor.copy(alpha = if (isDark) 0.24f else 0.13f),
+                                        border = BorderStroke(0.7.dp, badgeColor.copy(alpha = 0.55f))
+                                    ) {
+                                        Text(
+                                            text = cell.replace("**", "").trim(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = buildStyledInlineText(
+                                            text = cell,
+                                            baseColor = if (c == 0) (if (isDark) CyanHighlight else DeepJudicialNavy) else baseInk,
+                                            accentBlue = accentBlue,
+                                            accentGold = accentGold,
+                                            isDark = isDark
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = if (c == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                            lineHeight = 19.sp
+                                        )
+                                    )
+                                }
+                            }
+                            if (c < colCount - 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(0.7.dp)
+                                        .fillMaxHeight()
+                                        .background(borderColor.copy(alpha = 0.7f))
+                                )
+                            }
+                        }
+                    }
+                }
             }
+        }
+        if (totalTableWidthDp > 290f) {
+            Text(
+                text = "↔ Swipe table horizontally to view all columns",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = if (isDark) CyanHighlight.copy(alpha = 0.72f) else RoyalBlue.copy(alpha = 0.72f),
+                modifier = Modifier.padding(start = 4.dp)
+            )
         }
     }
 }

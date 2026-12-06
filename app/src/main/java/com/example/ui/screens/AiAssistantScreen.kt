@@ -149,6 +149,7 @@ import com.example.drive.LocalCaseVaultManager
 import com.example.firebase.AppCheckDiagnostics
 import com.example.network.ECourtsSessionDiagnostics
 import com.example.pdf.CourtOrderPdfExporter
+import com.example.pdf.LegalDocumentExporter
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -156,11 +157,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.AnimatedAiRespondingHeader
 import com.example.ui.components.AnimatedNeuralSendLoader
+import com.example.ui.components.InlineLegalDocumentPreviewCard
 import com.example.ui.components.JudicialAiAvatarBadge
 import com.example.ui.components.JudicialAiThinkingVisualizer
 import com.example.ui.components.JudicialGoldenCrest
 import com.example.ui.components.JudicialScalesCornerAccent
 import com.example.ui.components.JudicialWatermarkBackdrop
+import com.example.ui.components.LegalDocumentStudioDialog
 import com.example.ui.components.PulsingLiveDot
 import com.example.ui.components.RichAiResponseContent
 import com.example.ui.components.StaggeredEntranceItem
@@ -273,7 +276,8 @@ fun AiAssistantScreen(
     onOpenChatSession: (String) -> Unit = {},
     onStartNewChat: () -> Unit = {},
     onDeleteChatSession: (String) -> Unit = {},
-    onAskAiAboutChatSession: (AiChatSession) -> Unit = {}
+    onAskAiAboutChatSession: (AiChatSession) -> Unit = {},
+    onUpdateChatMessageText: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -381,13 +385,15 @@ fun AiAssistantScreen(
         }
     }
 
-    var viewingDocumentText by remember { mutableStateOf<String?>(null) }
+    var studioDocumentState by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
 
     LaunchedEffect(
         messages.size,
         messages.lastOrNull()?.text?.length,
+        messages.lastOrNull()?.isStreaming,
         messages.lastOrNull()?.searchResultsCard != null,
         messages.lastOrNull()?.orderCard != null,
+        isBusy,
         pendingLookup?.messageId,
         pendingLookup?.step,
         captchaBitmap != null
@@ -779,7 +785,7 @@ fun AiAssistantScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 22.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -846,7 +852,9 @@ fun AiAssistantScreen(
                                 onOpenAiSettings = onOpenAiSettings,
                                 onSavePendingToCaseVault = onSavePendingToCaseVault,
                                 onRetryPendingDriveUpload = onRetryPendingDriveUpload,
-                                onViewFullDocument = { fullText -> viewingDocumentText = fullText },
+                                onOpenDocumentStudio = { msgId, fullText, startEdit ->
+                                    studioDocumentState = Triple(msgId, fullText, startEdit)
+                                },
                                 onNotify = onVoiceError
                             )
                         }
@@ -1070,21 +1078,23 @@ fun AiAssistantScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .clip(RoundedCornerShape(26.dp))
                         .animatedJudicialBorderGlow(
                             active = isBusy,
                             cornerRadius = 26.dp,
-                            strokeWidth = 1.8.dp
+                            strokeWidth = 2.dp
                         )
                 ) {
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
+                        enabled = !isBusy,
                         placeholder = {
                             Text(
                                 text = if (isBusy) {
-                                    "eCourts AI is responding…"
+                                    "AI is thinking…"
                                 } else if (pendingAttachments.isNotEmpty()) {
-                                    "Ask AI what to do with attached file(s)…"
+                                    "Ask AI about attached file(s)…"
                                 } else {
                                     stringResource(R.string.ai_placeholder)
                                 },
@@ -1109,8 +1119,10 @@ fun AiAssistantScreen(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surface,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            disabledContainerColor = MaterialTheme.colorScheme.surface,
                             focusedBorderColor = if (isBusy) Color.Transparent else RoyalBlue,
-                            unfocusedBorderColor = if (isBusy) Color.Transparent else ecColors.cardBorder
+                            unfocusedBorderColor = if (isBusy) Color.Transparent else ecColors.cardBorder,
+                            disabledBorderColor = Color.Transparent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1167,11 +1179,17 @@ fun AiAssistantScreen(
             }
         }
 
-        val docToView = viewingDocumentText
-        if (docToView != null) {
-            LegalApplicationViewerDialog(
-                documentText = docToView,
-                onDismiss = { viewingDocumentText = null },
+        val studioDoc = studioDocumentState
+        if (studioDoc != null) {
+            val (msgId, docText, startInEdit) = studioDoc
+            LegalDocumentStudioDialog(
+                initialDocumentText = docText,
+                startInEditMode = startInEdit,
+                onSaveChangesToChat = { updated ->
+                    onUpdateChatMessageText(msgId, updated)
+                    studioDocumentState = Triple(msgId, updated, false)
+                },
+                onDismiss = { studioDocumentState = null },
                 onNotify = onVoiceError
             )
         }
@@ -1228,7 +1246,7 @@ private fun ChatBubbleItem(
     onOpenAiSettings: () -> Unit,
     onSavePendingToCaseVault: (String) -> Unit,
     onRetryPendingDriveUpload: (String) -> Unit,
-    onViewFullDocument: (String) -> Unit,
+    onOpenDocumentStudio: (messageId: String, fullText: String, startInEditMode: Boolean) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -1507,6 +1525,23 @@ private fun ChatBubbleItem(
                             }
                         }
 
+                        // Inline DOCX & PDF Preview + 1-Tap Download Card right inside the AI bubble
+                        val showInlineDocPreview = !message.isUser &&
+                            !message.isError &&
+                            !message.isStreaming &&
+                            message.id != "welcome" &&
+                            LegalDocumentExporter.looksLikeExportableLegalDocument(message.text)
+
+                        if (showInlineDocPreview) {
+                            InlineLegalDocumentPreviewCard(
+                                documentText = message.text,
+                                onOpenPreviewAndEdit = { startInEdit ->
+                                    onOpenDocumentStudio(message.id, message.text, startInEdit)
+                                },
+                                onNotify = onNotify
+                            )
+                        }
+
                         // Document Viewer / Copy / Share actions for substantial AI replies, tables & drafted legal applications
                         val isSubstantialAiReply = !message.isUser &&
                             !message.isError &&
@@ -1514,14 +1549,6 @@ private fun ChatBubbleItem(
                             message.id != "welcome" &&
                             message.text.length >= 160
                         if (isSubstantialAiReply) {
-                            val looksLikeApplicationDraft = message.text.length >= 260 ||
-                                message.text.contains("IN THE COURT", ignoreCase = true) ||
-                                message.text.contains("PRAYER", ignoreCase = true) ||
-                                message.text.contains("APPLICATION UNDER", ignoreCase = true) ||
-                                message.text.contains("SHOWETH", ignoreCase = true) ||
-                                message.text.contains("VERIFICATION", ignoreCase = true) ||
-                                message.text.contains("|---") ||
-                                message.text.contains("| ---")
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
@@ -1530,31 +1557,29 @@ private fun ChatBubbleItem(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (looksLikeApplicationDraft) {
-                                    OutlinedButton(
-                                        onClick = { onViewFullDocument(message.text) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.45f)),
-                                        modifier = Modifier
-                                            .height(36.dp)
-                                            .pressSpringScale(0.95f)
-                                            .testTag("ai_view_full_document_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Visibility,
-                                            contentDescription = "View Full Application",
-                                            tint = RoyalBlue,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Text(
-                                            text = "View Full",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = RoyalBlue
-                                        )
-                                    }
+                                OutlinedButton(
+                                    onClick = { onOpenDocumentStudio(message.id, message.text, false) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .pressSpringScale(0.95f)
+                                        .testTag("ai_view_full_document_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Visibility,
+                                        contentDescription = "Open DOCX & PDF Studio",
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "View / Edit",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = RoyalBlue
+                                    )
                                 }
                                 TextButton(
                                     onClick = {
@@ -2802,156 +2827,3 @@ private fun AiChatHistoryDialog(
         }
     }
 }
-
-@Composable
-private fun LegalApplicationViewerDialog(
-    documentText: String,
-    onDismiss: () -> Unit,
-    onNotify: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val firstLineTitle = remember(documentText) {
-        documentText.lineSequence()
-            .map { it.trim().trim('*', '#', ' ') }
-            .firstOrNull { it.isNotBlank() && it.length >= 6 }
-            ?.take(64)
-            ?: "Legal Application & Draft"
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 20.dp)
-                .testTag("ai_legal_application_viewer_dialog")
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(listOf(DeepJudicialNavy, RoyalBlue))
-                        )
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Description,
-                        contentDescription = null,
-                        tint = BurnishedGold,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Document & Application Viewer",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PureWhite
-                        )
-                        Text(
-                            text = firstLineTitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PureWhite.copy(alpha = 0.82f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close viewer",
-                            tint = PureWhite
-                        )
-                    }
-                }
-
-                // Scrollable, selectable full document body
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(16.dp)
-                        ) {
-                            RichAiResponseContent(
-                                rawText = documentText,
-                                isStreaming = false
-                            )
-                        }
-                    }
-                }
-
-                // Action Bar: Copy All + Share / Export
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("eCourts AI Legal Draft", documentText))
-                            onNotify("Copied full application to clipboard.")
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                    ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copy All", fontWeight = FontWeight.SemiBold)
-                    }
-                    Button(
-                        onClick = {
-                            runCatching {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, firstLineTitle)
-                                    putExtra(Intent.EXTRA_TEXT, documentText)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Legal Application"))
-                            }.onFailure {
-                                onNotify("Unable to launch share sheet.")
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = JudicialNavy,
-                            contentColor = OnJudicialNavy
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp)
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, tint = BurnishedGold, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-}
-

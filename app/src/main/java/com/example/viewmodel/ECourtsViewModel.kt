@@ -5112,9 +5112,9 @@ class ECourtsViewModel(
                         conversationHistory.subList(0, conversationHistory.size - 16).clear()
                     }
 
-                    // If user also asked to save uploaded file(s) / DOCX to Google Drive, trigger seamlessly
+                    // Only auto-upload to Google Drive when the user explicitly requests Google Drive
                     val wantsDriveSave = context != null && Regex(
-                        "\\b(google\\s+drive|to\\s+drive|in\\s+drive|into\\s+drive|save\\s+to\\s+drive|upload\\s+to\\s+drive|make\\s+a?\\s*docx)\\b",
+                        "\\b(google\\s+drive|to\\s+drive|in\\s+drive|into\\s+drive|save\\s+to\\s+drive|upload\\s+to\\s+drive)\\b",
                         RegexOption.IGNORE_CASE
                     ).containsMatchIn(prompt)
                     if (wantsDriveSave && context != null) {
@@ -5505,6 +5505,19 @@ class ECourtsViewModel(
                 }
             )
         }
+    }
+
+    fun updateAiChatMessageText(messageId: String, updatedText: String) {
+        val cleaned = updatedText.trim()
+        if (cleaned.isBlank()) return
+        _uiState.update { st ->
+            st.copy(
+                chatMessages = st.chatMessages.map { msg ->
+                    if (msg.id == messageId) msg.copy(text = cleaned) else msg
+                }
+            )
+        }
+        persistCurrentChatSession()
     }
 
     private fun buildLiveContextSummary(): String {
@@ -5898,24 +5911,48 @@ class ECourtsViewModel(
             "google drive", "save to drive", "upload to drive", "rename folder",
             "reminder", "alarm", "cause list", "holiday", "my cases", "case status",
             "switch to high court", "switch to district court", "open tab", "chat history",
-            "cnr ", "order copy", "fetch order", "download order"
+            "cnr ", "order copy", "fetch order", "download order", "case history", "today's brief"
         ).any { it in lower }
         if (hasAppActionIntent) return false
 
         val hasDraftVerb = Regex(
-            "\\b(create|draft|write|prepare|generate|make|give me|provide|compose|sample|format|template|polish|improve|rewrite)\\b"
+            "\\b(create|draft|write|prepare|generate|make|give me|provide|compose|sample|format|template|specimen|proforma|polish|improve|rewrite|convert|export|download|edit|docx|pdf|word)\\b"
+        ).containsMatchIn(lower)
+        val hasExportFormatKeyword = Regex(
+            "\\b(docx|\\.docx|word\\s+file|word\\s+doc|pdf|\\.pdf)\\b"
         ).containsMatchIn(lower)
         val hasLegalDocNoun = Regex(
-            "\\b(application|petition|plaint|written statement|affidavit|notice|legal notice|vakalatnama|bail|lr application|legal representative|adjournment|injunction|caveat|synopsis|rejoinder|reply|complaint|appeal|revision|review|memo|undertaking|bond|compromise|deed|agreement|will|power of attorney|poa|challan|summons|prayer|draft|pleading|suit)\\b"
+            "\\b(application|petition|plaint|written statement|counter\\s*-?\\s*claim|replication|affidavit|notice|legal notice|vakalatnama|memo of appearance|bail|pr\\s+application|pr\\s+bond|personal\\s+recognizance|lr\\s+application|legal\\s+representative|exemption|condonation|restoration|execution|quashing|writ|slp|adjournment|injunction|stay|caveat|synopsis|list of dates|rejoinder|reply|complaint|appeal|revision|review|memo|undertaking|bond|surety|compromise|settlement|deed|agreement|will|power of attorney|poa|gpa|spa|challan|summons|warrant|nbw|superdari|supurdari|discharge|remand|parole|furlough|maintenance|divorce|probate|succession|partition|recovery|eviction|cheque\\s+bounce|prayer|draft|pleading|suit|rti|arbitration|mact|consumer|contempt|indemnity)\\b"
         ).containsMatchIn(lower)
+        val isIndianLawExplainQuestion = Regex(
+            "\\b(what is|explain|define|meaning of|difference between|compare|section\\s+\\d+|order\\s+[ivxlcdm0-9]+|article\\s+\\d+|bns|bnss|bsa|ipc|crpc|cpc|ni act|limitation period|legal term|latin maxim|court format|how to file|procedure for)\\b"
+        ).containsMatchIn(lower) && !Regex("\\b(find|search|lookup|check|fetch)\\s+(case|cnr|fir|party|advocate)\\b").containsMatchIn(lower)
 
-        return hasDraftVerb && hasLegalDocNoun
+        return (hasDraftVerb && hasLegalDocNoun) ||
+            (hasExportFormatKeyword && (hasLegalDocNoun || lower.contains("draft") || lower.contains("format") || lower.contains("application"))) ||
+            isIndianLawExplainQuestion
     }
 
     private fun isIncompleteDraftStub(text: String): Boolean {
         val trimmed = text.trim()
-        if (trimmed.length >= 520) return false
         val lower = trimmed.lowercase()
+        val looksLikeExportRefusal = lower.contains("cannot create a docx") ||
+            lower.contains("cannot generate a docx") ||
+            lower.contains("can't create a docx") ||
+            lower.contains("unable to create a docx") ||
+            lower.contains("cannot create docx") ||
+            lower.contains("cannot generate docx") ||
+            lower.contains("cannot directly create") ||
+            lower.contains("cannot create word") ||
+            lower.contains("cannot generate pdf") ||
+            lower.contains("cannot create a pdf") ||
+            lower.contains("cannot produce a .docx") ||
+            lower.contains("cannot export to docx") ||
+            lower.contains("as an ai, i cannot create") ||
+            lower.contains("text-based ai")
+        if (looksLikeExportRefusal) return true
+
+        if (trimmed.length >= 520) return false
         val looksLikeIntroOnly = lower.startsWith("here is a") ||
             lower.startsWith("here's a") ||
             lower.startsWith("below is a") ||

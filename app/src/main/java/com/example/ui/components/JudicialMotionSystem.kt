@@ -49,7 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -227,8 +227,9 @@ fun PulsingLiveDot(
 }
 
 /**
- * Rotating iridescent judicial border modifier (Royal Blue -> Cyan -> Burnished Gold -> Electric Blue)
- * that smoothly surrounds an AI chat bubble while thinking or actively streaming a response.
+ * Stationary iridescent judicial border modifier (Royal Blue -> Cyan -> Burnished Gold -> Electric Blue)
+ * whose liquid light gradient smoothly orbits around the exact rounded outline of the bubble or input bar
+ * without ever rotating or distorting the box geometry.
  */
 fun Modifier.animatedJudicialBorderGlow(
     active: Boolean,
@@ -237,17 +238,17 @@ fun Modifier.animatedJudicialBorderGlow(
 ): Modifier = composed {
     if (!active) return@composed this
     val infinite = rememberInfiniteTransition(label = "judicial_border_glow")
-    val angle by infinite.animateFloat(
+    val phaseRad by infinite.animateFloat(
         initialValue = 0f,
-        targetValue = 360f,
+        targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 2400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "border_rotation"
+        label = "border_gradient_phase"
     )
     val glowAlpha by infinite.animateFloat(
-        initialValue = 0.55f,
+        initialValue = 0.62f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
@@ -256,25 +257,37 @@ fun Modifier.animatedJudicialBorderGlow(
         label = "border_alpha"
     )
 
-    this.drawBehind {
+    this.drawWithContent {
+        drawContent()
         val strokePx = strokeWidth.toPx()
-        val radiusPx = cornerRadius.toPx()
+        val halfStroke = strokePx / 2f
+        val radiusPx = (cornerRadius.toPx() - halfStroke).coerceAtLeast(0f)
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val span = maxOf(size.width, size.height) * 0.65f
+        val dx = cos(phaseRad) * span
+        val dy = sin(phaseRad) * span
         val colors = listOf(
             RoyalBlue.copy(alpha = glowAlpha),
             CyanHighlight.copy(alpha = glowAlpha),
-            GoldAccentRich.copy(alpha = glowAlpha * 0.92f),
+            GoldAccentRich.copy(alpha = glowAlpha * 0.94f),
             ElectricBlue.copy(alpha = glowAlpha),
             RoyalBlue.copy(alpha = glowAlpha)
         )
-        rotate(degrees = angle, pivot = center) {
-            drawRoundRect(
-                brush = Brush.sweepGradient(colors = colors, center = center),
-                topLeft = Offset(strokePx / 2f, strokePx / 2f),
-                size = Size(size.width - strokePx, size.height - strokePx),
-                cornerRadius = CornerRadius(radiusPx, radiusPx),
-                style = Stroke(width = strokePx)
-            )
-        }
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = colors,
+                start = Offset(cx - dx, cy - dy),
+                end = Offset(cx + dx, cy + dy)
+            ),
+            topLeft = Offset(halfStroke, halfStroke),
+            size = Size(
+                (size.width - strokePx).coerceAtLeast(0f),
+                (size.height - strokePx).coerceAtLeast(0f)
+            ),
+            cornerRadius = CornerRadius(radiusPx, radiusPx),
+            style = Stroke(width = strokePx)
+        )
     }
 }
 

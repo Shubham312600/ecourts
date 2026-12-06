@@ -670,7 +670,8 @@ private fun AuthenticatedECourtsApp(
                                             onDeleteChatSession = viewModel::deleteChatSession,
                                             onAskAiAboutChatSession = { session ->
                                                 viewModel.askAiAboutChatSession(session, context)
-                                            }
+                                            },
+                                            onUpdateChatMessageText = viewModel::updateAiChatMessageText
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(
