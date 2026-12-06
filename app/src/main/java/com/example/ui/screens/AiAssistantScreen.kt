@@ -1264,6 +1264,143 @@ fun AiAssistantScreen(
                 }
                 }
 
+                // Quick Action & Extension Script Chips Row (immediately ABOVE the AI search/input bar)
+                if (appConfig.quickActionChipsEnabled) {
+                    val manualScripts = remember(quickActionScripts, appConfig.appScriptsEngineEnabled) {
+                        if (appConfig.appScriptsEngineEnabled) {
+                            quickActionScripts.filter {
+                                it.enabled && it.trigger == ScriptTriggerEvent.MANUAL_QUICK_BUTTON
+                            }
+                        } else emptyList()
+                    }
+                    val aiQuickInjectedButtons = remember(injectedUiButtons, appConfig.appScriptsEngineEnabled) {
+                        if (appConfig.appScriptsEngineEnabled) {
+                            injectedUiButtons.filter { it.placement == DynamicUiButtonPlacement.AI_QUICK_BAR }
+                        } else emptyList()
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(aiQuickInjectedButtons, key = { "ui_btn_${it.id}" }) { btn ->
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color(0xE0061C4D),
+                                border = BorderStroke(1.2.dp, BurnishedGold.copy(alpha = 0.85f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .pressSpringScale(0.94f, enabled = !isBusy)
+                                    .clickable(enabled = !isBusy) { onTriggerInjectedUiButton(btn.id) }
+                                    .testTag("injected_ai_btn_${btn.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Extension,
+                                        contentDescription = null,
+                                        tint = BurnishedGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = btn.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        items(manualScripts, key = { "script_${it.id}" }) { script ->
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color(0xE0061B4A),
+                                border = BorderStroke(1.2.dp, CyanHighlight.copy(alpha = 0.85f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .pressSpringScale(0.94f, enabled = !isBusy)
+                                    .clickable(enabled = !isBusy) { onRunAppScript(script.id) }
+                                    .testTag("quick_script_chip_${script.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Bolt,
+                                        contentDescription = null,
+                                        tint = BurnishedGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = script.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        itemsIndexed(quickCommands, key = { _, cmd -> cmd.label }) { idx, cmd ->
+                            StaggeredEntranceItem(
+                                index = idx,
+                                key = "chip_${cmd.label}",
+                                slideDistancePx = if (appConfig.judicialAnimationsEnabled) 14f else 0f
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(if (isFreshHomeHero) 22.dp else 16.dp),
+                                    color = if (isFreshHomeHero) Color(0xCC061B4A) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isFreshHomeHero) CyanHighlight.copy(alpha = 0.65f) else ecColors.cardBorder
+                                    ),
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier
+                                        .pressSpringScale(0.94f, enabled = !isBusy)
+                                        .clickable(enabled = !isBusy) {
+                                            if (cmd.label in prefillChipLabels) {
+                                                inputText = cmd.prompt
+                                                onAiPromptDraftChange(cmd.prompt)
+                                            } else {
+                                                onSendPrompt(cmd.prompt)
+                                            }
+                                        }
+                                        .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = cmd.icon,
+                                            contentDescription = null,
+                                            tint = if (isFreshHomeHero) CyanHighlight else cmd.iconTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = cmd.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isFreshHomeHero) PureWhite else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Pending File Attachment Preview Tray (PDF, Images, Excel, Word)
                 AnimatedVisibility(visible = pendingAttachments.isNotEmpty() || isLoadingAttachments) {
                     Surface(
@@ -1309,8 +1446,7 @@ fun AiAssistantScreen(
                 }
 
                 // Adaptive AI Input Bar: [ SMART ACTION DROPDOWN ] [ AI PROMPT INPUT ] [ SEND BUTTON ]
-                // Positioned above Quick Actions & Bottom Navigation so the upward dropdown expands
-                // cleanly into the AI Judge / Main Content area and never obscures input, Send, or quick chips.
+                // Positioned directly below Quick Action Chips and immediately above Bottom Navigation.
                 val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
                 val inputBarShape = RoundedCornerShape(28.dp)
                 Surface(
@@ -1320,7 +1456,7 @@ fun AiAssistantScreen(
                     border = BorderStroke(1.3.dp, CyanHighlight.copy(alpha = if (ecColors.isDark) 0.65f else 0.85f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)
                         .shadow(
                             elevation = 10.dp,
                             shape = inputBarShape,
@@ -1496,143 +1632,6 @@ fun AiAssistantScreen(
                                         tint = PureWhite,
                                         modifier = Modifier.size(21.dp)
                                     )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Quick Action & Extension Script Chips Row (directly below the AI input bar, above bottom nav)
-                if (appConfig.quickActionChipsEnabled) {
-                    val manualScripts = remember(quickActionScripts, appConfig.appScriptsEngineEnabled) {
-                        if (appConfig.appScriptsEngineEnabled) {
-                            quickActionScripts.filter {
-                                it.enabled && it.trigger == ScriptTriggerEvent.MANUAL_QUICK_BUTTON
-                            }
-                        } else emptyList()
-                    }
-                    val aiQuickInjectedButtons = remember(injectedUiButtons, appConfig.appScriptsEngineEnabled) {
-                        if (appConfig.appScriptsEngineEnabled) {
-                            injectedUiButtons.filter { it.placement == DynamicUiButtonPlacement.AI_QUICK_BAR }
-                        } else emptyList()
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(aiQuickInjectedButtons, key = { "ui_btn_${it.id}" }) { btn ->
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = Color(0xE0061C4D),
-                                border = BorderStroke(1.2.dp, BurnishedGold.copy(alpha = 0.85f)),
-                                shadowElevation = 4.dp,
-                                modifier = Modifier
-                                    .pressSpringScale(0.94f, enabled = !isBusy)
-                                    .clickable(enabled = !isBusy) { onTriggerInjectedUiButton(btn.id) }
-                                    .testTag("injected_ai_btn_${btn.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Extension,
-                                        contentDescription = null,
-                                        tint = BurnishedGold,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = btn.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PureWhite,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        items(manualScripts, key = { "script_${it.id}" }) { script ->
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = Color(0xE0061B4A),
-                                border = BorderStroke(1.2.dp, CyanHighlight.copy(alpha = 0.85f)),
-                                shadowElevation = 4.dp,
-                                modifier = Modifier
-                                    .pressSpringScale(0.94f, enabled = !isBusy)
-                                    .clickable(enabled = !isBusy) { onRunAppScript(script.id) }
-                                    .testTag("quick_script_chip_${script.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Bolt,
-                                        contentDescription = null,
-                                        tint = BurnishedGold,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = script.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PureWhite,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        itemsIndexed(quickCommands, key = { _, cmd -> cmd.label }) { idx, cmd ->
-                            StaggeredEntranceItem(
-                                index = idx,
-                                key = "chip_${cmd.label}",
-                                slideDistancePx = if (appConfig.judicialAnimationsEnabled) 14f else 0f
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(if (isFreshHomeHero) 22.dp else 16.dp),
-                                    color = if (isFreshHomeHero) Color(0xCC061B4A) else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = if (isFreshHomeHero) CyanHighlight.copy(alpha = 0.65f) else ecColors.cardBorder
-                                    ),
-                                    shadowElevation = 3.dp,
-                                    modifier = Modifier
-                                        .pressSpringScale(0.94f, enabled = !isBusy)
-                                        .clickable(enabled = !isBusy) {
-                                            if (cmd.label in prefillChipLabels) {
-                                                inputText = cmd.prompt
-                                                onAiPromptDraftChange(cmd.prompt)
-                                            } else {
-                                                onSendPrompt(cmd.prompt)
-                                            }
-                                        }
-                                        .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = cmd.icon,
-                                            contentDescription = null,
-                                            tint = if (isFreshHomeHero) CyanHighlight else cmd.iconTint,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = cmd.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isFreshHomeHero) PureWhite else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
                                 }
                             }
                         }

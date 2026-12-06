@@ -183,23 +183,24 @@ fun SmartActionButton(
                 anchorTopInWindowPx = coords.positionInWindow().y.toInt()
             }
     ) {
-        Surface(
-            shape = buttonShape,
-            color = Color.Transparent,
-            shadowElevation = if (isMenuOpen) 8.dp else 4.dp,
-            border = BorderStroke(if (isMenuOpen) 1.8.dp else 1.4.dp, borderColor),
+        Box(
             modifier = Modifier
                 .width(78.dp)
                 .height(48.dp)
                 .shadow(
-                    elevation = if (isMenuOpen) 10.dp else 4.dp,
+                    elevation = if (isMenuOpen) 8.dp else 3.dp,
                     shape = buttonShape,
-                    ambientColor = CyanHighlight.copy(alpha = 0.55f),
-                    spotColor = CyanHighlight.copy(alpha = 0.65f),
+                    ambientColor = CyanHighlight.copy(alpha = 0.50f),
+                    spotColor = CyanHighlight.copy(alpha = 0.60f),
                     clip = false
                 )
                 .clip(buttonShape)
                 .background(bgBrush)
+                .border(
+                    width = if (isMenuOpen) 1.8.dp else 1.4.dp,
+                    color = borderColor,
+                    shape = buttonShape
+                )
                 .testTag("smart_action_button")
         ) {
             Row(
