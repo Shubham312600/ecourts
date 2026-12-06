@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -125,6 +126,8 @@ import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
 import com.example.ui.theme.ECourtsAiTheme
 import com.example.viewmodel.ECourtsViewModel
+import com.example.widget.WidgetDeepLink
+import com.example.widget.WidgetDeepLinkRequest
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -132,24 +135,47 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val pendingWidgetDeepLinkState = mutableStateOf<WidgetDeepLinkRequest?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
+        consumeWidgetIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
         setContent {
-            ECourtsRoot()
+            ECourtsRoot(
+                pendingWidgetDeepLink = pendingWidgetDeepLinkState.value,
+                onConsumeWidgetDeepLink = { pendingWidgetDeepLinkState.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeWidgetIntent(intent)
+    }
+
+    private fun consumeWidgetIntent(intent: Intent?) {
+        val parsed = WidgetDeepLink.parse(intent)
+        if (parsed != null) {
+            pendingWidgetDeepLinkState.value = parsed
+            WidgetDeepLink.clearFromIntent(intent)
         }
     }
 }
 
 @Composable
-private fun ECourtsRoot() {
+private fun ECourtsRoot(
+    pendingWidgetDeepLink: WidgetDeepLinkRequest?,
+    onConsumeWidgetDeepLink: () -> Unit
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -173,7 +199,9 @@ private fun ECourtsRoot() {
             AuthenticatedECourtsApp(
                 currentUserId = user.uid,
                 userEmail = user.email,
-                userName = user.displayName
+                userName = user.displayName,
+                pendingWidgetDeepLink = pendingWidgetDeepLink,
+                onConsumeWidgetDeepLink = onConsumeWidgetDeepLink
             )
         }
     }
@@ -183,7 +211,9 @@ private fun ECourtsRoot() {
 private fun AuthenticatedECourtsApp(
     currentUserId: String,
     userEmail: String?,
-    userName: String?
+    userName: String?,
+    pendingWidgetDeepLink: WidgetDeepLinkRequest?,
+    onConsumeWidgetDeepLink: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -400,10 +430,27 @@ private fun AuthenticatedECourtsApp(
                 val isOverlayScreen = uiState.activeCaseHistory != null || uiState.activeLivePortal != null
                 val activeDrawerDest = uiState.activeDrawerDestination
                 var isAiChatFullScreen by rememberSaveable { mutableStateOf(false) }
+                var aiVoiceTriggerNonce by remember { mutableStateOf(0L) }
                 val effectiveAiFullScreen = isAiChatFullScreen &&
                     uiState.activeTab == AppTab.AI &&
                     activeDrawerDest == null &&
                     !isOverlayScreen
+
+                LaunchedEffect(pendingWidgetDeepLink?.nonce, casesState is UiState.Success) {
+                    val req = pendingWidgetDeepLink ?: return@LaunchedEffect
+                    val needsCasesLoaded = req.action == WidgetDeepLink.ACTION_OPEN_CASE ||
+                        req.action == WidgetDeepLink.ACTION_SHARE_CASE_WHATSAPP
+                    if (needsCasesLoaded && casesState is UiState.Loading) {
+                        return@LaunchedEffect
+                    }
+                    onConsumeWidgetDeepLink()
+                    viewModel.handleWidgetDeepLink(
+                        request = req,
+                        context = context,
+                        onOpenAiFullScreen = { isAiChatFullScreen = true },
+                        onTriggerVoiceInput = { aiVoiceTriggerNonce = System.currentTimeMillis() }
+                    )
+                }
 
                 LaunchedEffect(uiState.activeTab, activeDrawerDest, isOverlayScreen) {
                     if (uiState.activeTab != AppTab.AI || activeDrawerDest != null || isOverlayScreen) {
@@ -795,7 +842,8 @@ private fun AuthenticatedECourtsApp(
                                             isFullScreen = effectiveAiFullScreen,
                                             onToggleFullScreen = { enabled ->
                                                 isAiChatFullScreen = enabled
-                                            }
+                                            },
+                                            voiceTriggerNonce = aiVoiceTriggerNonce
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(

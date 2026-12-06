@@ -804,6 +804,14 @@ data class AutoHearingAlarmConfig(
     val morningOfTime: String = "08:30"
 )
 
+data class WidgetQuickScriptItem(
+    val id: String,
+    val name: String,
+    val iconTag: String = "bolt",
+    val isBuiltInFallback: Boolean = false,
+    val fallbackAction: String = ""
+)
+
 data class WidgetDocketSnapshot(
     val updatedDateIso: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
     val todaysHearingsCount: Int = 0,
@@ -813,7 +821,9 @@ data class WidgetDocketSnapshot(
     val nextHearingSubtitle: String = "",
     val nextReminderTitle: String = "",
     val nextReminderTimeLabel: String = "",
-    val upcomingHearings: List<CachedHearingAlarmTarget> = emptyList()
+    val upcomingHearings: List<CachedHearingAlarmTarget> = emptyList(),
+    val savedCasesSummary: List<CachedHearingAlarmTarget> = emptyList(),
+    val quickScripts: List<WidgetQuickScriptItem> = emptyList()
 )
 
 data class CachedHearingAlarmTarget(
@@ -822,7 +832,12 @@ data class CachedHearingAlarmTarget(
     val title: String,
     val nextHearingDateIso: String,
     val courtHall: String = "",
-    val stage: String = ""
+    val stage: String = "",
+    val cnrNumber: String = "",
+    val status: String = "PENDING",
+    val hasUnreadChangeAlert: Boolean = false,
+    val clientName: String = "",
+    val clientPhone: String = ""
 )
 
 enum class LegalDraftTemplate(

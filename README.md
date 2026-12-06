@@ -1,6 +1,6 @@
 # eCourts AI — Indian Judicial Case Tracker & AI Legal Command Center (`v4.0.0`)
 
-**eCourts AI** is a native Android application (Kotlin + Jetpack Compose + Material 3) built for Indian advocates, litigants, and legal clerks. It connects live to India's official **District Courts** (`services.ecourts.gov.in`) and **High Courts** (`hcservices.ecourts.gov.in`) portals while pairing them with an AI Command Center, an Animated AI Judge mascot, a Full-Screen AI Chat & Search reader, a Chrome-style Programmable App Scripts & Extensions engine, an on-device Legal Document Studio (`.docx` & `.pdf`), exact Reminder Alarms, and an Android Home Screen Docket Widget.
+**eCourts AI** is a native Android application (Kotlin + Jetpack Compose + Material 3) built for Indian advocates, litigants, and legal clerks. It connects live to India's official **District Courts** (`services.ecourts.gov.in`) and **High Courts** (`hcservices.ecourts.gov.in`) portals while pairing them with an AI Command Center, an Animated AI Judge mascot, a Full-Screen AI Chat & Search reader, a Chrome-style Programmable App Scripts & Extensions engine, an on-device Legal Document Studio (`.docx` & `.pdf`), exact Reminder Alarms, and a 5-Widget Android Home Screen Suite.
 
 ---
 
@@ -44,8 +44,13 @@
 - **Exact Reminder Alarms & Auto Hearing Alarms**:
   - Full-screen lock-screen-capable ringing alarm (`ReminderAlarmActivity`) backed by a foreground audio/vibration service (`ReminderAlarmService`) with **Stop**, **Snooze 5m**, and **Mark Completed** actions.
   - **Automatic Hearing Alarms**: Optional evening-before and morning-of alarms automatically scheduled for every upcoming saved hearing, restored automatically across device reboots (`ReminderBootReceiver`).
-- **Android Home Screen Docket Widget (`TodayDocketWidgetProvider`)**:
-  - Live glanceable widget showing Today's Hearings count, Pending Reminders count, next scheduled hearing, and next alarm—dynamically recomputed against `LocalDate.now()` after midnight.
+- **5-Widget Android Home Screen Suite (`WidgetUpdateHub` + `WidgetMidnightRefreshReceiver`)**:
+  1. **Today's Courtroom Docket (Scrollable 4×3)**: Scrollable `ListView` of all upcoming hearings with TODAY/TOMORROW/IN-XD badges, Today/Alarms/Cases counters, 1-tap Morning Brief, Refresh button, and tap-to-open Case deep links.
+  2. **AI Quick Command & Search Bar (4×1)**: 1-tap home-screen launcher for Ask AI, Voice Mic (auto-starts speech recognition), Full-Screen AI Chat, CNR Number Lookup, Morning Brief, and Cause List.
+  3. **Reminders & Deadlines Interactive Checklist (4×3)**: Scrollable pending reminders list with **on-widget `✓` check-off** (marks completed, cancels AlarmManager alarm, syncs live UI) and `+ Add` button.
+  4. **Single Pinned Case Countdown Card (2×2 / 4×2)**: Configurable per-widget case picker (`PinnedCaseWidgetConfigActivity`) supporting multiple independent pinned cases with live countdown badge, unread change dot, cycle next (`›`), Open Case, and 1-tap Client WhatsApp Update.
+  5. **App Scripts & Quick Actions Dock (4×1)**: 4 dynamic home-screen buttons populated from enabled App Extension Scripts (with Advocate Tool fallbacks: Morning Brief, Cause List, IPC↔BNS, Limitation Calculator).
+  - Automatic midnight refresh (`00:01 AM`) + reboot sync keeps all countdowns accurate without opening the app.
 
 ### 4. Advocate Legal Toolkit & On-Device Document Studio
 - **Legal Document Studio (`.docx` & `.pdf`)**:

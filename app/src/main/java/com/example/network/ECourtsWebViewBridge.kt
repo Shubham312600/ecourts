@@ -15,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.example.data.CourtTier
 import com.example.data.ECourtsOption
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -27,7 +28,6 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -105,17 +105,20 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bridgeMutex = Mutex()
-    private val pendingCallbacks = ConcurrentHashMap<String, Continuation<String>>()
+    private val pendingCallbacks = ConcurrentHashMap<String, CancellableContinuation<String>>()
 
     private var webView: WebView? = null
     private var loadedRoute: ECourtsPortalRoute? = null
     private var pageReady: Boolean = false
-    private var pageLoadContinuation: Continuation<Unit>? = null
+    private var pageLoadContinuation: CancellableContinuation<Unit>? = null
 
     private inner class JsBridge {
         @JavascriptInterface
         fun onResult(requestId: String, payloadJson: String) {
-            pendingCallbacks.remove(requestId)?.resume(payloadJson)
+            val cont = pendingCallbacks.remove(requestId)
+            if (cont != null && cont.isActive) {
+                runCatching { cont.resume(payloadJson) }
+            }
         }
     }
 
@@ -2214,12 +2217,16 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     fun destroy() {
         mainHandler.post {
             pendingCallbacks.values.forEach { cont ->
-                runCatching { cont.resumeWithException(IOException("Bridge destroyed")) }
+                if (cont.isActive) {
+                    runCatching { cont.resumeWithException(IOException("Bridge destroyed")) }
+                }
             }
             pendingCallbacks.clear()
-            pageLoadContinuation?.let {
+            pageLoadContinuation?.let { cont ->
                 pageLoadContinuation = null
-                runCatching { it.resumeWithException(IOException("Bridge destroyed")) }
+                if (cont.isActive) {
+                    runCatching { cont.resumeWithException(IOException("Bridge destroyed")) }
+                }
             }
             runCatching {
                 webView?.stopLoading()
@@ -2405,7 +2412,18 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
     private suspend fun resetWebViewOnMain() {
         withContext(Dispatchers.Main) {
-            pageLoadContinuation = null
+            pendingCallbacks.values.forEach { cont ->
+                if (cont.isActive) {
+                    runCatching { cont.resumeWithException(IOException("WebView session reset")) }
+                }
+            }
+            pendingCallbacks.clear()
+            pageLoadContinuation?.let { cont ->
+                pageLoadContinuation = null
+                if (cont.isActive) {
+                    runCatching { cont.resumeWithException(IOException("WebView session reset")) }
+                }
+            }
             pageReady = false
             loadedRoute = null
             runCatching {
@@ -2761,7 +2779,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     CookieManager.getInstance().flush()
                     val cont = pageLoadContinuation
                     pageLoadContinuation = null
-                    cont?.resume(Unit)
+                    if (cont != null && cont.isActive) {
+                        runCatching { cont.resume(Unit) }
+                    }
                 }
 
                 override fun onReceivedError(
@@ -2773,9 +2793,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     if (request?.isForMainFrame == true && error?.errorCode != WebViewClient.ERROR_UNKNOWN) {
                         val cont = pageLoadContinuation
                         pageLoadContinuation = null
-                        cont?.resumeWithException(
-                            IOException("WebView page load failed: ${error?.description ?: "Network error"}")
-                        )
+                        if (cont != null && cont.isActive) {
+                            runCatching {
+                                cont.resumeWithException(
+                                    IOException("WebView page load failed: ${error?.description ?: "Network error"}")
+                                )
+                            }
+                        }
                     }
                 }
             }

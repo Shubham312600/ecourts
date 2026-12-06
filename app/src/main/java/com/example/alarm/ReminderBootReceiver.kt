@@ -31,7 +31,7 @@ class ReminderBootReceiver : BroadcastReceiver() {
             val alarmConfig = com.example.data.LocalSettingsStore(appCtx).getAutoHearingAlarmConfig()
             val autoCount = ReminderAlarmScheduler.syncAutoHearingAlarms(appCtx, docket.upcomingHearings, alarmConfig)
 
-            com.example.widget.TodayDocketWidgetProvider.updateAllWidgets(appCtx)
+            com.example.widget.WidgetUpdateHub.updateAllWidgets(appCtx)
             Log.i(TAG, "Rescheduled ${reminders.count { !it.isCompleted }} reminders & $autoCount auto hearing alarms on $action")
         }.onFailure { err ->
             Log.w(TAG, "Failed to reschedule reminder alarms on $action", err)

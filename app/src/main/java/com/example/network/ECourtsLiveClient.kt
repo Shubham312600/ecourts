@@ -294,6 +294,7 @@ class ECourtsLiveClient(
                         }
                         primaryErr = IOException("Official eCourts returned 0 states in browser session.")
                     } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
                         primaryErr = e
                         recordDiagnosticError(tier, "fetchStates (WebView ${route.label}) -> ${e.message}")
                         Log.w(TAG, "Primary WebView fetchStates failed on ${route.label}: ${e.message}")
@@ -308,6 +309,7 @@ class ECourtsLiveClient(
                     return@runCatching session.cachedStates
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchStates failed for ${tier.label}: ${e.message}")
                 if (primaryErr == null) primaryErr = e
             }
@@ -335,6 +337,7 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Official eCourts returned 0 districts.")
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "fillDistrict -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchDistricts failed for state=$stateCode: ${e.message}")
@@ -361,6 +364,7 @@ class ECourtsLiveClient(
                     return@runCatching list
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchDistricts failed: ${e.message}")
                 if (primaryErr == null) primaryErr = e
             }
@@ -392,6 +396,7 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Official eCourts returned 0 court complexes.")
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "fillcomplex -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchComplexes failed for dist=$distCode: ${e.message}")
@@ -411,6 +416,7 @@ class ECourtsLiveClient(
                     return@runCatching list
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchComplexes failed: ${e.message}")
                 if (primaryErr == null) primaryErr = e
             }
@@ -445,6 +451,7 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Official eCourts returned 0 court/judge names for this complex.")
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "fillCauseList -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchCauseListCourts failed: ${e.message}")
@@ -482,6 +489,7 @@ class ECourtsLiveClient(
                     return@runCatching list
                 }
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchCauseListCourts failed: ${e.message}")
                 if (primaryErr == null) primaryErr = e
             }
@@ -518,6 +526,7 @@ class ECourtsLiveClient(
                     absorbBridgeMeta(tier, payload.meta, "fillCaseType -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     recordDiagnosticError(tier, "fillCaseType -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchCaseTypes failed: ${e.message}")
                 }
@@ -550,6 +559,7 @@ class ECourtsLiveClient(
                 }
                 return@runCatching list
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchCaseTypes failed: ${e.message}")
             }
             emptyList()
@@ -580,6 +590,7 @@ class ECourtsLiveClient(
                     absorbBridgeMeta(tier, payload.meta, "fillPoliceStation -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     recordDiagnosticError(tier, "fillPoliceStation -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchPoliceStations failed: ${e.message}")
                 }
@@ -599,6 +610,7 @@ class ECourtsLiveClient(
                 val html = extractDropdownHtmlOrThrow(body, "police_st_list", "police_station_list", "data_list", "con")
                 return@runCatching ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchPoliceStations failed: ${e.message}")
             }
             emptyList()
@@ -631,6 +643,7 @@ class ECourtsLiveClient(
                     absorbBridgeMeta(tier, payload.meta, "fillActType -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     recordDiagnosticError(tier, "fillActType -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchActs failed: ${e.message}")
                 }
@@ -651,6 +664,7 @@ class ECourtsLiveClient(
                 val html = extractDropdownHtmlOrThrow(body, "act_list", "data_list", "con")
                 return@runCatching ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchActs failed: ${e.message}")
             }
             emptyList()
@@ -683,6 +697,7 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Could not decode CAPTCHA bitmap from browser session.")
                 } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "CAPTCHA (WebView) -> ${e.message}")
                     Log.w(TAG, "Primary WebView CAPTCHA fetch failed: ${e.message}")
@@ -720,6 +735,7 @@ class ECourtsLiveClient(
                             return@runCatching bitmap
                         }
                     } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
                         lastError = e
                         Log.w(TAG, "HTTP CAPTCHA attempt failed for $url: ${e.message}")
                     }

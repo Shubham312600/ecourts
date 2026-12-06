@@ -110,39 +110,43 @@ class LocalUserDataStore(context: Context) {
         val files = appFilesDir.listFiles { file ->
             file.isFile && file.name.startsWith("ecourts_reminders_") && file.name.endsWith(".json")
         }.orEmpty()
-        return files.flatMap { file ->
+        val mergedById = linkedMapOf<String, CalendarReminder>()
+        files.forEach { file ->
             runCatching {
                 val arr = JSONArray(file.readText(Charsets.UTF_8))
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val id = obj.optString("id").trim()
-                        val title = obj.optString("title").trim()
-                        val dateIso = obj.optString("dateIso").trim()
-                        val uid = obj.optString("userId").trim()
-                        if (id.isBlank() || title.isBlank() || dateIso.isBlank()) continue
-                        add(
-                            CalendarReminder(
-                                id = id,
-                                userId = uid,
-                                title = title,
-                                dateIso = dateIso,
-                                timeText = normalizeReminderTime24h(obj.optString("timeText", "10:00")),
-                                notes = obj.optString("notes").takeIf { it.isNotBlank() },
-                                isCompleted = obj.optBoolean("isCompleted", false),
-                                completedAtMillis = if (obj.has("completedAtMillis") && !obj.isNull("completedAtMillis")) {
-                                    obj.optLong("completedAtMillis")
-                                } else {
-                                    null
-                                },
-                                createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
-                                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
-                            )
-                        )
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val title = obj.optString("title").trim()
+                    val dateIso = obj.optString("dateIso").trim()
+                    val uid = obj.optString("userId").trim()
+                    if (id.isBlank() || title.isBlank() || dateIso.isBlank()) continue
+                    val item = CalendarReminder(
+                        id = id,
+                        userId = uid,
+                        title = title,
+                        dateIso = dateIso,
+                        timeText = normalizeReminderTime24h(obj.optString("timeText", "10:00")),
+                        notes = obj.optString("notes").takeIf { it.isNotBlank() },
+                        isCompleted = obj.optBoolean("isCompleted", false),
+                        completedAtMillis = if (obj.has("completedAtMillis") && !obj.isNull("completedAtMillis")) {
+                            obj.optLong("completedAtMillis")
+                        } else {
+                            null
+                        },
+                        createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                        updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                    )
+                    val existing = mergedById[id]
+                    if (existing == null || item.updatedAtMillis >= existing.updatedAtMillis) {
+                        mergedById[id] = item
                     }
                 }
-            }.getOrDefault(emptyList())
+            }
         }
+        return mergedById.values.sortedWith(
+            compareBy<CalendarReminder>({ it.dateIso }, { it.timeText }, { it.createdAtMillis })
+        )
     }
 
     @Synchronized
@@ -424,19 +428,64 @@ class LocalUserDataStore(context: Context) {
 
     // --- v2.0 Android Home Screen Widget & Boot Alarm Snapshot ---
 
+    private fun pinnedCaseWidgetsFile(): File =
+        File(appFilesDir, "ecourts_pinned_case_widgets.json")
+
+    private fun serializeHearingTarget(h: CachedHearingAlarmTarget): JSONObject =
+        JSONObject().apply {
+            put("caseId", h.caseId)
+            put("caseNumber", h.caseNumber)
+            put("title", h.title)
+            put("nextHearingDateIso", h.nextHearingDateIso)
+            put("courtHall", h.courtHall)
+            put("stage", h.stage)
+            put("cnrNumber", h.cnrNumber)
+            put("status", h.status)
+            put("hasUnreadChangeAlert", h.hasUnreadChangeAlert)
+            put("clientName", h.clientName)
+            put("clientPhone", h.clientPhone)
+        }
+
+    private fun parseHearingTarget(h: JSONObject, requireDate: Boolean): CachedHearingAlarmTarget? {
+        val id = h.optString("caseId").trim()
+        val dateIso = h.optString("nextHearingDateIso").trim()
+        if (id.isBlank()) return null
+        if (requireDate && dateIso.isBlank()) return null
+        return CachedHearingAlarmTarget(
+            caseId = id,
+            caseNumber = h.optString("caseNumber"),
+            title = h.optString("title"),
+            nextHearingDateIso = dateIso,
+            courtHall = h.optString("courtHall"),
+            stage = h.optString("stage"),
+            cnrNumber = h.optString("cnrNumber"),
+            status = h.optString("status", "PENDING").ifBlank { "PENDING" },
+            hasUnreadChangeAlert = h.optBoolean("hasUnreadChangeAlert", false),
+            clientName = h.optString("clientName"),
+            clientPhone = h.optString("clientPhone")
+        )
+    }
+
     @Synchronized
     fun saveWidgetDocketSnapshot(snapshot: WidgetDocketSnapshot) {
         runCatching {
             val hearingsArr = JSONArray()
             snapshot.upcomingHearings.take(60).forEach { h ->
-                hearingsArr.put(
+                hearingsArr.put(serializeHearingTarget(h))
+            }
+            val savedSummaryArr = JSONArray()
+            snapshot.savedCasesSummary.take(120).forEach { h ->
+                savedSummaryArr.put(serializeHearingTarget(h))
+            }
+            val scriptsArr = JSONArray()
+            snapshot.quickScripts.take(12).forEach { s ->
+                scriptsArr.put(
                     JSONObject().apply {
-                        put("caseId", h.caseId)
-                        put("caseNumber", h.caseNumber)
-                        put("title", h.title)
-                        put("nextHearingDateIso", h.nextHearingDateIso)
-                        put("courtHall", h.courtHall)
-                        put("stage", h.stage)
+                        put("id", s.id)
+                        put("name", s.name)
+                        put("iconTag", s.iconTag)
+                        put("isBuiltInFallback", s.isBuiltInFallback)
+                        put("fallbackAction", s.fallbackAction)
                     }
                 )
             }
@@ -450,6 +499,8 @@ class LocalUserDataStore(context: Context) {
                 put("nextReminderTitle", snapshot.nextReminderTitle)
                 put("nextReminderTimeLabel", snapshot.nextReminderTimeLabel)
                 put("upcomingHearings", hearingsArr)
+                put("savedCasesSummary", savedSummaryArr)
+                put("quickScripts", scriptsArr)
             }
             atomicWriteText(widgetDocketFile(), obj.toString())
         }
@@ -465,17 +516,30 @@ class LocalUserDataStore(context: Context) {
             val hearings = buildList {
                 for (i in 0 until arr.length()) {
                     val h = arr.optJSONObject(i) ?: continue
-                    val id = h.optString("caseId").trim()
-                    val dateIso = h.optString("nextHearingDateIso").trim()
-                    if (id.isBlank() || dateIso.isBlank()) continue
+                    parseHearingTarget(h, requireDate = true)?.let { add(it) }
+                }
+            }
+            val savedArr = obj.optJSONArray("savedCasesSummary") ?: JSONArray()
+            val savedSummary = buildList {
+                for (i in 0 until savedArr.length()) {
+                    val h = savedArr.optJSONObject(i) ?: continue
+                    parseHearingTarget(h, requireDate = false)?.let { add(it) }
+                }
+            }
+            val scriptsArr = obj.optJSONArray("quickScripts") ?: JSONArray()
+            val quickScripts = buildList {
+                for (i in 0 until scriptsArr.length()) {
+                    val s = scriptsArr.optJSONObject(i) ?: continue
+                    val id = s.optString("id").trim()
+                    val name = s.optString("name").trim()
+                    if (id.isBlank() || name.isBlank()) continue
                     add(
-                        CachedHearingAlarmTarget(
-                            caseId = id,
-                            caseNumber = h.optString("caseNumber"),
-                            title = h.optString("title"),
-                            nextHearingDateIso = dateIso,
-                            courtHall = h.optString("courtHall"),
-                            stage = h.optString("stage")
+                        WidgetQuickScriptItem(
+                            id = id,
+                            name = name,
+                            iconTag = s.optString("iconTag", "bolt").ifBlank { "bolt" },
+                            isBuiltInFallback = s.optBoolean("isBuiltInFallback", false),
+                            fallbackAction = s.optString("fallbackAction")
                         )
                     )
                 }
@@ -489,9 +553,60 @@ class LocalUserDataStore(context: Context) {
                 nextHearingSubtitle = obj.optString("nextHearingSubtitle"),
                 nextReminderTitle = obj.optString("nextReminderTitle"),
                 nextReminderTimeLabel = obj.optString("nextReminderTimeLabel"),
-                upcomingHearings = hearings
+                upcomingHearings = hearings,
+                savedCasesSummary = if (savedSummary.isNotEmpty()) savedSummary else hearings,
+                quickScripts = quickScripts
             )
         }.getOrDefault(WidgetDocketSnapshot())
+    }
+
+    @Synchronized
+    fun savePinnedCaseIdForWidget(appWidgetId: Int, caseId: String) {
+        runCatching {
+            val file = pinnedCaseWidgetsFile()
+            val root = if (file.exists()) {
+                runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrDefault(JSONObject())
+            } else {
+                JSONObject()
+            }
+            root.put(appWidgetId.toString(), caseId)
+            atomicWriteText(file, root.toString())
+        }
+    }
+
+    @Synchronized
+    fun getPinnedCaseIdForWidget(appWidgetId: Int): String? {
+        val file = pinnedCaseWidgetsFile()
+        if (!file.exists()) return null
+        return runCatching {
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+            root.optString(appWidgetId.toString()).trim().takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    @Synchronized
+    fun removePinnedCaseIdForWidget(appWidgetId: Int) {
+        runCatching {
+            val file = pinnedCaseWidgetsFile()
+            if (!file.exists()) return
+            val root = runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrDefault(JSONObject())
+            if (root.has(appWidgetId.toString())) {
+                root.remove(appWidgetId.toString())
+                atomicWriteText(file, root.toString())
+            }
+        }
+    }
+
+    @Synchronized
+    fun cyclePinnedCaseForWidget(appWidgetId: Int): CachedHearingAlarmTarget? {
+        val snapshot = loadWidgetDocketSnapshot()
+        val cases = snapshot.savedCasesSummary.ifEmpty { snapshot.upcomingHearings }
+        if (cases.isEmpty()) return null
+        val currentId = getPinnedCaseIdForWidget(appWidgetId)
+        val currentIndex = cases.indexOfFirst { it.caseId == currentId }
+        val nextCase = cases[(currentIndex + 1) % cases.size]
+        savePinnedCaseIdForWidget(appWidgetId, nextCase.caseId)
+        return nextCase
     }
 
     // --- v3.0 Gemini Brain Persistent Adaptive Memories ---

@@ -90,6 +90,7 @@ import com.example.data.SavedCase
 import com.example.data.UiState
 import com.example.data.UserPreferences
 import com.example.data.WidgetDocketSnapshot
+import com.example.data.WidgetQuickScriptItem
 import com.example.data.formatReminderTime12h
 import com.example.data.normalizeReminderTime24h
 import com.example.data.parseCaseStatus
@@ -112,7 +113,9 @@ import com.example.network.ECourtsSessionDiagnostics
 import com.example.network.ECourtsSessionResetException
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
-import com.example.widget.TodayDocketWidgetProvider
+import com.example.widget.WidgetDeepLink
+import com.example.widget.WidgetDeepLinkRequest
+import com.example.widget.WidgetUpdateHub
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -7765,6 +7768,7 @@ class ECourtsViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveCaseExtras(currentUserId, updated)
         }
+        refreshWidgetsFromCurrentState()
     }
 
     fun openLegalDraftingForCase(caseId: String) {
@@ -8032,6 +8036,173 @@ class ECourtsViewModel(
         showMessage("Loaded CNR $cleanCnr — enter CAPTCHA to fetch live case status.")
     }
 
+    fun refreshWidgetsFromCurrentState() {
+        syncAutoHearingAlarmsAndWidget(
+            cases = currentCasesList(),
+            reminders = _uiState.value.reminders,
+            config = _uiState.value.autoHearingAlarmConfig
+        )
+    }
+
+    fun handleWidgetDeepLink(
+        request: WidgetDeepLinkRequest,
+        context: Context,
+        onOpenAiFullScreen: () -> Unit,
+        onTriggerVoiceInput: () -> Unit
+    ) {
+        when (request.action) {
+            WidgetDeepLink.ACTION_OPEN_AI_CHAT -> {
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.AI,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+            }
+            WidgetDeepLink.ACTION_OPEN_AI_FULLSCREEN -> {
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.AI,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                onOpenAiFullScreen()
+            }
+            WidgetDeepLink.ACTION_OPEN_AI_VOICE -> {
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.AI,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                onTriggerVoiceInput()
+            }
+            WidgetDeepLink.ACTION_RUN_MORNING_BRIEF -> {
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.AI,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                requestTodaysCourtBrief(context)
+            }
+            WidgetDeepLink.ACTION_OPEN_CNR_SEARCH -> {
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.CASE_STATUS,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                openCaseSearchMode(CaseSearchMode.CNR_NUMBER)
+            }
+            WidgetDeepLink.ACTION_OPEN_CAUSE_LIST -> {
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.CAUSE_LIST,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+            }
+            WidgetDeepLink.ACTION_OPEN_CALENDAR -> {
+                val targetDate = request.dateIso?.let {
+                    runCatching { LocalDate.parse(it, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+                }
+                _uiState.update { st ->
+                    st.copy(
+                        activeTab = AppTab.MY_CASES,
+                        myCasesSubView = MyCasesSubView.CALENDAR,
+                        selectedCalendarDate = targetDate ?: st.selectedCalendarDate,
+                        displayedMonth = targetDate?.let { java.time.YearMonth.from(it) } ?: st.displayedMonth,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+            }
+            WidgetDeepLink.ACTION_OPEN_ADD_REMINDER -> {
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.MY_CASES,
+                        myCasesSubView = MyCasesSubView.CALENDAR,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                openAddReminderDialog(request.dateIso)
+            }
+            WidgetDeepLink.ACTION_OPEN_CASE -> {
+                val cases = currentCasesList()
+                val matched = cases.firstOrNull {
+                    (!request.caseId.isNullOrBlank() && it.id == request.caseId) ||
+                        (!request.cnrNumber.isNullOrBlank() && it.cnrNumber.equals(request.cnrNumber, ignoreCase = true))
+                }
+                _uiState.update {
+                    it.copy(
+                        activeTab = AppTab.MY_CASES,
+                        myCasesSubView = MyCasesSubView.MY_CASES,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                if (matched != null) {
+                    openCaseDetail(matched.id)
+                } else {
+                    showMessage("Opened My Cases docket.")
+                }
+            }
+            WidgetDeepLink.ACTION_SHARE_CASE_WHATSAPP -> {
+                val cases = currentCasesList()
+                val matched = cases.firstOrNull {
+                    (!request.caseId.isNullOrBlank() && it.id == request.caseId) ||
+                        (!request.cnrNumber.isNullOrBlank() && it.cnrNumber.equals(request.cnrNumber, ignoreCase = true))
+                }
+                if (matched != null) {
+                    shareCaseWhatsAppUpdate(context, matched)
+                } else {
+                    _uiState.update { it.copy(activeTab = AppTab.MY_CASES, activeDrawerDestination = null) }
+                    showMessage("Select a saved case to share a client update.")
+                }
+            }
+            WidgetDeepLink.ACTION_OPEN_DRAWER_TOOL -> {
+                val dest = request.drawerTool?.let { raw ->
+                    DrawerDestination.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                }
+                if (dest != null) {
+                    openDrawerDestination(dest)
+                }
+            }
+            WidgetDeepLink.ACTION_RUN_SCRIPT -> {
+                val scriptId = request.scriptId.orEmpty()
+                if (scriptId.isNotBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            activeDrawerDestination = null,
+                            activeCaseHistory = null,
+                            activeLivePortal = null
+                        )
+                    }
+                    runAppScriptById(scriptId, context)
+                } else {
+                    openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                }
+            }
+        }
+    }
+
     private fun syncAutoHearingAlarmsAndWidget(
         cases: List<SavedCase>,
         reminders: List<CalendarReminder>,
@@ -8040,21 +8211,57 @@ class ECourtsViewModel(
         val ctx = appContext ?: return 0
         val today = LocalDate.now()
         val todayIso = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val extrasById = _uiState.value.caseExtrasById
+
+        fun toCachedTarget(c: SavedCase): CachedHearingAlarmTarget {
+            val ext = extrasById[c.id]
+            return CachedHearingAlarmTarget(
+                caseId = c.id,
+                caseNumber = c.caseNumber,
+                title = c.title,
+                nextHearingDateIso = c.nextHearingDate?.trim().orEmpty(),
+                courtHall = c.courtHall?.takeIf { it.isNotBlank() } ?: c.courtComplex ?: c.district,
+                stage = c.stage.orEmpty(),
+                cnrNumber = c.cnrNumber.orEmpty(),
+                status = c.status,
+                hasUnreadChangeAlert = ext?.hasUnreadChangeAlert == true,
+                clientName = ext?.clientName.orEmpty(),
+                clientPhone = ext?.clientPhone.orEmpty()
+            )
+        }
 
         val upcomingTargets = cases.mapNotNull { c ->
             val dateIso = c.nextHearingDate?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val parsed = runCatching { LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
                 ?: return@mapNotNull null
             if (parsed.isBefore(today)) return@mapNotNull null
-            CachedHearingAlarmTarget(
-                caseId = c.id,
-                caseNumber = c.caseNumber,
-                title = c.title,
-                nextHearingDateIso = dateIso,
-                courtHall = c.courtComplex ?: c.district,
-                stage = c.stage.orEmpty()
-            )
+            toCachedTarget(c)
         }.sortedBy { it.nextHearingDateIso }
+
+        val allCasesSummary = cases
+            .map { toCachedTarget(it) }
+            .sortedWith(
+                compareBy<CachedHearingAlarmTarget>(
+                    { it.nextHearingDateIso.isBlank() },
+                    { if (it.nextHearingDateIso >= todayIso) 0 else 1 },
+                    { it.nextHearingDateIso }
+                )
+            )
+
+        val quickScripts = _uiState.value.appScripts
+            .filter { it.enabled }
+            .sortedWith(
+                compareByDescending<AppExtensionScript> { it.trigger == ScriptTriggerEvent.MANUAL_QUICK_BUTTON }
+                    .thenByDescending { it.runCount }
+            )
+            .take(8)
+            .map { script ->
+                WidgetQuickScriptItem(
+                    id = script.id,
+                    name = script.name,
+                    iconTag = script.iconTag
+                )
+            }
 
         val scheduledCount = ReminderAlarmScheduler.syncAutoHearingAlarms(ctx, upcomingTargets, config)
 
@@ -8078,12 +8285,14 @@ class ECourtsViewModel(
             nextReminderTimeLabel = nextReminder?.let {
                 if (it.dateIso == todayIso) it.formattedTime12h else "${it.dateIso} ${it.formattedTime12h}"
             }.orEmpty(),
-            upcomingHearings = upcomingTargets.take(30)
+            upcomingHearings = upcomingTargets.take(40),
+            savedCasesSummary = allCasesSummary.take(100),
+            quickScripts = quickScripts
         )
 
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveWidgetDocketSnapshot(snapshot)
-            TodayDocketWidgetProvider.updateAllWidgets(ctx)
+            WidgetUpdateHub.updateAllWidgets(ctx)
         }
         return scheduledCount
     }
@@ -8816,6 +9025,7 @@ class ECourtsViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, current)
         }
+        refreshWidgetsFromCurrentState()
         showMessage("Saved extension script \"${finalScript.name}\".")
     }
 
@@ -8842,6 +9052,7 @@ class ECourtsViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
+        refreshWidgetsFromCurrentState()
         showMessage("Removed extension script.")
     }
 
@@ -8862,6 +9073,7 @@ class ECourtsViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
+        refreshWidgetsFromCurrentState()
     }
 
     fun clearScriptExecutionLogs() {

@@ -303,7 +303,8 @@ fun AiAssistantScreen(
     onOpenAppScripts: () -> Unit = {},
     onRunAppScript: (String) -> Unit = {},
     isFullScreen: Boolean = false,
-    onToggleFullScreen: (Boolean) -> Unit = {}
+    onToggleFullScreen: (Boolean) -> Unit = {},
+    voiceTriggerNonce: Long = 0L
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -496,6 +497,26 @@ fun AiAssistantScreen(
                 } else {
                     inputText = spoken
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(voiceTriggerNonce) {
+        if (voiceTriggerNonce > 0L && !isBusy) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+            }
+            try {
+                isVoiceListening = true
+                voiceLauncher.launch(intent)
+            } catch (_: Exception) {
+                isVoiceListening = false
+                onVoiceError("Voice recognition is unavailable on this device.")
             }
         }
     }
@@ -1508,7 +1529,7 @@ fun AiAssistantScreen(
                             }
                         }
 
-                        itemsIndexed(quickCommands, key = { _, cmd -> cmd.label }) { idx, cmd ->
+                        itemsIndexed(quickCommands, key = { idx, cmd -> "${idx}_${cmd.label}" }) { idx, cmd ->
                             StaggeredEntranceItem(
                                 index = idx,
                                 key = "chip_${cmd.label}",
@@ -2984,7 +3005,10 @@ private fun OrderCopyExplanationCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(card.allOrders, key = { "${card.cnrNumber}_${it.orderNumber}" }) { item ->
+                    itemsIndexed(
+                        card.allOrders,
+                        key = { idx, item -> "${card.cnrNumber}_${item.orderNumber}_${item.orderDate}_$idx" }
+                    ) { _, item ->
                         val isCurrent = item.orderNumber == card.orderNumber
                         FilterChip(
                             selected = isCurrent,

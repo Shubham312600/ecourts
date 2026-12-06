@@ -307,13 +307,20 @@ object LocalCaseVaultManager {
             val resolver = context.contentResolver
             val inserted = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (inserted != null) {
-                resolver.openOutputStream(inserted)?.use { out ->
-                    out.write(bytes)
-                    out.flush()
+                try {
+                    val stream = resolver.openOutputStream(inserted)
+                        ?: throw java.io.IOException("Failed to open MediaStore output stream.")
+                    stream.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    }
+                    val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                    resolver.update(inserted, done, null, null)
+                    return
+                } catch (err: Exception) {
+                    runCatching { resolver.delete(inserted, null, null) }
+                    throw err
                 }
-                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-                resolver.update(inserted, done, null, null)
-                return
             }
         }
         val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
@@ -363,9 +370,9 @@ object LocalCaseVaultManager {
             setPackage(GOOGLE_DRIVE_PACKAGE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (driveIntent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(driveIntent)
-        } else {
+        val launchedDrive = driveIntent.resolveActivity(context.packageManager) != null &&
+            runCatching { context.startActivity(driveIntent) }.isSuccess
+        if (!launchedDrive) {
             val chooser = Intent.createChooser(baseIntent, "Upload '$folderTitle' to Google Drive").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
