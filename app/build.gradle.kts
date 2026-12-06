@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -58,8 +60,23 @@ android {
     }
 }
 
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-    exclude("**/com/example/extensions/**")
+val sourceManifestFile = file("source-manifest.txt")
+if (sourceManifestFile.exists()) {
+    val allowedSources = sourceManifestFile.readLines()
+        .map { it.trim().replace('\\', '/') }
+        .filter { it.isNotEmpty() && !it.startsWith("#") }
+        .toSet()
+    val mainJavaRoot = file("src/main/java").canonicalFile
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        exclude { details ->
+            val canonical = details.file.canonicalFile
+            if (!canonical.isFile) return@exclude false
+            val rootPrefix = mainJavaRoot.path + File.separator
+            if (!canonical.path.startsWith(rootPrefix)) return@exclude false
+            val rel = canonical.path.removePrefix(rootPrefix).replace('\\', '/')
+            rel !in allowedSources
+        }
+    }
 }
 
 dependencies {
