@@ -92,6 +92,8 @@ fun TodaysCommandStrip(
     unreadAlertsCount: Int,
     onRequestMorningBrief: () -> Unit,
     onOpenTool: (DrawerDestination) -> Unit,
+    showMorningBriefButton: Boolean = true,
+    showAdvocateToolsRow: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val todayIso = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
@@ -164,31 +166,33 @@ fun TodaysCommandStrip(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = GoldAccent,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable(onClick = onRequestMorningBrief)
-                        .testTag("command_strip_ai_brief_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                if (showMorningBriefButton) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = GoldAccent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = onRequestMorningBrief)
+                            .testTag("command_strip_ai_brief_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = DeepJudicialNavy,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "AI Brief",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = DeepJudicialNavy
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = DeepJudicialNavy,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "AI Brief",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DeepJudicialNavy
+                            )
+                        }
                     }
                 }
             }
@@ -222,27 +226,29 @@ fun TodaysCommandStrip(
             }
 
             // 1-Tap Advocate Tools Shortcut Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CommandToolChip(
-                    icon = Icons.Filled.Balance,
-                    label = "IPC ↔ BNS",
-                    onClick = { onOpenTool(DrawerDestination.LAW_CONVERTER) }
-                )
-                CommandToolChip(
-                    icon = Icons.Filled.Description,
-                    label = "Draft .docx",
-                    onClick = { onOpenTool(DrawerDestination.LEGAL_DRAFTING) }
-                )
-                CommandToolChip(
-                    icon = Icons.Filled.Calculate,
-                    label = "Limitation Calc",
-                    onClick = { onOpenTool(DrawerDestination.LIMITATION_CALCULATOR) }
-                )
+            if (showAdvocateToolsRow) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CommandToolChip(
+                        icon = Icons.Filled.Balance,
+                        label = "IPC ↔ BNS",
+                        onClick = { onOpenTool(DrawerDestination.LAW_CONVERTER) }
+                    )
+                    CommandToolChip(
+                        icon = Icons.Filled.Description,
+                        label = "Draft .docx",
+                        onClick = { onOpenTool(DrawerDestination.LEGAL_DRAFTING) }
+                    )
+                    CommandToolChip(
+                        icon = Icons.Filled.Calculate,
+                        label = "Limitation Calc",
+                        onClick = { onOpenTool(DrawerDestination.LIMITATION_CALCULATOR) }
+                    )
+                }
             }
         }
     }

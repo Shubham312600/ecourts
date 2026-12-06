@@ -149,6 +149,11 @@
           "type": "boolean",
           "description": "Whether spoken voice commands automatically submit to the AI controller."
         },
+        "customizationJson": {
+          "type": "string",
+          "maxLength": 24000,
+          "description": "Optional serialized JSON of AppCustomizationConfig (section toggles, hidden tabs/modes, sidebar order, minimal mode)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

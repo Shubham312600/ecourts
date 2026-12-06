@@ -130,6 +130,7 @@ fun AnimatedAiJudgeCommandStrip(
     showHeroStage: Boolean,
     onToggleHeroStage: () -> Unit,
     onEnterFullScreen: () -> Unit,
+    showFullScreenButton: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isLifecycleActive = rememberLifecycleActive()
@@ -232,32 +233,34 @@ fun AnimatedAiJudgeCommandStrip(
                 }
 
                 // 1-Tap Full-Screen Chat Mode button right next to AI Judge bar
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ElectricBlue.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
-                    modifier = Modifier
-                        .pressSpringScale(0.94f)
-                        .clickable(onClick = onEnterFullScreen)
-                        .testTag("ai_enter_fullscreen_strip_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (showFullScreenButton) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ElectricBlue.copy(alpha = 0.28f),
+                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
+                        modifier = Modifier
+                            .pressSpringScale(0.94f)
+                            .clickable(onClick = onEnterFullScreen)
+                            .testTag("ai_enter_fullscreen_strip_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Fullscreen,
-                            contentDescription = "Full Screen AI Chat",
-                            tint = CyanHighlight,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Full",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = PureWhite
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "Full Screen AI Chat",
+                                tint = CyanHighlight,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Full",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PureWhite
+                            )
+                        }
                     }
                 }
             }

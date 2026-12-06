@@ -60,12 +60,70 @@ data class AiMemoryItem(
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
+enum class SettingsSection(
+    val title: String,
+    val subtitle: String,
+    val isCoreAppSection: Boolean
+) {
+    AI_CHAT("AI Chat", "Judge, Full-Screen, History, Voice & Persona", true),
+    CASE_STATUS("Case Status", "Show/Hide 10 Search Modes & Live Portal", true),
+    CAUSE_LIST("Cause List", "Auto-Switch, Quick Dates, Inline Search & AI Brief", true),
+    MY_CASES("My Cases", "Calendar, Holidays, Brief, Grouping & Bulk Tools", true),
+    SIDEBAR_DRAWER("Sidebar Drawer & Slider Bar", "Rearrange order, group & hide sidebar items", false),
+    DRIVE_AND_VAULT("Google Drive & Local Case Vault", "Cloud backup, Drive 403 fix, folder & Import/Export", false),
+    ALARMS_AND_WIDGETS("Alarms, Reminders & Home Widgets", "Auto hearing alarms & 5 live home screen widgets", false),
+    THEME_AND_DISPLAY("Theme, Font & Courtroom Glare", "Dark mode, reading font, glare mode & court defaults", false),
+    SCRIPTS_MEMORY_DEV("Scripts, AI Memory & Dev Tools", "Gemini API key, Memory Bank, Scripts & Debug HUD", false)
+}
+
+enum class DrawerGroup(val label: String) {
+    ADVOCATE_TOOLS("Advocate Tools"),
+    AI_AUTOMATION("AI & Automation"),
+    DATA_AND_BACKUP("Data & Backup"),
+    APP_AND_INFO("App & Info")
+}
+
+enum class DrawerPreset(val label: String, val subtitle: String) {
+    ORGANIZED("Organized (Recommended)", "Core Advocate & AI tools in sidebar; secondary tools in Settings"),
+    ESSENTIAL("Minimal Sidebar", "Only Legal Drafting, Law Converter & Settings"),
+    SHOW_ALL("Show All 15 Items", "Restore all tools, backup & info links to sidebar")
+}
+
+val DEFAULT_DRAWER_ORDER: List<String> = listOf(
+    DrawerDestination.LEGAL_DRAFTING.name,
+    DrawerDestination.LAW_CONVERTER.name,
+    DrawerDestination.LIMITATION_CALCULATOR.name,
+    DrawerDestination.COURT_COMPLEX_LOCATOR.name,
+    DrawerDestination.AI_MEMORY.name,
+    DrawerDestination.APP_SCRIPTS.name,
+    DrawerDestination.SETTINGS.name,
+    DrawerDestination.IMPORT.name,
+    DrawerDestination.EXPORT.name,
+    DrawerDestination.PERSONALIZE.name,
+    DrawerDestination.HELP.name,
+    DrawerDestination.PRIVACY_POLICY.name,
+    DrawerDestination.DISCLAIMER.name,
+    DrawerDestination.CONTACT_US.name,
+    DrawerDestination.MORE.name
+)
+
+val DEFAULT_HIDDEN_DRAWER_DESTINATIONS: Set<String> = setOf(
+    DrawerDestination.IMPORT.name,
+    DrawerDestination.EXPORT.name,
+    DrawerDestination.PERSONALIZE.name,
+    DrawerDestination.HELP.name,
+    DrawerDestination.PRIVACY_POLICY.name,
+    DrawerDestination.DISCLAIMER.name,
+    DrawerDestination.CONTACT_US.name,
+    DrawerDestination.MORE.name
+)
+
 /**
- * Master App Customization & Developer/Debug Toggle Configuration.
- * Every single toggle directly controls live app features, UI motion, AI behavior, and debug telemetry.
+ * Master App Customization, Visibility Toggles & Developer/Debug Configuration.
+ * Every single toggle directly controls live app features, UI controls, tabs, drawer items, and AI behavior.
  */
 data class AppCustomizationConfig(
-    // 1. Gemini Brain & AI Intelligence
+    // 1. Gemini Brain & AI Chat Controls
     val fullGeminiBrainMode: Boolean = true,
     val adaptiveMemoryEnabled: Boolean = true,
     val autoLearnPreferences: Boolean = true,
@@ -74,25 +132,59 @@ data class AppCustomizationConfig(
     val quickActionChipsEnabled: Boolean = true,
     val autoSaveChatHistory: Boolean = true,
     val aiPersonaStyle: AiPersonaStyle = AiPersonaStyle.ADVOCATE_PRO,
+    val showAiFullScreenButton: Boolean = true,
+    val showAiHistoryControls: Boolean = true,
+    val showAiVoiceButton: Boolean = true,
+    val showAiAttachmentButton: Boolean = true,
+    val showAiJudgeBanner: Boolean = true,
 
-    // 2. Court & Smart Automation
-    val smartCivilCriminalAutoSwitch: Boolean = true,
+    // 2. Main Tab Visibility (hiding removes tab from bottom bar/rail AND blocks AI from opening it)
+    val hiddenTabs: Set<String> = emptySet(),
+
+    // 3. Case Status Visibility & Smart Lookup
+    val hiddenCaseSearchModes: Set<String> = emptySet(),
+    val showCaseStatusLivePortalButton: Boolean = true,
     val smartPartyQueryCleaner: Boolean = true,
     val checkSavedCasesBeforeLiveLookup: Boolean = true,
     val smartClipboardCnrDetector: Boolean = true,
 
-    // 3. UI, Visuals & Motion
+    // 4. Cause List Visibility & Smart Automation
+    val smartCivilCriminalAutoSwitch: Boolean = true,
+    val showCauseListLivePortalButton: Boolean = true,
+    val showCauseListQuickDateChips: Boolean = true,
+    val showCauseListInlineSearch: Boolean = true,
+    val showCauseListAiBriefButton: Boolean = true,
+
+    // 5. My Cases Visibility
+    val showMyCasesCalendarView: Boolean = true,
+    val showMyCasesHolidayManager: Boolean = true,
+    val showMyCasesGroupingToggle: Boolean = true,
+    val showMyCasesBulkActions: Boolean = true,
+    val showMyCasesMorningBrief: Boolean = true,
+    val showMyCasesAdvocateTools: Boolean = true,
+
+    // 6. Sidebar Drawer ("Slider Bar") Visibility, Custom Order & Grouping
+    val hiddenDrawerDestinations: Set<String> = DEFAULT_HIDDEN_DRAWER_DESTINATIONS,
+    val drawerOrder: List<String> = DEFAULT_DRAWER_ORDER,
+    val drawerGroupedSections: Boolean = true,
+
+    // 7. UI, Visuals & Motion
     val judicialAnimationsEnabled: Boolean = true,
     val richAiTablesAndColorsEnabled: Boolean = true,
     val compactChatBubbles: Boolean = false,
     val hapticFeedbackEnabled: Boolean = true,
 
-    // 4. Developer & Debug Mode
+    // 8. Developer & Debug Mode
     val developerModeEnabled: Boolean = false,
     val showAiToolCallBadges: Boolean = true,
     val showLiveDebugHud: Boolean = false,
     val verboseSyncDiagnostics: Boolean = false,
-    val appScriptsEngineEnabled: Boolean = true
+    val appScriptsEngineEnabled: Boolean = true,
+
+    // 9. One-Tap Minimal Mode & Cloud Sync Timestamp
+    val minimalModeEnabled: Boolean = false,
+    val preMinimalSnapshotJson: String? = null,
+    val configUpdatedAtMillis: Long = 0L
 )
 
 /**

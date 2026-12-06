@@ -92,6 +92,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.alarm.ReminderAlarmService
 import com.example.alarm.ReminderAlarmState
 import com.example.auth.signOutUser
+import com.example.data.AppCustomizationEngine
 import com.example.data.AppTab
 import com.example.data.CasesRepository
 import com.example.data.DrawerDestination
@@ -99,6 +100,7 @@ import com.example.data.GroupedCourtItem
 import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
 import com.example.data.ScriptUiButtonSlot
+import com.example.data.SettingsSection
 import com.example.data.UiState
 import com.example.data.formatReminderTime12h
 import com.example.firebase.configureAppCheck
@@ -417,9 +419,14 @@ private fun AuthenticatedECourtsApp(
                     userEmail = userEmail,
                     userName = userName,
                     activeDestination = uiState.activeDrawerDestination,
+                    appConfig = uiState.appConfig,
                     onSelectDestination = { dest ->
                         scope.launch { drawerState.close() }
                         viewModel.openDrawerDestination(dest)
+                    },
+                    onOrganizeSidebar = {
+                        scope.launch { drawerState.close() }
+                        viewModel.openSettingsSection(SettingsSection.SIDEBAR_DRAWER)
                     }
                 )
             }
@@ -431,7 +438,11 @@ private fun AuthenticatedECourtsApp(
                 val activeDrawerDest = uiState.activeDrawerDestination
                 var isAiChatFullScreen by rememberSaveable { mutableStateOf(false) }
                 var aiVoiceTriggerNonce by remember { mutableStateOf(0L) }
+                val visibleTabs = remember(uiState.appConfig.hiddenTabs) {
+                    AppCustomizationEngine.visibleTabs(uiState.appConfig)
+                }
                 val effectiveAiFullScreen = isAiChatFullScreen &&
+                    uiState.appConfig.showAiFullScreenButton &&
                     uiState.activeTab == AppTab.AI &&
                     activeDrawerDest == null &&
                     !isOverlayScreen
@@ -500,7 +511,8 @@ private fun AuthenticatedECourtsApp(
                             ECourtsBottomBar(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
-                                onSelectTab = handleSelectBottomTab
+                                onSelectTab = handleSelectBottomTab,
+                                visibleTabs = visibleTabs
                             )
                         }
                     }
@@ -515,7 +527,8 @@ private fun AuthenticatedECourtsApp(
                             ECourtsNavigationRail(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
-                                onSelectTab = handleSelectBottomTab
+                                onSelectTab = handleSelectBottomTab,
+                                visibleTabs = visibleTabs
                             )
                         }
 
@@ -704,7 +717,21 @@ private fun AuthenticatedECourtsApp(
                                         },
                                         onRemoveDynamicScriptButton = viewModel::removeDynamicScriptButton,
                                         onClearDynamicScriptButtons = viewModel::clearDynamicScriptButtons,
-                                        onInstallStarterScriptTemplates = viewModel::installStarterScriptTemplates
+                                        onInstallStarterScriptTemplates = viewModel::installStarterScriptTemplates,
+                                        activeSettingsSection = uiState.activeSettingsSection,
+                                        settingsCloudSynced = uiState.settingsCloudSynced,
+                                        onSelectSettingsSection = viewModel::openSettingsSection,
+                                        onToggleMainTab = viewModel::toggleMainTabEnabled,
+                                        onToggleSearchMode = viewModel::toggleCaseSearchModeEnabled,
+                                        onToggleDrawerItem = viewModel::toggleDrawerItemVisibility,
+                                        onMoveDrawerItem = viewModel::moveDrawerItemOrder,
+                                        onApplyDrawerPreset = viewModel::applyDrawerPreset,
+                                        onToggleMinimalMode = viewModel::toggleMinimalMode,
+                                        onResetSettingsSection = viewModel::resetSettingsSection,
+                                        onRefreshWidgets = {
+                                            viewModel.refreshWidgetsFromCurrentState()
+                                            viewModel.showMessage("Refreshed all 5 eCourts AI home widgets.")
+                                        }
                                     )
                                 }
 
@@ -913,7 +940,8 @@ private fun AuthenticatedECourtsApp(
                                             onResetForm = viewModel::resetCaseStatusForm,
                                             onOpenCaseHistory = viewModel::openCaseHistory,
                                             onSaveCase = viewModel::saveDirectoryCaseToMyCases,
-                                            onOpenLivePortal = viewModel::openLivePortal
+                                            onOpenLivePortal = viewModel::openLivePortal,
+                                            appConfig = uiState.appConfig
                                         )
 
                                         AppTab.CAUSE_LIST -> CauseListScreen(
@@ -958,7 +986,8 @@ private fun AuthenticatedECourtsApp(
                                             onOpenLivePortal = viewModel::openLivePortal,
                                             autoSwitchBanner = uiState.causeListAutoSwitchBanner,
                                             smartAutoSwitchEnabled = uiState.appConfig.smartCivilCriminalAutoSwitch,
-                                            onDismissAutoSwitchBanner = viewModel::dismissCauseListAutoSwitchBanner
+                                            onDismissAutoSwitchBanner = viewModel::dismissCauseListAutoSwitchBanner,
+                                            appConfig = uiState.appConfig
                                         )
 
                                         AppTab.MY_CASES -> MyCasesScreen(
@@ -1010,7 +1039,8 @@ private fun AuthenticatedECourtsApp(
                                             onDismissCaseChangeAlert = viewModel::dismissCaseChangeAlert,
                                             onClearAllChangeAlerts = viewModel::clearAllCaseChangeAlerts,
                                             onShareWhatsAppUpdate = { c -> viewModel.shareCaseWhatsAppUpdate(context, c) },
-                                            onShowMessage = viewModel::showMessage
+                                            onShowMessage = viewModel::showMessage,
+                                            appConfig = uiState.appConfig
                                         )
                                     }
                                     }

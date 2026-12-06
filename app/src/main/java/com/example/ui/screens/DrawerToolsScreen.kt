@@ -105,23 +105,30 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AiMemoryCategory
 import com.example.data.AiMemoryItem
 import com.example.data.AiPersonaStyle
 import com.example.data.AppCustomizationConfig
+import com.example.data.AppCustomizationEngine
 import com.example.data.AppExtensionScript
+import com.example.data.AppTab
 import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CalendarHoliday
 import com.example.data.CaseAdvocateExtras
+import com.example.data.CaseSearchMode
 import com.example.data.CourtTier
 import com.example.data.DrawerDestination
+import com.example.data.DrawerGroup
+import com.example.data.DrawerPreset
 import com.example.data.DriveConnectionState
 import com.example.data.IndianCourtDirectory
 import com.example.data.LegalDraftTemplate
 import com.example.data.SavedCase
 import com.example.data.ScriptExecutionLog
 import com.example.data.ScriptUiButtonConfig
+import com.example.data.SettingsSection
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.data.formatReminderTime12h
@@ -161,9 +168,15 @@ fun ECourtsDrawerSheet(
     userEmail: String?,
     userName: String?,
     activeDestination: DrawerDestination?,
-    onSelectDestination: (DrawerDestination) -> Unit
+    onSelectDestination: (DrawerDestination) -> Unit,
+    appConfig: AppCustomizationConfig = AppCustomizationConfig(),
+    onOrganizeSidebar: () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
+    val visibleItems = remember(appConfig.drawerOrder, appConfig.hiddenDrawerDestinations) {
+        AppCustomizationEngine.visibleDrawerItems(appConfig)
+    }
+
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
         drawerShape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp),
@@ -185,20 +198,20 @@ fun ECourtsDrawerSheet(
                     val h = size.height
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(ElectricBlue.copy(alpha = 0.34f), Color.Transparent),
-                            center = Offset(w * 0.78f, h * 0.56f),
-                            radius = w * 0.48f
+                            colors = listOf(ElectricBlue.copy(alpha = 0.28f), Color.Transparent),
+                            center = Offset(w * 0.80f, h * 0.56f),
+                            radius = w * 0.44f
                         ),
-                        radius = w * 0.48f,
-                        center = Offset(w * 0.78f, h * 0.56f)
+                        radius = w * 0.44f,
+                        center = Offset(w * 0.80f, h * 0.56f)
                     )
                     drawCourtDomeArchitecture(
-                        originX = w * 0.50f,
+                        originX = w * 0.52f,
                         baseY = h - 12.dp.toPx(),
-                        archWidth = w * 0.52f,
-                        archHeight = h * 0.62f,
-                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.36f),
-                        accentColor = Color(0xFFC2EBFF).copy(alpha = 0.55f),
+                        archWidth = w * 0.48f,
+                        archHeight = h * 0.56f,
+                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.28f),
+                        accentColor = Color(0xFFC2EBFF).copy(alpha = 0.42f),
                         windowColor = DeepJudicialNavy.copy(alpha = 0.65f)
                     )
                     drawHeaderCyanWave(w, h)
@@ -209,23 +222,23 @@ fun ECourtsDrawerSheet(
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        JudicialGoldenCrest(size = 50.dp)
+                        JudicialGoldenCrest(size = 48.dp)
                         Box(
                             modifier = Modifier
                                 .width(1.2.dp)
-                                .height(46.dp)
+                                .height(44.dp)
                                 .background(PureWhite.copy(alpha = 0.52f))
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "eCourts AI",
-                                style = MaterialTheme.typography.headlineMedium.copy(
+                                style = MaterialTheme.typography.headlineSmall.copy(
                                     fontFamily = DisplaySerifFamily,
                                     fontWeight = FontWeight.Bold
                                 ),
@@ -252,13 +265,13 @@ fun ECourtsDrawerSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(18.dp)
+                                .width(16.dp)
                                 .height(1.dp)
-                                .background(CyanHighlight.copy(alpha = 0.65f))
+                                .background(CyanHighlight.copy(alpha = 0.72f))
                         )
                         Text(
                             text = "ACCESS  •  JUSTICE  •  EASE",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.0.sp),
                             fontWeight = FontWeight.Bold,
                             color = CyanHighlight
                         )
@@ -266,111 +279,130 @@ fun ECourtsDrawerSheet(
                 }
             }
 
-            // Navigation Items List
+            // Organized Navigation Items List (Categorized or Compact Flat per Settings)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                DrawerDestination.entries.forEachIndexed { index, dest ->
-                    val isSelected = activeDestination == dest
-                    val rowShape = RoundedCornerShape(14.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(rowShape)
-                            .then(
-                                if (isSelected) {
-                                    Modifier
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = if (ecColors.isDark) {
-                                                    listOf(Color(0xFF133163), Color(0xFF0E254D))
-                                                } else {
-                                                    listOf(Color(0xFFD6EEFF), Color(0xFFEAF6FF))
-                                                }
-                                            )
-                                        )
-                                        .border(1.2.dp, ElectricBlue.copy(alpha = 0.58f), rowShape)
-                                } else {
-                                    Modifier
-                                }
+                if (appConfig.drawerGroupedSections) {
+                    val grouped = DrawerGroup.entries.mapNotNull { group ->
+                        val itemsInGroup = visibleItems.filter { AppCustomizationEngine.drawerGroupFor(it) == group }
+                        if (itemsInGroup.isEmpty()) null else group to itemsInGroup
+                    }
+                    grouped.forEachIndexed { groupIdx, (group, groupItems) ->
+                        Text(
+                            text = group.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (ecColors.isDark) CyanHighlight.copy(alpha = 0.85f) else RoyalBlue,
+                            modifier = Modifier.padding(
+                                start = 12.dp,
+                                top = if (groupIdx == 0) 2.dp else 12.dp,
+                                bottom = 4.dp
                             )
-                            .clickable { onSelectDestination(dest) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .testTag("drawer_item_${dest.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = drawerIconFor(dest),
-                                    contentDescription = dest.title,
-                                    tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                                    modifier = Modifier.size(23.dp)
-                                )
-                                Text(
-                                    text = dest.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = if (isSelected) {
-                                        if (ecColors.isDark) PureWhite else DeepJudicialNavy
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        )
+                        groupItems.forEachIndexed { idx, dest ->
+                            DrawerNavItemRow(
+                                dest = dest,
+                                isSelected = activeDestination == dest,
+                                subtitle = if (dest == DrawerDestination.SETTINGS) {
+                                    "Hub, Backup, Theme & Sidebar"
+                                } else {
+                                    null
+                                },
+                                onClick = { onSelectDestination(dest) }
+                            )
+                            if (activeDestination != dest && idx < groupItems.lastIndex) {
+                                HorizontalDivider(
+                                    color = ecColors.cardBorderSoft.copy(alpha = 0.6f),
+                                    modifier = Modifier.padding(horizontal = 10.dp)
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = null,
-                                tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                                modifier = Modifier.size(20.dp)
+                        }
+                    }
+                } else {
+                    visibleItems.forEachIndexed { index, dest ->
+                        DrawerNavItemRow(
+                            dest = dest,
+                            isSelected = activeDestination == dest,
+                            subtitle = if (dest == DrawerDestination.SETTINGS) {
+                                "Hub, Backup, Theme & Sidebar"
+                            } else {
+                                null
+                            },
+                            onClick = { onSelectDestination(dest) }
+                        )
+                        if (activeDestination != dest && index < visibleItems.lastIndex) {
+                            HorizontalDivider(
+                                color = ecColors.cardBorderSoft.copy(alpha = 0.6f),
+                                modifier = Modifier.padding(horizontal = 10.dp)
                             )
                         }
                     }
-
-                    if (!isSelected && index < DrawerDestination.entries.lastIndex) {
-                        HorizontalDivider(
-                            color = ecColors.cardBorderSoft.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                    }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // Crisp Customize Sidebar Bar (clean separation above footer — eliminates clipped icons!)
+            HorizontalDivider(color = ecColors.cardBorderSoft)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOrganizeSidebar)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("drawer_organize_sidebar_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = null,
+                        tint = RoyalBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Organize Sidebar (${visibleItems.size}/${DrawerDestination.entries.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (ecColors.isDark) CyanHighlight else RoyalBlue
+                    )
+                }
+                Text(
+                    text = "Customize",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             // Architectural Judicial Colonnade Silhouette + Deep Navy Wave Footer
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp)
+                    .height(88.dp)
             ) {
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val w = size.width
                     val h = size.height
-                    // Colonnade dome silhouette above wave
                     drawCourtDomeArchitecture(
                         originX = w * 0.14f,
-                        baseY = h * 0.72f,
+                        baseY = h * 0.68f,
                         archWidth = w * 0.72f,
-                        archHeight = h * 0.68f,
-                        primaryColor = RoyalBlue.copy(alpha = if (ecColors.isDark) 0.22f else 0.14f),
-                        accentColor = ElectricBlue.copy(alpha = if (ecColors.isDark) 0.28f else 0.20f),
+                        archHeight = h * 0.62f,
+                        primaryColor = RoyalBlue.copy(alpha = if (ecColors.isDark) 0.20f else 0.13f),
+                        accentColor = ElectricBlue.copy(alpha = if (ecColors.isDark) 0.25f else 0.18f),
                         windowColor = if (ecColors.isDark) DeepJudicialNavy else PureWhite
                     )
-                    // Upper cyan wave
                     val cyanWave = Path().apply {
-                        moveTo(0f, h * 0.56f)
-                        cubicTo(w * 0.25f, h * 0.36f, w * 0.68f, h * 0.76f, w, h * 0.52f)
+                        moveTo(0f, h * 0.50f)
+                        cubicTo(w * 0.25f, h * 0.30f, w * 0.68f, h * 0.72f, w, h * 0.46f)
                         lineTo(w, h)
                         lineTo(0f, h)
                         close()
@@ -381,10 +413,9 @@ fun ECourtsDrawerSheet(
                             colors = listOf(CyanHighlight, ElectricBlue, RoyalBlue)
                         )
                     )
-                    // Deep navy bottom footer wave
                     val navyWave = Path().apply {
-                        moveTo(0f, h * 0.66f)
-                        cubicTo(w * 0.30f, h * 0.48f, w * 0.70f, h * 0.80f, w, h * 0.60f)
+                        moveTo(0f, h * 0.60f)
+                        cubicTo(w * 0.30f, h * 0.42f, w * 0.70f, h * 0.76f, w, h * 0.54f)
                         lineTo(w, h)
                         lineTo(0f, h)
                         close()
@@ -402,7 +433,7 @@ fun ECourtsDrawerSheet(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
@@ -413,8 +444,9 @@ fun ECourtsDrawerSheet(
                             .background(PureWhite.copy(alpha = 0.38f))
                     )
                     Text(
-                        text = stringResource(R.string.app_version_label),
+                        text = "eCourts AI v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = PureWhite.copy(alpha = 0.94f),
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
@@ -430,22 +462,88 @@ fun ECourtsDrawerSheet(
     }
 }
 
-private fun drawerIconFor(dest: DrawerDestination): ImageVector = when (dest) {
-    DrawerDestination.AI_MEMORY -> Icons.Filled.Psychology
-    DrawerDestination.APP_SCRIPTS -> Icons.Filled.Extension
-    DrawerDestination.LAW_CONVERTER -> Icons.Filled.Balance
-    DrawerDestination.LEGAL_DRAFTING -> Icons.Filled.Description
-    DrawerDestination.LIMITATION_CALCULATOR -> Icons.Filled.Calculate
-    DrawerDestination.IMPORT -> Icons.Filled.CloudDownload
-    DrawerDestination.EXPORT -> Icons.Filled.CloudUpload
-    DrawerDestination.SETTINGS -> Icons.Filled.Settings
-    DrawerDestination.PERSONALIZE -> Icons.Filled.Palette
-    DrawerDestination.COURT_COMPLEX_LOCATOR -> Icons.Filled.LocationOn
-    DrawerDestination.HELP -> Icons.AutoMirrored.Filled.HelpOutline
-    DrawerDestination.PRIVACY_POLICY -> Icons.Filled.Policy
-    DrawerDestination.DISCLAIMER -> Icons.Filled.WarningAmber
-    DrawerDestination.CONTACT_US -> Icons.Filled.Email
-    DrawerDestination.MORE -> Icons.Filled.MoreHoriz
+@Composable
+private fun DrawerNavItemRow(
+    dest: DrawerDestination,
+    isSelected: Boolean,
+    subtitle: String?,
+    onClick: () -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val rowShape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .then(
+                if (isSelected) {
+                    Modifier
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = if (ecColors.isDark) {
+                                    listOf(Color(0xFF133163), Color(0xFF0E254D))
+                                } else {
+                                    listOf(Color(0xFFD6EEFF), Color(0xFFEAF6FF))
+                                }
+                            )
+                        )
+                        .border(1.2.dp, ElectricBlue.copy(alpha = 0.58f), rowShape)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("drawer_item_${dest.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = drawerIconFor(dest),
+                    contentDescription = dest.title,
+                    tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                    modifier = Modifier.size(21.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = dest.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isSelected) {
+                            if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -526,9 +624,27 @@ fun DrawerToolScreen(
     onRunScriptUiButton: (ScriptUiButtonConfig) -> Unit = {},
     onRemoveDynamicScriptButton: (String) -> Unit = {},
     onClearDynamicScriptButtons: () -> Unit = {},
-    onInstallStarterScriptTemplates: () -> Unit = {}
+    onInstallStarterScriptTemplates: () -> Unit = {},
+    activeSettingsSection: SettingsSection? = null,
+    settingsCloudSynced: Boolean = false,
+    onSelectSettingsSection: (SettingsSection?) -> Unit = {},
+    onToggleMainTab: (AppTab, Boolean) -> Unit = { _, _ -> },
+    onToggleSearchMode: (CaseSearchMode, Boolean) -> Unit = { _, _ -> },
+    onToggleDrawerItem: (DrawerDestination, Boolean) -> Unit = { _, _ -> },
+    onMoveDrawerItem: (DrawerDestination, Int) -> Unit = { _, _ -> },
+    onApplyDrawerPreset: (DrawerPreset) -> Unit = {},
+    onToggleMinimalMode: (Boolean) -> Unit = {},
+    onResetSettingsSection: (SettingsSection) -> Unit = {},
+    onRefreshWidgets: () -> Unit = {}
 ) {
-    BackHandler { onBack() }
+    val handleHeaderBack: () -> Unit = {
+        if (destination == DrawerDestination.SETTINGS && activeSettingsSection != null) {
+            onSelectSettingsSection(null)
+        } else {
+            onBack()
+        }
+    }
+    BackHandler { handleHeaderBack() }
 
     Column(
         modifier = Modifier
@@ -536,8 +652,12 @@ fun DrawerToolScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         JudicialSubScreenWaveHeader(
-            title = destination.title,
-            onBack = onBack,
+            title = if (destination == DrawerDestination.SETTINGS && activeSettingsSection != null) {
+                "Settings • ${activeSettingsSection.title}"
+            } else {
+                destination.title
+            },
+            onBack = handleHeaderBack,
             backButtonTestTag = "drawer_tool_back_button"
         )
 
@@ -602,7 +722,9 @@ fun DrawerToolScreen(
                 savedCasesCount = savedCasesCount,
                 onLaunchExport = onLaunchExport
             )
-            DrawerDestination.SETTINGS -> SettingsToolContent(
+            DrawerDestination.SETTINGS -> SettingsHubScreen(
+                activeSection = activeSettingsSection,
+                onSelectSection = onSelectSettingsSection,
                 preferences = preferences,
                 userEmail = userEmail,
                 activeAiEngineLabel = activeAiEngineLabel,
@@ -614,9 +736,24 @@ fun DrawerToolScreen(
                 autoHearingAlarmConfig = autoHearingAlarmConfig,
                 readingFontScale = readingFontScale,
                 courtroomLowGlareMode = courtroomLowGlareMode,
+                appConfig = appConfig,
+                settingsCloudSynced = settingsCloudSynced,
+                memoriesCount = aiMemories.count { it.isActive },
+                activeScriptsCount = appScripts.count { it.enabled },
+                totalScriptsCount = appScripts.size,
+                onUpdateAppConfig = onUpdateAppConfig,
+                onToggleMainTab = onToggleMainTab,
+                onToggleSearchMode = onToggleSearchMode,
+                onToggleDrawerItem = onToggleDrawerItem,
+                onMoveDrawerItem = onMoveDrawerItem,
+                onApplyDrawerPreset = onApplyDrawerPreset,
+                onToggleMinimalMode = onToggleMinimalMode,
+                onResetSection = onResetSettingsSection,
+                onResetAllSettings = onResetAppConfigDefaults,
                 onUpdateAutoHearingAlarmConfig = onUpdateAutoHearingAlarmConfig,
                 onUpdateReadingFontScale = onUpdateReadingFontScale,
                 onToggleCourtroomLowGlare = onToggleCourtroomLowGlare,
+                onRefreshWidgets = onRefreshWidgets,
                 onShowWhatsNewV2 = onShowWhatsNewV2,
                 onConnectGoogleDrive = onConnectGoogleDrive,
                 onDisconnectGoogleDrive = onDisconnectGoogleDrive,
@@ -627,12 +764,6 @@ fun DrawerToolScreen(
                 onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
                 onTestAiConnection = onTestAiConnection,
                 onSignOut = onSignOut,
-                appConfig = appConfig,
-                memoriesCount = aiMemories.count { it.isActive },
-                activeScriptsCount = appScripts.count { it.enabled },
-                totalScriptsCount = appScripts.size,
-                onUpdateAppConfig = onUpdateAppConfig,
-                onResetAppConfigDefaults = onResetAppConfigDefaults,
                 onOpenDrawerDestination = onOpenDrawerDestination
             )
             DrawerDestination.PERSONALIZE -> PersonalizeToolContent(
@@ -1502,7 +1633,7 @@ private fun SettingsToolContent(
 // ═══════════════════════════════════════════════════════════════════════════════
 
 @Composable
-private fun AiEngineSettingsCard(
+internal fun AiEngineSettingsCard(
     activeAiEngineLabel: String,
     hasPersonalGeminiApiKey: Boolean,
     maskedPersonalGeminiApiKey: String,

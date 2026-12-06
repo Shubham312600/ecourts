@@ -85,6 +85,7 @@ service cloud.firestore {
              optionalString(data, 'defaultState', 80) &&
              optionalString(data, 'defaultDistrict', 80) &&
              optionalString(data, 'defaultCourtComplex', 160) &&
+             optionalString(data, 'customizationJson', 24000) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -174,7 +175,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'defaultCourtTier', 'defaultState',
                          'defaultDistrict', 'defaultCourtComplex',
-                         'themeMode', 'voiceAutoSend', 'createdAt', 'updatedAt'
+                         'themeMode', 'voiceAutoSend', 'customizationJson',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserPreferences(incoming(), userId);
 
@@ -187,7 +189,7 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'defaultCourtTier', 'defaultState', 'defaultDistrict',
                          'defaultCourtComplex', 'themeMode', 'voiceAutoSend',
-                         'updatedAt'
+                         'customizationJson', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(prefId);

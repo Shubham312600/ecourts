@@ -265,6 +265,9 @@ class CasesRepository(
                 updates["defaultState"] = prefs.defaultState?.trim()?.take(80).orEmpty()
                 updates["defaultDistrict"] = prefs.defaultDistrict?.trim()?.take(80).orEmpty()
                 updates["defaultCourtComplex"] = prefs.defaultCourtComplex?.trim()?.take(160).orEmpty()
+                prefs.customizationJson?.takeIf { it.isNotBlank() }?.take(24000)?.let {
+                    updates["customizationJson"] = it
+                }
                 docRef.update(updates).await()
             } else {
                 val rawMap: Map<String, Any?> = mapOf(
@@ -275,6 +278,7 @@ class CasesRepository(
                     "defaultCourtComplex" to prefs.defaultCourtComplex?.trim()?.takeIf { it.isNotEmpty() }?.take(160),
                     "themeMode" to parseThemeMode(prefs.themeMode).name,
                     "voiceAutoSend" to prefs.voiceAutoSend,
+                    "customizationJson" to prefs.customizationJson?.takeIf { it.isNotBlank() }?.take(24000),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

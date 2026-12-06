@@ -214,6 +214,7 @@ data class UserPreferences(
     val defaultCourtComplex: String? = null,
     val themeMode: String = ThemeMode.SYSTEM.name,
     val voiceAutoSend: Boolean = true,
+    val customizationJson: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {

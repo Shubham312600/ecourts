@@ -652,35 +652,37 @@ fun AiAssistantScreen(
                             )
                         }
 
-                        // Chat History shortcut
-                        IconButton(
-                            onClick = { showChatHistoryDialog = true },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("ai_fullscreen_history_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.History,
-                                contentDescription = "Chat History",
-                                tint = PureWhite.copy(alpha = 0.90f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        if (appConfig.showAiHistoryControls) {
+                            // Chat History shortcut
+                            IconButton(
+                                onClick = { showChatHistoryDialog = true },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("ai_fullscreen_history_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = "Chat History",
+                                    tint = PureWhite.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
 
-                        // New Chat shortcut
-                        IconButton(
-                            onClick = onStartNewChat,
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("ai_fullscreen_new_chat_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AddComment,
-                                contentDescription = "Start New Chat",
-                                tint = if (!isBusy) PureWhite else PureWhite.copy(alpha = 0.4f),
-                                modifier = Modifier.size(19.dp)
-                            )
+                            // New Chat shortcut
+                            IconButton(
+                                onClick = onStartNewChat,
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("ai_fullscreen_new_chat_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddComment,
+                                    contentDescription = "Start New Chat",
+                                    tint = if (!isBusy) PureWhite else PureWhite.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
 
@@ -921,22 +923,24 @@ fun AiAssistantScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // 1-Tap Full-Screen AI Chat button in header
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF0D2E6B).copy(alpha = 0.90f))
-                                .border(1.dp, CyanHighlight.copy(alpha = 0.78f), CircleShape)
-                                .clickable { onToggleFullScreen(true) }
-                                .testTag("ai_enter_fullscreen_header_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Fullscreen,
-                                contentDescription = "Open Full-Screen AI Chat",
-                                tint = CyanHighlight,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        if (appConfig.showAiFullScreenButton) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF0D2E6B).copy(alpha = 0.90f))
+                                    .border(1.dp, CyanHighlight.copy(alpha = 0.78f), CircleShape)
+                                    .clickable { onToggleFullScreen(true) }
+                                    .testTag("ai_enter_fullscreen_header_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Fullscreen,
+                                    contentDescription = "Open Full-Screen AI Chat",
+                                    tint = CyanHighlight,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         val hasDiagError = lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null
@@ -987,141 +991,143 @@ fun AiAssistantScreen(
                 }
 
                 // Chat History & New Chat action bar inside the Judicial AI banner
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF0D2E6B).copy(alpha = 0.82f),
-                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .pressSpringScale(0.97f)
-                            .clickable { showChatHistoryDialog = true }
-                            .testTag("ai_chat_history_button")
+                if (appConfig.showAiHistoryControls) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF0D2E6B).copy(alpha = 0.82f),
+                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .pressSpringScale(0.97f)
+                                .clickable { showChatHistoryDialog = true }
+                                .testTag("ai_chat_history_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.History,
-                                contentDescription = "Open AI Chat History",
-                                tint = CyanHighlight,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (activeSession != null) {
-                                    "History (${chatSessions.size}) • ${activeSession.title}"
-                                } else {
-                                    "Chat History (${chatSessions.size})"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PureWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.History,
+                                    contentDescription = "Open AI Chat History",
+                                    tint = CyanHighlight,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (activeSession != null) {
+                                        "History (${chatSessions.size}) • ${activeSession.title}"
+                                    } else {
+                                        "Chat History (${chatSessions.size})"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = PureWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
-                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = ElectricBlue.copy(alpha = 0.24f),
-                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
-                        modifier = Modifier
-                            .pressSpringScale(0.95f, enabled = !isBusy)
-                            .clickable(enabled = !isBusy, onClick = onStartNewChat)
-                            .testTag("ai_new_chat_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = ElectricBlue.copy(alpha = 0.24f),
+                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
+                            modifier = Modifier
+                                .pressSpringScale(0.95f, enabled = !isBusy)
+                                .clickable(enabled = !isBusy, onClick = onStartNewChat)
+                                .testTag("ai_new_chat_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.AddComment,
-                                contentDescription = "Start New AI Chat",
-                                tint = PureWhite,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "New",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = PureWhite,
-                                maxLines = 1
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddComment,
+                                    contentDescription = "Start New AI Chat",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "New",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PureWhite,
+                                    maxLines = 1
+                                )
+                            }
                         }
-                    }
 
-                    // Gemini Brain Memory Pill
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (appConfig.adaptiveMemoryEnabled) BurnishedGold.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier
-                            .pressSpringScale(0.94f)
-                            .clickable(onClick = onOpenAiMemory)
-                            .testTag("ai_memory_pill_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        // Gemini Brain Memory Pill
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (appConfig.adaptiveMemoryEnabled) BurnishedGold.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .pressSpringScale(0.94f)
+                                .clickable(onClick = onOpenAiMemory)
+                                .testTag("ai_memory_pill_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Psychology,
-                                contentDescription = "Gemini Brain Memory",
-                                tint = if (appConfig.adaptiveMemoryEnabled) BurnishedGold else PureWhite.copy(alpha = 0.6f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "$aiMemoriesCount",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PureWhite
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Psychology,
+                                    contentDescription = "Gemini Brain Memory",
+                                    tint = if (appConfig.adaptiveMemoryEnabled) BurnishedGold else PureWhite.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "$aiMemoriesCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PureWhite
+                                )
+                            }
                         }
-                    }
 
-                    // Chrome-Style App Scripts Pill
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (appConfig.appScriptsEngineEnabled) CyanHighlight.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier
-                            .pressSpringScale(0.94f)
-                            .clickable(onClick = onOpenAppScripts)
-                            .testTag("ai_scripts_pill_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        // Chrome-Style App Scripts Pill
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (appConfig.appScriptsEngineEnabled) CyanHighlight.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .pressSpringScale(0.94f)
+                                .clickable(onClick = onOpenAppScripts)
+                                .testTag("ai_scripts_pill_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Extension,
-                                contentDescription = "App Scripts & Extensions",
-                                tint = if (appConfig.appScriptsEngineEnabled) CyanHighlight else PureWhite.copy(alpha = 0.6f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "${quickActionScripts.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PureWhite
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Extension,
+                                    contentDescription = "App Scripts & Extensions",
+                                    tint = if (appConfig.appScriptsEngineEnabled) CyanHighlight else PureWhite.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "${quickActionScripts.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PureWhite
+                                )
+                            }
                         }
                     }
                 }
@@ -1129,13 +1135,16 @@ fun AiAssistantScreen(
         }
 
         // Animated AI Judge Interactive Command Strip & Expandable Hero Stage
-        AnimatedAiJudgeCommandStrip(
-            state = aiJudgeState,
-            animationsEnabled = appConfig.judicialAnimationsEnabled,
-            showHeroStage = showHeroJudgeStage,
-            onToggleHeroStage = { showHeroJudgeStage = !showHeroJudgeStage },
-            onEnterFullScreen = { onToggleFullScreen(true) }
-        )
+        if (appConfig.showAiJudgeBanner) {
+            AnimatedAiJudgeCommandStrip(
+                state = aiJudgeState,
+                animationsEnabled = appConfig.judicialAnimationsEnabled,
+                showHeroStage = showHeroJudgeStage,
+                onToggleHeroStage = { showHeroJudgeStage = !showHeroJudgeStage },
+                onEnterFullScreen = { onToggleFullScreen(true) },
+                showFullScreenButton = appConfig.showAiFullScreenButton
+            )
+        }
         }
 
         if (showChatHistoryDialog) {
@@ -1634,61 +1643,65 @@ fun AiAssistantScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val attachEnabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .pressSpringScale(0.92f, enabled = attachEnabled)
-                        .shadow(2.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
-                        .border(1.dp, ecColors.cardBorder, CircleShape)
-                        .clickable(enabled = attachEnabled, onClick = onPickAttachments)
-                        .testTag("ai_attach_file_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AttachFile,
-                        contentDescription = "Attach PDF, Image, or Excel file",
-                        tint = if (attachEnabled) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(21.dp)
-                    )
+                if (appConfig.showAiAttachmentButton) {
+                    val attachEnabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .pressSpringScale(0.92f, enabled = attachEnabled)
+                            .shadow(2.dp, CircleShape, clip = false)
+                            .clip(CircleShape)
+                            .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
+                            .border(1.dp, ecColors.cardBorder, CircleShape)
+                            .clickable(enabled = attachEnabled, onClick = onPickAttachments)
+                            .testTag("ai_attach_file_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AttachFile,
+                            contentDescription = "Attach PDF, Image, or Excel file",
+                            tint = if (attachEnabled) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .pressSpringScale(0.92f, enabled = !isBusy)
-                        .shadow(2.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
-                        .border(1.dp, ecColors.cardBorder, CircleShape)
-                        .clickable(enabled = !isBusy) {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(
-                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                )
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+                if (appConfig.showAiVoiceButton) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .pressSpringScale(0.92f, enabled = !isBusy)
+                            .shadow(2.dp, CircleShape, clip = false)
+                            .clip(CircleShape)
+                            .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
+                            .border(1.dp, ecColors.cardBorder, CircleShape)
+                            .clickable(enabled = !isBusy) {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                    )
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+                                }
+                                try {
+                                    isVoiceListening = true
+                                    voiceLauncher.launch(intent)
+                                } catch (_: Exception) {
+                                    isVoiceListening = false
+                                    onVoiceError("Voice recognition is unavailable on this device.")
+                                }
                             }
-                            try {
-                                isVoiceListening = true
-                                voiceLauncher.launch(intent)
-                            } catch (_: Exception) {
-                                isVoiceListening = false
-                                onVoiceError("Voice recognition is unavailable on this device.")
-                            }
-                        }
-                        .testTag("ai_voice_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Mic,
-                        contentDescription = "Voice Command",
-                        tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                        modifier = Modifier.size(21.dp)
-                    )
+                            .testTag("ai_voice_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Mic,
+                            contentDescription = "Voice Command",
+                            tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
 
                 Box(

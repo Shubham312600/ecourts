@@ -468,9 +468,11 @@ private fun TopBarOverflowMenu(
 fun ECourtsBottomBar(
     activeTab: AppTab,
     savedCasesCount: Int,
-    onSelectTab: (AppTab) -> Unit
+    onSelectTab: (AppTab) -> Unit,
+    visibleTabs: List<AppTab> = AppTab.entries
 ) {
     val ecColors = LocalECourtsColors.current
+    val tabsToShow = visibleTabs.ifEmpty { listOf(AppTab.AI) }
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
     Surface(
@@ -488,7 +490,7 @@ fun ECourtsBottomBar(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppTab.entries.forEachIndexed { index, tab ->
+            tabsToShow.forEachIndexed { index, tab ->
                 val selected = tab == activeTab
                 val icon = when (tab) {
                     AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
@@ -623,7 +625,7 @@ fun ECourtsBottomBar(
                 }
 
                 // Hairline divider between tabs matching reference screenshots
-                if (index < AppTab.entries.lastIndex) {
+                if (index < tabsToShow.lastIndex) {
                     Box(
                         modifier = Modifier
                             .width(0.75.dp)
@@ -640,15 +642,17 @@ fun ECourtsBottomBar(
 fun ECourtsNavigationRail(
     activeTab: AppTab,
     savedCasesCount: Int,
-    onSelectTab: (AppTab) -> Unit
+    onSelectTab: (AppTab) -> Unit,
+    visibleTabs: List<AppTab> = AppTab.entries
 ) {
     val ecColors = LocalECourtsColors.current
+    val tabsToShow = visibleTabs.ifEmpty { listOf(AppTab.AI) }
 
     NavigationRail(
         containerColor = ecColors.bottomBarSurface
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        AppTab.entries.forEach { tab ->
+        tabsToShow.forEach { tab ->
             val selected = tab == activeTab
             val icon = when (tab) {
                 AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome

@@ -34,6 +34,7 @@ import com.example.data.AiPendingCaseLookup
 import com.example.data.AiPersonaStyle
 import com.example.data.AiSessionSyncState
 import com.example.data.AppCustomizationConfig
+import com.example.data.AppCustomizationEngine
 import com.example.data.AppExtensionScript
 import com.example.data.AppTab
 import com.example.data.AutoHearingAlarmConfig
@@ -73,6 +74,7 @@ import com.example.data.CaveatSearchType
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DrawerDestination
+import com.example.data.DrawerPreset
 import com.example.data.DriveConnectionState
 import com.example.data.ECourtsOption
 import com.example.data.ExecutedAction
@@ -87,6 +89,7 @@ import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
 import com.example.data.PreTrialType
 import com.example.data.SavedCase
+import com.example.data.SettingsSection
 import com.example.data.UiState
 import com.example.data.UserPreferences
 import com.example.data.WidgetDocketSnapshot
@@ -255,7 +258,7 @@ data class AppUiState(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI v3.0 — now powered by a full Gemini Brain with persistent Adaptive Memory, Smart Civil/Criminal Court Auto-Switch, Master Customization & Developer Toggles, and Chrome-extension-style App Scripts. Ask me anything (legal, general, or automation), tell me preferences to remember, or build custom app scripts in seconds."
+            text = "Welcome to eCourts AI v4.0 — powered by a full Gemini Brain with persistent Adaptive Memory, Smart Civil/Criminal Court Auto-Switch, 9-Section Settings Hub with granular hide/show toggles, and custom App Scripts. Ask me anything (legal, general, or automation) or customize any part of the app in Settings."
         )
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,
@@ -294,7 +297,11 @@ data class AppUiState(
     val isRunningCustomScript: Boolean = false,
     val isGeneratingScriptWithAi: Boolean = false,
     val debugTelemetry: LiveDebugTelemetry = LiveDebugTelemetry(),
-    val causeListAutoSwitchBanner: String? = null
+    val causeListAutoSwitchBanner: String? = null,
+
+    // eCourts AI v4.0 — 9-Section Settings Hub & Cloud Sync State
+    val activeSettingsSection: SettingsSection? = null,
+    val settingsCloudSynced: Boolean = false
 )
 
 class ECourtsViewModel(
@@ -320,6 +327,7 @@ class ECourtsViewModel(
 
     private var scriptJsRuntime: AppScriptJsRuntime? = null
     private var lastObservedScreenFingerprint: String = ""
+    private var cloudConfigSyncJob: Job? = null
 
     val casesState: StateFlow<UiState<List<SavedCase>>> = repository.observeCases(currentUserId)
         .map<List<SavedCase>, UiState<List<SavedCase>>> { UiState.Success(it) }
@@ -540,6 +548,33 @@ class ECourtsViewModel(
                         )
                     }
                 }
+                // Bidirectional Cloud Sync for Settings Hub visibility toggles
+                val cloudJson = prefs.customizationJson
+                if (!cloudJson.isNullOrBlank()) {
+                    val remoteCfg = AppCustomizationEngine.deserialize(cloudJson)
+                    val localCfg = _uiState.value.appConfig
+                    if (remoteCfg != null && remoteCfg.configUpdatedAtMillis > localCfg.configUpdatedAtMillis) {
+                        localSettings?.saveAppCustomizationConfig(remoteCfg)
+                        _uiState.update { st ->
+                            val nextTab = if (AppCustomizationEngine.isTabEnabled(remoteCfg, st.activeTab)) {
+                                st.activeTab
+                            } else {
+                                AppCustomizationEngine.firstVisibleTab(remoteCfg)
+                            }
+                            val nextMode = st.activeSearchMode?.takeIf {
+                                AppCustomizationEngine.isSearchModeEnabled(remoteCfg, it)
+                            }
+                            st.copy(
+                                appConfig = remoteCfg,
+                                activeTab = nextTab,
+                                activeSearchMode = nextMode,
+                                settingsCloudSynced = true
+                            )
+                        }
+                    } else if (prefs.userId.isNotBlank()) {
+                        _uiState.update { it.copy(settingsCloudSynced = true) }
+                    }
+                }
             }
         }
         // Automatic Screen Watcher & Custom Rule Trigger Engine
@@ -602,10 +637,16 @@ class ECourtsViewModel(
     }
 
     fun selectTab(tab: AppTab) {
+        val currentConfig = _uiState.value.appConfig
+        if (!AppCustomizationEngine.isTabEnabled(currentConfig, tab)) {
+            showMessage("${tab.label} tab is hidden in Settings.")
+            return
+        }
         _uiState.update {
             it.copy(
                 activeTab = tab,
                 activeDrawerDestination = null,
+                activeSettingsSection = null,
                 activeCaseHistory = null,
                 activeLivePortal = null,
                 debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Tab -> ${tab.name}")
@@ -1364,6 +1405,11 @@ class ECourtsViewModel(
     // --- Live Case Status Form Actions (All 10 Official Modes) ---
 
     fun openCaseSearchMode(mode: CaseSearchMode) {
+        val cfg = _uiState.value.appConfig
+        if (!AppCustomizationEngine.isSearchModeEnabled(cfg, mode)) {
+            showMessage("${mode.title} is hidden in Settings → Case Status.")
+            return
+        }
         _uiState.update {
             it.copy(
                 activeSearchMode = mode,
@@ -2437,6 +2483,10 @@ class ECourtsViewModel(
     }
 
     fun askAiAboutCaseHistory(record: CaseHistoryRecord) {
+        if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.AI)) {
+            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
+            return
+        }
         val actsBrief = record.acts.joinToString(", ") { "${it.actName} (${it.sections})" }.ifBlank { "None listed" }
         val firBrief = record.firDetails?.let { "FIR ${it.firNumber}/${it.year} at PS ${it.policeStation}" } ?: "Non-FIR"
         _uiState.update {
@@ -2585,6 +2635,18 @@ class ECourtsViewModel(
         _uiState.update {
             it.copy(
                 activeDrawerDestination = destination,
+                activeSettingsSection = if (destination == DrawerDestination.SETTINGS) it.activeSettingsSection else null,
+                activeCaseHistory = null,
+                activeLivePortal = null
+            )
+        }
+    }
+
+    fun openSettingsSection(section: SettingsSection?) {
+        _uiState.update {
+            it.copy(
+                activeDrawerDestination = DrawerDestination.SETTINGS,
+                activeSettingsSection = section,
                 activeCaseHistory = null,
                 activeLivePortal = null
             )
@@ -2592,7 +2654,12 @@ class ECourtsViewModel(
     }
 
     fun closeDrawerDestination() {
-        _uiState.update { it.copy(activeDrawerDestination = null) }
+        _uiState.update {
+            it.copy(
+                activeDrawerDestination = null,
+                activeSettingsSection = null
+            )
+        }
     }
 
     fun updateLocatorSearchQuery(query: String) {
@@ -2600,15 +2667,28 @@ class ECourtsViewModel(
     }
 
     fun saveUserPreferences(prefs: UserPreferences) {
+        val previous = preferencesState.value
+        val jurisdictionChanged = previous.defaultCourtTier != prefs.defaultCourtTier ||
+            previous.defaultState.orEmpty() != prefs.defaultState.orEmpty() ||
+            previous.defaultDistrict.orEmpty() != prefs.defaultDistrict.orEmpty() ||
+            previous.defaultCourtComplex.orEmpty() != prefs.defaultCourtComplex.orEmpty()
+
+        val serializedCfg = AppCustomizationEngine.serialize(_uiState.value.appConfig)
+        val mergedPrefs = prefs.copy(
+            customizationJson = prefs.customizationJson ?: serializedCfg
+        )
         viewModelScope.launch {
-            repository.savePreferences(currentUserId, prefs)
+            repository.savePreferences(currentUserId, mergedPrefs)
                 .onSuccess {
-                    startLiveBootstrap(
-                        tier = prefs.tierEnum,
-                        preferredState = prefs.defaultState,
-                        preferredDistrict = prefs.defaultDistrict,
-                        preferredComplex = prefs.defaultCourtComplex
-                    )
+                    if (jurisdictionChanged && !mergedPrefs.defaultState.isNullOrBlank()) {
+                        startLiveBootstrap(
+                            tier = mergedPrefs.tierEnum,
+                            preferredState = mergedPrefs.defaultState,
+                            preferredDistrict = mergedPrefs.defaultDistrict,
+                            preferredComplex = mergedPrefs.defaultCourtComplex
+                        )
+                    }
+                    _uiState.update { it.copy(settingsCloudSynced = true) }
                     showMessage("Preferences synced to cloud.")
                 }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save preferences.") }
@@ -2626,12 +2706,20 @@ class ECourtsViewModel(
     fun exportCasesJson(): String = repository.exportCasesToJson(currentCasesList())
 
     fun askAiAboutCase(savedCase: SavedCase) {
+        if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.AI)) {
+            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
+            return
+        }
         selectTab(AppTab.AI)
         sendAiPrompt("Give me a brief preparation checklist and status overview for my case ${savedCase.caseNumber} (${savedCase.title}) at ${savedCase.courtComplex ?: savedCase.district}, stage: ${savedCase.stage ?: "Pending"}, next hearing: ${savedCase.nextHearingDate ?: "Undated"}.")
     }
 
     fun askAiAboutCauseList() {
         val st = _uiState.value
+        if (!AppCustomizationEngine.isTabEnabled(st.appConfig, AppTab.AI)) {
+            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
+            return
+        }
         selectTab(AppTab.AI)
         val typeLabel = st.selectedCauseListType?.label ?: "CIVIL"
         sendAiPrompt("Summarize the currently loaded $typeLabel live cause list (${st.causeListResults.size} cases) for ${st.selectedComplex} / ${st.selectedCourtHall} on ${st.causeListDateIso} and highlight any matches with my saved cases.")
@@ -6927,6 +7015,13 @@ class ECourtsViewModel(
 
             "navigateToTab" -> {
                 val tab = AppTab.entries.firstOrNull { it.name.equals(call.tab, ignoreCase = true) } ?: AppTab.AI
+                if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, tab)) {
+                    return ExecutedAction(
+                        toolName = call.functionName,
+                        label = "${tab.label} Disabled",
+                        detail = "Hidden in Settings"
+                    ) to "The ${tab.label} tab is currently hidden and blocked in Settings. Re-enable it in Settings → ${tab.label} if you want me to open it."
+                }
                 selectTab(tab)
                 ExecutedAction(
                     toolName = call.functionName,
@@ -6937,9 +7032,17 @@ class ECourtsViewModel(
             }
 
             "openMyCasesView" -> {
+                if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.MY_CASES)) {
+                    return ExecutedAction(
+                        toolName = call.functionName,
+                        label = "My Cases Disabled",
+                        detail = "Hidden in Settings"
+                    ) to "My Cases is currently hidden and blocked in Settings. Re-enable it in Settings → My Cases first."
+                }
                 val sub = MyCasesSubView.entries.firstOrNull {
                     it.name.equals(call.myCasesSubView, ignoreCase = true)
                 } ?: MyCasesSubView.CALENDAR
+                val effectiveSub = if (_uiState.value.appConfig.showMyCasesCalendarView) sub else MyCasesSubView.MY_CASES
                 val group = MyCasesGroupBy.entries.firstOrNull {
                     it.name.equals(call.groupBy, ignoreCase = true)
                 }
@@ -6950,14 +7053,14 @@ class ECourtsViewModel(
                     st.copy(
                         activeTab = AppTab.MY_CASES,
                         activeCaseHistory = null,
-                        myCasesSubView = sub,
+                        myCasesSubView = effectiveSub,
                         myCasesGroupBy = group ?: st.myCasesGroupBy,
                         selectedCalendarDate = parsedDate ?: st.selectedCalendarDate,
                         displayedMonth = parsedDate?.let { YearMonth.from(it) } ?: st.displayedMonth
                     )
                 }
                 val detailText = buildString {
-                    append(if (sub == MyCasesSubView.CALENDAR) "Calendar View" else "My Cases List")
+                    append(if (effectiveSub == MyCasesSubView.CALENDAR) "Calendar View" else "My Cases List")
                     if (group != null) append(" • ${group.name.replace('_', ' ')}")
                     if (parsedDate != null) append(" • $parsedDate")
                 }
@@ -6970,10 +7073,26 @@ class ECourtsViewModel(
             }
 
             "searchCaseStatus" -> {
+                val cfg = _uiState.value.appConfig
+                if (!AppCustomizationEngine.isTabEnabled(cfg, AppTab.CASE_STATUS)) {
+                    return ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Case Status Disabled",
+                        detail = "Hidden in Settings"
+                    ) to "Case Status is currently hidden and blocked in Settings. Re-enable it in Settings → Case Status first."
+                }
                 val targetTier = call.courtTier?.let { parseCourtTier(it) } ?: _uiState.value.courtTier
-                val mode = CaseSearchMode.entries.firstOrNull {
+                val requestedMode = CaseSearchMode.entries.firstOrNull {
                     it.name.equals(call.searchMode, ignoreCase = true)
                 } ?: CaseSearchMode.PARTY_NAME
+                if (!AppCustomizationEngine.isSearchModeEnabled(cfg, requestedMode)) {
+                    return ExecutedAction(
+                        toolName = call.functionName,
+                        label = "${requestedMode.title} Hidden",
+                        detail = "Disabled in Settings"
+                    ) to "${requestedMode.title} is currently turned off in Settings → Case Status. Re-enable it or ask me to search with another enabled mode."
+                }
+                val mode = requestedMode
 
                 if (!call.state.isNullOrBlank() || !call.district.isNullOrBlank() || targetTier != _uiState.value.courtTier) {
                     startLiveBootstrap(
@@ -7005,6 +7124,13 @@ class ECourtsViewModel(
 
             "fetchCauseList" -> {
                 val st = _uiState.value
+                if (!AppCustomizationEngine.isTabEnabled(st.appConfig, AppTab.CAUSE_LIST)) {
+                    return ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Cause List Disabled",
+                        detail = "Hidden in Settings"
+                    ) to "Cause List is currently hidden and blocked in Settings. Re-enable it in Settings → Cause List first."
+                }
                 val targetTier = call.courtTier?.let { parseCourtTier(it) } ?: st.courtTier
                 val type = CauseListType.entries.firstOrNull {
                     it.name.equals(call.listType, ignoreCase = true)
@@ -7781,6 +7907,10 @@ class ECourtsViewModel(
     }
 
     fun askAiFromTool(prompt: String, context: Context? = null) {
+        if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.AI)) {
+            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
+            return
+        }
         _uiState.update {
             it.copy(
                 activeDrawerDestination = null,
@@ -8020,6 +8150,13 @@ class ECourtsViewModel(
     fun searchClipboardCnr(cnr: String) {
         val cleanCnr = cnr.trim().uppercase()
         if (cleanCnr.length < 16) return
+        val cfg = _uiState.value.appConfig
+        if (!AppCustomizationEngine.isTabEnabled(cfg, AppTab.CASE_STATUS) ||
+            !AppCustomizationEngine.isSearchModeEnabled(cfg, CaseSearchMode.CNR_NUMBER)
+        ) {
+            showMessage("Case Status / CNR search is currently hidden in Settings.")
+            return
+        }
         _uiState.update {
             it.copy(
                 activeDrawerDestination = null,
@@ -8050,8 +8187,16 @@ class ECourtsViewModel(
         onOpenAiFullScreen: () -> Unit,
         onTriggerVoiceInput: () -> Unit
     ) {
+        fun ensureTabAvailable(tab: AppTab): Boolean {
+            if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, tab)) {
+                showMessage("${tab.label} tab is hidden in Settings. Re-enable it in Settings → ${tab.label}.")
+                return false
+            }
+            return true
+        }
         when (request.action) {
             WidgetDeepLink.ACTION_OPEN_AI_CHAT -> {
+                if (!ensureTabAvailable(AppTab.AI)) return
                 _uiState.update {
                     it.copy(
                         activeTab = AppTab.AI,
@@ -8062,6 +8207,7 @@ class ECourtsViewModel(
                 }
             }
             WidgetDeepLink.ACTION_OPEN_AI_FULLSCREEN -> {
+                if (!ensureTabAvailable(AppTab.AI)) return
                 _uiState.update {
                     it.copy(
                         activeTab = AppTab.AI,
@@ -8073,6 +8219,7 @@ class ECourtsViewModel(
                 onOpenAiFullScreen()
             }
             WidgetDeepLink.ACTION_OPEN_AI_VOICE -> {
+                if (!ensureTabAvailable(AppTab.AI)) return
                 _uiState.update {
                     it.copy(
                         activeTab = AppTab.AI,
@@ -8084,6 +8231,7 @@ class ECourtsViewModel(
                 onTriggerVoiceInput()
             }
             WidgetDeepLink.ACTION_RUN_MORNING_BRIEF -> {
+                if (!ensureTabAvailable(AppTab.AI)) return
                 _uiState.update {
                     it.copy(
                         activeTab = AppTab.AI,
@@ -8095,6 +8243,7 @@ class ECourtsViewModel(
                 requestTodaysCourtBrief(context)
             }
             WidgetDeepLink.ACTION_OPEN_CNR_SEARCH -> {
+                if (!ensureTabAvailable(AppTab.CASE_STATUS)) return
                 _uiState.update {
                     it.copy(
                         activeTab = AppTab.CASE_STATUS,
@@ -8103,9 +8252,14 @@ class ECourtsViewModel(
                         activeLivePortal = null
                     )
                 }
-                openCaseSearchMode(CaseSearchMode.CNR_NUMBER)
+                if (AppCustomizationEngine.isSearchModeEnabled(_uiState.value.appConfig, CaseSearchMode.CNR_NUMBER)) {
+                    openCaseSearchMode(CaseSearchMode.CNR_NUMBER)
+                } else {
+                    showMessage("CNR Number search is hidden in Settings → Case Status.")
+                }
             }
             WidgetDeepLink.ACTION_OPEN_CAUSE_LIST -> {
+                if (!ensureTabAvailable(AppTab.CAUSE_LIST)) return
                 _uiState.update {
                     it.copy(
                         activeTab = AppTab.CAUSE_LIST,
@@ -8116,13 +8270,15 @@ class ECourtsViewModel(
                 }
             }
             WidgetDeepLink.ACTION_OPEN_CALENDAR -> {
+                if (!ensureTabAvailable(AppTab.MY_CASES)) return
                 val targetDate = request.dateIso?.let {
                     runCatching { LocalDate.parse(it, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
                 }
+                val allowCalendar = _uiState.value.appConfig.showMyCasesCalendarView
                 _uiState.update { st ->
                     st.copy(
                         activeTab = AppTab.MY_CASES,
-                        myCasesSubView = MyCasesSubView.CALENDAR,
+                        myCasesSubView = if (allowCalendar) MyCasesSubView.CALENDAR else MyCasesSubView.MY_CASES,
                         selectedCalendarDate = targetDate ?: st.selectedCalendarDate,
                         displayedMonth = targetDate?.let { java.time.YearMonth.from(it) } ?: st.displayedMonth,
                         activeDrawerDestination = null,
@@ -8132,10 +8288,12 @@ class ECourtsViewModel(
                 }
             }
             WidgetDeepLink.ACTION_OPEN_ADD_REMINDER -> {
+                if (!ensureTabAvailable(AppTab.MY_CASES)) return
+                val allowCalendar = _uiState.value.appConfig.showMyCasesCalendarView
                 _uiState.update {
                     it.copy(
                         activeTab = AppTab.MY_CASES,
-                        myCasesSubView = MyCasesSubView.CALENDAR,
+                        myCasesSubView = if (allowCalendar) MyCasesSubView.CALENDAR else MyCasesSubView.MY_CASES,
                         activeDrawerDestination = null,
                         activeCaseHistory = null,
                         activeLivePortal = null
@@ -8144,6 +8302,7 @@ class ECourtsViewModel(
                 openAddReminderDialog(request.dateIso)
             }
             WidgetDeepLink.ACTION_OPEN_CASE -> {
+                if (!ensureTabAvailable(AppTab.MY_CASES)) return
                 val cases = currentCasesList()
                 val matched = cases.firstOrNull {
                     (!request.caseId.isNullOrBlank() && it.id == request.caseId) ||
@@ -8173,6 +8332,7 @@ class ECourtsViewModel(
                 if (matched != null) {
                     shareCaseWhatsAppUpdate(context, matched)
                 } else {
+                    if (!ensureTabAvailable(AppTab.MY_CASES)) return
                     _uiState.update { it.copy(activeTab = AppTab.MY_CASES, activeDrawerDestination = null) }
                     showMessage("Select a saved case to share a client update.")
                 }
@@ -8360,21 +8520,123 @@ class ECourtsViewModel(
     // --- Master App Customization & Developer/Debug Mode Controls ---
 
     fun updateAppCustomizationConfig(transform: (AppCustomizationConfig) -> AppCustomizationConfig) {
-        val updated = transform(_uiState.value.appConfig)
+        val updated = AppCustomizationEngine.sanitize(
+            transform(_uiState.value.appConfig).copy(configUpdatedAtMillis = System.currentTimeMillis())
+        )
+        applyUpdatedCustomizationConfig(updated)
+    }
+
+    private fun applyUpdatedCustomizationConfig(updated: AppCustomizationConfig) {
         localSettings?.saveAppCustomizationConfig(updated)
-        _uiState.update {
-            it.copy(
+        _uiState.update { st ->
+            val nextTab = if (AppCustomizationEngine.isTabEnabled(updated, st.activeTab)) {
+                st.activeTab
+            } else {
+                AppCustomizationEngine.firstVisibleTab(updated)
+            }
+            val nextSearchMode = st.activeSearchMode?.takeIf {
+                AppCustomizationEngine.isSearchModeEnabled(updated, it)
+            }
+            val nextSubView = if (updated.showMyCasesCalendarView) st.myCasesSubView else MyCasesSubView.MY_CASES
+            st.copy(
                 appConfig = updated,
-                debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Config Updated")
+                activeTab = nextTab,
+                activeSearchMode = nextSearchMode,
+                myCasesSubView = nextSubView,
+                debugTelemetry = st.debugTelemetry.copy(lastEventLabel = "Settings Updated")
             )
+        }
+        scheduleCustomizationCloudSync(updated)
+    }
+
+    private fun scheduleCustomizationCloudSync(cfg: AppCustomizationConfig) {
+        cloudConfigSyncJob?.cancel()
+        cloudConfigSyncJob = viewModelScope.launch {
+            delay(550L)
+            val currentPrefs = preferencesState.value
+            val serialized = AppCustomizationEngine.serialize(cfg)
+            val toSave = currentPrefs.copy(
+                userId = currentUserId,
+                customizationJson = serialized
+            )
+            repository.savePreferences(currentUserId, toSave)
+                .onSuccess {
+                    _uiState.update { it.copy(settingsCloudSynced = true) }
+                }
         }
     }
 
+    fun toggleMainTabEnabled(tab: AppTab, enabled: Boolean) {
+        val current = _uiState.value.appConfig
+        if (!enabled && !AppCustomizationEngine.canHideTab(current, tab)) {
+            showMessage("Keep at least 1 main tab visible.")
+            return
+        }
+        val next = AppCustomizationEngine.setTabEnabled(current, tab, enabled)
+        applyUpdatedCustomizationConfig(next)
+        showMessage(
+            if (enabled) "${tab.label} tab enabled."
+            else "${tab.label} tab hidden from navigation and blocked from AI."
+        )
+    }
+
+    fun toggleCaseSearchModeEnabled(mode: CaseSearchMode, enabled: Boolean) {
+        val current = _uiState.value.appConfig
+        if (!enabled && !AppCustomizationEngine.canHideSearchMode(current, mode)) {
+            showMessage("Keep at least 1 Case Status search mode enabled.")
+            return
+        }
+        val next = AppCustomizationEngine.setSearchModeEnabled(current, mode, enabled)
+        applyUpdatedCustomizationConfig(next)
+    }
+
+    fun toggleDrawerItemVisibility(dest: DrawerDestination, visible: Boolean) {
+        if (dest == DrawerDestination.SETTINGS) {
+            showMessage("Settings stays pinned in the sidebar so you can never get locked out.")
+            return
+        }
+        val next = AppCustomizationEngine.setDrawerItemVisible(_uiState.value.appConfig, dest, visible)
+        applyUpdatedCustomizationConfig(next)
+    }
+
+    fun moveDrawerItemOrder(dest: DrawerDestination, delta: Int) {
+        val next = AppCustomizationEngine.moveDrawerItem(_uiState.value.appConfig, dest, delta)
+        applyUpdatedCustomizationConfig(next)
+    }
+
+    fun applyDrawerPreset(preset: DrawerPreset) {
+        val next = AppCustomizationEngine.applyDrawerPreset(_uiState.value.appConfig, preset)
+        applyUpdatedCustomizationConfig(next)
+        showMessage("Sidebar updated: ${preset.label}")
+    }
+
+    fun toggleMinimalMode(enabled: Boolean) {
+        val next = AppCustomizationEngine.setMinimalMode(_uiState.value.appConfig, enabled)
+        applyUpdatedCustomizationConfig(next)
+        showMessage(
+            if (enabled) "Minimal Mode ON — app decluttered."
+            else "Minimal Mode OFF — restored your previous setup."
+        )
+    }
+
+    fun resetSettingsSection(section: SettingsSection) {
+        val next = AppCustomizationEngine.resetSection(_uiState.value.appConfig, section)
+        applyUpdatedCustomizationConfig(next)
+        if (section == SettingsSection.THEME_AND_DISPLAY) {
+            updateReadingFontScale(1.0f)
+            if (_uiState.value.courtroomLowGlareMode) toggleCourtroomLowGlare(false)
+        } else if (section == SettingsSection.ALARMS_AND_WIDGETS) {
+            updateAutoHearingAlarmConfig(AutoHearingAlarmConfig())
+        }
+        showMessage("Reset ${section.title} to defaults.")
+    }
+
     fun resetAppCustomizationToDefaults() {
-        val defaults = AppCustomizationConfig()
-        localSettings?.saveAppCustomizationConfig(defaults)
-        _uiState.update { it.copy(appConfig = defaults) }
-        showMessage("Reset all app customization & developer toggles to defaults.")
+        val defaults = AppCustomizationConfig(configUpdatedAtMillis = System.currentTimeMillis())
+        applyUpdatedCustomizationConfig(defaults)
+        updateReadingFontScale(1.0f)
+        if (_uiState.value.courtroomLowGlareMode) toggleCourtroomLowGlare(false)
+        showMessage("Reset all settings & visibility toggles to defaults.")
     }
 
     fun updateAiPersona(style: AiPersonaStyle) {

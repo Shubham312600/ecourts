@@ -151,60 +151,68 @@ class LocalSettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_SEEN_WHATS_NEW_V4, true).apply()
     }
 
-    // --- v3.0 Master App Customization & Developer/Debug Toggle Config ---
+    // --- v4.0 Master App Customization, Visibility Toggles & Developer Config ---
 
     fun getAppCustomizationConfig(): AppCustomizationConfig {
+        val rawV4 = prefs.getString(KEY_CFG_JSON_V4, null)
+        AppCustomizationEngine.deserialize(rawV4)?.let { return it }
+
         val personaRaw = prefs.getString(KEY_CFG_AI_PERSONA, AiPersonaStyle.ADVOCATE_PRO.name)
         val persona = AiPersonaStyle.entries.firstOrNull { it.name == personaRaw }
             ?: AiPersonaStyle.ADVOCATE_PRO
-        return AppCustomizationConfig(
-            fullGeminiBrainMode = prefs.getBoolean(KEY_CFG_FULL_GEMINI_BRAIN, true),
-            adaptiveMemoryEnabled = prefs.getBoolean(KEY_CFG_ADAPTIVE_MEMORY, true),
-            autoLearnPreferences = prefs.getBoolean(KEY_CFG_AUTO_LEARN_PREFS, true),
-            inlineDocxPdfPreviewEnabled = prefs.getBoolean(KEY_CFG_INLINE_DOCX_PDF, true),
-            streamingResponsesEnabled = prefs.getBoolean(KEY_CFG_STREAMING, true),
-            quickActionChipsEnabled = prefs.getBoolean(KEY_CFG_QUICK_CHIPS, true),
-            autoSaveChatHistory = prefs.getBoolean(KEY_CFG_AUTO_SAVE_CHAT, true),
-            aiPersonaStyle = persona,
-            smartCivilCriminalAutoSwitch = prefs.getBoolean(KEY_CFG_SMART_CIVIL_CRIMINAL, true),
-            smartPartyQueryCleaner = prefs.getBoolean(KEY_CFG_SMART_PARTY_CLEANER, true),
-            checkSavedCasesBeforeLiveLookup = prefs.getBoolean(KEY_CFG_CHECK_SAVED_FIRST, true),
-            smartClipboardCnrDetector = prefs.getBoolean(KEY_CFG_CLIPBOARD_CNR, true),
-            judicialAnimationsEnabled = prefs.getBoolean(KEY_CFG_ANIMATIONS, true),
-            richAiTablesAndColorsEnabled = prefs.getBoolean(KEY_CFG_RICH_TABLES, true),
-            compactChatBubbles = prefs.getBoolean(KEY_CFG_COMPACT_CHAT, false),
-            hapticFeedbackEnabled = prefs.getBoolean(KEY_CFG_HAPTICS, true),
-            developerModeEnabled = prefs.getBoolean(KEY_CFG_DEV_MODE, false),
-            showAiToolCallBadges = prefs.getBoolean(KEY_CFG_TOOL_BADGES, true),
-            showLiveDebugHud = prefs.getBoolean(KEY_CFG_DEBUG_HUD, false),
-            verboseSyncDiagnostics = prefs.getBoolean(KEY_CFG_VERBOSE_SYNC, false),
-            appScriptsEngineEnabled = prefs.getBoolean(KEY_CFG_SCRIPTS_ENGINE, true)
+        return AppCustomizationEngine.sanitize(
+            AppCustomizationConfig(
+                fullGeminiBrainMode = prefs.getBoolean(KEY_CFG_FULL_GEMINI_BRAIN, true),
+                adaptiveMemoryEnabled = prefs.getBoolean(KEY_CFG_ADAPTIVE_MEMORY, true),
+                autoLearnPreferences = prefs.getBoolean(KEY_CFG_AUTO_LEARN_PREFS, true),
+                inlineDocxPdfPreviewEnabled = prefs.getBoolean(KEY_CFG_INLINE_DOCX_PDF, true),
+                streamingResponsesEnabled = prefs.getBoolean(KEY_CFG_STREAMING, true),
+                quickActionChipsEnabled = prefs.getBoolean(KEY_CFG_QUICK_CHIPS, true),
+                autoSaveChatHistory = prefs.getBoolean(KEY_CFG_AUTO_SAVE_CHAT, true),
+                aiPersonaStyle = persona,
+                smartCivilCriminalAutoSwitch = prefs.getBoolean(KEY_CFG_SMART_CIVIL_CRIMINAL, true),
+                smartPartyQueryCleaner = prefs.getBoolean(KEY_CFG_SMART_PARTY_CLEANER, true),
+                checkSavedCasesBeforeLiveLookup = prefs.getBoolean(KEY_CFG_CHECK_SAVED_FIRST, true),
+                smartClipboardCnrDetector = prefs.getBoolean(KEY_CFG_CLIPBOARD_CNR, true),
+                judicialAnimationsEnabled = prefs.getBoolean(KEY_CFG_ANIMATIONS, true),
+                richAiTablesAndColorsEnabled = prefs.getBoolean(KEY_CFG_RICH_TABLES, true),
+                compactChatBubbles = prefs.getBoolean(KEY_CFG_COMPACT_CHAT, false),
+                hapticFeedbackEnabled = prefs.getBoolean(KEY_CFG_HAPTICS, true),
+                developerModeEnabled = prefs.getBoolean(KEY_CFG_DEV_MODE, false),
+                showAiToolCallBadges = prefs.getBoolean(KEY_CFG_TOOL_BADGES, true),
+                showLiveDebugHud = prefs.getBoolean(KEY_CFG_DEBUG_HUD, false),
+                verboseSyncDiagnostics = prefs.getBoolean(KEY_CFG_VERBOSE_SYNC, false),
+                appScriptsEngineEnabled = prefs.getBoolean(KEY_CFG_SCRIPTS_ENGINE, true)
+            )
         )
     }
 
     fun saveAppCustomizationConfig(cfg: AppCustomizationConfig) {
+        val clean = AppCustomizationEngine.sanitize(cfg)
+        val json = AppCustomizationEngine.serialize(clean)
         prefs.edit()
-            .putBoolean(KEY_CFG_FULL_GEMINI_BRAIN, cfg.fullGeminiBrainMode)
-            .putBoolean(KEY_CFG_ADAPTIVE_MEMORY, cfg.adaptiveMemoryEnabled)
-            .putBoolean(KEY_CFG_AUTO_LEARN_PREFS, cfg.autoLearnPreferences)
-            .putBoolean(KEY_CFG_INLINE_DOCX_PDF, cfg.inlineDocxPdfPreviewEnabled)
-            .putBoolean(KEY_CFG_STREAMING, cfg.streamingResponsesEnabled)
-            .putBoolean(KEY_CFG_QUICK_CHIPS, cfg.quickActionChipsEnabled)
-            .putBoolean(KEY_CFG_AUTO_SAVE_CHAT, cfg.autoSaveChatHistory)
-            .putString(KEY_CFG_AI_PERSONA, cfg.aiPersonaStyle.name)
-            .putBoolean(KEY_CFG_SMART_CIVIL_CRIMINAL, cfg.smartCivilCriminalAutoSwitch)
-            .putBoolean(KEY_CFG_SMART_PARTY_CLEANER, cfg.smartPartyQueryCleaner)
-            .putBoolean(KEY_CFG_CHECK_SAVED_FIRST, cfg.checkSavedCasesBeforeLiveLookup)
-            .putBoolean(KEY_CFG_CLIPBOARD_CNR, cfg.smartClipboardCnrDetector)
-            .putBoolean(KEY_CFG_ANIMATIONS, cfg.judicialAnimationsEnabled)
-            .putBoolean(KEY_CFG_RICH_TABLES, cfg.richAiTablesAndColorsEnabled)
-            .putBoolean(KEY_CFG_COMPACT_CHAT, cfg.compactChatBubbles)
-            .putBoolean(KEY_CFG_HAPTICS, cfg.hapticFeedbackEnabled)
-            .putBoolean(KEY_CFG_DEV_MODE, cfg.developerModeEnabled)
-            .putBoolean(KEY_CFG_TOOL_BADGES, cfg.showAiToolCallBadges)
-            .putBoolean(KEY_CFG_DEBUG_HUD, cfg.showLiveDebugHud)
-            .putBoolean(KEY_CFG_VERBOSE_SYNC, cfg.verboseSyncDiagnostics)
-            .putBoolean(KEY_CFG_SCRIPTS_ENGINE, cfg.appScriptsEngineEnabled)
+            .putString(KEY_CFG_JSON_V4, json)
+            .putBoolean(KEY_CFG_FULL_GEMINI_BRAIN, clean.fullGeminiBrainMode)
+            .putBoolean(KEY_CFG_ADAPTIVE_MEMORY, clean.adaptiveMemoryEnabled)
+            .putBoolean(KEY_CFG_AUTO_LEARN_PREFS, clean.autoLearnPreferences)
+            .putBoolean(KEY_CFG_INLINE_DOCX_PDF, clean.inlineDocxPdfPreviewEnabled)
+            .putBoolean(KEY_CFG_STREAMING, clean.streamingResponsesEnabled)
+            .putBoolean(KEY_CFG_QUICK_CHIPS, clean.quickActionChipsEnabled)
+            .putBoolean(KEY_CFG_AUTO_SAVE_CHAT, clean.autoSaveChatHistory)
+            .putString(KEY_CFG_AI_PERSONA, clean.aiPersonaStyle.name)
+            .putBoolean(KEY_CFG_SMART_CIVIL_CRIMINAL, clean.smartCivilCriminalAutoSwitch)
+            .putBoolean(KEY_CFG_SMART_PARTY_CLEANER, clean.smartPartyQueryCleaner)
+            .putBoolean(KEY_CFG_CHECK_SAVED_FIRST, clean.checkSavedCasesBeforeLiveLookup)
+            .putBoolean(KEY_CFG_CLIPBOARD_CNR, clean.smartClipboardCnrDetector)
+            .putBoolean(KEY_CFG_ANIMATIONS, clean.judicialAnimationsEnabled)
+            .putBoolean(KEY_CFG_RICH_TABLES, clean.richAiTablesAndColorsEnabled)
+            .putBoolean(KEY_CFG_COMPACT_CHAT, clean.compactChatBubbles)
+            .putBoolean(KEY_CFG_HAPTICS, clean.hapticFeedbackEnabled)
+            .putBoolean(KEY_CFG_DEV_MODE, clean.developerModeEnabled)
+            .putBoolean(KEY_CFG_TOOL_BADGES, clean.showAiToolCallBadges)
+            .putBoolean(KEY_CFG_DEBUG_HUD, clean.showLiveDebugHud)
+            .putBoolean(KEY_CFG_VERBOSE_SYNC, clean.verboseSyncDiagnostics)
+            .putBoolean(KEY_CFG_SCRIPTS_ENGINE, clean.appScriptsEngineEnabled)
             .apply()
     }
 
@@ -252,6 +260,7 @@ class LocalSettingsStore(context: Context) {
         private const val KEY_READING_FONT_SCALE = "reading_font_scale"
         private const val KEY_COURTROOM_LOW_GLARE = "courtroom_low_glare"
         private const val KEY_SEEN_WHATS_NEW_V4 = "seen_whats_new_v4_0_0"
+        private const val KEY_CFG_JSON_V4 = "cfg_app_customization_json_v4"
 
         // v3.0 Master Customization & Developer Keys
         private const val KEY_CFG_FULL_GEMINI_BRAIN = "cfg_full_gemini_brain"

@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AppCustomizationConfig
 import com.example.data.CauseListEntry
 import com.example.data.CauseListType
 import com.example.data.CourtTier
@@ -139,7 +140,8 @@ fun CauseListScreen(
     onOpenLivePortal: (LivePortalRequest) -> Unit,
     autoSwitchBanner: String? = null,
     smartAutoSwitchEnabled: Boolean = true,
-    onDismissAutoSwitchBanner: () -> Unit = {}
+    onDismissAutoSwitchBanner: () -> Unit = {},
+    appConfig: AppCustomizationConfig = AppCustomizationConfig()
 ) {
     val ecColors = LocalECourtsColors.current
     var showDatePicker by remember { mutableStateOf(false) }
@@ -291,44 +293,46 @@ fun CauseListScreen(
                             }
                         }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, ecColors.cardBorder),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .clickable {
-                                val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                    LivePortalSection.HIGH_COURT
-                                } else {
-                                    LivePortalSection.CAUSE_LIST
-                                }
-                                onOpenLivePortal(
-                                    LivePortalRequest(
-                                        section = section,
-                                        queryHint = "$selectedComplex • $judgeName"
+                    if (appConfig.showCauseListLivePortalButton) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, ecColors.cardBorder),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .clickable {
+                                    val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                        LivePortalSection.HIGH_COURT
+                                    } else {
+                                        LivePortalSection.CAUSE_LIST
+                                    }
+                                    onOpenLivePortal(
+                                        LivePortalRequest(
+                                            section = section,
+                                            queryHint = "$selectedComplex • $judgeName"
+                                        )
                                     )
+                                }
+                                .testTag("cause_list_live_portal_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInNew,
+                                    contentDescription = "Open Official Govt Cause List",
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Portal",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RoyalBlue
                                 )
                             }
-                            .testTag("cause_list_live_portal_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.OpenInNew,
-                                contentDescription = "Open Official Govt Cause List",
-                                tint = RoyalBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Portal",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = RoyalBlue
-                            )
                         }
                     }
                 }
@@ -462,6 +466,46 @@ fun CauseListScreen(
                                     contentDescription = "Pick Cause List Date",
                                     tint = RoyalBlue
                                 )
+                            }
+                        }
+                        if (appConfig.showCauseListQuickDateChips) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val today = remember { LocalDate.now() }
+                            val quickDates = remember(today) {
+                                listOf(
+                                    "Yesterday" to today.minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE),
+                                    "Today" to today.format(DateTimeFormatter.ISO_LOCAL_DATE),
+                                    "Tomorrow" to today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                quickDates.forEach { (chipLabel, iso) ->
+                                    val selected = dateIso == iso
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) RoyalBlue else ecColors.iceSurface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) CyanHighlight else ecColors.cardBorder
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { onSelectDate(iso) }
+                                            .testTag("cause_list_quick_date_${chipLabel.lowercase()}")
+                                    ) {
+                                        Text(
+                                            text = chipLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) PureWhite else MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 7.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -609,61 +653,63 @@ fun CauseListScreen(
 
         if (hasFetched) {
             // Live inline search bar + Search icon + Refresh CAPTCHA
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = inlineSearchQuery,
-                        onValueChange = onInlineSearchChange,
-                        placeholder = { Text("Enter text to search") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(8.dp),
-                        trailingIcon = {
-                            if (inlineSearchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onInlineSearchChange("") }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Clear filter")
+            if (appConfig.showCauseListInlineSearch) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = inlineSearchQuery,
+                            onValueChange = onInlineSearchChange,
+                            placeholder = { Text("Enter text to search") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(8.dp),
+                            trailingIcon = {
+                                if (inlineSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onInlineSearchChange("") }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear filter")
+                                    }
                                 }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cause_list_inline_search")
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ecColors.cyanAccent,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable { onInlineSearchChange(inlineSearchQuery.trim()) }
+                                .testTag("cause_list_search_icon_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Filter Cause List",
+                                    tint = ecColors.onCyanAccent
+                                )
                             }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("cause_list_inline_search")
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ecColors.cyanAccent,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clickable { onInlineSearchChange(inlineSearchQuery.trim()) }
-                            .testTag("cause_list_search_icon_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Filter Cause List",
-                                tint = ecColors.onCyanAccent
-                            )
                         }
-                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clickable { onRefreshCaptcha() }
-                            .testTag("cause_list_refresh_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh CAPTCHA for Next Fetch",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clickable { onRefreshCaptcha() }
+                                .testTag("cause_list_refresh_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Refresh CAPTCHA for Next Fetch",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -716,7 +762,7 @@ fun CauseListScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (entries.isNotEmpty()) {
+                            if (entries.isNotEmpty() && appConfig.showCauseListAiBriefButton) {
                                 OutlinedButton(
                                     onClick = onAskAiBrief,
                                     shape = RoundedCornerShape(8.dp),
