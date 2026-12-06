@@ -27,6 +27,8 @@ import com.example.extensions.engine.ExtensionPermissionManager
 import com.example.extensions.engine.ExtensionWorkflowEngine
 import com.example.extensions.engine.PermissionDeniedException
 import com.example.extensions.engine.WorkflowHostBridge
+import com.example.data.CourtTier
+import com.example.extensions.ocr.CaptchaBoundsRegistry
 import com.example.extensions.ocr.ImageMetadata
 import com.example.extensions.ocr.ImagePreprocessor
 import com.example.extensions.ocr.ImageProcessingEngine
@@ -37,6 +39,8 @@ import com.example.extensions.ocr.OcrProcessor
 import com.example.extensions.ocr.OcrResult
 import com.example.extensions.ocr.OcrTextBlock
 import com.example.extensions.ocr.PreprocessOptions
+import com.example.network.ECourtsHtmlParser
+import com.example.network.ECourtsLiveClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -158,13 +162,18 @@ class ExtensionEngine2Test {
         override fun getCauseListCount(): Int = 12
         override fun getCourtTierName(): String = "DISTRICT_COURT"
 
-        override fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle? {
+        override suspend fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle? {
             ImageProcessingEngine.validateAuthorizedSource(sourceSelector)
             val bmp = authorizedBitmap ?: return null
+            val label = if (sourceSelector.equals("SCREEN_VIEW", ignoreCase = true)) {
+                "Active Screen View (CAPTCHA Masked)"
+            } else {
+                "Order_Page_1.png"
+            }
             return AuthorizedImageHandle(
                 sourceId = "attachment:$sourceSelector",
                 bitmap = bmp,
-                label = "Order_Page_1.png"
+                label = label
             )
         }
 
@@ -199,6 +208,10 @@ class ExtensionEngine2Test {
         override fun copyToClipboard(label: String, text: String): Boolean {
             clipboardEntries.add(label to text)
             return true
+        }
+
+        override fun readFromClipboard(): String {
+            return clipboardEntries.lastOrNull()?.second.orEmpty()
         }
 
         override fun showBannerMessage(message: String) {
@@ -738,5 +751,235 @@ class ExtensionEngine2Test {
         assertEquals(150L, restoredCustom.actions.first().delayBeforeMs)
         assertTrue(restoredCustom.actions.first().continueOnError)
         assertNotNull(restored.firstOrNull { it.id == "builtin_local_document_ocr" })
+        assertNotNull(restored.firstOrNull { it.id == "builtin_v2_screen_ocr_paste" })
+    }
+
+    // 13. Live Screen Image OCR + Copy & Paste Automation (Actions & DSL)
+    @Test
+    fun liveScreenImageOcrAndCopyPasteAutomationWorksEndToEnd() = runTest {
+        val permManager = ExtensionPermissionManager()
+        val host = FakeHostBridge(authorizedBitmap = createStubBitmap())
+        val engine = ExtensionWorkflowEngine(host, permManager)
+
+        val workflowScript = AppExtensionScript(
+            id = "screen_ocr_paste_wf",
+            name = "Screen OCR & Paste",
+            description = "Captures active screen bitmap, runs OCR, copies, and pastes into AI_PROMPT",
+            actions = listOf(
+                ScriptActionStep(ScriptActionType.CAPTURE_SCREEN_OCR, "DOCUMENT_CLEAN"),
+                ScriptActionStep(ScriptActionType.COPY_RESULT, "{{screen_ocr_text}}", "Screen OCR"),
+                ScriptActionStep(ScriptActionType.PASTE_FROM_CLIPBOARD, "AI_PROMPT")
+            ),
+            grantedPermissions = setOf(
+                ExtensionPermission.SCREEN_READ,
+                ExtensionPermission.IMAGE_READ,
+                ExtensionPermission.OCR_PROCESS,
+                ExtensionPermission.APP_INPUT_WRITE,
+                ExtensionPermission.NOTIFICATION_DISPLAY
+            )
+        )
+
+        val wfResult = engine.execute("run_screen_ocr", workflowScript, "Manual")
+        assertTrue("Expected screen OCR workflow success: ${wfResult.summary}", wfResult.success)
+        assertTrue(wfResult.finalVariables["screen_ocr_text"].orEmpty().contains("PALWAL"))
+        assertTrue(wfResult.finalVariables["clipboard_text"].orEmpty().contains("PALWAL"))
+        assertEquals(1, host.inputsWritten.size)
+        assertEquals("AI_PROMPT", host.inputsWritten.first().first)
+        assertTrue(host.inputsWritten.first().second.contains("PALWAL"))
+
+        // Also test DSL screen.ocr(), clipboard.copy(), clipboard.read(), input.paste(), input.set(..., "DIRECT")
+        val dslHost = FakeHostBridge(authorizedBitmap = createStubBitmap())
+        val dslEngine = ExtensionWorkflowEngine(dslHost, permManager)
+        val dslScript = AppExtensionScript(
+            id = "screen_ocr_dsl",
+            name = "DSL Screen OCR & Paste",
+            description = "Uses screen.ocr(), clipboard.read(), input.paste(), input.set DIRECT",
+            customCode = """
+                let scanned = screen.ocr()
+                clipboard.copy(scanned, "DSL OCR")
+                let clip = clipboard.read()
+                input.paste("CASE_STATUS_QUERY")
+                input.set("MY_CASES_SEARCH", clip, "DIRECT")
+            """.trimIndent(),
+            grantedPermissions = setOf(
+                ExtensionPermission.SCREEN_READ,
+                ExtensionPermission.IMAGE_READ,
+                ExtensionPermission.OCR_PROCESS,
+                ExtensionPermission.APP_INPUT_WRITE,
+                ExtensionPermission.NOTIFICATION_DISPLAY
+            )
+        )
+
+        val dslRes = dslEngine.execute("run_screen_dsl", dslScript, "Manual")
+        assertTrue("Expected DSL screen OCR + paste success: ${dslRes.summary}", dslRes.success)
+        assertEquals(0, dslHost.confirmationsRequested.size)
+        assertEquals(2, dslHost.inputsWritten.size)
+        assertEquals("CASE_STATUS_QUERY", dslHost.inputsWritten[0].first)
+        assertEquals("MY_CASES_SEARCH", dslHost.inputsWritten[1].first)
+        assertTrue(dslHost.inputsWritten[1].second.contains("CR/102/2026"))
+    }
+
+    // 14. CAPTCHA Masking Geometry & PASTE_FROM_CLIPBOARD CAPTCHA Target Blocking
+    @Test
+    fun captchaBoundsMaskingAndPasteSecurityGuardsHold() = runTest {
+        CaptchaBoundsRegistry.clear()
+        CaptchaBoundsRegistry.register("live_captcha_card", 100f, 200f, 340f, 290f)
+        CaptchaBoundsRegistry.register("edge_captcha", -5f, 990f, 50f, 1050f)
+
+        val rects = CaptchaBoundsRegistry.computeMaskedPixelRects(
+            rawBounds = CaptchaBoundsRegistry.snapshotRawBounds(),
+            bitmapWidth = 1080,
+            bitmapHeight = 1000,
+            paddingPx = 8
+        )
+        assertEquals(2, rects.size)
+        val mainRect = rects.first { it.left == 92 }
+        assertEquals(192, mainRect.top)
+        assertEquals(348, mainRect.right)
+        assertEquals(298, mainRect.bottom)
+
+        val edgeRect = rects.first { it.left == 0 }
+        assertEquals(982, edgeRect.top)
+        assertEquals(58, edgeRect.right)
+        assertEquals(1000, edgeRect.bottom)
+        CaptchaBoundsRegistry.clear()
+
+        // PASTE_FROM_CLIPBOARD into CAPTCHA input must be blocked at runtime AND JSON validation
+        val permManager = ExtensionPermissionManager()
+        val host = FakeHostBridge()
+        host.copyToClipboard("test", "AB12CD")
+        val engine = ExtensionWorkflowEngine(host, permManager)
+        val blockedPaste = AppExtensionScript(
+            id = "blocked_paste_captcha",
+            name = "Blocked Paste",
+            description = "Attempts to paste into captchaInput",
+            actions = listOf(ScriptActionStep(ScriptActionType.PASTE_FROM_CLIPBOARD, "captchaInput")),
+            grantedPermissions = setOf(ExtensionPermission.APP_INPUT_WRITE)
+        )
+        val pasteRes = engine.execute("run_blocked_paste", blockedPaste, "Manual")
+        assertFalse(pasteRes.success)
+        assertTrue(host.inputsWritten.isEmpty())
+
+        val badJson = """
+            {
+              "schemaVersion": 2,
+              "name": "Bad Paste Script",
+              "trigger": "MANUAL_QUICK_BUTTON",
+              "actions": [
+                { "type": "PASTE_FROM_CLIPBOARD", "param1": "aiCaptchaInput" }
+              ]
+            }
+        """.trimIndent()
+        val validation = validateExtensionJson(badJson)
+        assertFalse(validation.isValid)
+        assertTrue(validation.errors.any { it.contains("CAPTCHA", ignoreCase = true) })
+    }
+
+    // 15. AI Chat eCourts AJAX unwrapper rejects div_captcha-only payloads & surfaces errormsg
+    @Test
+    fun ecourtsAjaxUnwrapperSurfacesErrorsAndRejectsEmptyCaptchaDivOnly() {
+        val captchaErrorJson = """
+            {
+              "status": 0,
+              "errormsg": "Invalid Captcha...",
+              "div_captcha": "<div id='captcha_container'><img src='securimage_show.php'/></div>",
+              "casetype_list": ""
+            }
+        """.trimIndent()
+        var thrownMsg: String? = null
+        try {
+            ECourtsLiveClient.unwrapAjaxPayload(captchaErrorJson, "casetype_list", "case_data")
+        } catch (e: Exception) {
+            thrownMsg = e.message
+        }
+        assertNotNull("Expected Invalid Captcha error to be thrown", thrownMsg)
+        assertTrue("Expected error message to mention CAPTCHA: $thrownMsg", thrownMsg!!.contains("CAPTCHA", ignoreCase = true))
+
+        // div_captcha only with no errormsg and empty casetype_list must NOT be accepted as case HTML
+        val captchaDivOnly = """
+            {
+              "status": 1,
+              "div_captcha": "<div class='captcha_div'><img src='securimage_show.php'/><input id='captcha_code'/></div>",
+              "casetype_list": ""
+            }
+        """.trimIndent()
+        var divOnlyThrew = false
+        try {
+            ECourtsLiveClient.unwrapAjaxPayload(captchaDivOnly, "casetype_list", "case_data")
+        } catch (_: Exception) {
+            divOnlyThrew = true
+        }
+        assertTrue("CAPTCHA-only payload should throw instead of returning empty/captcha HTML", divOnlyThrew)
+
+        // Real FIR/CNR JSON payload unwraps cleanly
+        val realJson = """
+            {
+              "status": 1,
+              "fir_data": "<table id='dispTable'><tr><td>1</td><td>CR/102/2026</td><td>State Vs Ravi</td></tr></table>",
+              "app_token": "tok_abc123"
+            }
+        """.trimIndent()
+        val (html, token) = ECourtsLiveClient.unwrapAjaxPayload(realJson, "fir_data", "case_data")
+        assertTrue(html.contains("CR/102/2026"))
+        assertEquals("tok_abc123", token)
+    }
+
+    // 16. ECourtsHtmlParser rejects empty/placeholder Petitioner Vs Respondent records
+    @Test
+    fun htmlParserDetectsPlaceholderEmptyCaseHistoryAndAcceptsRealRecord() {
+        val emptyHtml = "<div class='alert'></div>"
+        val placeholderRecord = ECourtsHtmlParser.parseFullCaseHistoryHtml(
+            html = emptyHtml,
+            tier = CourtTier.DISTRICT_COURT,
+            state = "",
+            district = "",
+            courtComplex = "",
+            fallbackCaseNumber = "HRPL010060642025",
+            fallbackCnr = "HRPL010060642025"
+        )
+        assertFalse(
+            "Empty HTML must not pass hasMeaningfulCaseHistory",
+            ECourtsHtmlParser.hasMeaningfulCaseHistory(emptyHtml, placeholderRecord, "HRPL010060642025")
+        )
+        assertFalse(
+            "Court establishment fallback must never render raw comma ', '",
+            placeholderRecord.courtEstablishment.trim() == ","
+        )
+
+        val realHtml = """
+            <h3>District and Sessions Judge, Palwal</h3>
+            <table class="case_details_table">
+              <tr><td>Case Type</td><td>CIS - Civil Suit</td></tr>
+              <tr><td>Filing Number</td><td>1045/2025</td><td>Filing Date</td><td>14-05-2025</td></tr>
+              <tr><td>Registration Number</td><td>CS/606/2025</td><td>Registration Date</td><td>15-05-2025</td></tr>
+              <tr><td>CNR Number</td><td>HRPL010060642025</td></tr>
+            </table>
+            <table class="case_status_table">
+              <tr><td>First Hearing Date</td><td>22-05-2025</td></tr>
+              <tr><td>Next Hearing Date</td><td>18-12-2026</td></tr>
+              <tr><td>Case Stage</td><td>Arguments</td></tr>
+            </table>
+            <table class="Petitioner_Advocate_table">
+              <tr><td>1) Ramesh Kumar<br/>Advocate- Sunil Sharma</td></tr>
+            </table>
+            <table class="Respondent_Advocate_table">
+              <tr><td>1) State of Haryana</td></tr>
+            </table>
+        """.trimIndent()
+        val realRecord = ECourtsHtmlParser.parseFullCaseHistoryHtml(
+            html = realHtml,
+            tier = CourtTier.DISTRICT_COURT,
+            state = "Haryana",
+            district = "Palwal",
+            courtComplex = "Palwal Court Complex",
+            fallbackCaseNumber = "HRPL010060642025",
+            fallbackCnr = "HRPL010060642025"
+        )
+        assertTrue(
+            "Real eCourts CNR HTML must pass hasMeaningfulCaseHistory",
+            ECourtsHtmlParser.hasMeaningfulCaseHistory(realHtml, realRecord, "HRPL010060642025")
+        )
+        assertEquals("14-05-2025", realRecord.filingDate)
+        assertEquals("Arguments", realRecord.caseStage)
     }
 }

@@ -76,6 +76,7 @@ import com.example.extensions.ocr.OcrConfiguration
 import com.example.extensions.ocr.OcrEngine
 import com.example.extensions.ocr.OcrResult
 import com.example.extensions.ocr.PreprocessOptions
+import com.example.extensions.ocr.ScreenCaptureProvider
 import kotlinx.coroutines.CompletableDeferred
 import com.example.data.CaseAdvocateExtras
 import com.example.data.CaseHistoryRecord
@@ -271,6 +272,7 @@ data class AppUiState(
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,
     val aiCaptchaInput: String = "",
+    val aiPromptDraft: String = "",
     val pendingAiAttachments: List<AiChatAttachment> = emptyList(),
     val isLoadingAttachments: Boolean = false,
     val driveState: DriveConnectionState = DriveConnectionState(),
@@ -333,6 +335,10 @@ class ECourtsViewModel(
         )
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+
+    fun updateAiPromptDraft(value: String) {
+        _uiState.update { it.copy(aiPromptDraft = value) }
+    }
 
     val casesState: StateFlow<UiState<List<SavedCase>>> = repository.observeCases(currentUserId)
         .map<List<SavedCase>, UiState<List<SavedCase>>> { UiState.Success(it) }
@@ -490,8 +496,17 @@ class ECourtsViewModel(
         override fun getCauseListCount(): Int = _uiState.value.causeListResults.size
         override fun getCourtTierName(): String = _uiState.value.courtTier.name
 
-        override fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle? {
+        override suspend fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle? {
             ImageProcessingEngine.validateAuthorizedSource(sourceSelector)
+            val normalized = sourceSelector.trim().uppercase()
+            if (normalized in setOf("SCREEN_VIEW", "CURRENT_SCREEN", "LIVE_SCREEN", "SCREENSHOT")) {
+                val bmp = ScreenCaptureProvider.captureActiveScreenSanitized() ?: return null
+                return AuthorizedImageHandle(
+                    sourceId = "screen_view_${System.currentTimeMillis()}",
+                    bitmap = bmp,
+                    label = "Active Screen View (CAPTCHA Masked)"
+                )
+            }
             val allAttachments = buildList {
                 addAll(loadedAttachmentsById.values)
                 addAll(lastSentAttachments)
@@ -543,16 +558,129 @@ class ECourtsViewModel(
         override fun setAllowedAppInput(targetField: String, value: String): Boolean {
             if (ExtensionPermissionManager.isProtectedCaptchaInputTarget(targetField)) return false
             return when (targetField.trim().uppercase()) {
-                "CASE_STATUS_QUERY", "SEARCH_QUERY" -> {
+                "AI_PROMPT", "AI_INPUT", "CHAT_INPUT", "PROMPT" -> {
+                    _uiState.update { it.copy(aiPromptDraft = value) }
+                    true
+                }
+                "CASE_STATUS_QUERY", "SEARCH_QUERY", "CASE_SEARCH_QUERY" -> {
                     _uiState.update { it.copy(caseStatusQuery = value, caseStatusValidationError = null) }
+                    true
+                }
+                "CNR_INPUT", "CNR_NUMBER", "CNR" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.CNR_NUMBER,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "PARTY_NAME", "PARTY_INPUT", "PARTY" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.PARTY_NAME,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "FIR_NUMBER", "FIR_INPUT", "FIR" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.FIR_NUMBER,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "FILING_NUMBER", "FILING_INPUT" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.FILING_NUMBER,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "ADVOCATE_NAME", "ADVOCATE_INPUT", "ADVOCATE" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.ADVOCATE,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "CASE_STATUS_YEAR", "SEARCH_YEAR", "YEAR" -> {
+                    _uiState.update { it.copy(caseStatusYear = value.filter { ch -> ch.isDigit() }.take(4)) }
+                    true
+                }
+                "UNDER_SECTION", "SECTION" -> {
+                    _uiState.update { it.copy(underSection = value) }
+                    true
+                }
+                "CAVEATEE" -> {
+                    _uiState.update { it.copy(caveateeText = value) }
+                    true
+                }
+                "ADVOCATE_DATE" -> {
+                    _uiState.update { it.copy(advocateDateDisplay = value) }
                     true
                 }
                 "CAUSE_LIST_SEARCH", "CAUSE_LIST_FILTER" -> {
                     _uiState.update { it.copy(causeListInlineSearch = value) }
                     true
                 }
-                "LOCATOR_QUERY" -> {
+                "CAUSE_LIST_DATE" -> {
+                    val clean = parseFlexibleIsoDate(value) ?: value
+                    _uiState.update { it.copy(causeListDateIso = clean) }
+                    true
+                }
+                "MY_CASES_SEARCH", "MY_CASES_FILTER" -> {
+                    _uiState.update { it.copy(myCasesSearchQuery = value) }
+                    true
+                }
+                "LOCATOR_QUERY", "LOCATOR_SEARCH" -> {
                     _uiState.update { it.copy(locatorSearchQuery = value) }
+                    true
+                }
+                "AI_LOOKUP_QUERY" -> {
+                    _uiState.update { st ->
+                        val pending = st.pendingAiLookup
+                        if (pending != null) {
+                            st.copy(pendingAiLookup = pending.copy(query = value))
+                        } else {
+                            st.copy(caseStatusQuery = value, caseStatusValidationError = null)
+                        }
+                    }
+                    true
+                }
+                "AI_LOOKUP_YEAR" -> {
+                    val digits = value.filter { ch -> ch.isDigit() }.take(4)
+                    _uiState.update { st ->
+                        val pending = st.pendingAiLookup
+                        if (pending != null) {
+                            st.copy(pendingAiLookup = pending.copy(year = digits))
+                        } else {
+                            st.copy(caseStatusYear = digits)
+                        }
+                    }
+                    true
+                }
+                "AI_LOOKUP_SECTION" -> {
+                    _uiState.update { st ->
+                        val pending = st.pendingAiLookup
+                        if (pending != null) {
+                            st.copy(pendingAiLookup = pending.copy(underSection = value))
+                        } else {
+                            st.copy(underSection = value)
+                        }
+                    }
                     true
                 }
                 else -> false
@@ -566,6 +694,16 @@ class ECourtsViewModel(
                 cm.setPrimaryClip(ClipData.newPlainText(label, text))
                 true
             }.getOrDefault(false)
+        }
+
+        override fun readFromClipboard(): String {
+            val ctx = appContext ?: return ""
+            return runCatching {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+                val clip = cm.primaryClip ?: return ""
+                if (clip.itemCount <= 0) return ""
+                clip.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+            }.getOrDefault("")
         }
 
         override fun showBannerMessage(message: String) {
@@ -3563,6 +3701,12 @@ class ECourtsViewModel(
         val q = pending.query.trim()
         val y = pending.year.trim()
         val mode = pending.mode
+        val resolvedCaseTypeCode = pending.caseTypeCode.ifBlank { st.selectedCaseTypeCode }
+        val resolvedCaseTypeLabel = pending.caseType.ifBlank { st.selectedCaseType }
+        val resolvedPoliceStationCode = pending.policeStationCode.ifBlank { st.selectedPoliceStationCode }
+        val resolvedPoliceStationLabel = pending.policeStation.ifBlank { st.selectedPoliceStation }
+        val resolvedActCode = pending.actCode.ifBlank { st.selectedActCode }
+        val resolvedActLabel = pending.actName.ifBlank { st.selectedActName }
 
         val validationError = when {
             mode != CaseSearchMode.CNR_NUMBER && st.selectedStateCode.isBlank() ->
@@ -3575,14 +3719,14 @@ class ECourtsViewModel(
                 "Please enter the live eCourts CAPTCHA characters shown above."
             else -> when (mode) {
                 CaseSearchMode.CASE_NUMBER -> when {
-                    pending.caseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
+                    resolvedCaseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
                     q.isBlank() -> "Please enter the Case Number."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
                 CaseSearchMode.PARTY_NAME -> when {
                     q.isBlank() -> "Please enter Petitioner or Respondent name."
-                    y.length != 4 -> "Please enter a valid 4-digit Year."
+                    y.isNotBlank() && y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
                 CaseSearchMode.FILING_NUMBER -> when {
@@ -3591,7 +3735,7 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.FIR_NUMBER -> when {
-                    pending.policeStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
+                    resolvedPoliceStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
@@ -3601,11 +3745,11 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.ACT -> when {
-                    pending.actCode.isBlank() -> "Please pick an Act Type from the dropdown above."
+                    resolvedActCode.isBlank() -> "Please pick an Act Type from the dropdown above."
                     else -> null
                 }
                 CaseSearchMode.CASE_TYPE -> when {
-                    pending.caseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
+                    resolvedCaseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
@@ -3614,7 +3758,7 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.PRE_TRIAL_APPLICATION -> when {
-                    pending.policeStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
+                    resolvedPoliceStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
                     else -> null
                 }
                 CaseSearchMode.CNR_NUMBER -> when {
@@ -3638,7 +3782,16 @@ class ECourtsViewModel(
             _uiState.update {
                 it.copy(
                     isAiBusy = true,
-                    pendingAiLookup = pending.copy(isSubmitting = true, errorMessage = null)
+                    pendingAiLookup = pending.copy(
+                        caseType = resolvedCaseTypeLabel,
+                        caseTypeCode = resolvedCaseTypeCode,
+                        policeStation = resolvedPoliceStationLabel,
+                        policeStationCode = resolvedPoliceStationCode,
+                        actName = resolvedActLabel,
+                        actCode = resolvedActCode,
+                        isSubmitting = true,
+                        errorMessage = null
+                    )
                 )
             }
             try {
@@ -3650,14 +3803,14 @@ class ECourtsViewModel(
                     courtComplex = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplex,
                     query = q,
                     year = y,
-                    caseType = pending.caseType,
+                    caseType = resolvedCaseTypeLabel,
                     statusFilter = pending.statusFilter,
-                    policeStation = pending.policeStation,
+                    policeStation = resolvedPoliceStationLabel,
                     firType = pending.firType,
                     preTrialType = pending.preTrialType,
                     advocateSearchBy = pending.advocateSearchBy,
                     advocateDateIso = pending.advocateDateDisplay,
-                    actName = pending.actName,
+                    actName = resolvedActLabel,
                     underSection = pending.underSection,
                     caveatSearchType = pending.caveatSearchType,
                     caveatee = pending.caveateeText
@@ -3667,9 +3820,9 @@ class ECourtsViewModel(
                     stateCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedStateCode,
                     distCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedDistrictCode,
                     complexRawCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplexCode,
-                    caseTypeCode = pending.caseTypeCode,
-                    policeStationCode = pending.policeStationCode,
-                    actCode = pending.actCode,
+                    caseTypeCode = resolvedCaseTypeCode,
+                    policeStationCode = resolvedPoliceStationCode,
+                    actCode = resolvedActCode,
                     captchaCode = captcha,
                     useNativeCaseStatusForAi = true
                 ).onSuccess { outcome ->

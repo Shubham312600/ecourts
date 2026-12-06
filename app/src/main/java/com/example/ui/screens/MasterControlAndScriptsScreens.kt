@@ -2943,7 +2943,7 @@ private fun ScriptEditorDialog(
                         }
 
                         Text(
-                            text = "Variables: {{today}}, {{court}}, {{screen_name}}, {{screen_selected}}, {{screen_cnrs}}, {{screen_cases}}, {{screen_dates}}, {{ocr_result}}, {{ocr_confidence}}, {{saved_count}}",
+                            text = "Variables: {{today}}, {{court}}, {{screen_name}}, {{screen_selected}}, {{screen_cnrs}}, {{screen_cases}}, {{screen_dates}}, {{screen_ocr_text}}, {{ocr_result}}, {{ocr_confidence}}, {{clipboard_text}}, {{saved_count}}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2960,9 +2960,11 @@ private fun ScriptEditorDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(
-                                "Read CNRs" to "let cnrs = screen.select(\"CNR_NUMBERS\")\n",
-                                "Local OCR" to "let text = ocr.recognize(\"LATEST_ATTACHMENT\")\nclipboard.copy(text)\nui.toast(\"OCR: \" + text)\n",
-                                "Add UI Button" to "ui.addButton(\"Quick Scan\", \"FLOATING_DOCK\", \"let c = screen.select(\\\"CASE_NUMBERS\\\"); ui.toast(c)\")\n",
+                                "Screen OCR" to "let txt = screen.ocr()\nclipboard.copy(txt, \"Screen OCR\")\ninput.paste(\"AI_PROMPT\")\nui.toast(\"Screen OCR pasted to AI input\")\n",
+                                "Paste Input" to "input.paste(\"CASE_STATUS_QUERY\")\nui.toast(\"Pasted clipboard into search\")\n",
+                                "Read CNRs" to "let cnrs = screen.select(\"CNR_NUMBERS\")\nclipboard.copy(cnrs)\ninput.set(\"CNR_INPUT\", cnrs, \"DIRECT\")\n",
+                                "Doc OCR" to "let text = ocr.recognize(\"LATEST_ATTACHMENT\")\nclipboard.copy(text)\nui.toast(\"OCR: \" + text)\n",
+                                "Add UI Button" to "ui.addButton(\"Quick Scan\", \"FLOATING_DOCK\", \"let c = screen.ocr(); clipboard.copy(c); ui.toast(c)\")\n",
                                 "If Match" to "if (contains(screen.read(), \"Bail\")) {\n  ui.toast(\"Bail case detected on screen!\")\n}\n",
                                 "Ask AI" to "ai.ask(\"Analyze these screen items: \" + screen.select(\"CASE_NUMBERS\"))\n"
                             ).forEach { (chipLabel, snippet) ->
@@ -2977,7 +2979,7 @@ private fun ScriptEditorDialog(
                             value = customCode,
                             onValueChange = { customCode = it },
                             placeholder = {
-                                Text("let cnrs = screen.select(\"CNR_NUMBERS\")\nui.addButton(\"Analyze\", \"FLOATING_DOCK\", \"ai.ask('Check ' + screen.select('CNR_NUMBERS'))\")\nui.toast(\"Found: \" + cnrs)")
+                                Text("let txt = screen.ocr()\nclipboard.copy(txt)\ninput.paste(\"AI_PROMPT\")\nui.toast(\"Captured & pasted\")")
                             },
                             minLines = 10,
                             maxLines = 16,
@@ -2985,7 +2987,7 @@ private fun ScriptEditorDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "Supported commands: let x = screen.select(...), screen.read(), screen.count(...), ocr.recognize(\"LATEST_ATTACHMENT\"), ocr.confidence(), clipboard.copy(text), log(msg), if (contains(a, b)) { ... }, ui.addButton(label, placement, code), ui.toast(msg), ai.ask(prompt), nav.go(tab), memory.save(k, v), reminder.add(title, date, time), setting.set(key, true/false)",
+                            text = "Supported commands: screen.ocr(), screen.select(...), screen.read(), screen.count(...), ocr.recognize(\"SCREEN_VIEW\"|\"LATEST_ATTACHMENT\"), ocr.confidence(), clipboard.copy(text), clipboard.read(), input.paste(field), input.set(field, val, \"DIRECT\"), log(msg), if (contains(a, b)) { ... }, ui.addButton(label, placement, code), ui.toast(msg), ai.ask(prompt), nav.go(tab), memory.save(k, v), reminder.add(title, date, time), setting.set(key, true/false)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

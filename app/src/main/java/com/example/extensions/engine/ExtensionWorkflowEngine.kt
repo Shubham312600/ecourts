@@ -62,7 +62,7 @@ interface WorkflowHostBridge {
     fun getCauseListCount(): Int
     fun getCourtTierName(): String
 
-    fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle?
+    suspend fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle?
     suspend fun runLocalOcr(bitmap: Bitmap, sourceId: String, config: OcrConfiguration): OcrResult
     suspend fun preprocessImage(bitmap: Bitmap, sourceId: String, options: PreprocessOptions): Bitmap
     fun extractImageMetadata(bitmap: Bitmap, sourceId: String): ImageMetadata
@@ -70,6 +70,7 @@ interface WorkflowHostBridge {
     suspend fun requestUserConfirmation(request: PendingExtensionConfirmation): ConfirmationDecision
     fun setAllowedAppInput(targetField: String, value: String): Boolean
     fun copyToClipboard(label: String, text: String): Boolean
+    fun readFromClipboard(): String = ""
 
     fun showBannerMessage(message: String)
     fun addInjectedUiButton(button: InjectedUiButton)
@@ -113,6 +114,8 @@ class ExtensionWorkflowEngine(
             putAll(host.getBaseTemplateVariables(snapshot))
             put("network_status", host.getNetworkStatusLabel())
             put("ocr_result", "")
+            put("screen_ocr_text", "")
+            put("clipboard_text", host.readFromClipboard())
             put("ocr_confidence", "")
             put("ocr_blocks_count", "0")
             put("image_width", "0")
@@ -344,7 +347,11 @@ class ExtensionWorkflowEngine(
                                     ImageProcessingEngine.validateAuthorizedSource(sourceSpec)
                                     val handle = host.resolveAuthorizedImage(sourceSpec)
                                         ?: throw IllegalStateException(
-                                            "No authorized document image attached. Attach an image in AI Chat first."
+                                            if (sourceSpec.uppercase() in setOf("SCREEN_VIEW", "CURRENT_SCREEN", "LIVE_SCREEN", "SCREENSHOT")) {
+                                                "Unable to capture the active screen view right now."
+                                            } else {
+                                                "No authorized document image attached. Attach an image in AI Chat or use SCREEN_VIEW."
+                                            }
                                         )
                                     ImageProcessingEngine.validateAuthorizedSource(handle.sourceId)
                                     val meta = host.extractImageMetadata(handle.bitmap, handle.sourceId)
@@ -357,6 +364,34 @@ class ExtensionWorkflowEngine(
                                     runtimeVars["image_height"] = meta.height.toString()
                                     runtimeVars["image_hash"] = meta.contentHash
                                     stepOutput = "Loaded '${handle.label}' (${meta.width}x${meta.height})"
+                                }
+                                ScriptActionType.CAPTURE_SCREEN_OCR -> {
+                                    val handle = host.resolveAuthorizedImage("SCREEN_VIEW")
+                                        ?: throw IllegalStateException("Could not capture active screen image for OCR.")
+                                    ImageProcessingEngine.validateAuthorizedSource(handle.sourceId)
+                                    val preset = p1.ifBlank { "DOCUMENT_ENHANCE" }
+                                    val ocrAttempts = p2.toIntOrNull()?.coerceIn(1, 3) ?: 1
+                                    val ocrRes = host.runLocalOcr(
+                                        bitmap = handle.bitmap,
+                                        sourceId = handle.sourceId,
+                                        config = OcrConfiguration(
+                                            preprocessOptions = PreprocessOptions.fromPreset(preset),
+                                            maxAttempts = ocrAttempts,
+                                            enableCaching = false
+                                        )
+                                    )
+                                    if (!ocrRes.isSuccess) {
+                                        throw IllegalStateException(ocrRes.errorMessage ?: "Screen image OCR failed.")
+                                    }
+                                    activeImageHandle = handle
+                                    lastOcrResult = ocrRes
+                                    val outVar = p3.ifBlank { "screen_ocr_text" }
+                                    runtimeVars[outVar] = ocrRes.fullText
+                                    runtimeVars["screen_ocr_text"] = ocrRes.fullText
+                                    runtimeVars["ocr_result"] = ocrRes.fullText
+                                    runtimeVars["ocr_confidence"] = ocrRes.formattedConfidenceSummary()
+                                    runtimeVars["ocr_blocks_count"] = ocrRes.blocks.size.toString()
+                                    stepOutput = "Screen OCR (${ocrRes.durationMs}ms, ${ocrRes.blocks.size} blocks): ${ocrRes.fullText.take(48)}"
                                 }
                                 ScriptActionType.OCR_PREPROCESS_IMAGE -> {
                                     val handle = activeImageHandle ?: host.resolveAuthorizedImage("LATEST_ATTACHMENT")
@@ -375,8 +410,12 @@ class ExtensionWorkflowEngine(
                                 ScriptActionType.OCR_RECOGNIZE -> {
                                     val sourceArg = p1.ifBlank { "LATEST_ATTACHMENT" }
                                     ImageProcessingEngine.validateAuthorizedSource(sourceArg)
-                                    val handle = activeImageHandle ?: host.resolveAuthorizedImage(sourceArg)
-                                        ?: throw IllegalStateException("No attached document image found for local OCR.")
+                                    val wantsFreshScreen = sourceArg.uppercase() in setOf("SCREEN_VIEW", "CURRENT_SCREEN", "LIVE_SCREEN", "SCREENSHOT")
+                                    val handle = if (wantsFreshScreen) {
+                                        host.resolveAuthorizedImage(sourceArg)
+                                    } else {
+                                        activeImageHandle ?: host.resolveAuthorizedImage(sourceArg)
+                                    } ?: throw IllegalStateException("No authorized image found for local OCR ($sourceArg).")
                                     ImageProcessingEngine.validateAuthorizedSource(handle.sourceId)
                                     val bmpToUse = if (sourceArg.equals("PREPROCESSED", ignoreCase = true) && preprocessedBitmap != null) {
                                         preprocessedBitmap!!
@@ -394,7 +433,7 @@ class ExtensionWorkflowEngine(
                                                 PreprocessOptions()
                                             },
                                             maxAttempts = ocrAttempts,
-                                            enableCaching = true
+                                            enableCaching = !wantsFreshScreen
                                         )
                                     )
                                     if (!ocrRes.isSuccess) {
@@ -404,13 +443,14 @@ class ExtensionWorkflowEngine(
                                     val outVar = p3.ifBlank { "ocr_result" }
                                     runtimeVars[outVar] = ocrRes.fullText
                                     runtimeVars["ocr_result"] = ocrRes.fullText
+                                    if (wantsFreshScreen) runtimeVars["screen_ocr_text"] = ocrRes.fullText
                                     runtimeVars["ocr_confidence"] = ocrRes.formattedConfidenceSummary()
                                     runtimeVars["ocr_blocks_count"] = ocrRes.blocks.size.toString()
                                     stepOutput = "Local OCR (${ocrRes.durationMs}ms, ${ocrRes.blocks.size} blocks): ${ocrRes.fullText.take(48)}"
                                 }
                                 ScriptActionType.OCR_GET_RESULT -> {
                                     val ocr = lastOcrResult
-                                        ?: throw IllegalStateException("No OCR result in workflow context. Run OCR_RECOGNIZE first.")
+                                        ?: throw IllegalStateException("No OCR result in workflow context. Run OCR_RECOGNIZE or CAPTURE_SCREEN_OCR first.")
                                     val filtered = filterOcrText(ocr.fullText, p1)
                                     val outVar = p2.ifBlank { "ocr_result" }
                                     runtimeVars[outVar] = filtered
@@ -449,7 +489,7 @@ class ExtensionWorkflowEngine(
                                     val sourceSpec = p1.ifBlank { "LATEST_ATTACHMENT" }
                                     ImageProcessingEngine.validateAuthorizedSource(sourceSpec)
                                     val handle = host.resolveAuthorizedImage(sourceSpec)
-                                        ?: throw IllegalStateException("No attached document image to observe.")
+                                        ?: throw IllegalStateException("No authorized image to observe.")
                                     val meta = host.extractImageMetadata(handle.bitmap, handle.sourceId)
                                     val prev = lastObservedImageHashByScript[script.id]
                                     val changed = prev != meta.contentHash
@@ -466,28 +506,72 @@ class ExtensionWorkflowEngine(
                                     if (suggestedValue.isBlank()) {
                                         throw IllegalArgumentException("Input value cannot be empty.")
                                     }
-                                    val confirmDecision = host.requestUserConfirmation(
-                                        PendingExtensionConfirmation(
-                                            scriptId = script.id,
-                                            scriptName = script.name,
-                                            title = "Confirm App Input",
-                                            message = p3.ifBlank {
-                                                "Allow '${script.name}' to populate $target with the text below? You can edit it before confirming."
-                                            },
-                                            editableValue = suggestedValue,
-                                            allowEditing = true,
-                                            targetInputLabel = target
-                                        )
-                                    )
-                                    if (!confirmDecision.approved) {
-                                        stepOutput = "User declined populating $target"
-                                    } else {
-                                        val ok = host.setAllowedAppInput(target, confirmDecision.editedValue)
+                                    if (p3.equals("DIRECT", ignoreCase = true)) {
+                                        val ok = host.setAllowedAppInput(target, suggestedValue)
                                         if (!ok) {
                                             throw IllegalArgumentException("Unsupported or blocked input target '$target'.")
                                         }
-                                        runtimeVars["confirmed_value"] = confirmDecision.editedValue
-                                        stepOutput = "Populated $target after confirmation"
+                                        runtimeVars["confirmed_value"] = suggestedValue
+                                        stepOutput = "Populated $target directly"
+                                    } else {
+                                        val confirmDecision = host.requestUserConfirmation(
+                                            PendingExtensionConfirmation(
+                                                scriptId = script.id,
+                                                scriptName = script.name,
+                                                title = "Confirm App Input",
+                                                message = p3.ifBlank {
+                                                    "Allow '${script.name}' to populate $target with the text below? You can edit it before confirming."
+                                                },
+                                                editableValue = suggestedValue,
+                                                allowEditing = true,
+                                                targetInputLabel = target
+                                            )
+                                        )
+                                        if (!confirmDecision.approved) {
+                                            stepOutput = "User declined populating $target"
+                                        } else {
+                                            val ok = host.setAllowedAppInput(target, confirmDecision.editedValue)
+                                            if (!ok) {
+                                                throw IllegalArgumentException("Unsupported or blocked input target '$target'.")
+                                            }
+                                            runtimeVars["confirmed_value"] = confirmDecision.editedValue
+                                            stepOutput = "Populated $target after confirmation"
+                                        }
+                                    }
+                                }
+                                ScriptActionType.PASTE_FROM_CLIPBOARD -> {
+                                    val target = p1.ifBlank { throw IllegalArgumentException("Paste target input required.") }
+                                    permissionManager.validateInputWriteTarget(script, target)
+                                    val clipText = host.readFromClipboard().ifBlank { p3 }
+                                    if (clipText.isBlank()) {
+                                        throw IllegalStateException("Clipboard is empty and no fallback value was provided.")
+                                    }
+                                    runtimeVars["clipboard_text"] = clipText
+                                    if (p2.equals("CONFIRM", ignoreCase = true)) {
+                                        val decision = host.requestUserConfirmation(
+                                            PendingExtensionConfirmation(
+                                                scriptId = script.id,
+                                                scriptName = script.name,
+                                                title = "Confirm Clipboard Paste",
+                                                message = "Paste clipboard text into $target?",
+                                                editableValue = clipText,
+                                                allowEditing = true,
+                                                targetInputLabel = target
+                                            )
+                                        )
+                                        if (!decision.approved) {
+                                            stepOutput = "User declined pasting to $target"
+                                        } else {
+                                            val ok = host.setAllowedAppInput(target, decision.editedValue)
+                                            if (!ok) throw IllegalArgumentException("Unsupported or blocked input target '$target'.")
+                                            runtimeVars["confirmed_value"] = decision.editedValue
+                                            stepOutput = "Pasted ${decision.editedValue.length} chars into $target"
+                                        }
+                                    } else {
+                                        val ok = host.setAllowedAppInput(target, clipText)
+                                        if (!ok) throw IllegalArgumentException("Unsupported or blocked input target '$target'.")
+                                        runtimeVars["confirmed_value"] = clipText
+                                        stepOutput = "Pasted ${clipText.length} chars from clipboard into $target"
                                     }
                                 }
                                 ScriptActionType.SHOW_CONFIRMATION -> {
@@ -519,6 +603,7 @@ class ExtensionWorkflowEngine(
                                     val label = p2.ifBlank { "eCourts Extension Result" }
                                     val copied = host.copyToClipboard(label, p1)
                                     if (!copied) throw IllegalStateException("Clipboard service unavailable.")
+                                    runtimeVars["clipboard_text"] = p1
                                     stepOutput = "Copied ${p1.length} chars to clipboard"
                                 }
                                 ScriptActionType.CANCEL_WORKFLOW -> {
@@ -864,6 +949,33 @@ class ExtensionWorkflowEngine(
                     else -> snapshot.visibleText.lines().count { it.contains(arg, ignoreCase = true) }.toString()
                 }
             }
+            if (expr.startsWith("screen.ocr(", ignoreCase = true) && expr.endsWith(")")) {
+                permissionManager.checkAndEnforce(
+                    script,
+                    setOf(ExtensionPermission.SCREEN_READ, ExtensionPermission.IMAGE_READ, ExtensionPermission.OCR_PROCESS),
+                    "DSL:screen.ocr"
+                )
+                val preset = evalExpr(expr.substringAfter("(").substringBeforeLast(")")).ifBlank { "DOCUMENT_ENHANCE" }
+                val handle = host.resolveAuthorizedImage("SCREEN_VIEW")
+                    ?: throw IllegalStateException("Could not capture active screen image for screen.ocr().")
+                val res = host.runLocalOcr(
+                    handle.bitmap,
+                    handle.sourceId,
+                    OcrConfiguration(preprocessOptions = PreprocessOptions.fromPreset(preset), enableCaching = false)
+                )
+                if (!res.isSuccess) throw IllegalStateException(res.errorMessage ?: "Screen image OCR failed")
+                onOcrUpdated(res)
+                env["screen_ocr_text"] = res.fullText
+                env["ocr_result"] = res.fullText
+                env["ocr_confidence"] = res.formattedConfidenceSummary()
+                vars["screen_ocr_text"] = res.fullText
+                return res.fullText
+            }
+            if (expr.startsWith("clipboard.read(", ignoreCase = true) && expr.endsWith(")")) {
+                val clip = host.readFromClipboard()
+                env["clipboard_text"] = clip
+                return clip
+            }
             if ((expr.startsWith("ocr.scan(", ignoreCase = true) || expr.startsWith("ocr.recognize(", ignoreCase = true)) && expr.endsWith(")")) {
                 permissionManager.checkAndEnforce(
                     script,
@@ -872,12 +984,14 @@ class ExtensionWorkflowEngine(
                 )
                 val arg = evalExpr(expr.substringAfter("(").substringBeforeLast(")")).ifBlank { "LATEST_ATTACHMENT" }
                 ImageProcessingEngine.validateAuthorizedSource(arg)
-                val handle = activeImageProvider() ?: host.resolveAuthorizedImage(arg)
-                    ?: throw IllegalStateException("No attached document image for ocr.scan().")
-                val res = host.runLocalOcr(handle.bitmap, handle.sourceId, OcrConfiguration())
+                val wantsScreen = arg.uppercase() in setOf("SCREEN_VIEW", "CURRENT_SCREEN", "LIVE_SCREEN", "SCREENSHOT")
+                val handle = (if (wantsScreen) host.resolveAuthorizedImage(arg) else (activeImageProvider() ?: host.resolveAuthorizedImage(arg)))
+                    ?: throw IllegalStateException("No authorized image for ocr.scan($arg).")
+                val res = host.runLocalOcr(handle.bitmap, handle.sourceId, OcrConfiguration(enableCaching = !wantsScreen))
                 if (!res.isSuccess) throw IllegalStateException(res.errorMessage ?: "Local OCR failed")
                 onOcrUpdated(res)
                 env["ocr_result"] = res.fullText
+                if (wantsScreen) env["screen_ocr_text"] = res.fullText
                 env["ocr_confidence"] = res.formattedConfidenceSummary()
                 return res.fullText
             }
@@ -1047,22 +1161,43 @@ class ExtensionWorkflowEngine(
                     permissionManager.checkAndEnforce(script, setOf(ExtensionPermission.APP_INPUT_WRITE), "DSL:input.set")
                     val target = args.getOrNull(0).orEmpty()
                     val value = args.getOrNull(1).orEmpty()
+                    val mode = args.getOrNull(2).orEmpty()
                     permissionManager.validateInputWriteTarget(script, target)
-                    val decision = host.requestUserConfirmation(
-                        PendingExtensionConfirmation(
-                            scriptId = script.id,
-                            scriptName = script.name,
-                            title = "Confirm App Input",
-                            message = "Populate $target with this value?",
-                            editableValue = value,
-                            allowEditing = true,
-                            targetInputLabel = target
-                        )
-                    )
-                    if (decision.approved && host.setAllowedAppInput(target, decision.editedValue)) {
-                        outcomes.add("Populated $target")
+                    if (mode.equals("DIRECT", ignoreCase = true)) {
+                        if (host.setAllowedAppInput(target, value)) {
+                            outcomes.add("Populated $target")
+                        } else {
+                            outcomes.add("Unsupported target $target")
+                        }
                     } else {
-                        outcomes.add("Input write cancelled")
+                        val decision = host.requestUserConfirmation(
+                            PendingExtensionConfirmation(
+                                scriptId = script.id,
+                                scriptName = script.name,
+                                title = "Confirm App Input",
+                                message = "Populate $target with this value?",
+                                editableValue = value,
+                                allowEditing = true,
+                                targetInputLabel = target
+                            )
+                        )
+                        if (decision.approved && host.setAllowedAppInput(target, decision.editedValue)) {
+                            outcomes.add("Populated $target")
+                        } else {
+                            outcomes.add("Input write cancelled")
+                        }
+                    }
+                }
+                "input.paste" -> {
+                    permissionManager.checkAndEnforce(script, setOf(ExtensionPermission.APP_INPUT_WRITE), "DSL:input.paste")
+                    val target = args.getOrNull(0).orEmpty()
+                    val fallback = args.getOrNull(1).orEmpty()
+                    permissionManager.validateInputWriteTarget(script, target)
+                    val clip = host.readFromClipboard().ifBlank { fallback }
+                    if (clip.isNotBlank() && host.setAllowedAppInput(target, clip)) {
+                        outcomes.add("Pasted ${clip.length} chars into $target")
+                    } else {
+                        outcomes.add("Paste skipped for $target")
                     }
                 }
             }
@@ -1076,8 +1211,8 @@ class ExtensionWorkflowEngine(
             "saved_count", "list_type", "cause_list_count",
             "case_number", "case_title", "hearing_date",
             "screen_name", "screen_tab", "screen_text", "screen_cnrs",
-            "screen_cases", "screen_dates", "screen_selected",
-            "ocr_result", "ocr_confidence", "ocr_blocks_count",
+            "screen_cases", "screen_dates", "screen_selected", "screen_ocr_text",
+            "clipboard_text", "ocr_result", "ocr_confidence", "ocr_blocks_count",
             "image_width", "image_height", "image_hash", "image_changed",
             "network_status", "last_output", "last_error",
             "confirmed", "confirmed_value", "tab", "query", "status", "error"
@@ -1099,7 +1234,7 @@ class ExtensionWorkflowEngine(
                 if (step.type == ScriptActionType.READ_SCREEN_SELECT && step.param2.isNotBlank()) {
                     definedCustomVars.add(step.param2.trim().lowercase())
                 }
-                if (step.type == ScriptActionType.OCR_RECOGNIZE && step.param3.isNotBlank()) {
+                if ((step.type == ScriptActionType.OCR_RECOGNIZE || step.type == ScriptActionType.CAPTURE_SCREEN_OCR) && step.param3.isNotBlank()) {
                     definedCustomVars.add(step.param3.trim().lowercase())
                 }
                 if (step.type == ScriptActionType.OCR_GET_RESULT && step.param2.isNotBlank()) {

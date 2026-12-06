@@ -3,6 +3,10 @@ package com.example.ui.components
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.graphics.Bitmap
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.example.extensions.ocr.CaptchaBoundsRegistry
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -1392,6 +1396,12 @@ fun LiveCaptchaCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val captchaBoundsKey = "live_captcha_card_$testTagPrefix"
+                DisposableEffect(captchaBoundsKey) {
+                    onDispose {
+                        CaptchaBoundsRegistry.unregister(captchaBoundsKey)
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = PureWhite,
@@ -1400,6 +1410,16 @@ fun LiveCaptchaCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
+                        .onGloballyPositioned { coords ->
+                            val rect = coords.boundsInWindow()
+                            CaptchaBoundsRegistry.register(
+                                key = captchaBoundsKey,
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom
+                            )
+                        }
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         when {

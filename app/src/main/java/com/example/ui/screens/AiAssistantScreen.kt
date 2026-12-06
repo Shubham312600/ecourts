@@ -296,10 +296,17 @@ fun AiAssistantScreen(
     onOpenAppScripts: () -> Unit = {},
     onRunAppScript: (String) -> Unit = {},
     injectedUiButtons: List<InjectedUiButton> = emptyList(),
-    onTriggerInjectedUiButton: (String) -> Unit = {}
+    onTriggerInjectedUiButton: (String) -> Unit = {},
+    aiPromptDraft: String = "",
+    onAiPromptDraftChange: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var inputText by rememberSaveable { mutableStateOf("") }
+    var inputText by rememberSaveable { mutableStateOf(aiPromptDraft) }
+    LaunchedEffect(aiPromptDraft) {
+        if (aiPromptDraft.isNotEmpty() && aiPromptDraft != inputText) {
+            inputText = aiPromptDraft
+        }
+    }
     var isVoiceListeningActive by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showChatHistoryDialog by remember { mutableStateOf(false) }
@@ -1329,7 +1336,10 @@ fun AiAssistantScreen(
                 ) {
                     OutlinedTextField(
                         value = inputText,
-                        onValueChange = { inputText = it },
+                        onValueChange = {
+                            inputText = it
+                            onAiPromptDraftChange(it)
+                        },
                         enabled = !isBusy,
                         placeholder = {
                             Text(
@@ -1354,6 +1364,7 @@ fun AiAssistantScreen(
                                 if (canSend) {
                                     val textToSend = inputText
                                     inputText = ""
+                                    onAiPromptDraftChange("")
                                     onSendPrompt(textToSend)
                                 }
                             }
@@ -1393,6 +1404,7 @@ fun AiAssistantScreen(
                         .clickable(enabled = canSend) {
                             val textToSend = inputText
                             inputText = ""
+                            onAiPromptDraftChange("")
                             onSendPrompt(textToSend)
                         }
                         .testTag("ai_send_button"),

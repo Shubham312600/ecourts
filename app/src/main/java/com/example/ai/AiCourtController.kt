@@ -1460,7 +1460,7 @@ class AiCourtController(
     ): String {
         val promptText = """
             Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts & Extensions Engine 2.0 (Schema v2).
-            SECURITY RULE: Never create actions that attempt to read, OCR, or populate CAPTCHA images or CAPTCHA input fields. Local OCR is strictly for authorized user-attached legal document images.
+            SECURITY RULE: Never create actions that attempt to read, OCR, or populate CAPTCHA images or CAPTCHA input fields. Local OCR works on the active app screen (SCREEN_VIEW — with CAPTCHA regions automatically masked) and authorized user-attached legal document images.
             Return ONLY raw JSON (no markdown fences, no commentary) matching this exact schema:
             {
               "schemaVersion": 2,
@@ -1471,15 +1471,15 @@ class AiCourtController(
               "permissions": ["SCREEN_READ", "IMAGE_READ", "OCR_PROCESS", "APP_INPUT_WRITE", "NOTIFICATION_DISPLAY", "CASE_DATA_READ", "REMINDER_CREATE", "AI_REQUEST", "NETWORK_STATUS_READ"],
               "configuration": { "timeoutMs": 15000, "maxRetries": 0, "retryDelayMs": 500, "priority": 50 },
               "dependencies": [],
-              "customCode": "optional multi-line sandboxed script DSL using: let x = screen.select(\"CNR_NUMBERS\" | \"CASE_NUMBERS\" | \"NEXT_DATES\" | \"PARTIES\" | \"CAUSE_LIST_ROWS\" | \"LATEST_AI_REPLY\" | \"ALL_TEXT\" | \"REGEX:...\"); let t = ocr.scan(\"LATEST_ATTACHMENT\"); if (contains(x, \"...\")) { ... }; ui.addButton(\"Label\", \"FLOATING_DOCK | AI_QUICK_BAR\", \"prompt or code\"); ui.toast(\"...\"); clipboard.copy(x, \"Label\"); ai.ask(\"...\"); nav.go(\"AI | CASE_STATUS | CAUSE_LIST | MY_CASES\"); memory.save(\"Title\", x); reminder.add(\"Title\", \"TOMORROW\", \"09:00\"); log(\"...\")",
+              "customCode": "optional multi-line sandboxed script DSL using: let x = screen.select(\"CNR_NUMBERS\" | \"CASE_NUMBERS\" | \"NEXT_DATES\" | \"PARTIES\" | \"CAUSE_LIST_ROWS\" | \"LATEST_AI_REPLY\" | \"ALL_TEXT\" | \"REGEX:...\"); let s = screen.ocr(); let t = ocr.scan(\"SCREEN_VIEW\" | \"LATEST_ATTACHMENT\"); let c = clipboard.read(); clipboard.copy(x, \"Label\"); input.paste(\"AI_PROMPT\" | \"CASE_STATUS_QUERY\" | \"CNR_INPUT\" | \"PARTY_NAME\" | \"FIR_NUMBER\" | \"CAUSE_LIST_SEARCH\" | \"MY_CASES_SEARCH\" | \"LOCATOR_QUERY\"); input.set(\"CASE_STATUS_QUERY\", x, \"DIRECT\"); if (contains(x, \"...\")) { ... }; ui.addButton(\"Label\", \"FLOATING_DOCK | AI_QUICK_BAR\", \"prompt or code\"); ui.toast(\"...\"); ai.ask(\"...\"); nav.go(\"AI | CASE_STATUS | CAUSE_LIST | MY_CASES\"); memory.save(\"Title\", x); reminder.add(\"Title\", \"TOMORROW\", \"09:00\"); log(\"...\")",
               "enabled": true,
               "iconTag": "bolt | alarm | radar | brief | translate | draft | ocr",
               "actions": [
                 {
-                  "type": "RUN_AI_PROMPT | RUN_CUSTOM_CODE | READ_SCREEN_SELECT | ADD_UI_BUTTON | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST | READ_IMAGE | OCR_PREPROCESS_IMAGE | OCR_RECOGNIZE | OCR_GET_RESULT | OCR_GET_CONFIDENCE | WAIT_FOR_SCREEN_STATE | OBSERVE_IMAGE_CHANGE | SET_APP_INPUT | SHOW_CONFIRMATION | COPY_RESULT | CANCEL_WORKFLOW | LOG_EXECUTION | HANDLE_ACTION_ERROR",
-                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{screen_name}}, {{screen_selected}}, {{screen_text}}, {{ocr_result}}, {{ocr_confidence}}, {{case_number}}, {{saved_count}}, {{network_status}})",
+                  "type": "RUN_AI_PROMPT | RUN_CUSTOM_CODE | READ_SCREEN_SELECT | CAPTURE_SCREEN_OCR | ADD_UI_BUTTON | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST | READ_IMAGE | OCR_PREPROCESS_IMAGE | OCR_RECOGNIZE | OCR_GET_RESULT | OCR_GET_CONFIDENCE | WAIT_FOR_SCREEN_STATE | OBSERVE_IMAGE_CHANGE | SET_APP_INPUT | PASTE_FROM_CLIPBOARD | SHOW_CONFIRMATION | COPY_RESULT | CANCEL_WORKFLOW | LOG_EXECUTION | HANDLE_ACTION_ERROR",
+                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{screen_name}}, {{screen_selected}}, {{screen_text}}, {{screen_ocr_text}}, {{ocr_result}}, {{ocr_confidence}}, {{clipboard_text}}, {{case_number}}, {{saved_count}}, {{network_status}}). For SET_APP_INPUT or PASTE_FROM_CLIPBOARD use non-CAPTCHA targets: AI_PROMPT, CASE_STATUS_QUERY, CNR_INPUT, PARTY_NAME, FIR_NUMBER, FILING_NUMBER, ADVOCATE_NAME, CASE_STATUS_YEAR, UNDER_SECTION, CAVEATEE, ADVOCATE_DATE, CAUSE_LIST_SEARCH, CAUSE_LIST_DATE, MY_CASES_SEARCH, LOCATOR_QUERY, AI_LOOKUP_QUERY, AI_LOOKUP_YEAR, AI_LOOKUP_SECTION",
                   "param2": "optional secondary value",
-                  "param3": "optional tertiary value",
+                  "param3": "optional tertiary value (e.g. DIRECT for SET_APP_INPUT to write without confirmation dialog)",
                   "delayBeforeMs": 0,
                   "condition": "",
                   "continueOnError": false

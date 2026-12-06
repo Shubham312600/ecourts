@@ -98,6 +98,7 @@ import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
 import com.example.data.UiState
 import com.example.data.formatReminderTime12h
+import com.example.extensions.ocr.ScreenCaptureProvider
 import com.example.firebase.configureAppCheck
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsWebViewBridge
@@ -135,6 +136,7 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Configure App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
+        ScreenCaptureProvider.attachActivity(this)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -143,6 +145,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             ECourtsRoot()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ScreenCaptureProvider.attachActivity(this)
+    }
+
+    override fun onDestroy() {
+        ScreenCaptureProvider.detachActivity(this)
+        super.onDestroy()
     }
 }
 
@@ -743,7 +755,9 @@ private fun AuthenticatedECourtsApp(
                                             injectedUiButtons = uiState.injectedUiButtons,
                                             onTriggerInjectedUiButton = { btnId ->
                                                 viewModel.triggerInjectedUiButton(btnId, context)
-                                            }
+                                            },
+                                            aiPromptDraft = uiState.aiPromptDraft,
+                                            onAiPromptDraftChange = viewModel::updateAiPromptDraft
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(

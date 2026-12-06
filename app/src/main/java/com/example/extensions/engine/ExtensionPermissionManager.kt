@@ -34,6 +34,12 @@ class ExtensionPermissionManager(
         ScriptActionType.OCR_PREPROCESS_IMAGE,
         ScriptActionType.OBSERVE_IMAGE_CHANGE -> setOf(ExtensionPermission.IMAGE_READ)
 
+        ScriptActionType.CAPTURE_SCREEN_OCR -> setOf(
+            ExtensionPermission.SCREEN_READ,
+            ExtensionPermission.IMAGE_READ,
+            ExtensionPermission.OCR_PROCESS
+        )
+
         ScriptActionType.OCR_RECOGNIZE,
         ScriptActionType.OCR_GET_RESULT,
         ScriptActionType.OCR_GET_CONFIDENCE -> setOf(
@@ -41,7 +47,8 @@ class ExtensionPermissionManager(
             ExtensionPermission.OCR_PROCESS
         )
 
-        ScriptActionType.SET_APP_INPUT -> setOf(ExtensionPermission.APP_INPUT_WRITE)
+        ScriptActionType.SET_APP_INPUT,
+        ScriptActionType.PASTE_FROM_CLIPBOARD -> setOf(ExtensionPermission.APP_INPUT_WRITE)
 
         ScriptActionType.SHOW_ALERT_BANNER,
         ScriptActionType.SHOW_CONFIRMATION,

@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.example.extensions.ocr.CaptchaBoundsRegistry
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -740,6 +744,11 @@ fun InlineAiCaseLookupCard(
                     )
 
                     // Official Live eCourts CAPTCHA row
+                    DisposableEffect("ai_lookup_captcha_card") {
+                        onDispose {
+                            CaptchaBoundsRegistry.unregister("ai_lookup_captcha_card")
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -752,6 +761,16 @@ fun InlineAiCaseLookupCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(54.dp)
+                                .onGloballyPositioned { coords ->
+                                    val rect = coords.boundsInWindow()
+                                    CaptchaBoundsRegistry.register(
+                                        key = "ai_lookup_captcha_card",
+                                        left = rect.left,
+                                        top = rect.top,
+                                        right = rect.right,
+                                        bottom = rect.bottom
+                                    )
+                                }
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),

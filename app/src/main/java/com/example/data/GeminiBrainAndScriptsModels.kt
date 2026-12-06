@@ -439,9 +439,15 @@ enum class ScriptActionType(
 
     // --- New Engine 2.0 Modular Actions ---
     READ_IMAGE(
-        label = "Read Attached Document Image",
-        param1Hint = "Source: LATEST_ATTACHMENT or ATTACHMENT_INDEX:0 (CAPTCHA images blocked)",
+        label = "Read App or Screen Image",
+        param1Hint = "Source: SCREEN_VIEW (active screen, CAPTCHA masked), LATEST_ATTACHMENT, or ATTACHMENT_INDEX:0",
         param2Hint = "Output variable prefix (default: image)"
+    ),
+    CAPTURE_SCREEN_OCR(
+        label = "Live Screen Image OCR",
+        param1Hint = "Preprocess preset: DOCUMENT_ENHANCE, GRAYSCALE_HIGH_CONTRAST, or RAW (CAPTCHA masked)",
+        param2Hint = "Max attempts (1-3, default 1)",
+        param3Hint = "Output variable (default: screen_ocr_text)"
     ),
     OCR_PREPROCESS_IMAGE(
         label = "Preprocess Document Image",
@@ -451,7 +457,7 @@ enum class ScriptActionType(
     ),
     OCR_RECOGNIZE(
         label = "Run Local ML Kit OCR",
-        param1Hint = "Source: LATEST_ATTACHMENT or PREPROCESSED (local on-device only)",
+        param1Hint = "Source: SCREEN_VIEW, LATEST_ATTACHMENT, or PREPROCESSED (local on-device only)",
         param2Hint = "Max attempts (1-3, default 1)",
         param3Hint = "Output variable (default: ocr_result)"
     ),
@@ -471,14 +477,20 @@ enum class ScriptActionType(
     ),
     OBSERVE_IMAGE_CHANGE(
         label = "Check Attachment Image Change",
-        param1Hint = "Source: LATEST_ATTACHMENT",
+        param1Hint = "Source: LATEST_ATTACHMENT or SCREEN_VIEW",
         param2Hint = "Variable name for image hash (default: image_hash)"
     ),
     SET_APP_INPUT(
-        label = "Set App Input (Confirmed)",
-        param1Hint = "Target: CASE_STATUS_QUERY, CAUSE_LIST_SEARCH, or LOCATOR_QUERY (CAPTCHA blocked)",
-        param2Hint = "Value template (e.g. {{screen_selected}} or {{ocr_result}})",
-        param3Hint = "Confirmation prompt message"
+        label = "Set App Input Field",
+        param1Hint = "Target: AI_PROMPT, CASE_STATUS_QUERY, CNR_INPUT, PARTY_NAME, FIR_NUMBER, SEARCH_YEAR, UNDER_SECTION, CAUSE_LIST_SEARCH, CAUSE_LIST_DATE, MY_CASES_SEARCH, LOCATOR_QUERY, AI_LOOKUP_QUERY (CAPTCHA blocked)",
+        param2Hint = "Value template (e.g. {{screen_ocr_text}}, {{screen_selected}}, {{ocr_result}})",
+        param3Hint = "Confirmation prompt message (or DIRECT to fill immediately)"
+    ),
+    PASTE_FROM_CLIPBOARD(
+        label = "Paste Clipboard to App Input",
+        param1Hint = "Target: AI_PROMPT, CASE_STATUS_QUERY, CNR_INPUT, PARTY_NAME, FIR_NUMBER, MY_CASES_SEARCH, CAUSE_LIST_SEARCH, LOCATOR_QUERY, etc. (CAPTCHA blocked)",
+        param2Hint = "Mode: DIRECT (instant paste) or CONFIRM (ask user first)",
+        param3Hint = "Optional fallback value if clipboard is empty"
     ),
     SHOW_CONFIRMATION(
         label = "Show User Confirmation",
@@ -488,7 +500,7 @@ enum class ScriptActionType(
     ),
     COPY_RESULT(
         label = "Copy Result to Clipboard",
-        param1Hint = "Text or variable template to copy (e.g. {{ocr_result}} or {{screen_selected}})",
+        param1Hint = "Text or variable template to copy (e.g. {{screen_ocr_text}}, {{ocr_result}}, {{screen_selected}})",
         param2Hint = "Clipboard label (default: eCourts Extension Result)"
     ),
     CANCEL_WORKFLOW(
@@ -497,7 +509,7 @@ enum class ScriptActionType(
     ),
     LOG_EXECUTION(
         label = "Write Audit Log Entry",
-        param1Hint = "Log message template (supports {{today}}, {{ocr_result}}, {{last_output}}, etc.)"
+        param1Hint = "Log message template (supports {{today}}, {{screen_ocr_text}}, {{ocr_result}}, {{last_output}})"
     ),
     HANDLE_ACTION_ERROR(
         label = "Handle Previous Error",
@@ -663,13 +675,19 @@ fun inferRequiredPermissionsForScript(
             ScriptActionType.READ_IMAGE,
             ScriptActionType.OCR_PREPROCESS_IMAGE,
             ScriptActionType.OBSERVE_IMAGE_CHANGE -> add(ExtensionPermission.IMAGE_READ)
+            ScriptActionType.CAPTURE_SCREEN_OCR -> {
+                add(ExtensionPermission.SCREEN_READ)
+                add(ExtensionPermission.IMAGE_READ)
+                add(ExtensionPermission.OCR_PROCESS)
+            }
             ScriptActionType.OCR_RECOGNIZE,
             ScriptActionType.OCR_GET_RESULT,
             ScriptActionType.OCR_GET_CONFIDENCE -> {
                 add(ExtensionPermission.IMAGE_READ)
                 add(ExtensionPermission.OCR_PROCESS)
             }
-            ScriptActionType.SET_APP_INPUT -> add(ExtensionPermission.APP_INPUT_WRITE)
+            ScriptActionType.SET_APP_INPUT,
+            ScriptActionType.PASTE_FROM_CLIPBOARD -> add(ExtensionPermission.APP_INPUT_WRITE)
             ScriptActionType.SHOW_ALERT_BANNER,
             ScriptActionType.SHOW_CONFIRMATION,
             ScriptActionType.ADD_UI_BUTTON,
@@ -699,12 +717,17 @@ fun inferRequiredPermissionsForScript(
 fun inferPermissionsFromDslCode(code: String): Set<ExtensionPermission> = buildSet {
     val lower = code.lowercase()
     if (lower.contains("screen.")) add(ExtensionPermission.SCREEN_READ)
+    if (lower.contains("screen.ocr")) {
+        add(ExtensionPermission.SCREEN_READ)
+        add(ExtensionPermission.IMAGE_READ)
+        add(ExtensionPermission.OCR_PROCESS)
+    }
     if (lower.contains("image.")) add(ExtensionPermission.IMAGE_READ)
     if (lower.contains("ocr.")) {
         add(ExtensionPermission.IMAGE_READ)
         add(ExtensionPermission.OCR_PROCESS)
     }
-    if (lower.contains("input.set")) add(ExtensionPermission.APP_INPUT_WRITE)
+    if (lower.contains("input.set") || lower.contains("input.paste")) add(ExtensionPermission.APP_INPUT_WRITE)
     if (lower.contains("ui.toast") || lower.contains("ui.addbutton") || lower.contains("alert(") || lower.contains("confirm(") || lower.contains("clipboard.copy")) {
         add(ExtensionPermission.NOTIFICATION_DISPLAY)
     }
@@ -936,6 +959,54 @@ ai.ask("Analyze these items selected live from my current screen ({{screen_name}
             ExtensionPermission.NOTIFICATION_DISPLAY
         ),
         configuration = ExtensionConfiguration(timeoutMs = 20_000L, maxRetries = 1, priority = 72)
+    ),
+    AppExtensionScript(
+        id = "builtin_v2_screen_ocr_paste",
+        name = "Screen Image OCR & Copy/Paste",
+        description = "Captures the live app screen (with CAPTCHA regions automatically masked), runs on-device ML Kit OCR, copies recognized text to clipboard, and pastes it into AI Command input or Case Search.",
+        trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
+        actions = listOf(
+            ScriptActionStep(
+                type = ScriptActionType.CAPTURE_SCREEN_OCR,
+                param1 = "DOCUMENT_ENHANCE",
+                param2 = "1",
+                param3 = "screen_ocr_text"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.COPY_RESULT,
+                param1 = "{{screen_ocr_text}}",
+                param2 = "Live Screen OCR Text"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.PASTE_FROM_CLIPBOARD,
+                param1 = "AI_PROMPT",
+                param2 = "DIRECT",
+                param3 = "{{screen_ocr_text}}"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.SHOW_ALERT_BANNER,
+                param1 = "Screen OCR complete ({{ocr_confidence}}): copied to clipboard & pasted to AI Command bar."
+            )
+        ),
+        enabled = true,
+        isBuiltIn = true,
+        iconTag = "ocr",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(
+            ExtensionPermission.SCREEN_READ,
+            ExtensionPermission.IMAGE_READ,
+            ExtensionPermission.OCR_PROCESS,
+            ExtensionPermission.APP_INPUT_WRITE,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        grantedPermissions = setOf(
+            ExtensionPermission.SCREEN_READ,
+            ExtensionPermission.IMAGE_READ,
+            ExtensionPermission.OCR_PROCESS,
+            ExtensionPermission.APP_INPUT_WRITE,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        configuration = ExtensionConfiguration(timeoutMs = 20_000L, maxRetries = 1, priority = 74)
     )
 )
 
@@ -1060,7 +1131,8 @@ fun validateExtensionJson(
                 val p1 = sObj.optString("param1").lowercase()
                 if ((parsedType == ScriptActionType.READ_IMAGE ||
                         parsedType == ScriptActionType.OCR_RECOGNIZE ||
-                        parsedType == ScriptActionType.SET_APP_INPUT) &&
+                        parsedType == ScriptActionType.SET_APP_INPUT ||
+                        parsedType == ScriptActionType.PASTE_FROM_CLIPBOARD) &&
                     p1.contains("captcha")
                 ) {
                     errors.add("Step ${i + 1} (${parsedType.name}) targets a protected CAPTCHA resource, which is not permitted.")
