@@ -68,6 +68,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,18 +97,20 @@ import com.example.data.DrawerDestination
 import com.example.data.GroupedCourtItem
 import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
+import com.example.data.ScriptUiButtonSlot
 import com.example.data.UiState
 import com.example.data.formatReminderTime12h
-import com.example.extensions.ocr.ScreenCaptureProvider
 import com.example.firebase.configureAppCheck
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsWebViewBridge
 import com.example.ui.components.AddCaseDialog
 import com.example.ui.components.AddReminderDialog
+import com.example.ui.components.DynamicScriptButtonRibbon
 import com.example.ui.components.ECourtsBottomBar
 import com.example.ui.components.ECourtsNavigationRail
 import com.example.ui.components.ECourtsTopBar
 import com.example.ui.components.InAppOrderViewerDialog
+import com.example.ui.components.ScriptResultPopupDialog
 import com.example.ui.components.SmartClipboardCnrBanner
 import com.example.ui.components.WhatsNewV2Dialog
 import com.example.ui.screens.AiAssistantScreen
@@ -118,8 +121,6 @@ import com.example.ui.screens.CauseListScreen
 import com.example.ui.screens.DeveloperDebugHudBar
 import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
-import com.example.ui.screens.ExtensionConfirmationDialog
-import com.example.ui.screens.InjectedUiButtonsDock
 import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
 import com.example.ui.theme.ECourtsAiTheme
@@ -136,7 +137,6 @@ class MainActivity : ComponentActivity() {
 
         // STEP 1: Configure App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
-        ScreenCaptureProvider.attachActivity(this)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -145,16 +145,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             ECourtsRoot()
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        ScreenCaptureProvider.attachActivity(this)
-    }
-
-    override fun onDestroy() {
-        ScreenCaptureProvider.detachActivity(this)
-        super.onDestroy()
     }
 }
 
@@ -408,8 +398,20 @@ private fun AuthenticatedECourtsApp(
                 val isWideScreen = maxWidth >= 600.dp
                 val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val isOverlayScreen = uiState.activeCaseHistory != null || uiState.activeLivePortal != null
-                val showChromeNav = !isOverlayScreen
                 val activeDrawerDest = uiState.activeDrawerDestination
+                var isAiChatFullScreen by rememberSaveable { mutableStateOf(false) }
+                val effectiveAiFullScreen = isAiChatFullScreen &&
+                    uiState.activeTab == AppTab.AI &&
+                    activeDrawerDest == null &&
+                    !isOverlayScreen
+
+                LaunchedEffect(uiState.activeTab, activeDrawerDest, isOverlayScreen) {
+                    if (uiState.activeTab != AppTab.AI || activeDrawerDest != null || isOverlayScreen) {
+                        isAiChatFullScreen = false
+                    }
+                }
+
+                val showChromeNav = !isOverlayScreen && !effectiveAiFullScreen
                 val showCourtTierSelector = activeDrawerDest == null &&
                     !isOverlayScreen &&
                     uiState.activeTab != AppTab.MY_CASES
@@ -428,21 +430,23 @@ private fun AuthenticatedECourtsApp(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     topBar = {
-                        ECourtsTopBar(
-                            courtTier = uiState.courtTier,
-                            onOpenDrawer = { scope.launch { drawerState.open() } },
-                            onSelectCourtTier = viewModel::switchCourtTier,
-                            onAddCaseClick = { viewModel.openAddCaseDialog() },
-                            onAddReminderClick = { viewModel.openAddReminderDialog() },
-                            onSyncClick = {
-                                viewModel.refreshLiveJurisdiction()
-                                viewModel.showMessage("Syncing live eCourts data & cloud cases (${savedCases.size})…")
-                            },
-                            onSignOutClick = performSignOut,
-                            showCourtTierSelector = showCourtTierSelector,
-                            showBrandBanner = showBrandBanner,
-                            brandTitle = headerBrandTitle
-                        )
+                        if (!effectiveAiFullScreen) {
+                            ECourtsTopBar(
+                                courtTier = uiState.courtTier,
+                                onOpenDrawer = { scope.launch { drawerState.open() } },
+                                onSelectCourtTier = viewModel::switchCourtTier,
+                                onAddCaseClick = { viewModel.openAddCaseDialog() },
+                                onAddReminderClick = { viewModel.openAddReminderDialog() },
+                                onSyncClick = {
+                                    viewModel.refreshLiveJurisdiction()
+                                    viewModel.showMessage("Syncing live eCourts data & cloud cases (${savedCases.size})…")
+                                },
+                                onSignOutClick = performSignOut,
+                                showCourtTierSelector = showCourtTierSelector,
+                                showBrandBanner = showBrandBanner,
+                                brandTitle = headerBrandTitle
+                            )
+                        }
                     },
                     bottomBar = {
                         if (!isWideScreen && showChromeNav && !isImeVisible) {
@@ -471,7 +475,48 @@ private fun AuthenticatedECourtsApp(
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                             val activeLivePortal = uiState.activeLivePortal
                             val activeCaseHistory = uiState.activeCaseHistory
-                            val activeDrawerDest = uiState.activeDrawerDestination
+                            val showScriptUiButtons = uiState.appConfig.appScriptsEngineEnabled &&
+                                activeLivePortal == null &&
+                                activeDrawerDest == null &&
+                                !effectiveAiFullScreen
+                            val activeScriptScreen = remember(
+                                uiState.activeTab,
+                                activeCaseHistory?.cnrNumber
+                            ) {
+                                viewModel.currentScriptScreenTarget()
+                            }
+                            val activeScreenScriptButtons = remember(
+                                showScriptUiButtons,
+                                activeScriptScreen,
+                                uiState.appScripts,
+                                uiState.runtimeScriptUiButtons
+                            ) {
+                                if (showScriptUiButtons) {
+                                    viewModel.activeUiButtonsForScreen(activeScriptScreen)
+                                } else {
+                                    emptyList()
+                                }
+                            }
+                            val topRibbonScriptButtons = remember(activeScreenScriptButtons) {
+                                activeScreenScriptButtons.filter { it.slot == ScriptUiButtonSlot.TOP_RIBBON }
+                            }
+                            val floatingBarScriptButtons = remember(activeScreenScriptButtons) {
+                                activeScreenScriptButtons.filter { it.slot == ScriptUiButtonSlot.FLOATING_BAR }
+                            }
+
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (topRibbonScriptButtons.isNotEmpty()) {
+                                    DynamicScriptButtonRibbon(
+                                        buttons = topRibbonScriptButtons,
+                                        isFloatingBar = false,
+                                        onClickButton = { btn -> viewModel.runScriptUiButton(btn, context) },
+                                        onRemoveDynamicButton = viewModel::removeDynamicScriptButton,
+                                        onOpenScriptsStudio = {
+                                            viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                                        }
+                                    )
+                                }
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             when {
                                 activeLivePortal != null -> {
                                     LiveGovtPortalScreen(
@@ -596,28 +641,23 @@ private fun AuthenticatedECourtsApp(
                                             viewModel.generateAndInstallAppScriptWithAi(goal, context)
                                         },
                                         onClearScriptLogs = viewModel::clearScriptExecutionLogs,
-                                        screenSnapshot = uiState.lastScreenSnapshot,
-                                        onInspectLiveScreen = { viewModel.inspectLiveScreenNow() },
-                                        extensionAuditLogs = uiState.extensionAuditLogs,
-                                        activeWorkflows = uiState.activeWorkflows,
-                                        lastDebugWorkflowResult = uiState.lastDebugWorkflowResult,
-                                        registeredEventListeners = viewModel.getRegisteredEventListeners(),
-                                        recentObservedEvents = viewModel.getRecentObservedEvents(),
-                                        onValidateScriptJson = viewModel::validateScriptJsonInput,
-                                        onImportAppScriptJsonWithPermissions = { raw, perms ->
-                                            viewModel.importAppScriptJson(raw, perms)
+                                        runtimeScriptUiButtons = uiState.runtimeScriptUiButtons,
+                                        liveScreenSnapshot = if (activeDrawerDest == DrawerDestination.APP_SCRIPTS) {
+                                            viewModel.buildCurrentScreenSnapshot()
+                                        } else {
+                                            null
                                         },
-                                        onRunAppScriptDebug = { scriptId ->
-                                            viewModel.runAppScriptById(scriptId, context, openDebugger = true)
+                                        lastScriptConsoleOutput = uiState.lastScriptConsoleOutput,
+                                        isRunningCustomScript = uiState.isRunningCustomScript,
+                                        onTestRunCustomJs = { code, name ->
+                                            viewModel.testRunCustomJsCode(code, name, context)
                                         },
-                                        onCancelActiveWorkflow = viewModel::cancelActiveWorkflow,
-                                        onToggleScriptPermission = viewModel::toggleScriptPermission,
-                                        onGrantAllScriptPermissions = viewModel::grantAllScriptPermissions,
-                                        onRevokeAllScriptPermissions = viewModel::revokeAllScriptPermissions,
-                                        onExportAllScriptsBackupJson = viewModel::exportAllScriptsBackupJson,
-                                        onRestoreScriptsBackupJson = viewModel::restoreScriptsFromBackupJson,
-                                        onClearExtensionAuditLogs = viewModel::clearExtensionAuditLogs,
-                                        onClearDebugWorkflowResult = viewModel::clearDebugWorkflowResult
+                                        onRunScriptUiButton = { button ->
+                                            viewModel.runScriptUiButton(button, context)
+                                        },
+                                        onRemoveDynamicScriptButton = viewModel::removeDynamicScriptButton,
+                                        onClearDynamicScriptButtons = viewModel::clearDynamicScriptButtons,
+                                        onInstallStarterScriptTemplates = viewModel::installStarterScriptTemplates
                                     )
                                 }
 
@@ -752,21 +792,10 @@ private fun AuthenticatedECourtsApp(
                                             onRunAppScript = { scriptId ->
                                                 viewModel.runAppScriptById(scriptId, context)
                                             },
-                                            injectedUiButtons = uiState.injectedUiButtons,
-                                            onTriggerInjectedUiButton = { btnId ->
-                                                viewModel.triggerInjectedUiButton(btnId, context)
-                                            },
-                                            aiPromptDraft = uiState.aiPromptDraft,
-                                            onAiPromptDraftChange = viewModel::updateAiPromptDraft,
-                                            smartActionState = uiState.smartActionState,
-                                            onRecordSmartActionUsed = viewModel::recordSmartActionUsed,
-                                            onSelectSmartLauncherApp = viewModel::selectSmartLauncherApp,
-                                            onToggleVoiceAutoSend = { enabled ->
-                                                viewModel.saveUserPreferences(preferences.copy(voiceAutoSend = enabled))
-                                            },
-                                            onToggleAudioAutoRead = viewModel::updateAudioAutoRead,
-                                            onAudioSpeechRateChange = viewModel::updateAudioSpeechRate,
-                                            onVoiceLanguageTagChange = viewModel::updateVoiceLanguageTag
+                                            isFullScreen = effectiveAiFullScreen,
+                                            onToggleFullScreen = { enabled ->
+                                                isAiChatFullScreen = enabled
+                                            }
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(
@@ -939,9 +968,11 @@ private fun AuthenticatedECourtsApp(
                                     }
                                 }
                             }
+                                }
+                            }
 
-                            // v3.0.0 Live Developer & Debug Telemetry HUD (only when Developer Mode + Live HUD are ON)
-                            if (uiState.appConfig.developerModeEnabled && uiState.appConfig.showLiveDebugHud && !isOverlayScreen) {
+                            // Live Developer & Debug Telemetry HUD (only when Developer Mode + Live HUD are ON and not full-screen)
+                            if (uiState.appConfig.developerModeEnabled && uiState.appConfig.showLiveDebugHud && !isOverlayScreen && !effectiveAiFullScreen) {
                                 DeveloperDebugHudBar(
                                     telemetry = uiState.debugTelemetry,
                                     aiEngineLabel = uiState.activeAiEngineLabel,
@@ -953,33 +984,38 @@ private fun AuthenticatedECourtsApp(
                                 )
                             }
 
-                            // v3.0.0 Dynamic Custom Script-Injected UI Buttons Dock (works across all tabs)
-                            if (uiState.appConfig.appScriptsEngineEnabled && uiState.injectedUiButtons.isNotEmpty() && !isOverlayScreen) {
-                                InjectedUiButtonsDock(
-                                    buttons = uiState.injectedUiButtons,
-                                    onTriggerButton = { btnId ->
-                                        viewModel.triggerInjectedUiButton(btnId, context)
-                                    },
-                                    onRemoveButton = viewModel::removeInjectedUiButton,
-                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
-                                )
-                            }
-
-                            // Feature 11: Floating Smart Clipboard CNR Detector Pill (respects Settings toggle)
-                            if (!isOverlayScreen && uiState.appConfig.smartClipboardCnrDetector) {
-                                SmartClipboardCnrBanner(
-                                    detectedCnr = detectedClipboardCnr,
-                                    onSearchCnr = { cnr ->
-                                        dismissedClipboardCnr = cnr
-                                        detectedClipboardCnr = null
-                                        viewModel.searchClipboardCnr(cnr)
-                                    },
-                                    onDismiss = {
-                                        dismissedClipboardCnr = detectedClipboardCnr
-                                        detectedClipboardCnr = null
-                                    },
-                                    modifier = Modifier.align(Alignment.BottomCenter)
-                                )
+                            // Bottom overlays: Dynamic Floating Script Bar + Smart Clipboard CNR Detector Pill
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (floatingBarScriptButtons.isNotEmpty()) {
+                                    DynamicScriptButtonRibbon(
+                                        buttons = floatingBarScriptButtons,
+                                        isFloatingBar = true,
+                                        onClickButton = { btn -> viewModel.runScriptUiButton(btn, context) },
+                                        onRemoveDynamicButton = viewModel::removeDynamicScriptButton,
+                                        onOpenScriptsStudio = {
+                                            viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                                        }
+                                    )
+                                }
+                                if (!isOverlayScreen && uiState.appConfig.smartClipboardCnrDetector) {
+                                    SmartClipboardCnrBanner(
+                                        detectedCnr = detectedClipboardCnr,
+                                        onSearchCnr = { cnr ->
+                                            dismissedClipboardCnr = cnr
+                                            detectedClipboardCnr = null
+                                            viewModel.searchClipboardCnr(cnr)
+                                        },
+                                        onDismiss = {
+                                            dismissedClipboardCnr = detectedClipboardCnr
+                                            detectedClipboardCnr = null
+                                        }
+                                    )
+                                }
                             }
 
                             if (uiState.isLoadingCaseHistory) {
@@ -1161,15 +1197,15 @@ private fun AuthenticatedECourtsApp(
             )
         }
 
-        uiState.pendingExtensionConfirmation?.let { pendingConfirm ->
-            ExtensionConfirmationDialog(
-                request = pendingConfirm,
-                onApprove = { edited ->
-                    viewModel.respondToPendingConfirmation(approved = true, editedValue = edited)
+        uiState.activeScriptResultPopup?.let { popup ->
+            ScriptResultPopupDialog(
+                popup = popup,
+                onDismiss = viewModel::dismissScriptResultPopup,
+                onAskAiWithResult = { prompt ->
+                    viewModel.dismissScriptResultPopup()
+                    viewModel.askAiFromTool(prompt, context)
                 },
-                onDecline = {
-                    viewModel.respondToPendingConfirmation(approved = false)
-                }
+                onNotify = viewModel::showMessage
             )
         }
     }

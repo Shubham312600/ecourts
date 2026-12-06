@@ -106,7 +106,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.ActiveWorkflowStatus
 import com.example.data.AiMemoryCategory
 import com.example.data.AiMemoryItem
 import com.example.data.AiPersonaStyle
@@ -118,24 +117,18 @@ import com.example.data.CaseAdvocateExtras
 import com.example.data.CourtTier
 import com.example.data.DrawerDestination
 import com.example.data.DriveConnectionState
-import com.example.data.ExtensionAuditEntry
-import com.example.data.ExtensionPermission
-import com.example.data.ExtensionValidationResult
 import com.example.data.IndianCourtDirectory
 import com.example.data.LegalDraftTemplate
 import com.example.data.SavedCase
-import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptExecutionLog
+import com.example.data.ScriptUiButtonConfig
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.data.formatReminderTime12h
-import com.example.data.validateExtensionJson
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
 import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
 import com.example.drive.GOOGLE_CLOUD_PROJECT_ID
-import com.example.extensions.engine.ExtensionEvent
-import com.example.extensions.engine.RegisteredEventListenerInfo
-import com.example.extensions.engine.WorkflowExecutionResult
+import com.example.scripts.ScreenSnapshot
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.components.JudicialCircleIconBadge
 import com.example.ui.components.JudicialCloudIllustrationBadge
@@ -525,28 +518,15 @@ fun DrawerToolScreen(
     onRunAppScriptNow: (String) -> Unit = {},
     onGenerateAppScriptWithAi: (String) -> Unit = {},
     onClearScriptLogs: () -> Unit = {},
-    screenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot(),
-    onInspectLiveScreen: () -> Unit = {},
-    extensionAuditLogs: List<ExtensionAuditEntry> = emptyList(),
-    activeWorkflows: List<ActiveWorkflowStatus> = emptyList(),
-    lastDebugWorkflowResult: WorkflowExecutionResult? = null,
-    registeredEventListeners: List<RegisteredEventListenerInfo> = emptyList(),
-    recentObservedEvents: List<ExtensionEvent> = emptyList(),
-    onValidateScriptJson: (String) -> ExtensionValidationResult = { raw ->
-        validateExtensionJson(raw, appScripts.map { it.id }.toSet())
-    },
-    onImportAppScriptJsonWithPermissions: (String, Set<ExtensionPermission>?) -> Unit = { raw, _ ->
-        onImportAppScriptJson(raw)
-    },
-    onRunAppScriptDebug: (String) -> Unit = onRunAppScriptNow,
-    onCancelActiveWorkflow: (String?) -> Unit = {},
-    onToggleScriptPermission: (String, ExtensionPermission, Boolean) -> Unit = { _, _, _ -> },
-    onGrantAllScriptPermissions: (String) -> Unit = {},
-    onRevokeAllScriptPermissions: (String) -> Unit = {},
-    onExportAllScriptsBackupJson: () -> String = { "{}" },
-    onRestoreScriptsBackupJson: (String) -> Unit = {},
-    onClearExtensionAuditLogs: () -> Unit = {},
-    onClearDebugWorkflowResult: () -> Unit = {}
+    runtimeScriptUiButtons: List<ScriptUiButtonConfig> = emptyList(),
+    liveScreenSnapshot: ScreenSnapshot? = null,
+    lastScriptConsoleOutput: String = "",
+    isRunningCustomScript: Boolean = false,
+    onTestRunCustomJs: (String, String) -> Unit = { _, _ -> },
+    onRunScriptUiButton: (ScriptUiButtonConfig) -> Unit = {},
+    onRemoveDynamicScriptButton: (String) -> Unit = {},
+    onClearDynamicScriptButtons: () -> Unit = {},
+    onInstallStarterScriptTemplates: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -591,24 +571,15 @@ fun DrawerToolScreen(
                 onGenerateScriptWithAi = onGenerateAppScriptWithAi,
                 onClearLogs = onClearScriptLogs,
                 onNotify = onShowMessage,
-                screenSnapshot = screenSnapshot,
-                onInspectLiveScreen = onInspectLiveScreen,
-                auditLogs = extensionAuditLogs,
-                activeWorkflows = activeWorkflows,
-                lastDebugResult = lastDebugWorkflowResult,
-                registeredListeners = registeredEventListeners,
-                recentEvents = recentObservedEvents,
-                onValidateScriptJson = onValidateScriptJson,
-                onImportScriptJsonWithPermissions = onImportAppScriptJsonWithPermissions,
-                onRunScriptDebug = onRunAppScriptDebug,
-                onCancelWorkflow = onCancelActiveWorkflow,
-                onTogglePermission = onToggleScriptPermission,
-                onGrantAllPermissions = onGrantAllScriptPermissions,
-                onRevokeAllPermissions = onRevokeAllScriptPermissions,
-                onExportBackupJson = onExportAllScriptsBackupJson,
-                onRestoreBackupJson = onRestoreScriptsBackupJson,
-                onClearAuditLogs = onClearExtensionAuditLogs,
-                onClearDebugResult = onClearDebugWorkflowResult
+                runtimeUiButtons = runtimeScriptUiButtons,
+                liveScreenSnapshot = liveScreenSnapshot,
+                lastConsoleOutput = lastScriptConsoleOutput,
+                isRunningCustomScript = isRunningCustomScript,
+                onTestRunCustomJs = onTestRunCustomJs,
+                onRunUiButton = onRunScriptUiButton,
+                onRemoveDynamicButton = onRemoveDynamicScriptButton,
+                onClearDynamicButtons = onClearDynamicScriptButtons,
+                onInstallStarterTemplates = onInstallStarterScriptTemplates
             )
             DrawerDestination.LAW_CONVERTER -> LawConverterContent(
                 onAskAiSectionComparison = onAskAiFromTool,

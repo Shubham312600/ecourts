@@ -51,17 +51,7 @@ object ECourtsHtmlParser {
         val withNewlines = raw
             .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("""</p>|</div>|</tr>|</li>""", RegexOption.IGNORE_CASE), "\n")
-        val decoded = runCatching {
-            Html.fromHtml(withNewlines, Html.FROM_HTML_MODE_LEGACY)?.toString()
-        }.getOrNull() ?: withNewlines
-            .replace(Regex("""<[^>]+>"""), " ")
-            .replace("&nbsp;", " ", ignoreCase = true)
-            .replace("&amp;", "&", ignoreCase = true)
-            .replace("&lt;", "<", ignoreCase = true)
-            .replace("&gt;", ">", ignoreCase = true)
-            .replace("&quot;", "\"", ignoreCase = true)
-            .replace("&#39;", "'")
-            .replace("&apos;", "'", ignoreCase = true)
+        val decoded = Html.fromHtml(withNewlines, Html.FROM_HTML_MODE_LEGACY).toString()
         return decoded
             .replace('\u00A0', ' ')
             .lines()
@@ -526,12 +516,7 @@ object ECourtsHtmlParser {
                     !h.equals("Case Status", true) &&
                     !h.equals("Petitioner and Advocate", true)
             }
-        val fallbackCourt = listOf(courtComplex, district, state)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .joinToString(", ")
-            .ifBlank { tier.label }
-        val courtEstablishment = headingMatch ?: fallbackCourt
+        val courtEstablishment = headingMatch ?: courtComplex.ifBlank { "$district, $state" }
 
         // Parse all key-value rows across Case Details, Case Status, and FIR Details tables
         val kvMap = linkedMapOf<String, String>()
@@ -638,46 +623,6 @@ object ECourtsHtmlParser {
             transfers = transferEntries,
             processes = processEntries
         )
-    }
-
-    /**
-     * Returns true only if [record] contains at least one real piece of case data extracted
-     * from [html], preventing empty/CAPTCHA/error HTML responses from silently displaying as a
-     * placeholder "Petitioner Vs Respondent" record.
-     */
-    fun hasMeaningfulCaseHistory(
-        html: String,
-        record: CaseHistoryRecord,
-        fallbackCaseNumber: String = ""
-    ): Boolean {
-        if (html.isBlank()) return false
-        val hasRealPetitioner = record.petitioners.any { (name, _) ->
-            name.isNotBlank() && !name.equals("Petitioner", ignoreCase = true)
-        }
-        val hasRealRespondent = record.respondents.any { (name, _) ->
-            name.isNotBlank() && !name.equals("Respondent", ignoreCase = true)
-        }
-        val hasRealDates = listOf(
-            record.filingDate,
-            record.registrationDate,
-            record.firstHearingDate,
-            record.nextHearingDate
-        ).any { it.isNotBlank() && it != "-" }
-        val hasStructuredSections = record.history.isNotEmpty() ||
-            record.interimOrders.isNotEmpty() ||
-            record.acts.isNotEmpty() ||
-            record.firDetails != null ||
-            record.transfers.isNotEmpty() ||
-            record.processes.isNotEmpty()
-        val hasParsedNumbers = fallbackCaseNumber.isNotBlank() && (
-            (record.filingNumber.isNotBlank() && !record.filingNumber.equals(fallbackCaseNumber, ignoreCase = true)) ||
-                (record.registrationNumber.isNotBlank() && !record.registrationNumber.equals(fallbackCaseNumber, ignoreCase = true)) ||
-                (record.caseType.isNotBlank() && !record.caseType.equals(fallbackCaseNumber.substringBefore("/").trim(), ignoreCase = true))
-            )
-        val hasNonDefaultStage = record.caseStage.isNotBlank() &&
-            !record.caseStage.equals("Pending", ignoreCase = true)
-        return hasRealPetitioner || hasRealRespondent || hasRealDates ||
-            hasStructuredSections || hasParsedNumbers || hasNonDefaultStage
     }
 
     private data class ParsedHtmlCell(

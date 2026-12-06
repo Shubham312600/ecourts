@@ -1,7 +1,11 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.google.services)
+}
+
+val hasGoogleServicesJson = file("google-services.json").exists()
+if (hasGoogleServicesJson) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {
@@ -12,8 +16,11 @@ android {
         applicationId = "com.aistudio.ecourtsai.kvnrtx"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "3.0.0"
+        versionCode = 40
+        versionName = "4.0.0"
+        if (!hasGoogleServicesJson) {
+            resValue("string", "default_web_client_id", "")
+        }
     }
 
     signingConfigs {
@@ -47,10 +54,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-    }
-
-    testOptions {
-        unitTests.isReturnDefaultValues = true
+        resValues = true
     }
 }
 
@@ -79,9 +83,4 @@ dependencies {
     implementation(libs.googleid)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.auth)
-    implementation(libs.mlkit.text.recognition)
-
-    testImplementation(libs.junit)
-    testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(libs.org.json)
 }

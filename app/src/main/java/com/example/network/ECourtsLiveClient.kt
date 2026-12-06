@@ -859,49 +859,129 @@ class ECourtsLiveClient(
             if (params.courtTier == CourtTier.DISTRICT_COURT) {
                 val bridge = webViewBridge
                 if (params.mode == CaseSearchMode.CNR_NUMBER && bridge != null && session.lastCaptchaFromWebView) {
-                    val cnrClean = params.query.trim().uppercase()
                     val res = bridge.submitDistrictCnrNative(
-                        cino = cnrClean,
+                        cino = params.query.trim().uppercase(),
                         captchaCode = captcha
                     )
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
                     absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "searchByCNR ($modeTag) -> received")
-                    if (!res.alertMessage.isNullOrBlank()) {
-                        throw IOException(res.alertMessage)
-                    }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, ECourtsPortalRoute.DISTRICT_CNR_HOME)
-                    val html = unwrapAjaxResponseOrThrow(
-                        res.rawText,
-                        "casetype_list",
-                        "case_data",
-                        "cnr_data",
-                        "data_list",
-                        "res_data",
-                        "con",
-                        "html",
-                        "data"
-                    )
+                    val html = unwrapAjaxResponseOrThrow(res.rawText, "casetype_list", "case_data", "data_list", "con", "html")
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
                         tier = params.courtTier,
                         state = params.state,
                         district = params.district,
                         courtComplex = params.courtComplex,
-                        fallbackCaseNumber = cnrClean,
-                        fallbackCnr = cnrClean
+                        fallbackCaseNumber = params.query.trim(),
+                        fallbackCnr = params.query.trim().uppercase()
                     )
-                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(html, fullHistory, cnrClean)) {
-                        val visibleSnippet = ECourtsHtmlParser.unescapeInline(html).take(180).trim()
-                        throw IOException(
-                            if (visibleSnippet.isNotBlank() && !visibleSnippet.contains("captcha", ignoreCase = true)) {
-                                visibleSnippet
-                            } else {
-                                "Official eCourts did not return case details for CNR $cnrClean. Please check the CNR number, enter the refreshed CAPTCHA, and try again."
-                            }
-                        )
-                    }
                     _sessionDiagnostics.update { it.copy(lastRequestSummary = "searchByCNR -> OK") }
                     return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
+                }
+
+                val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
+                val common = linkedMapOf(
+                    "state_code" to stateCode,
+                    "dist_code" to distCode,
+                    "court_complex_code" to complexCode,
+                    "est_code" to estCode
+                )
+
+                val (endpoint, payload) = when (params.mode) {
+                    CaseSearchMode.CNR_NUMBER -> "?p=cnr_status/searchByCNR" to linkedMapOf(
+                        "cino" to params.query.trim().uppercase(),
+                        "fcaptcha_code" to captcha
+                    )
+
+                    CaseSearchMode.CASE_NUMBER -> "?p=casestatus/submitCaseNo" to (common + mapOf(
+                        "case_type" to caseTypeCode,
+                        "search_case_no" to params.query.trim(),
+                        "rgyear" to params.year.trim(),
+                        "case_captcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.PARTY_NAME -> "?p=casestatus/submitPartyName" to (common + mapOf(
+                        "petres_name" to params.query.trim(),
+                        "rgyearP" to params.year.trim(),
+                        "f" to statusFlag,
+                        "fcaptcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.FILING_NUMBER -> "?p=casestatus/submitFilingNo" to (common + mapOf(
+                        "filing_no" to params.query.trim(),
+                        "filyear" to params.year.trim(),
+                        "file_captcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.FIR_NUMBER -> "?p=casestatus/submitFirNo" to (common + mapOf(
+                        "police_st_code" to policeStationCode,
+                        "fir_no" to params.query.trim(),
+                        "firyear" to params.year.trim(),
+                        "f" to statusFlag,
+                        "fir_captcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.ADVOCATE -> {
+                        val advMode = when (params.advocateSearchBy) {
+                            AdvocateSearchBy.ADVOCATE_NAME -> "1"
+                            AdvocateSearchBy.BAR_CODE -> "2"
+                            AdvocateSearchBy.DATE_CASE_LIST -> "3"
+                        }
+                        "?p=casestatus/submitAdvName" to (common + mapOf(
+                            "radAdvt" to advMode,
+                            "advocate_name" to if (params.advocateSearchBy == AdvocateSearchBy.ADVOCATE_NAME) params.query.trim() else "",
+                            "adv_bar_code" to if (params.advocateSearchBy == AdvocateSearchBy.BAR_CODE) params.query.trim() else "",
+                            "adv_date" to if (params.advocateSearchBy == AdvocateSearchBy.DATE_CASE_LIST) params.advocateDateIso.trim() else "",
+                            "f" to statusFlag,
+                            "adv_captcha_code" to captcha
+                        ))
+                    }
+
+                    CaseSearchMode.ACT -> "?p=casestatus/submitAct" to (common + mapOf(
+                        "actcode" to actCode,
+                        "under_sec" to params.underSection.trim(),
+                        "f" to statusFlag,
+                        "act_captcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.CASE_TYPE -> "?p=casestatus/submitCaseType" to (common + mapOf(
+                        "case_type" to caseTypeCode,
+                        "search_year" to params.year.trim(),
+                        "f" to statusFlag,
+                        "ct_captcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.CAVEAT -> {
+                        val cavFlag = when (params.caveatSearchType) {
+                            CaveatSearchType.ANYWHERE -> "anywhere"
+                            CaveatSearchType.STARTING_WITH -> "start"
+                            CaveatSearchType.SUBORDINATE_COURT -> "subcourt"
+                            CaveatSearchType.CAVEAT_NUMBER -> "cavno"
+                        }
+                        "?p=casestatus/submitCaveat" to (common + mapOf(
+                            "caveat_search_type" to cavFlag,
+                            "caveator_name" to params.query.trim(),
+                            "caveatee_name" to params.caveatee.trim(),
+                            "cav_captcha_code" to captcha
+                        ))
+                    }
+
+                    CaseSearchMode.PRE_TRIAL_APPLICATION -> {
+                        val ptCode = when (params.preTrialType) {
+                            PreTrialType.REMAND -> "R"
+                            PreTrialType.BAIL -> "B"
+                            PreTrialType.APPLICATION -> "A"
+                        }
+                        "?p=casestatus/submitPreTrial" to (common + mapOf(
+                            "police_st_code" to policeStationCode,
+                            "fir_type" to params.firType.label,
+                            "fir_no" to params.query.trim(),
+                            "firyear" to params.year.trim(),
+                            "pre_trial_type" to ptCode,
+                            "pt_captcha_code" to captcha
+                        ))
+                    }
                 }
 
                 val cleanedQueryForNumeric = if (params.mode in setOf(
@@ -925,122 +1005,6 @@ class ECourtsLiveClient(
                     params
                 }
 
-                val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
-                val common = linkedMapOf(
-                    "state_code" to stateCode,
-                    "dist_code" to distCode,
-                    "court_complex_code" to complexCode,
-                    "est_code" to estCode
-                )
-
-                val (endpoint, payload) = when (sanitizedParams.mode) {
-                    CaseSearchMode.CNR_NUMBER -> "?p=cnr_status/searchByCNR" to linkedMapOf(
-                        "cino" to sanitizedParams.query.trim().uppercase(),
-                        "fcaptcha_code" to captcha
-                    )
-
-                    CaseSearchMode.CASE_NUMBER -> "?p=casestatus/submitCaseNo" to (common + mapOf(
-                        "case_type" to caseTypeCode,
-                        "search_case_no" to sanitizedParams.query.trim(),
-                        "rgyear" to sanitizedParams.year.trim(),
-                        "case_captcha_code" to captcha,
-                        "fcaptcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.PARTY_NAME -> "?p=casestatus/submitPartyName" to (common + mapOf(
-                        "petres_name" to sanitizedParams.query.trim(),
-                        "rgyearP" to sanitizedParams.year.trim(),
-                        "f" to statusFlag,
-                        "radP" to statusFlag,
-                        "fcaptcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.FILING_NUMBER -> "?p=casestatus/submitFilingNo" to (common + mapOf(
-                        "filing_no" to sanitizedParams.query.trim(),
-                        "filyear" to sanitizedParams.year.trim(),
-                        "file_captcha_code" to captcha,
-                        "fcaptcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.FIR_NUMBER -> "?p=casestatus/submitFirNo" to (common + mapOf(
-                        "police_st_code" to policeStationCode,
-                        "fir_no" to sanitizedParams.query.trim(),
-                        "firyear" to sanitizedParams.year.trim(),
-                        "rgyear" to sanitizedParams.year.trim(),
-                        "f" to statusFlag,
-                        "radFir" to statusFlag,
-                        "fir_captcha_code" to captcha,
-                        "fcaptcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.ADVOCATE -> {
-                        val advMode = when (sanitizedParams.advocateSearchBy) {
-                            AdvocateSearchBy.ADVOCATE_NAME -> "1"
-                            AdvocateSearchBy.BAR_CODE -> "2"
-                            AdvocateSearchBy.DATE_CASE_LIST -> "3"
-                        }
-                        "?p=casestatus/submitAdvName" to (common + mapOf(
-                            "radAdvt" to advMode,
-                            "advocate_name" to if (sanitizedParams.advocateSearchBy == AdvocateSearchBy.ADVOCATE_NAME) sanitizedParams.query.trim() else "",
-                            "adv_bar_code" to if (sanitizedParams.advocateSearchBy == AdvocateSearchBy.BAR_CODE) sanitizedParams.query.trim() else "",
-                            "adv_date" to if (sanitizedParams.advocateSearchBy == AdvocateSearchBy.DATE_CASE_LIST) sanitizedParams.advocateDateIso.trim() else "",
-                            "f" to statusFlag,
-                            "adv_captcha_code" to captcha,
-                            "fcaptcha_code" to captcha
-                        ))
-                    }
-
-                    CaseSearchMode.ACT -> "?p=casestatus/submitAct" to (common + mapOf(
-                        "actcode" to actCode,
-                        "under_sec" to sanitizedParams.underSection.trim(),
-                        "f" to statusFlag,
-                        "act_captcha_code" to captcha,
-                        "fcaptcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.CASE_TYPE -> "?p=casestatus/submitCaseType" to (common + mapOf(
-                        "case_type" to caseTypeCode,
-                        "case_type_2" to caseTypeCode,
-                        "search_year" to sanitizedParams.year.trim(),
-                        "f" to statusFlag,
-                        "ct_captcha_code" to captcha,
-                        "fcaptcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.CAVEAT -> {
-                        val cavFlag = when (sanitizedParams.caveatSearchType) {
-                            CaveatSearchType.ANYWHERE -> "anywhere"
-                            CaveatSearchType.STARTING_WITH -> "start"
-                            CaveatSearchType.SUBORDINATE_COURT -> "subcourt"
-                            CaveatSearchType.CAVEAT_NUMBER -> "cavno"
-                        }
-                        "?p=casestatus/submitCaveat" to (common + mapOf(
-                            "caveat_search_type" to cavFlag,
-                            "caveator_name" to sanitizedParams.query.trim(),
-                            "caveatee_name" to sanitizedParams.caveatee.trim(),
-                            "cav_captcha_code" to captcha,
-                            "fcaptcha_code" to captcha
-                        ))
-                    }
-
-                    CaseSearchMode.PRE_TRIAL_APPLICATION -> {
-                        val ptCode = when (sanitizedParams.preTrialType) {
-                            PreTrialType.REMAND -> "R"
-                            PreTrialType.BAIL -> "B"
-                            PreTrialType.APPLICATION -> "A"
-                        }
-                        "?p=casestatus/submitPreTrial" to (common + mapOf(
-                            "police_st_code" to policeStationCode,
-                            "fir_type" to sanitizedParams.firType.label,
-                            "fir_no" to sanitizedParams.query.trim(),
-                            "firyear" to sanitizedParams.year.trim(),
-                            "pre_trial_type" to ptCode,
-                            "pt_captcha_code" to captcha,
-                            "fcaptcha_code" to captcha
-                        ))
-                    }
-                }
-
                 val targetRoute = if (sanitizedParams.mode == CaseSearchMode.CNR_NUMBER) {
                     ECourtsPortalRoute.DISTRICT_CNR_HOME
                 } else {
@@ -1059,12 +1023,19 @@ class ECourtsLiveClient(
                         statusFlag = statusFlag,
                         captcha = captcha
                     )
+                    val adjustedFallback = payload.toMutableMap().apply {
+                        if (sanitizedParams.query != params.query.trim()) {
+                            listOf("search_case_no", "filing_no", "fir_no").forEach { key ->
+                                if (containsKey(key)) put(key, sanitizedParams.query)
+                            }
+                        }
+                    }
                     val res = bridge.submitDistrictCaseStatusNative(
                         stateCode = stateCode,
                         distCode = distCode,
                         complexRawCode = complexRawCode,
                         endpoint = endpoint,
-                        fallbackParams = payload,
+                        fallbackParams = adjustedFallback,
                         tabMenuIds = nativeSpec.tabMenuIds,
                         targetTabLabel = nativeSpec.tabLabel,
                         domFieldValues = nativeSpec.domFieldValues,
@@ -1097,51 +1068,31 @@ class ECourtsLiveClient(
                     "party_data",
                     "casetype_list",
                     "case_data",
-                    "fir_data",
-                    "filing_data",
-                    "adv_data",
-                    "act_data",
-                    "caveat_data",
-                    "cnr_data",
                     "data_list",
                     "res_data",
-                    "disp_data",
-                    "case_status",
                     "con",
-                    "html",
-                    "data"
+                    "html"
                 )
 
-                if (sanitizedParams.mode == CaseSearchMode.CNR_NUMBER ||
+                if (params.mode == CaseSearchMode.CNR_NUMBER ||
                     (html.contains("Case Details", true) && html.contains("CNR Number", true) && !html.contains("viewHistory(", true))
                 ) {
-                    val fallbackKey = sanitizedParams.query.trim()
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
-                        tier = sanitizedParams.courtTier,
-                        state = sanitizedParams.state,
-                        district = sanitizedParams.district,
-                        courtComplex = sanitizedParams.courtComplex,
-                        fallbackCaseNumber = fallbackKey,
-                        fallbackCnr = fallbackKey.uppercase()
+                        tier = params.courtTier,
+                        state = params.state,
+                        district = params.district,
+                        courtComplex = params.courtComplex,
+                        fallbackCaseNumber = params.query.trim(),
+                        fallbackCnr = params.query.trim().uppercase()
                     )
-                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(html, fullHistory, fallbackKey)) {
-                        val visibleSnippet = ECourtsHtmlParser.unescapeInline(html).take(180).trim()
-                        throw IOException(
-                            if (visibleSnippet.isNotBlank() && !visibleSnippet.contains("captcha", ignoreCase = true)) {
-                                visibleSnippet
-                            } else {
-                                "Official eCourts did not return case details for this query. Please check the inputs, enter the refreshed CAPTCHA, and try again."
-                            }
-                        )
-                    }
-                    _sessionDiagnostics.update { it.copy(lastRequestSummary = "${sanitizedParams.mode.name} -> OK (History)") }
+                    _sessionDiagnostics.update { it.copy(lastRequestSummary = "${params.mode.name} -> OK (History)") }
                     return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
                 }
 
                 val records = ECourtsHtmlParser.parseCaseStatusTableHtml(
                     html = html,
-                    tier = sanitizedParams.courtTier,
+                    tier = params.courtTier,
                     state = params.state,
                     stateCode = stateCode,
                     district = params.district,
@@ -1275,7 +1226,7 @@ class ECourtsLiveClient(
                 unwrapAjaxResponseOrThrow(raw, "data_list", "con", "case_data", "html")
             }
 
-            val parsedHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
+            ECourtsHtmlParser.parseFullCaseHistoryHtml(
                 html = html,
                 tier = args.tier,
                 state = state,
@@ -1284,10 +1235,6 @@ class ECourtsLiveClient(
                 fallbackCaseNumber = fallbackCaseNumber,
                 fallbackCnr = args.cino
             )
-            if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(html, parsedHistory, fallbackCaseNumber)) {
-                throw IOException("Official eCourts did not return full case history details for ${fallbackCaseNumber.ifBlank { args.cino }}. Please retry.")
-            }
-            parsedHistory
         }
     }
 
@@ -1796,123 +1743,67 @@ class ECourtsLiveClient(
     }
 
     private fun unwrapAjaxResponseOrThrow(raw: String, vararg dataKeys: String): String {
-        val (html, freshToken) = unwrapAjaxPayload(raw, *dataKeys)
-        if (!freshToken.isNullOrBlank()) {
-            dcSession.appToken = freshToken
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) {
+            throw IOException("Official eCourts returned an empty response. Please refresh CAPTCHA and try again.")
         }
-        return html
+        if (!trimmed.startsWith("{")) {
+            checkPlainTextServerError(trimmed)
+            return trimmed
+        }
+        val json = JSONObject(trimmed)
+        updateTokenFromJson(dcSession, json)
+
+        val errormsg = json.optString("errormsg").ifBlank { json.optString("error") }.trim()
+        val status = json.optInt("status", 1)
+        var dataHtml = dataKeys.firstNotNullOfOrNull { key ->
+            json.optString(key).takeIf { it.isNotBlank() && it != "null" }
+        }.orEmpty()
+
+        // Dynamic fallback: eCourts endpoints sometimes return HTML under mode-specific JSON keys
+        // (e.g. party_data, case_list, disp_data, etc.). Scan all keys before treating as empty.
+        if (dataHtml.isBlank()) {
+            val ignoredKeys = setOf("errormsg", "error", "app_token", "status", "message", "msg")
+            val iter = json.keys()
+            while (iter.hasNext()) {
+                val k = iter.next()
+                if (k.lowercase() in ignoredKeys) continue
+                val candidate = json.optString(k).trim()
+                if (candidate.isNotBlank() && candidate != "null" &&
+                    (candidate.contains("<table", ignoreCase = true) ||
+                        candidate.contains("<tr", ignoreCase = true) ||
+                        candidate.contains("viewHistory", ignoreCase = true) ||
+                        candidate.contains("<div", ignoreCase = true))
+                ) {
+                    dataHtml = candidate
+                    break
+                }
+            }
+        }
+
+        if (errormsg.isNotBlank() && (status == 0 || dataHtml.isBlank())) {
+            val cleaned = ECourtsHtmlParser.unescapeInline(errormsg)
+            checkPlainTextServerError(cleaned)
+            throw IOException(cleaned)
+        }
+        if (status == 0 && dataHtml.isBlank()) {
+            throw IOException("Official eCourts rejected the request. Please verify the CAPTCHA code and try again.")
+        }
+        checkPlainTextServerError(dataHtml)
+        return dataHtml
     }
 
     private fun checkPlainTextServerError(text: String) {
-        checkPlainTextPortalError(text)
-    }
-
-    companion object {
-        private val IGNORED_AJAX_KEYS = setOf(
-            "errormsg", "error", "app_token", "status", "message", "msg",
-            "div_captcha", "captcha_div", "captcha", "captcha_html", "captcha_img",
-            "modal_html", "alert", "token", "csrf_token"
-        )
-
-        private fun isCaptchaWidgetHtmlOnly(candidate: String): Boolean {
-            val lower = candidate.lowercase()
-            val mentionsCaptcha = "securimage" in lower || "captcha_image" in lower || "fcaptcha_code" in lower
-            val hasRealCaseContent = "case details" in lower ||
-                "viewhistory" in lower ||
-                "<tr" in lower ||
-                "petitioner and advocate" in lower ||
-                "cnr number" in lower
-            return mentionsCaptcha && !hasRealCaseContent
-        }
-
-        internal fun unwrapAjaxPayload(raw: String, vararg dataKeys: String): Pair<String, String?> {
-            val trimmed = raw.trim()
-            if (trimmed.isBlank()) {
-                throw IOException("Official eCourts returned an empty response. Please refresh CAPTCHA and try again.")
-            }
-            if (!trimmed.startsWith("{")) {
-                checkPlainTextPortalError(trimmed)
-                return trimmed to null
-            }
-            val json = JSONObject(trimmed)
-            val freshToken = json.optString("app_token").trim().takeIf { it.isNotBlank() && it != "null" }
-
-            val errormsg = json.optString("errormsg")
-                .ifBlank { json.optString("error") }
-                .ifBlank { json.optString("error_msg") }
-                .trim()
-                .takeIf { it != "null" }
-                .orEmpty()
-
-            val rawStatus = json.opt("status")
-            val isFailureStatus = when (rawStatus) {
-                is Number -> rawStatus.toInt() == 0
-                is Boolean -> !rawStatus
-                is String -> rawStatus.trim().equals("0", true) || rawStatus.trim().equals("false", true)
-                else -> false
-            }
-
-            var dataHtml = dataKeys.firstNotNullOfOrNull { key ->
-                json.optString(key)
-                    .trim()
-                    .takeIf { it.isNotBlank() && it != "null" && !isCaptchaWidgetHtmlOnly(it) }
-            }.orEmpty()
-
-            // Dynamic fallback: eCourts endpoints sometimes return HTML under mode-specific JSON keys
-            // (e.g. party_data, case_list, disp_data, etc.). Strictly skip captcha/error/token keys!
-            if (dataHtml.isBlank()) {
-                val iter = json.keys()
-                while (iter.hasNext()) {
-                    val k = iter.next()
-                    val kLower = k.lowercase()
-                    if (kLower in IGNORED_AJAX_KEYS || "captcha" in kLower || "error" in kLower || "token" in kLower) {
-                        continue
-                    }
-                    val candidate = json.optString(k).trim()
-                    if (candidate.isNotBlank() && candidate != "null" &&
-                        !isCaptchaWidgetHtmlOnly(candidate) &&
-                        (candidate.contains("<table", ignoreCase = true) ||
-                            candidate.contains("<tr", ignoreCase = true) ||
-                            candidate.contains("viewHistory", ignoreCase = true) ||
-                            candidate.contains("Case Details", ignoreCase = true) ||
-                            candidate.contains("<div", ignoreCase = true))
-                    ) {
-                        dataHtml = candidate
-                        break
-                    }
-                }
-            }
-
-            if (errormsg.isNotBlank() && (isFailureStatus || dataHtml.isBlank())) {
-                val cleaned = ECourtsHtmlParser.unescapeInline(errormsg)
-                checkPlainTextPortalError(cleaned)
-                throw IOException(cleaned)
-            }
-            if (isFailureStatus && dataHtml.isBlank()) {
-                throw IOException("Official eCourts rejected the request. Please verify the CAPTCHA code and try again.")
-            }
-            if (dataHtml.isBlank()) {
-                if (json.has("div_captcha") || json.has("captcha_div")) {
-                    throw IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA and try again.")
-                }
-                throw IOException("Official eCourts returned no case data for this search. Please check your inputs and try again.")
-            }
-            checkPlainTextPortalError(dataHtml)
-            return dataHtml to freshToken
-        }
-
-        internal fun checkPlainTextPortalError(text: String) {
-            val lower = text.lowercase()
-            when {
-                "invalid captcha" in lower || "captcha does not match" in lower || "wrong captcha" in lower || "enter valid captcha" in lower ->
-                    throw IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA and try again.")
-                "invalid request" in lower || "session expired" in lower ->
-                    throw IOException("eCourts session expired. Please enter the refreshed CAPTCHA and try again.")
-                ("record not found" in lower || "no record found" in lower || "no records found" in lower) && !lower.contains("<tr") ->
-                    throw IOException("No records found on official eCourts server for this selection.")
-                "this case code does not exists" in lower || "does not exist" in lower || "invalid cnr" in lower ->
-                    throw IOException("No case found matching that CNR number on official eCourts.")
-            }
+        val lower = text.lowercase()
+        when {
+            "invalid captcha" in lower || "captcha does not match" in lower || "wrong captcha" in lower ->
+                throw IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA and try again.")
+            "invalid request" in lower ->
+                throw IOException("eCourts session expired. Please enter the refreshed CAPTCHA and try again.")
+            "record not found" in lower && !lower.contains("<tr") ->
+                throw IOException("No records found on official eCourts server for this selection.")
+            "this case code does not exists" in lower || "does not exist" in lower ->
+                throw IOException("No case found matching that CNR number on official eCourts.")
         }
     }
 

@@ -141,12 +141,15 @@ fun LiveGovtPortalScreen(
                         }
                         setRequestProperty("Referer", currentUrl)
                     }
-                    val status = connection.responseCode
-                    if (status !in 200..299) {
-                        error("Government server returned HTTP $status")
+                    val bytes = try {
+                        val status = connection.responseCode
+                        if (status !in 200..299) {
+                            error("Government server returned HTTP $status")
+                        }
+                        connection.inputStream.use { it.readBytes() }
+                    } finally {
+                        connection.disconnect()
                     }
-                    val bytes = connection.inputStream.use { it.readBytes() }
-                    connection.disconnect()
                     if (bytes.isEmpty()) {
                         error("Downloaded PDF was empty.")
                     }

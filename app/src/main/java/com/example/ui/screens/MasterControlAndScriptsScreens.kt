@@ -32,12 +32,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -51,18 +47,14 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -96,33 +88,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.data.ActiveWorkflowStatus
 import com.example.data.AiMemoryCategory
 import com.example.data.AiMemoryItem
 import com.example.data.AiPersonaStyle
 import com.example.data.AppCustomizationConfig
 import com.example.data.AppExtensionScript
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Widgets
 import com.example.data.DrawerDestination
-import com.example.data.DynamicUiButtonPlacement
-import com.example.data.EXTENSION_ENGINE_API_VERSION
-import com.example.data.EXTENSION_SCHEMA_VERSION_CURRENT
-import com.example.data.ExtensionAuditEntry
-import com.example.data.ExtensionPermission
-import com.example.data.ExtensionValidationResult
-import com.example.data.InjectedUiButton
 import com.example.data.LiveDebugTelemetry
-import com.example.data.PendingExtensionConfirmation
-import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptActionStep
 import com.example.data.ScriptActionType
 import com.example.data.ScriptExecutionLog
+import com.example.data.ScriptTriggerCondition
 import com.example.data.ScriptTriggerEvent
+import com.example.data.ScriptUiButtonConfig
+import com.example.data.ScriptUiButtonSlot
+import com.example.data.ScriptUiTarget
 import com.example.data.parseAppExtensionScriptJson
 import com.example.data.toJsonObject
-import com.example.data.validateExtensionJson
-import com.example.extensions.engine.ExtensionEvent
-import com.example.extensions.engine.RegisteredEventListenerInfo
-import com.example.extensions.engine.WorkflowExecutionResult
+import com.example.scripts.ScreenSnapshot
+import com.example.ui.components.LiveScreenInspectorPanel
+import com.example.ui.components.parseSafeAccentColor
+import com.example.ui.components.scriptIconForTag
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CyanHighlight
 import com.example.ui.theme.DeepJudicialNavy
@@ -1155,49 +1143,38 @@ fun AppScriptsStudioContent(
     onGenerateScriptWithAi: (String) -> Unit,
     onClearLogs: () -> Unit,
     onNotify: (String) -> Unit,
-    screenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot(),
-    onInspectLiveScreen: () -> Unit = {},
-    auditLogs: List<ExtensionAuditEntry> = emptyList(),
-    activeWorkflows: List<ActiveWorkflowStatus> = emptyList(),
-    lastDebugResult: WorkflowExecutionResult? = null,
-    registeredListeners: List<RegisteredEventListenerInfo> = emptyList(),
-    recentEvents: List<ExtensionEvent> = emptyList(),
-    onValidateScriptJson: (String) -> ExtensionValidationResult = { raw ->
-        validateExtensionJson(raw, scripts.map { it.id }.toSet())
-    },
-    onImportScriptJsonWithPermissions: (String, Set<ExtensionPermission>?) -> Unit = { raw, _ ->
-        onImportScriptJson(raw)
-    },
-    onRunScriptDebug: (String) -> Unit = onRunScriptNow,
-    onCancelWorkflow: (String?) -> Unit = {},
-    onTogglePermission: (String, ExtensionPermission, Boolean) -> Unit = { _, _, _ -> },
-    onGrantAllPermissions: (String) -> Unit = {},
-    onRevokeAllPermissions: (String) -> Unit = {},
-    onExportBackupJson: () -> String = { "{}" },
-    onRestoreBackupJson: (String) -> Unit = {},
-    onClearAuditLogs: () -> Unit = {},
-    onClearDebugResult: () -> Unit = {}
+    runtimeUiButtons: List<ScriptUiButtonConfig> = emptyList(),
+    liveScreenSnapshot: ScreenSnapshot? = null,
+    lastConsoleOutput: String = "",
+    isRunningCustomScript: Boolean = false,
+    onTestRunCustomJs: (code: String, name: String) -> Unit = { _, _ -> },
+    onRunUiButton: (ScriptUiButtonConfig) -> Unit = {},
+    onRemoveDynamicButton: (String) -> Unit = {},
+    onClearDynamicButtons: () -> Unit = {},
+    onInstallStarterTemplates: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ecColors = LocalECourtsColors.current
-    var activeTab by remember { mutableStateOf(0) } // 0 = Extensions, 1 = Logs & Audit, 2 = Dev Tools
-    var logSubTab by remember { mutableStateOf(0) } // 0 = Execution Logs, 1 = Security Audit
+    var activeTab by remember { mutableStateOf(0) } // 0 = Extensions, 1 = Inspector & UI, 2 = Logs
     var aiGoalInput by remember { mutableStateOf("") }
     var editingScript by remember { mutableStateOf<AppExtensionScript?>(null) }
-    var permissionScriptId by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportJsonDialog by remember { mutableStateOf(false) }
-    var showScreenInspectorDialog by remember { mutableStateOf(false) }
-    var showRestoreBackupDialog by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
-    var importSelectedPermissions by remember { mutableStateOf<Set<ExtensionPermission>>(emptySet()) }
-    var lastValidatedJson by remember { mutableStateOf("") }
-    var restoreBackupText by remember { mutableStateOf("") }
 
-    val timeFmt = remember { SimpleDateFormat("dd MMM, hh:mm:ss a", Locale.getDefault()) }
-    val installedIds = remember(scripts) { scripts.map { it.id }.toSet() }
-    val permissionScript = remember(scripts, permissionScriptId) {
-        scripts.firstOrNull { it.id == permissionScriptId }
+    val timeFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+
+    val allConfiguredButtons = remember(scripts, runtimeUiButtons) {
+        val list = mutableListOf<ScriptUiButtonConfig>()
+        scripts.filter { it.enabled }.forEach { sc ->
+            sc.uiButtons.forEach { btn ->
+                list.add(if (btn.scriptId.isBlank()) btn.copy(scriptId = sc.id) else btn)
+            }
+        }
+        runtimeUiButtons.forEach { dyn ->
+            if (list.none { it.id == dyn.id }) list.add(dyn)
+        }
+        list
     }
 
     LazyColumn(
@@ -1242,32 +1219,14 @@ fun AppScriptsStudioContent(
                                 )
                             }
                             Column {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Scripts & Extensions",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = PureWhite
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = CyanHighlight.copy(alpha = 0.22f),
-                                        border = BorderStroke(0.8.dp, CyanHighlight.copy(alpha = 0.7f))
-                                    ) {
-                                        Text(
-                                            text = "v$EXTENSION_ENGINE_API_VERSION",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = CyanHighlight,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
                                 Text(
-                                    text = "${scripts.count { it.enabled }}/${scripts.size} active • ${scripts.sumOf { it.runCount }} runs • Schema v$EXTENSION_SCHEMA_VERSION_CURRENT",
+                                    text = "App Scripts & Extensions",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PureWhite
+                                )
+                                Text(
+                                    text = "${scripts.count { it.enabled }}/${scripts.size} active • ${allConfiguredButtons.size} UI btn • ${scripts.sumOf { it.runCount }} runs",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = CyanHighlight
                                 )
@@ -1283,154 +1242,100 @@ fun AppScriptsStudioContent(
                         )
                     }
                     Text(
-                        text = "Modular event-driven automation platform with granular capability permissions, on-device ML Kit document OCR, workflow debugger, and v1/v2 JSON compatibility.",
+                        text = "Run custom JavaScript in a secure sandbox, inject custom UI buttons onto any screen, inspect & select live screen data (CNRs, cases, cause lists, chat), and fire automatic custom triggers.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = PureWhite.copy(alpha = 0.85f)
+                        color = PureWhite.copy(alpha = 0.86f)
                     )
 
-                    // Live Running Workflow Banner
-                    if (activeWorkflows.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF0E3568),
-                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.8f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = CyanHighlight
-                                )
-                                val topRun = activeWorkflows.first()
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Running: ${topRun.scriptName} (${activeWorkflows.size})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = PureWhite,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Step ${topRun.currentStepIndex}/${topRun.totalSteps.coerceAtLeast(1)}: ${topRun.currentActionLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = CyanHighlight,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { onCancelWorkflow(topRun.runId) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Cancel,
-                                        contentDescription = "Cancel workflow",
-                                        tint = Color(0xFFFF8A80),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Cancel", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-
-                    // 3-Segment Switcher: Extensions | Logs & Audit | Dev Tools
+                    // 3-Tab Switcher: Extensions | Screen & UI | Logs
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(
-                            Triple(0, "Extensions (${scripts.size})", Icons.Filled.Extension),
-                            Triple(1, "Logs (${logs.size})", Icons.Filled.History),
-                            Triple(2, "Dev Tools", Icons.Filled.BugReport)
-                        ).forEach { (idx, label, icon) ->
+                        @Composable
+                        fun StudioTabChip(index: Int, icon: ImageVector, label: String) {
+                            val selected = activeTab == index
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (activeTab == idx) CyanHighlight else PureWhite.copy(alpha = 0.12f),
+                                color = if (selected) CyanHighlight else PureWhite.copy(alpha = 0.12f),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { activeTab = idx }
+                                    .clickable { activeTab = index }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        icon,
+                                        imageVector = icon,
                                         contentDescription = null,
-                                        tint = if (activeTab == idx) DeepJudicialNavy else PureWhite,
+                                        tint = if (selected) DeepJudicialNavy else PureWhite,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (activeTab == idx) DeepJudicialNavy else PureWhite,
+                                        color = if (selected) DeepJudicialNavy else PureWhite,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
+
+                        StudioTabChip(0, Icons.Filled.Extension, "Scripts (${scripts.size})")
+                        StudioTabChip(1, Icons.Filled.Visibility, "Screen & UI")
+                        StudioTabChip(2, Icons.Filled.History, "Logs (${logs.size})")
                     }
                 }
             }
         }
 
-        if (activeTab == 0) {
-            // 1-Click AI Script Generator Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.2.dp, RoyalBlue.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+        when (activeTab) {
+            0 -> {
+                // 1-Click AI Script Generator Card
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.2.dp, RoyalBlue.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = RoyalBlue,
-                                modifier = Modifier.size(20.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Build a JS Extension with Gemini AI",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                                )
+                            }
+                            OutlinedTextField(
+                                value = aiGoalInput,
+                                onValueChange = { aiGoalInput = it },
+                                placeholder = {
+                                    Text("e.g. Add a button on Cause List that extracts all bail cases and copies them")
+                                },
+                                minLines = 2,
+                                maxLines = 4,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            Text(
-                                text = "Build an Extension with Gemini AI",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
-                            )
-                        }
-                        OutlinedTextField(
-                            value = aiGoalInput,
-                            onValueChange = { aiGoalInput = it },
-                            placeholder = {
-                                Text("e.g. Whenever a Cause List loads, ask Gemini to extract all urgent bail & evidence cases")
-                            },
-                            minLines = 2,
-                            maxLines = 4,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             Button(
                                 onClick = {
                                     val goal = aiGoalInput.trim()
@@ -1445,7 +1350,7 @@ fun AppScriptsStudioContent(
                                     contentColor = PureWhite
                                 ),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 if (isGeneratingWithAi) {
                                     CircularProgressIndicator(
@@ -1461,252 +1366,216 @@ fun AppScriptsStudioContent(
                                     Text("Generate & Install", fontWeight = FontWeight.Bold)
                                 }
                             }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { showCreateDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("New Script", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                OutlinedButton(
+                                    onClick = { showCreateDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("New Script", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        importJsonText = ""
+                                        showImportJsonDialog = true
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Import", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
+                                OutlinedButton(
+                                    onClick = onInstallStarterTemplates,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.Widgets, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Templates", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    importJsonText = ""
-                                    importSelectedPermissions = emptySet()
-                                    lastValidatedJson = ""
-                                    showImportJsonDialog = true
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Import JSON", fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                onInspectLiveScreen()
-                                showScreenInspectorDialog = true
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.7f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Visibility,
-                                contentDescription = null,
-                                tint = RoyalBlue,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Inspect Live Screen View & Selectors",
-                                fontWeight = FontWeight.Bold,
-                                color = if (ecColors.isDark) CyanHighlight else RoyalBlue
-                            )
                         }
                     }
                 }
-            }
 
-            // Installed Scripts List
-            items(scripts, key = { it.id }) { script ->
-                val missingPerms = remember(script) { script.missingPermissions() }
-                val missingDeps = remember(script, installedIds) {
-                    script.dependencies.filterNot { it in installedIds }
-                }
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(
-                        width = if (script.enabled && scriptsEngineEnabled) 1.2.dp else 1.dp,
-                        color = if (script.enabled && scriptsEngineEnabled) RoyalBlue.copy(alpha = 0.55f) else ecColors.cardBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                // Installed Scripts List
+                items(scripts, key = { it.id }) { script ->
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(
+                            width = if (script.enabled && scriptsEngineEnabled) 1.2.dp else 1.dp,
+                            color = if (script.enabled && scriptsEngineEnabled) RoyalBlue.copy(alpha = 0.55f) else ecColors.cardBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = RoyalBlue.copy(alpha = 0.14f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
                                     ) {
-                                        Text(
-                                            text = script.trigger.badge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = RoyalBlue,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = CyanHighlight.copy(alpha = 0.15f)
-                                    ) {
-                                        Text(
-                                            text = "v${script.schemaVersion}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                    if (script.configuration.priority != 50) {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = EmeraldGrant.copy(alpha = 0.14f)
+                                            color = RoyalBlue.copy(alpha = 0.14f)
                                         ) {
                                             Text(
-                                                text = "P${script.configuration.priority}",
+                                                text = script.trigger.badge,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = EmeraldGrant,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                color = RoyalBlue,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
-                                    }
-                                    if (script.isBuiltIn) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = BurnishedGold.copy(alpha = 0.18f)
-                                        ) {
-                                            Text(
-                                                text = "Built-in",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = BurnishedGold,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                            )
+                                        if (script.customCode.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = EmeraldGrant.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = "Custom JS",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = EmeraldGrant,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (script.uiButtons.isNotEmpty()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFF0EA5E9).copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = "${script.uiButtons.size} UI Button",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF0284C7),
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (script.triggerCondition.hasCustomFilter()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = BurnishedGold.copy(alpha = 0.18f)
+                                            ) {
+                                                Text(
+                                                    text = "Auto Rule",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = BurnishedGold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                )
+                                            }
                                         }
                                     }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = script.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = script.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                Switch(
+                                    checked = script.enabled,
+                                    onCheckedChange = { onToggleScriptEnabled(script.id, it) }
                                 )
                             }
-                            Switch(
-                                checked = script.enabled,
-                                onCheckedChange = { onToggleScriptEnabled(script.id, it) }
+
+                            Text(
+                                text = script.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 17.sp
                             )
-                        }
 
-                        Text(
-                            text = script.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 17.sp
-                        )
-
-                        // Missing Permissions Warning Banner
-                        if (missingPerms.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFFFF3CD),
-                                border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { permissionScriptId = script.id }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            // Custom Code Preview snippet
+                            if (script.customCode.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF0B132B),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(
-                                        Icons.Filled.WarningAmber,
-                                        contentDescription = null,
-                                        tint = Color(0xFF8A5A00),
-                                        modifier = Modifier.size(16.dp)
-                                    )
                                     Text(
-                                        text = "${missingPerms.size} permission(s) not granted: ${missingPerms.joinToString { it.label }}. Tap to review.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF6B4500),
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
+                                        text = script.customCode.lines().take(3).joinToString("\n"),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            lineHeight = 15.sp
+                                        ),
+                                        color = CyanHighlight,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(10.dp)
                                     )
                                 }
                             }
-                        }
 
-                        // Missing Dependencies Warning
-                        if (missingDeps.isNotEmpty()) {
-                            Text(
-                                text = "Missing dependencies: ${missingDeps.joinToString(", ")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ErrorRed,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        // Action Pipeline Steps Preview
-                        if (script.actions.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                script.actions.forEachIndexed { idx, step ->
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = ecColors.iceSurface.copy(alpha = 0.7f),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            // Action Pipeline Steps Preview
+                            if (script.actions.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    script.actions.forEachIndexed { idx, step ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = ecColors.iceSurface.copy(alpha = 0.7f),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text(
-                                                text = "${idx + 1}. ${step.type.label}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = RoyalBlue
-                                            )
-                                            if (step.param1.isNotBlank()) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
                                                 Text(
-                                                    text = "→ ${step.param1}",
+                                                    text = "${idx + 1}. ${step.type.label}",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = RoyalBlue
                                                 )
+                                                if (step.param1.isNotBlank()) {
+                                                    Text(
+                                                        text = "→ ${step.param1}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
                             Text(
                                 text = buildString {
                                     append("Runs: ${script.runCount}")
-                                    append(" • Perms: ${script.grantedPermissions.size}/${script.requiredPermissions().size}")
+                                    if (script.triggerCondition.targetScreen != ScriptUiTarget.ALL_SCREENS) {
+                                        append(" • Screen: ${script.triggerCondition.targetScreen.label}")
+                                    }
+                                    if (script.trigger == ScriptTriggerEvent.ON_INTERVAL_TIMER && script.triggerCondition.intervalSeconds > 0) {
+                                        append(" • Every ${script.triggerCondition.intervalSeconds}s")
+                                    }
                                     script.lastRunAtMillis?.let {
                                         append(" • Last: ${timeFmt.format(Date(it))}")
                                     }
@@ -1714,100 +1583,197 @@ fun AppScriptsStudioContent(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
 
-                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                            HorizontalDivider(color = ecColors.cardBorderSoft)
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = { onRunScriptNow(script.id) },
-                                enabled = scriptsEngineEnabled,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DeepJudicialNavy,
-                                    contentColor = PureWhite
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                shape = RoundedCornerShape(10.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Run", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                                IconButton(
-                                    onClick = { onRunScriptDebug(script.id) },
-                                    enabled = scriptsEngineEnabled
+                                Button(
+                                    onClick = { onRunScriptNow(script.id) },
+                                    enabled = scriptsEngineEnabled,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DeepJudicialNavy,
+                                        contentColor = PureWhite
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Icon(Icons.Filled.BugReport, contentDescription = "Debug Workflow", tint = EmeraldGrant, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Run Now", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                 }
-                                IconButton(onClick = { permissionScriptId = script.id }) {
-                                    Icon(
-                                        Icons.Filled.Security,
-                                        contentDescription = "Manage Permissions",
-                                        tint = if (missingPerms.isNotEmpty()) BurnishedGold else RoyalBlue,
-                                        modifier = Modifier.size(18.dp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    IconButton(onClick = { editingScript = script }) {
+                                        Icon(Icons.Filled.Edit, contentDescription = "Edit Script", tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(
+                                                ClipData.newPlainText(
+                                                    "eCourts Script JSON",
+                                                    script.toJsonObject().toString(2)
+                                                )
+                                            )
+                                            onNotify("Copied script JSON to clipboard.")
+                                        }
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy JSON", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { onDeleteScript(script.id) }) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Script", tint = ErrorRed, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                // SCREEN INSPECTOR & ACTIVE INJECTED UI BUTTONS TAB
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, ecColors.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Active Script UI Buttons (${allConfiguredButtons.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Buttons injected into app screens by your enabled scripts or runtime JS (`ui.addButton`).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                IconButton(onClick = { editingScript = script }) {
-                                    Icon(Icons.Filled.Edit, contentDescription = "Edit Script", tint = RoyalBlue, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(
-                                            ClipData.newPlainText(
-                                                "eCourts Script JSON",
-                                                script.toJsonObject().toString(2)
-                                            )
-                                        )
-                                        onNotify("Copied script JSON (schema v${script.schemaVersion}) to clipboard.")
+                                if (runtimeUiButtons.isNotEmpty()) {
+                                    TextButton(onClick = onClearDynamicButtons) {
+                                        Text("Clear Dynamic", color = ErrorRed, style = MaterialTheme.typography.labelSmall)
                                     }
-                                ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy JSON", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }
-                                IconButton(onClick = { onDeleteScript(script.id) }) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Script", tint = ErrorRed, modifier = Modifier.size(18.dp))
+                            }
+
+                            if (allConfiguredButtons.isEmpty()) {
+                                Text(
+                                    text = "No active UI buttons yet. Edit any script to attach custom UI buttons to screens, or call ui.addButton(...) from JavaScript.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    allConfiguredButtons.forEach { btn ->
+                                        val accent = parseSafeAccentColor(btn.accentHex, RoyalBlue)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = accent.copy(alpha = 0.1f),
+                                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = scriptIconForTag(btn.iconTag),
+                                                        contentDescription = null,
+                                                        tint = accent,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Column {
+                                                        Text(
+                                                            text = btn.label,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        Text(
+                                                            text = "${btn.targetScreen.label} • ${btn.slot.label}${if (btn.isRuntimeDynamic) " • Dynamic" else ""}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    IconButton(
+                                                        onClick = { onRunUiButton(btn) },
+                                                        modifier = Modifier.size(34.dp)
+                                                    ) {
+                                                        Icon(Icons.Filled.PlayArrow, contentDescription = "Test Button", tint = accent, modifier = Modifier.size(18.dp))
+                                                    }
+                                                    if (btn.isRuntimeDynamic) {
+                                                        IconButton(
+                                                            onClick = { onRemoveDynamicButton(btn.id) },
+                                                            modifier = Modifier.size(34.dp)
+                                                        ) {
+                                                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove Button", tint = ErrorRed, modifier = Modifier.size(18.dp))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        } else if (activeTab == 1) {
-            // EXECUTION LOGS & SECURITY AUDIT TAB
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MemoryFilterChip(
-                            label = "Executions (${logs.size})",
-                            selected = logSubTab == 0,
-                            onClick = { logSubTab = 0 }
+
+                if (liveScreenSnapshot != null) {
+                    item {
+                        LiveScreenInspectorPanel(
+                            snapshot = liveScreenSnapshot,
+                            onCopyText = { label, value ->
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+                                onNotify("Copied $label to clipboard.")
+                            }
                         )
-                        MemoryFilterChip(
-                            label = "Security Audit (${auditLogs.size})",
-                            selected = logSubTab == 1,
-                            onClick = { logSubTab = 1 }
-                        )
-                    }
-                    TextButton(
-                        onClick = { if (logSubTab == 0) onClearLogs() else onClearAuditLogs() }
-                    ) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("Clear", color = ErrorRed, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
 
-            if (logSubTab == 0) {
+            else -> {
+                // EXECUTION LOGS & CONSOLE TAB
+                if (logs.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = onClearLogs) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Clear Logs", color = ErrorRed)
+                            }
+                        }
+                    }
+                }
+
                 if (logs.isEmpty()) {
                     item {
                         Card(
@@ -1831,7 +1797,7 @@ fun AppScriptsStudioContent(
                                 )
                                 Text("No script executions yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = "Tap 'Run' or the Debug icon on any extension, or trigger an app event.",
+                                    text = "Tap 'Run Now', click an injected UI button, or trigger a custom rule to view JS console output and execution logs.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1840,344 +1806,56 @@ fun AppScriptsStudioContent(
                     }
                 } else {
                     items(logs, key = { it.id }) { log ->
-                        var expanded by remember(log.id) { mutableStateOf(false) }
                         Card(
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(1.dp, ecColors.cardBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { if (log.stepRecords.isNotEmpty()) expanded = !expanded }
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (log.success) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = if (log.success) SuccessGreen else ErrorRed,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = "${log.scriptName} • ${log.triggerLabel}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = log.summary,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = buildString {
-                                                append(timeFmt.format(Date(log.timestampMillis)))
-                                                if (log.durationMs > 0L) append(" • ${log.durationMs}ms")
-                                                if (log.stepRecords.isNotEmpty()) {
-                                                    append(" • ${log.stepRecords.size} step(s)")
-                                                    append(if (expanded) " ▲" else " ▼")
-                                                }
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                        )
-                                    }
-                                }
-                                if (expanded && log.stepRecords.isNotEmpty()) {
-                                    HorizontalDivider(color = ecColors.cardBorderSoft)
-                                    log.stepRecords.forEach { rec ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "#${rec.stepIndex + 1} ${rec.actionType} [${rec.status}] (${rec.durationMs}ms)",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = when (rec.status) {
-                                                        "OK" -> SuccessGreen
-                                                        "SKIPPED" -> BurnishedGold
-                                                        else -> ErrorRed
-                                                    }
-                                                )
-                                                if (rec.outputSummary.isNotBlank()) {
-                                                    Text(
-                                                        text = rec.outputSummary,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                                if (!rec.errorDetail.isNullOrBlank()) {
-                                                    Text(
-                                                        text = "Error: ${rec.errorDetail}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = ErrorRed
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Security Audit Log
-                if (auditLogs.isEmpty()) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, ecColors.cardBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Filled.Security, contentDescription = null, tint = RoyalBlue.copy(alpha = 0.6f), modifier = Modifier.size(36.dp))
-                                Text("No security audit events yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = "Permission grants, revocations, OCR runs, input writes, and blocked actions are recorded here.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Icon(
+                                    imageVector = if (log.success) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = if (log.success) SuccessGreen else ErrorRed,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            }
-                        }
-                    }
-                } else {
-                    items(auditLogs, key = { it.id }) { entry ->
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, if (entry.allowed) ecColors.cardBorder else ErrorRed.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = "${entry.category} • ${entry.action}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (entry.allowed) RoyalBlue else ErrorRed
+                                        text = "${log.scriptName} • ${log.triggerLabel}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (entry.allowed) SuccessGreen.copy(alpha = 0.14f) else ErrorRed.copy(alpha = 0.14f)
-                                    ) {
-                                        Text(
-                                            text = if (entry.allowed) "ALLOWED" else "BLOCKED",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (entry.allowed) SuccessGreen else ErrorRed,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "${entry.scriptName}: ${entry.detail}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = timeFmt.format(Date(entry.timestampMillis)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            // DEV TOOLS TAB: Backup/Restore, Event Listener Inspector, Recent Events, Safety Boundaries
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, ecColors.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Backup & Restore All Extensions",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "Export all ${scripts.size} installed extensions (v2 JSON bundle) or restore a previously saved backup.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val bundle = onExportBackupJson()
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("eCourts Extensions Backup", bundle))
-                                    onNotify("Copied backup JSON (${scripts.size} extensions) to clipboard.")
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy Backup", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    restoreBackupText = ""
-                                    showRestoreBackupDialog = true
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Restore JSON", maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Event Listener Inspector
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, ecColors.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Registered Event Listeners (${registeredListeners.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        if (registeredListeners.isEmpty()) {
-                            Text(
-                                text = "No enabled extensions are currently listening to lifecycle events.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            registeredListeners.forEach { listener ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = ecColors.iceSurface.copy(alpha = 0.65f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                                        Text(
-                                            text = "${listener.trigger.name} • P${listener.priority} → ${listener.scriptName}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = RoyalBlue
-                                        )
-                                        if (listener.conditionExpression.isNotBlank()) {
+                                    Text(
+                                        text = log.summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (log.consoleOutput.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFF0B132B),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
                                             Text(
-                                                text = "Filter: ${listener.conditionExpression}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = log.consoleOutput,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = CyanHighlight,
+                                                modifier = Modifier.padding(8.dp)
                                             )
                                         }
                                     }
+                                    Text(
+                                        text = timeFmt.format(Date(log.timestampMillis)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            // Recent Observed Events
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, ecColors.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Recent Observed App Events (${recentEvents.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        if (recentEvents.isEmpty()) {
-                            Text(
-                                text = "Events will appear here as you switch tabs, search cases, load cause lists, or interact with AI.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            recentEvents.take(15).forEach { ev ->
-                                Text(
-                                    text = "• ${ev.type.name} (${timeFmt.format(Date(ev.timestampMillis))})",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Local OCR & Safety Boundaries Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Engine 2.0 Runtime & Safety Policies",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "• API Version: $EXTENSION_ENGINE_API_VERSION (Schema v$EXTENSION_SCHEMA_VERSION_CURRENT, v1 auto-migrated)\n• Local On-Device OCR: Google ML Kit Latin Text Recognition (authorized attached documents only)\n• Security Guard: Official eCourts CAPTCHA images & CAPTCHA inputs are strictly blocked from OCR and automated input writes to preserve human verification.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 18.sp
-                        )
                     }
                 }
             }
@@ -2187,6 +1865,9 @@ fun AppScriptsStudioContent(
     if (showCreateDialog || editingScript != null) {
         ScriptEditorDialog(
             initial = editingScript,
+            lastConsoleOutput = lastConsoleOutput,
+            isRunningTest = isRunningCustomScript,
+            onTestRunJs = onTestRunCustomJs,
             onDismiss = {
                 showCreateDialog = false
                 editingScript = null
@@ -2199,173 +1880,20 @@ fun AppScriptsStudioContent(
         )
     }
 
-    // Upgraded Import JSON Dialog with live schema validator + permission review
     if (showImportJsonDialog) {
-        val validation = remember(importJsonText, scripts) {
-            if (importJsonText.isBlank()) null else onValidateScriptJson(importJsonText)
-        }
-        if (validation != null && validation.isValid && importJsonText != lastValidatedJson) {
-            lastValidatedJson = importJsonText
-            importSelectedPermissions = validation.parsedScript?.grantedPermissions.orEmpty()
-        }
         AlertDialog(
             onDismissRequest = { showImportJsonDialog = false },
-            title = { Text("Import & Validate Extension JSON", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("Import App Script JSON", fontWeight = FontWeight.ExtraBold) },
             text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Supports Engine 2.0 (v2) and legacy v1 JSON scripts. Validation and permission review run before installation.",
+                        text = "Paste an eCourts AI extension script JSON object below to install it.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = importJsonText,
                         onValueChange = { importJsonText = it },
-                        placeholder = { Text("{\"schemaVersion\": 2, \"name\": \"...\", \"trigger\": \"MANUAL_QUICK_BUTTON\", \"actions\": [...]}") },
-                        minLines = 5,
-                        maxLines = 10,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (validation != null) {
-                        if (validation.errors.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = ErrorRed.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.5f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("Validation Errors", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = ErrorRed)
-                                    validation.errors.forEach { err ->
-                                        Text("• $err", style = MaterialTheme.typography.labelSmall, color = ErrorRed)
-                                    }
-                                }
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = SuccessGreen.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Valid JSON (schema v${validation.detectedSchemaVersion} → v$EXTENSION_SCHEMA_VERSION_CURRENT) • ${validation.parsedScript?.name.orEmpty()}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SuccessGreen,
-                                    modifier = Modifier.padding(8.dp)
-                                )
-                            }
-                        }
-                        if (validation.warnings.isNotEmpty()) {
-                            validation.warnings.forEach { warn ->
-                                Text("⚠ $warn", style = MaterialTheme.typography.labelSmall, color = BurnishedGold)
-                            }
-                        }
-                        if (validation.isValid && validation.requiredPermissions.isNotEmpty()) {
-                            Text(
-                                text = "Review & Grant Permissions:",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            validation.requiredPermissions.forEach { perm ->
-                                val checked = perm in importSelectedPermissions
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            importSelectedPermissions = if (checked) {
-                                                importSelectedPermissions - perm
-                                            } else {
-                                                importSelectedPermissions + perm
-                                            }
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = checked,
-                                        onCheckedChange = { isChecked ->
-                                            importSelectedPermissions = if (isChecked) {
-                                                importSelectedPermissions + perm
-                                            } else {
-                                                importSelectedPermissions - perm
-                                            }
-                                        }
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (perm.isSensitive) "${perm.label} (Sensitive)" else perm.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (perm.isSensitive) BurnishedGold else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = perm.description,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onImportScriptJsonWithPermissions(importJsonText, importSelectedPermissions)
-                        showImportJsonDialog = false
-                    },
-                    enabled = validation?.isValid == true
-                ) {
-                    Text("Install Script")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportJsonDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    // Per-Script Permission Manager Dialog
-    if (permissionScript != null) {
-        ExtensionPermissionsDialog(
-            script = permissionScript,
-            onDismiss = { permissionScriptId = null },
-            onTogglePermission = { perm, granted ->
-                onTogglePermission(permissionScript.id, perm, granted)
-            },
-            onGrantAll = { onGrantAllPermissions(permissionScript.id) },
-            onRevokeAll = { onRevokeAllPermissions(permissionScript.id) }
-        )
-    }
-
-    // Workflow Debugger Dialog
-    if (lastDebugResult != null) {
-        WorkflowDebuggerDialog(
-            result = lastDebugResult,
-            onDismiss = onClearDebugResult
-        )
-    }
-
-    // Restore Extensions Backup Dialog
-    if (showRestoreBackupDialog) {
-        AlertDialog(
-            onDismissRequest = { showRestoreBackupDialog = false },
-            title = { Text("Restore Extensions Backup", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Paste an exported eCourts Extensions Backup JSON bundle (or JSON array of scripts) below.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = restoreBackupText,
-                        onValueChange = { restoreBackupText = it },
+                        placeholder = { Text("{\"name\": \"...\", \"trigger\": \"MANUAL_QUICK_BUTTON\", \"customCode\": \"...\"}") },
                         minLines = 6,
                         maxLines = 12,
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -2376,323 +1904,119 @@ fun AppScriptsStudioContent(
             confirmButton = {
                 Button(
                     onClick = {
-                        onRestoreBackupJson(restoreBackupText)
-                        showRestoreBackupDialog = false
+                        onImportScriptJson(importJsonText)
+                        showImportJsonDialog = false
                     },
-                    enabled = restoreBackupText.isNotBlank()
+                    enabled = importJsonText.isNotBlank()
                 ) {
-                    Text("Restore")
+                    Text("Install Script")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRestoreBackupDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showImportJsonDialog = false }) { Text("Cancel") }
             }
         )
     }
-
-    if (showScreenInspectorDialog) {
-        AlertDialog(
-            onDismissRequest = { showScreenInspectorDialog = false },
-            title = { Text("Live Screen Inspector", fontWeight = FontWeight.ExtraBold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Screen: ${screenSnapshot.activeScreenName} (${screenSnapshot.activeTabName})",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = RoyalBlue
-                    )
-                    Text(
-                        text = "Detected CNRs (${screenSnapshot.cnrNumbers.size}): ${screenSnapshot.cnrNumbers.joinToString(", ").ifBlank { "None" }}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "Case Numbers (${screenSnapshot.caseNumbers.size}): ${screenSnapshot.caseNumbers.joinToString(", ").ifBlank { "None" }}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "Dates (${screenSnapshot.dates.size}): ${screenSnapshot.dates.joinToString(", ").ifBlank { "None" }}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    HorizontalDivider()
-                    Text(
-                        text = "Readable Screen Text Preview:",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = screenSnapshot.visibleText.take(900).ifBlank { "No text captured yet." },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onInspectLiveScreen()
-                    onNotify("Refreshed live screen snapshot.")
-                }) {
-                    Text("Refresh Scan")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showScreenInspectorDialog = false }) { Text("Close") }
-            }
-        )
-    }
-}
-
-@Composable
-private fun ExtensionPermissionsDialog(
-    script: AppExtensionScript,
-    onDismiss: () -> Unit,
-    onTogglePermission: (ExtensionPermission, Boolean) -> Unit,
-    onGrantAll: () -> Unit,
-    onRevokeAll: () -> Unit
-) {
-    val required = remember(script) { script.requiredPermissions() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("Extension Permissions", fontWeight = FontWeight.ExtraBold)
-                Text(
-                    text = script.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (required.isEmpty()) {
-                    Text("This extension requires no special capabilities.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    required.forEach { perm ->
-                        val isGranted = perm in script.grantedPermissions
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = if (perm.isSensitive) "${perm.label} (Sensitive)" else perm.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (perm.isSensitive) BurnishedGold else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = perm.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = isGranted,
-                                onCheckedChange = { onTogglePermission(perm, it) }
-                            )
-                        }
-                        HorizontalDivider()
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onGrantAll,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Grant All", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onRevokeAll,
-                            border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Revoke All", color = ErrorRed, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss) { Text("Done") }
-        }
-    )
-}
-
-@Composable
-private fun WorkflowDebuggerDialog(
-    result: WorkflowExecutionResult,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("Workflow Debugger", fontWeight = FontWeight.ExtraBold)
-                Text(
-                    text = "${result.scriptName} • ${if (result.success) "SUCCESS" else if (result.cancelled) "CANCELLED" else "FAILED"} (${result.durationMs}ms)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (result.success) SuccessGreen else ErrorRed,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(text = result.summary, style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider()
-                Text("Step-by-Step Execution (${result.stepRecords.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                result.stepRecords.forEach { rec ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = LocalECourtsColors.current.iceSurface.copy(alpha = 0.7f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "#${rec.stepIndex + 1} ${rec.actionType} • ${rec.status} • ${rec.durationMs}ms",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = when (rec.status) {
-                                    "OK" -> SuccessGreen
-                                    "SKIPPED" -> BurnishedGold
-                                    else -> ErrorRed
-                                }
-                            )
-                            if (rec.outputSummary.isNotBlank()) {
-                                Text(
-                                    text = rec.outputSummary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            if (!rec.errorDetail.isNullOrBlank()) {
-                                Text(
-                                    text = "Error: ${rec.errorDetail}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ErrorRed
-                                )
-                            }
-                        }
-                    }
-                }
-                if (result.finalVariables.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text("Captured Variables", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    result.finalVariables.entries
-                        .filter { it.key in setOf("ocr_result", "ocr_confidence", "screen_selected", "screen_cnrs", "screen_cases", "last_error", "image_handle") }
-                        .forEach { (k, v) ->
-                            if (v.isNotBlank()) {
-                                Text(
-                                    text = "$k = ${v.take(140)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
-                                )
-                            }
-                        }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss) { Text("Close") }
-        }
-    )
-}
-
-@Composable
-fun ExtensionConfirmationDialog(
-    request: PendingExtensionConfirmation,
-    onApprove: (String) -> Unit,
-    onDecline: () -> Unit
-) {
-    var editedText by remember(request.requestId) { mutableStateOf(request.editableValue) }
-    AlertDialog(
-        onDismissRequest = onDecline,
-        title = {
-            Column {
-                Text(request.title, fontWeight = FontWeight.ExtraBold)
-                Text(
-                    text = "Requested by extension: ${request.scriptName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RoyalBlue
-                )
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(text = request.message, style = MaterialTheme.typography.bodySmall)
-                if (request.allowEditing) {
-                    OutlinedTextField(
-                        value = editedText,
-                        onValueChange = { editedText = it },
-                        label = { Text(request.targetInputLabel ?: "Suggested Value") },
-                        singleLine = false,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onApprove(editedText) },
-                colors = ButtonDefaults.buttonColors(containerColor = DeepJudicialNavy, contentColor = PureWhite)
-            ) {
-                Text("Approve", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDecline) {
-                Text("Decline")
-            }
-        }
-    )
 }
 
 @Composable
 private fun ScriptEditorDialog(
     initial: AppExtensionScript?,
+    lastConsoleOutput: String,
+    isRunningTest: Boolean,
+    onTestRunJs: (code: String, name: String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (AppExtensionScript) -> Unit
 ) {
-    var modeTab by remember { mutableStateOf(0) } // 0 = Visual Builder, 1 = Custom Code, 2 = Raw JSON
+    // 0 = Triggers & Rules, 1 = Custom JS Code, 2 = UI Buttons & Steps, 3 = Raw JSON
+    var modeTab by remember { mutableStateOf(0) }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
     var trigger by remember { mutableStateOf(initial?.trigger ?: ScriptTriggerEvent.MANUAL_QUICK_BUTTON) }
-    var conditionExpression by remember { mutableStateOf(initial?.conditionExpression.orEmpty()) }
+    var targetScreen by remember { mutableStateOf(initial?.triggerCondition?.targetScreen ?: ScriptUiTarget.ALL_SCREENS) }
+    var textContains by remember { mutableStateOf(initial?.triggerCondition?.textContains.orEmpty()) }
+    var regexPattern by remember { mutableStateOf(initial?.triggerCondition?.regexPattern.orEmpty()) }
+    var fieldPath by remember { mutableStateOf(initial?.triggerCondition?.fieldPath.orEmpty()) }
+    var fieldEquals by remember { mutableStateOf(initial?.triggerCondition?.fieldEquals.orEmpty()) }
+    var intervalSecondsText by remember {
+        mutableStateOf(initial?.triggerCondition?.intervalSeconds?.takeIf { it > 0 }?.toString().orEmpty())
+    }
+    var cooldownSecondsText by remember {
+        mutableStateOf((initial?.triggerCondition?.cooldownSeconds ?: 5).toString())
+    }
     var customCode by remember { mutableStateOf(initial?.customCode.orEmpty()) }
-    val steps = remember {
-        mutableStateListOf<ScriptActionStep>().apply {
-            if (initial != null && initial.actions.isNotEmpty()) {
-                addAll(initial.actions)
-            } else {
-                add(ScriptActionStep(type = ScriptActionType.RUN_AI_PROMPT, param1 = ""))
-            }
+
+    val uiButtons = remember {
+        mutableStateListOf<ScriptUiButtonConfig>().apply {
+            if (initial != null) addAll(initial.uiButtons)
         }
     }
-    var rawJson by remember {
-        mutableStateOf(
-            (initial ?: AppExtensionScript(
-                name = "My Custom Extension",
-                description = "Runs a custom AI task or app automation.",
-                trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
-                actions = listOf(ScriptActionStep(ScriptActionType.RUN_AI_PROMPT, "Summarize my hearings for {{today}}"))
-            )).toJsonObject().toString(2)
+    val steps = remember {
+        mutableStateListOf<ScriptActionStep>().apply {
+            if (initial != null) addAll(initial.actions)
+        }
+    }
+
+    fun buildCurrentScript(): AppExtensionScript {
+        val resolvedId = initial?.id ?: UUID.randomUUID().toString()
+        val cond = ScriptTriggerCondition(
+            targetScreen = targetScreen,
+            textContains = textContains.trim(),
+            regexPattern = regexPattern.trim(),
+            fieldPath = fieldPath.trim(),
+            fieldEquals = fieldEquals.trim(),
+            intervalSeconds = intervalSecondsText.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+            cooldownSeconds = cooldownSecondsText.toIntOrNull()?.coerceIn(0, 3600) ?: 5
+        )
+        return AppExtensionScript(
+            id = resolvedId,
+            name = name.trim().ifBlank { "Custom App Script" },
+            description = description.trim().ifBlank { "Custom automation extension." },
+            trigger = trigger,
+            triggerCondition = cond,
+            customCode = customCode,
+            uiButtons = uiButtons.map { it.copy(scriptId = resolvedId) },
+            actions = steps.toList(),
+            scriptStorageJson = initial?.scriptStorageJson ?: "{}",
+            enabled = initial?.enabled ?: true,
+            isBuiltIn = initial?.isBuiltIn ?: false,
+            iconTag = initial?.iconTag ?: if (customCode.isNotBlank()) "code" else "bolt",
+            runCount = initial?.runCount ?: 0,
+            lastRunAtMillis = initial?.lastRunAtMillis
         )
     }
+
+    var rawJson by remember { mutableStateOf(buildCurrentScript().toJsonObject().toString(2)) }
     var jsonError by remember { mutableStateOf<String?>(null) }
+
+    fun syncFromRawJsonIfNeeded(): Boolean {
+        if (modeTab != 3) return true
+        return parseAppExtensionScriptJson(rawJson).fold(
+            onSuccess = { parsed ->
+                name = parsed.name
+                description = parsed.description
+                trigger = parsed.trigger
+                targetScreen = parsed.triggerCondition.targetScreen
+                textContains = parsed.triggerCondition.textContains
+                regexPattern = parsed.triggerCondition.regexPattern
+                fieldPath = parsed.triggerCondition.fieldPath
+                fieldEquals = parsed.triggerCondition.fieldEquals
+                intervalSecondsText = parsed.triggerCondition.intervalSeconds.takeIf { it > 0 }?.toString().orEmpty()
+                cooldownSecondsText = parsed.triggerCondition.cooldownSeconds.toString()
+                customCode = parsed.customCode
+                uiButtons.clear()
+                uiButtons.addAll(parsed.uiButtons)
+                steps.clear()
+                steps.addAll(parsed.actions)
+                jsonError = null
+                true
+            },
+            onFailure = { err ->
+                jsonError = err.localizedMessage ?: "Invalid JSON"
+                false
+            }
+        )
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2702,8 +2026,8 @@ private fun ScriptEditorDialog(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .padding(vertical = 18.dp)
+                .fillMaxWidth(0.96f)
+                .padding(vertical = 14.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -2717,77 +2041,35 @@ private fun ScriptEditorDialog(
                     fontWeight = FontWeight.ExtraBold
                 )
 
-                // Visual Builder vs Custom Code vs Raw JSON tabs
+                // 4-Tab Editor Switcher
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     MemoryFilterChip(
-                        label = "Visual Builder",
+                        label = "Triggers & Rules",
                         selected = modeTab == 0,
-                        onClick = {
-                            if (modeTab == 2) {
-                                parseAppExtensionScriptJson(rawJson).onSuccess { parsed ->
-                                    name = parsed.name
-                                    description = parsed.description
-                                    trigger = parsed.trigger
-                                    conditionExpression = parsed.conditionExpression
-                                    customCode = parsed.customCode
-                                    steps.clear()
-                                    steps.addAll(parsed.actions)
-                                    jsonError = null
-                                    modeTab = 0
-                                }.onFailure { err ->
-                                    jsonError = err.localizedMessage ?: "Invalid JSON"
-                                }
-                            } else {
-                                modeTab = 0
-                            }
-                        }
+                        onClick = { if (syncFromRawJsonIfNeeded()) modeTab = 0 }
                     )
                     MemoryFilterChip(
-                        label = "Custom Code",
+                        label = "JS Code",
                         selected = modeTab == 1,
-                        onClick = {
-                            if (modeTab == 2) {
-                                parseAppExtensionScriptJson(rawJson).onSuccess { parsed ->
-                                    name = parsed.name
-                                    description = parsed.description
-                                    trigger = parsed.trigger
-                                    conditionExpression = parsed.conditionExpression
-                                    customCode = parsed.customCode
-                                    steps.clear()
-                                    steps.addAll(parsed.actions)
-                                    jsonError = null
-                                    modeTab = 1
-                                }.onFailure { err ->
-                                    jsonError = err.localizedMessage ?: "Invalid JSON"
-                                }
-                            } else {
-                                modeTab = 1
-                            }
-                        }
+                        onClick = { if (syncFromRawJsonIfNeeded()) modeTab = 1 }
+                    )
+                    MemoryFilterChip(
+                        label = "UI Buttons & Steps",
+                        selected = modeTab == 2,
+                        onClick = { if (syncFromRawJsonIfNeeded()) modeTab = 2 }
                     )
                     MemoryFilterChip(
                         label = "Raw JSON",
-                        selected = modeTab == 2,
+                        selected = modeTab == 3,
                         onClick = {
-                            val current = AppExtensionScript(
-                                id = initial?.id ?: UUID.randomUUID().toString(),
-                                name = name.ifBlank { "Custom App Script" },
-                                description = description.ifBlank { "Custom automation script." },
-                                trigger = trigger,
-                                conditionExpression = conditionExpression.trim(),
-                                customCode = customCode.trim(),
-                                actions = steps.toList(),
-                                enabled = initial?.enabled ?: true,
-                                isBuiltIn = initial?.isBuiltIn ?: false
-                            )
-                            rawJson = current.toJsonObject().toString(2)
+                            rawJson = buildCurrentScript().toJsonObject().toString(2)
                             jsonError = null
-                            modeTab = 2
+                            modeTab = 3
                         }
                     )
                 }
@@ -2798,98 +2080,421 @@ private fun ScriptEditorDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (modeTab == 0) {
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            label = { Text("Extension Name") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = description,
-                            onValueChange = { description = it },
-                            label = { Text("What does this script do?") },
-                            maxLines = 3,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "Trigger Event",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ScriptTriggerEvent.entries.forEach { ev ->
-                                MemoryFilterChip(
-                                    label = ev.badge,
-                                    selected = trigger == ev,
-                                    onClick = { trigger = ev }
+                    when (modeTab) {
+                        0 -> {
+                            // TRIGGERS & CUSTOM CONDITIONS TAB
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                label = { Text("Extension Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = description,
+                                onValueChange = { description = it },
+                                label = { Text("Description") },
+                                maxLines = 2,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Text(
+                                text = "Trigger Event",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ScriptTriggerEvent.entries.forEach { ev ->
+                                    MemoryFilterChip(
+                                        label = ev.badge,
+                                        selected = trigger == ev,
+                                        onClick = { trigger = ev }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = trigger.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            HorizontalDivider()
+                            Text(
+                                text = "Custom Automatic Trigger Rules (Optional)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
+                            )
+                            Text(
+                                text = "Restrict when this script fires automatically based on the active screen, visible text, regex match, or field selector.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Text(
+                                text = "Target Screen",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ScriptUiTarget.entries.forEach { scr ->
+                                    MemoryFilterChip(
+                                        label = scr.label,
+                                        selected = targetScreen == scr,
+                                        onClick = { targetScreen = scr }
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = textContains,
+                                onValueChange = { textContains = it },
+                                label = { Text("Screen Text Contains (e.g. Bail, Urgent, Stay)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = regexPattern,
+                                onValueChange = { regexPattern = it },
+                                label = { Text("Screen Regex Pattern (e.g. [A-Z]{4}[0-9]{12})") },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = fieldPath,
+                                    onValueChange = { fieldPath = it },
+                                    label = { Text("Field Selector") },
+                                    placeholder = { Text("activeCase.stage") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = fieldEquals,
+                                    onValueChange = { fieldEquals = it },
+                                    label = { Text("Matches Value") },
+                                    placeholder = { Text("Arguments") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (trigger == ScriptTriggerEvent.ON_INTERVAL_TIMER) {
+                                    OutlinedTextField(
+                                        value = intervalSecondsText,
+                                        onValueChange = { intervalSecondsText = it.filter { ch -> ch.isDigit() } },
+                                        label = { Text("Interval (sec, min 15)") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = cooldownSecondsText,
+                                    onValueChange = { cooldownSecondsText = it.filter { ch -> ch.isDigit() } },
+                                    label = { Text("Cooldown (sec)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
-                        Text(
-                            text = trigger.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = conditionExpression,
-                            onValueChange = { conditionExpression = it },
-                            label = { Text("Auto-Trigger Condition (optional)") },
-                            placeholder = { Text("e.g. screen contains 'Bail'  OR  tab == 'CAUSE_LIST'") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
 
-                        HorizontalDivider()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        1 -> {
+                            // CUSTOM JAVASCRIPT CODE TAB
                             Text(
-                                text = "Action Steps (${steps.size})",
+                                text = "Sandboxed JavaScript Editor",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
                             )
-                            TextButton(
-                                onClick = {
-                                    steps.add(ScriptActionStep(type = ScriptActionType.SHOW_ALERT_BANNER, param1 = ""))
-                                }
+                            Text(
+                                text = "Tap a snippet below to insert Screen Reader, UI Button, Clipboard, AI, or Storage APIs.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            val snippets = listOf(
+                                "Select CNRs" to "const cnrs = screen.select(\"regex:[A-Z]{4}[0-9]{12}\");\nconsole.log(\"CNRs:\", cnrs);\n",
+                                "Read Screen" to "const text = screen.getText();\nui.showResult(\"Screen Text\", text);\n",
+                                "Add Button" to "ui.addButton({ id: \"my_btn\", label: \"Quick Copy\", icon: \"copy\", screen: \"ALL_SCREENS\", slot: \"TOP_RIBBON\", color: \"#0EA5E9\", code: \"clipboard.copy(screen.getText()); ui.toast('Copied screen!');\" });\n",
+                                "Copy Data" to "const cases = screen.select(\"causeList.entries[*].caseNumber\");\nclipboard.copy((cases || []).join(\"\\n\"));\nui.toast(\"Copied \" + (cases ? cases.length : 0) + \" cases\");\n",
+                                "Ask AI" to "app.askAi(\"Summarize this active screen:\\n\" + screen.getText());\n",
+                                "Storage" to "const count = (storage.get(\"runs\", 0) || 0) + 1;\nstorage.set(\"runs\", count);\nconsole.log(\"Run #\" + count);\n"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Add Step")
+                                snippets.forEach { (label, snippet) ->
+                                    MemoryFilterChip(
+                                        label = "+ $label",
+                                        selected = false,
+                                        onClick = {
+                                            customCode = if (customCode.isBlank()) snippet else "$customCode\n$snippet"
+                                        }
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = customCode,
+                                onValueChange = { customCode = it },
+                                placeholder = {
+                                    Text("// Write JavaScript here\nconst state = screen.getState();\nconsole.log(state.activeScreen);")
+                                },
+                                minLines = 9,
+                                maxLines = 16,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 18.sp
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = { onTestRunJs(customCode, name.ifBlank { "Test Script" }) },
+                                    enabled = customCode.isNotBlank() && !isRunningTest,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldGrant,
+                                        contentColor = PureWhite
+                                    ),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    if (isRunningTest) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                            color = PureWhite
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Running…", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Test Run JS", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (customCode.isNotBlank()) {
+                                    TextButton(onClick = { customCode = "" }) {
+                                        Text("Clear Code", color = ErrorRed)
+                                    }
+                                }
+                            }
+
+                            if (lastConsoleOutput.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF0B132B),
+                                    border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = lastConsoleOutput,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            lineHeight = 16.sp
+                                        ),
+                                        color = CyanHighlight,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
                             }
                         }
 
-                        steps.forEachIndexed { idx, step ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = LocalECourtsColors.current.iceSurface.copy(alpha = 0.6f),
-                                border = BorderStroke(1.dp, LocalECourtsColors.current.cardBorder),
-                                modifier = Modifier.fillMaxWidth()
+                        2 -> {
+                            // UI BUTTONS & VISUAL ACTION STEPS TAB
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Step ${idx + 1}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = RoyalBlue
+                                Text(
+                                    text = "Custom UI Buttons (${uiButtons.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RoyalBlue
+                                )
+                                TextButton(
+                                    onClick = {
+                                        uiButtons.add(
+                                            ScriptUiButtonConfig(
+                                                label = name.ifBlank { "My Button" }.take(20),
+                                                iconTag = "bolt",
+                                                targetScreen = ScriptUiTarget.ALL_SCREENS,
+                                                slot = ScriptUiButtonSlot.TOP_RIBBON,
+                                                accentHex = "#1D4ED8"
+                                            )
                                         )
-                                        if (steps.size > 1) {
+                                    }
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add Button")
+                                }
+                            }
+
+                            if (uiButtons.isEmpty()) {
+                                Text(
+                                    text = "No UI buttons attached yet. Add a button to inject a 1-tap action right onto Case Status, Cause List, My Cases, Case History, or AI screens.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                uiButtons.forEachIndexed { bIdx, btn ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = LocalECourtsColors.current.iceSurface.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, LocalECourtsColors.current.cardBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "UI Button ${bIdx + 1}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = RoyalBlue
+                                                )
+                                                IconButton(
+                                                    onClick = { uiButtons.removeAt(bIdx) },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove button", tint = ErrorRed, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                            OutlinedTextField(
+                                                value = btn.label,
+                                                onValueChange = { uiButtons[bIdx] = btn.copy(label = it.take(28)) },
+                                                label = { Text("Button Label") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                ScriptUiTarget.entries.forEach { scr ->
+                                                    MemoryFilterChip(
+                                                        label = scr.label,
+                                                        selected = btn.targetScreen == scr,
+                                                        onClick = { uiButtons[bIdx] = btn.copy(targetScreen = scr) }
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                ScriptUiButtonSlot.entries.forEach { sl ->
+                                                    MemoryFilterChip(
+                                                        label = sl.label,
+                                                        selected = btn.slot == sl,
+                                                        onClick = { uiButtons[bIdx] = btn.copy(slot = sl) }
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf("bolt", "copy", "search", "code", "radar", "eye", "alarm", "star").forEach { ic ->
+                                                    MemoryFilterChip(
+                                                        label = ic,
+                                                        selected = btn.iconTag == ic,
+                                                        onClick = { uiButtons[bIdx] = btn.copy(iconTag = ic) }
+                                                    )
+                                                }
+                                            }
+                                            OutlinedTextField(
+                                                value = btn.onClickCode,
+                                                onValueChange = { uiButtons[bIdx] = btn.copy(onClickCode = it) },
+                                                label = { Text("Optional On-Tap JS (blank = runs parent script)") },
+                                                minLines = 1,
+                                                maxLines = 4,
+                                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Visual Action Steps (${steps.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                TextButton(
+                                    onClick = {
+                                        steps.add(ScriptActionStep(type = ScriptActionType.EXTRACT_SCREEN_INFO, param1 = "regex:[A-Z]{4}[0-9]{12}", param2 = "SHOW"))
+                                    }
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("Add Step")
+                                }
+                            }
+
+                            steps.forEachIndexed { idx, step ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = LocalECourtsColors.current.iceSurface.copy(alpha = 0.6f),
+                                    border = BorderStroke(1.dp, LocalECourtsColors.current.cardBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Step ${idx + 1}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = RoyalBlue
+                                            )
                                             IconButton(
                                                 onClick = { steps.removeAt(idx) },
                                                 modifier = Modifier.size(28.dp)
@@ -2897,118 +2502,71 @@ private fun ScriptEditorDialog(
                                                 Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove step", tint = ErrorRed, modifier = Modifier.size(16.dp))
                                             }
                                         }
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        ScriptActionType.entries.forEach { actionType ->
-                                            MemoryFilterChip(
-                                                label = actionType.label,
-                                                selected = step.type == actionType,
-                                                onClick = { steps[idx] = step.copy(type = actionType) }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            ScriptActionType.entries.forEach { actionType ->
+                                                MemoryFilterChip(
+                                                    label = actionType.label,
+                                                    selected = step.type == actionType,
+                                                    onClick = { steps[idx] = step.copy(type = actionType) }
+                                                )
+                                            }
+                                        }
+                                        OutlinedTextField(
+                                            value = step.param1,
+                                            onValueChange = { steps[idx] = step.copy(param1 = it) },
+                                            label = { Text(step.type.param1Hint, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                            minLines = 1,
+                                            maxLines = 4,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        if (step.type.param2Hint.isNotBlank()) {
+                                            OutlinedTextField(
+                                                value = step.param2,
+                                                onValueChange = { steps[idx] = step.copy(param2 = it) },
+                                                label = { Text(step.type.param2Hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
                                             )
                                         }
-                                    }
-                                    OutlinedTextField(
-                                        value = step.param1,
-                                        onValueChange = { steps[idx] = step.copy(param1 = it) },
-                                        label = { Text(step.type.param1Hint, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                        minLines = 1,
-                                        maxLines = 4,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (step.type.param2Hint.isNotBlank()) {
-                                        OutlinedTextField(
-                                            value = step.param2,
-                                            onValueChange = { steps[idx] = step.copy(param2 = it) },
-                                            label = { Text(step.type.param2Hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                    if (step.type.param3Hint.isNotBlank()) {
-                                        OutlinedTextField(
-                                            value = step.param3,
-                                            onValueChange = { steps[idx] = step.copy(param3 = it) },
-                                            label = { Text(step.type.param3Hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                        if (step.type.param3Hint.isNotBlank()) {
+                                            OutlinedTextField(
+                                                value = step.param3,
+                                                onValueChange = { steps[idx] = step.copy(param3 = it) },
+                                                label = { Text(step.type.param3Hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        Text(
-                            text = "Variables: {{today}}, {{court}}, {{screen_name}}, {{screen_selected}}, {{screen_cnrs}}, {{screen_cases}}, {{screen_dates}}, {{screen_ocr_text}}, {{ocr_result}}, {{ocr_confidence}}, {{clipboard_text}}, {{saved_count}}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else if (modeTab == 1) {
-                        Text(
-                            text = "Write Custom Script Code (runs automatically on trigger or tap):",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                "Screen OCR" to "let txt = screen.ocr()\nclipboard.copy(txt, \"Screen OCR\")\ninput.paste(\"AI_PROMPT\")\nui.toast(\"Screen OCR pasted to AI input\")\n",
-                                "Paste Input" to "input.paste(\"CASE_STATUS_QUERY\")\nui.toast(\"Pasted clipboard into search\")\n",
-                                "Read CNRs" to "let cnrs = screen.select(\"CNR_NUMBERS\")\nclipboard.copy(cnrs)\ninput.set(\"CNR_INPUT\", cnrs, \"DIRECT\")\n",
-                                "Doc OCR" to "let text = ocr.recognize(\"LATEST_ATTACHMENT\")\nclipboard.copy(text)\nui.toast(\"OCR: \" + text)\n",
-                                "Add UI Button" to "ui.addButton(\"Quick Scan\", \"FLOATING_DOCK\", \"let c = screen.ocr(); clipboard.copy(c); ui.toast(c)\")\n",
-                                "If Match" to "if (contains(screen.read(), \"Bail\")) {\n  ui.toast(\"Bail case detected on screen!\")\n}\n",
-                                "Ask AI" to "ai.ask(\"Analyze these screen items: \" + screen.select(\"CASE_NUMBERS\"))\n"
-                            ).forEach { (chipLabel, snippet) ->
-                                MemoryFilterChip(
-                                    label = "+ $chipLabel",
-                                    selected = false,
-                                    onClick = { customCode = (customCode + "\n" + snippet).trimStart() }
+                        else -> {
+                            // RAW JSON TAB
+                            OutlinedTextField(
+                                value = rawJson,
+                                onValueChange = {
+                                    rawJson = it
+                                    jsonError = null
+                                },
+                                minLines = 12,
+                                maxLines = 18,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (!jsonError.isNullOrBlank()) {
+                                Text(
+                                    text = "JSON Error: $jsonError",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ErrorRed
                                 )
                             }
-                        }
-                        OutlinedTextField(
-                            value = customCode,
-                            onValueChange = { customCode = it },
-                            placeholder = {
-                                Text("let txt = screen.ocr()\nclipboard.copy(txt)\ninput.paste(\"AI_PROMPT\")\nui.toast(\"Captured & pasted\")")
-                            },
-                            minLines = 10,
-                            maxLines = 16,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "Supported commands: screen.ocr(), screen.select(...), screen.read(), screen.count(...), ocr.recognize(\"SCREEN_VIEW\"|\"LATEST_ATTACHMENT\"), ocr.confidence(), clipboard.copy(text), clipboard.read(), input.paste(field), input.set(field, val, \"DIRECT\"), log(msg), if (contains(a, b)) { ... }, ui.addButton(label, placement, code), ui.toast(msg), ai.ask(prompt), nav.go(tab), memory.save(k, v), reminder.add(title, date, time), setting.set(key, true/false)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = rawJson,
-                            onValueChange = {
-                                rawJson = it
-                                jsonError = null
-                            },
-                            minLines = 12,
-                            maxLines = 18,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (!jsonError.isNullOrBlank()) {
-                            Text(
-                                text = "JSON Error: $jsonError",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ErrorRed
-                            )
                         }
                     }
                 }
@@ -3022,102 +2580,20 @@ private fun ScriptEditorDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            if (modeTab == 2) {
+                            if (modeTab == 3) {
                                 parseAppExtensionScriptJson(rawJson).onSuccess { parsed ->
                                     onSave(parsed.copy(id = initial?.id ?: parsed.id))
                                 }.onFailure { err ->
                                     jsonError = err.localizedMessage ?: "Invalid JSON"
                                 }
                             } else {
-                                val base = initial ?: AppExtensionScript(
-                                    id = UUID.randomUUID().toString(),
-                                    name = name.trim().ifBlank { "Custom App Script" },
-                                    description = description.trim().ifBlank { "Custom automation extension." }
-                                )
-                                onSave(
-                                    base.copy(
-                                        name = name.trim().ifBlank { "Custom App Script" },
-                                        description = description.trim().ifBlank { "Custom automation extension." },
-                                        trigger = trigger,
-                                        conditionExpression = conditionExpression.trim(),
-                                        customCode = customCode.trim(),
-                                        actions = steps.toList()
-                                    )
-                                )
+                                onSave(buildCurrentScript())
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = DeepJudicialNavy, contentColor = PureWhite)
                     ) {
                         Text("Save Script", fontWeight = FontWeight.Bold)
                     }
-                }
-            }
-        }
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// 3B. DYNAMIC SCRIPT-INJECTED UI BUTTONS FLOATING DOCK
-// ═══════════════════════════════════════════════════════════════════════════════
-
-@Composable
-fun InjectedUiButtonsDock(
-    buttons: List<InjectedUiButton>,
-    onTriggerButton: (String) -> Unit,
-    onRemoveButton: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val dockButtons = remember(buttons) {
-        buttons.filter {
-            it.placement == DynamicUiButtonPlacement.FLOATING_DOCK ||
-                it.placement == DynamicUiButtonPlacement.SCREEN_HEADER
-        }
-    }
-    if (dockButtons.isEmpty()) return
-
-    LazyRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag("injected_ui_buttons_dock"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(dockButtons, key = { it.id }) { btn ->
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xEB071F52),
-                border = BorderStroke(1.2.dp, CyanHighlight.copy(alpha = 0.8f)),
-                shadowElevation = 6.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clickable { onTriggerButton(btn.id) }
-                        .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Bolt,
-                        contentDescription = null,
-                        tint = CyanHighlight,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = btn.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = PureWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Remove custom button",
-                        tint = PureWhite.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clickable { onRemoveButton(btn.id) }
-                    )
                 }
             }
         }

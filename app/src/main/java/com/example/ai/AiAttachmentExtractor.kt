@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -53,7 +55,7 @@ object AiAttachmentExtractor {
                 throw IllegalArgumentException("File \"$displayName\" is larger than 12 MB. Please select a smaller file.")
             }
 
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            val bytes = resolver.openInputStream(uri)?.use { readBoundedBytes(it, MAX_ATTACHMENT_BYTES) }
                 ?: throw IllegalStateException("Could not read \"$displayName\".")
 
             if (bytes.isEmpty()) {
@@ -146,6 +148,23 @@ object AiAttachmentExtractor {
                 renderedBitmaps = bitmaps
             )
         }
+    }
+
+    private fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                // Return an array of size maxBytes + 1 so caller emits the clean limit error without OOM
+                return ByteArray(maxBytes + 1)
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
     }
 
     fun formatFileSize(bytes: Long): String = when {

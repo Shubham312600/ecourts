@@ -540,17 +540,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     var found = findTargetPane();
                     var pane = found.pane || document;
                     var tabEl = found.tabEl;
-                    // Activate the tab pane visually WITHOUT firing tabEl.click() mid-submit
-                    // (clicking tabs on eCourts v6 can trigger an async CAPTCHA/dropdown reload that invalidates the user's typed CAPTCHA)
-                    if (pane && pane !== document && pane.classList && !pane.classList.contains('active')) {
-                        try {
-                            var allPanes = document.querySelectorAll('.tab-pane');
-                            for (var tp = 0; tp < allPanes.length; tp++) {
-                                allPanes[tp].classList.remove('active', 'show');
-                            }
-                            pane.classList.add('active', 'show');
-                            if (tabEl && tabEl.classList) tabEl.classList.add('active');
-                        } catch (ignore) {}
+                    // Only click the tab if it is NOT already active (avoid mid-submit token/CAPTCHA resets)
+                    if (tabEl && !tabEl.classList.contains('active')) {
+                        try { tabEl.click(); } catch (ignore) {}
                     }
 
                     // 1. Populate explicit official DOM inputs & selects inside active pane first, then document
@@ -644,16 +636,17 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         }
                     }
 
-                    // 5. Find explicit submit button/handler FIRST so we never accidentally click a Reset button
+                    // 5. Find the real submit button inside active pane FIRST, then explicit selectors / native functions
                     var chosenBtn = null;
-                    var btnSelectors = $submitBtnsJson;
-                    for (var b = 0; b < btnSelectors.length; b++) {
-                        var candidate = (pane !== document && pane.querySelector && pane.querySelector(btnSelectors[b])) ||
-                            document.querySelector(btnSelectors[b]);
-                        if (candidate) { chosenBtn = candidate; break; }
+                    if (pane !== document && pane.querySelector) {
+                        chosenBtn = pane.querySelector('button[onclick*="submit"], input[type="button"][onclick*="submit"], button.btn-primary, button[type="submit"]');
                     }
-                    if (!chosenBtn && pane !== document && pane.querySelector) {
-                        chosenBtn = pane.querySelector('button[onclick*="submit"], input[type="button"][onclick*="submit"], button[type="submit"]');
+                    if (!chosenBtn) {
+                        var btnSelectors = $submitBtnsJson;
+                        for (var b = 0; b < btnSelectors.length; b++) {
+                            var candidate = document.querySelector(btnSelectors[b]);
+                            if (candidate) { chosenBtn = candidate; break; }
+                        }
                     }
                     var chosenFn = null;
                     var nativeFns = $nativeFnsJson;
@@ -667,19 +660,6 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     if ((chosenBtn || chosenFn) && Array.isArray(window.__ecourtsCaptureQueue)) {
                         var prevTotalReq = (window.__ecourtsTotalRequests || 0);
                         var fallbackTriggered = false;
-                        function readRenderedResultsDom() {
-                            var resultIds = ['dispTable', 'res_party', 'showList1', 'showList2', 'showList', 'res_case', 'res_filing', 'res_fir', 'res_adv', 'res_act', 'res_casetype', 'res_caveat', 'history_cnr'];
-                            for (var ri = 0; ri < resultIds.length; ri++) {
-                                var rEl = document.getElementById(resultIds[ri]);
-                                if (rEl) {
-                                    var rHtml = rEl.innerHTML || '';
-                                    if (rHtml.length > 80 && (rHtml.toLowerCase().indexOf('viewhistory') !== -1 || rHtml.toLowerCase().indexOf('<tr') !== -1 || rHtml.toLowerCase().indexOf('case details') !== -1)) {
-                                        return rHtml;
-                                    }
-                                }
-                            }
-                            return '';
-                        }
                         function triggerFallbackIfNoNetwork() {
                             if (done || fallbackTriggered) return;
                             var modalMsg = readVisibleValidationModal();
@@ -689,23 +669,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             }
                             var nowReq = (window.__ecourtsTotalRequests || 0);
                             if (nowReq > prevTotalReq) {
-                                // A real XHR already left the browser; NEVER double-submit with a spent CAPTCHA!
-                                // Wait longer for slow eCourts servers and inspect DOM/modal if needed.
+                                // A real XHR fired; give it a moment more rather than double-submitting
                                 fallbackTriggered = true;
                                 setTimeout(function() {
-                                    if (done) return;
-                                    var lateModal = readVisibleValidationModal();
-                                    if (lateModal) {
-                                        finish({ ok: true, rawText: '', alertMessage: lateModal, viaNative: true });
-                                        return;
-                                    }
-                                    var domHtml = readRenderedResultsDom();
-                                    if (domHtml) {
-                                        finish({ ok: true, rawText: domHtml, viaNative: true });
-                                    } else {
-                                        finish({ ok: false, error: 'eCourts server took too long to respond. Please refresh CAPTCHA and try again.' });
-                                    }
-                                }, 9000);
+                                    if (!done) fallbackFetch(pane);
+                                }, 1800);
                                 return;
                             }
                             fallbackTriggered = true;
@@ -722,8 +690,20 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             }
                         };
 
-                        // Clear stale capture listeners before registering this submission
-                        window.__ecourtsCaptureQueue = [];
+                        function readRenderedResultsDom() {
+                            var resultIds = ['dispTable', 'res_party', 'showList1', 'showList2', 'showList', 'res_case', 'res_filing', 'res_fir', 'res_adv', 'res_act', 'res_casetype', 'res_caveat'];
+                            for (var ri = 0; ri < resultIds.length; ri++) {
+                                var rEl = document.getElementById(resultIds[ri]);
+                                if (rEl) {
+                                    var rHtml = rEl.innerHTML || '';
+                                    if (rHtml.length > 80 && (rHtml.toLowerCase().indexOf('viewhistory') !== -1 || rHtml.toLowerCase().indexOf('<tr') !== -1)) {
+                                        return rHtml;
+                                    }
+                                }
+                            }
+                            return '';
+                        }
+
                         window.__ecourtsCaptureQueue.push({
                             matchAny: [$safeMatch, 'casestatus/submit', 'submit'],
                             excludeSubstr: ['securimage', 'fill', 'set_data', 'captcha'],
@@ -735,9 +715,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                     lower.indexOf('viewhistory') !== -1 ||
                                     lower.indexOf('invalid') !== -1 ||
                                     lower.indexOf('errormsg') !== -1 ||
-                                    lower.indexOf('case details') !== -1 ||
-                                    lower.indexOf('record not found') !== -1 ||
-                                    lower.indexOf('no record') !== -1;
+                                    lower.indexOf('case details') !== -1;
                                 if (hasRowsOrError) {
                                     finish({ ok: true, rawText: txt, viaNative: true });
                                 } else {
@@ -1569,44 +1547,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
-                var origAlert = window.alert;
-                function restoreAlert() {
-                    try { window.alert = origAlert; } catch (ignore) {}
-                }
                 function finish(obj) {
                     if (done) return;
                     done = true;
-                    restoreAlert();
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
-                }
-                function readVisibleValidationModal() {
-                    var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
-                    for (var i = 0; i < ids.length; i++) {
-                        var el = document.getElementById(ids[i]);
-                        if (el && el.offsetParent !== null) {
-                            var txt = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
-                            if (txt.length > 3 && txt.length < 240) return txt;
-                        }
-                    }
-                    return '';
-                }
-                function readRenderedCnrDom() {
-                    var resultIds = ['history_cnr', 'cnr_res', 'res_cnr', 'cnrResults', 'caseHistoryDiv', 'showList'];
-                    for (var ri = 0; ri < resultIds.length; ri++) {
-                        var rEl = document.getElementById(resultIds[ri]);
-                        if (rEl) {
-                            var rHtml = rEl.innerHTML || '';
-                            var rLower = rHtml.toLowerCase();
-                            if (rHtml.length > 100 && (rLower.indexOf('case details') !== -1 || rLower.indexOf('petitioner') !== -1 || rLower.indexOf('<table') !== -1)) {
-                                return rHtml;
-                            }
-                        }
-                    }
-                    return '';
                 }
                 function fallbackFetch() {
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
@@ -1644,71 +1592,22 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
                     var canInvokeNative = (cinoInput && capInput && (searchBtn || typeof searchByCNR === 'function' || typeof funSearchCNR === 'function'));
                     if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
-                        var prevTotalReq = (window.__ecourtsTotalRequests || 0);
-                        var fallbackTriggered = false;
-                        function handleCnrTimeout() {
-                            if (done || fallbackTriggered) return;
-                            var modalMsg = readVisibleValidationModal();
-                            if (modalMsg) {
-                                finish({ ok: true, rawText: '', alertMessage: modalMsg, viaNative: true });
-                                return;
-                            }
-                            var nowReq = (window.__ecourtsTotalRequests || 0);
-                            if (nowReq > prevTotalReq) {
-                                // Native CNR request is already in flight — do NOT double-submit with a spent CAPTCHA!
-                                fallbackTriggered = true;
-                                setTimeout(function() {
-                                    if (done) return;
-                                    var lateModal = readVisibleValidationModal();
-                                    if (lateModal) {
-                                        finish({ ok: true, rawText: '', alertMessage: lateModal, viaNative: true });
-                                        return;
-                                    }
-                                    var domHtml = readRenderedCnrDom();
-                                    if (domHtml) {
-                                        finish({ ok: true, rawText: domHtml, viaNative: true });
-                                    } else {
-                                        finish({ ok: false, error: 'eCourts CNR server took too long to respond. Please refresh CAPTCHA and try again.' });
-                                    }
-                                }, 9000);
-                                return;
-                            }
-                            fallbackTriggered = true;
-                            fallbackFetch();
-                        }
-                        var fallbackTimer = setTimeout(handleCnrTimeout, 3600);
-                        window.alert = function(msg) {
-                            clearTimeout(fallbackTimer);
-                            var cleaned = String(msg || '').trim();
-                            if (cleaned) {
-                                finish({ ok: true, rawText: '', alertMessage: cleaned, viaNative: true });
-                            } else {
-                                handleCnrTimeout();
-                            }
-                        };
+                        var fallbackTimer = setTimeout(function() {
+                            if (!done) fallbackFetch();
+                        }, 3500);
 
-                        window.__ecourtsCaptureQueue = [];
                         window.__ecourtsCaptureQueue.push({
-                            matchAny: ['searchByCNR', 'search_cnr', 'cnr_status'],
-                            excludeSubstr: ['securimage', 'captcha'],
+                            matchSubstr: 'searchByCNR',
                             resolve: function(res) {
                                 clearTimeout(fallbackTimer);
-                                var txt = res.text || '';
-                                var lower = txt.toLowerCase();
-                                var hasMeaningfulOrErr = lower.indexOf('case details') !== -1 ||
-                                    lower.indexOf('casetype_list') !== -1 ||
-                                    lower.indexOf('case_data') !== -1 ||
-                                    lower.indexOf('errormsg') !== -1 ||
-                                    lower.indexOf('invalid') !== -1 ||
-                                    lower.indexOf('does not exist') !== -1;
-                                if (hasMeaningfulOrErr) {
-                                    finish({ ok: true, rawText: txt, viaNative: true });
-                                } else {
-                                    setTimeout(function() {
-                                        var domHtml = readRenderedCnrDom();
-                                        finish({ ok: true, rawText: domHtml || txt, viaNative: true });
-                                    }, 450);
-                                }
+                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                            }
+                        });
+                        window.__ecourtsCaptureQueue.push({
+                            matchSubstr: 'search_cnr',
+                            resolve: function(res) {
+                                clearTimeout(fallbackTimer);
+                                finish({ ok: true, rawText: res.text || '', viaNative: true });
                             }
                         });
 
@@ -1741,8 +1640,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         WebViewRawPayload(
             rawText = obj.optString("rawText"),
             meta = extractMetaFromJson(route, obj),
-            viaNativeHandler = obj.optBoolean("viaNative", false),
-            alertMessage = obj.optString("alertMessage").takeIf { it.isNotBlank() }
+            viaNativeHandler = obj.optBoolean("viaNative", false)
         )
     }
 
@@ -2733,12 +2631,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             }
                             xhr.addEventListener('load', function() {
                                 try {
-                                    var txt = '';
-                                    if (xhr.responseType === '' || xhr.responseType === 'text') {
-                                        txt = xhr.responseText || '';
-                                    } else if (xhr.responseType === 'json' && xhr.response != null) {
-                                        txt = JSON.stringify(xhr.response);
-                                    }
+                                    var txt = (xhr.responseType === '' || xhr.responseType === 'text') ? (xhr.responseText || '') : '';
                                     window.__ecourtsTokenState.lastUrl = xhr.__ecUrl || '';
                                     window.__ecourtsTokenState.lastStatus = xhr.status || 0;
                                     var tok = extractTokenFromText(txt);

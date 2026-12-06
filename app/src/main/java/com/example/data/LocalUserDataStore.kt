@@ -26,6 +26,21 @@ class LocalUserDataStore(context: Context) {
     private fun chatSessionsFile(userId: String): File =
         File(appFilesDir, "ecourts_chat_sessions_${safeUserKey(userId)}.json")
 
+    /**
+     * Writes JSON safely via a sibling temporary file and atomic rename so process death
+     * mid-write can never truncate or corrupt persisted user data.
+     */
+    private fun atomicWriteText(target: File, content: String) {
+        val parent = target.parentFile ?: appFilesDir
+        if (!parent.exists()) parent.mkdirs()
+        val tempFile = File(parent, "${target.name}.tmp")
+        tempFile.writeText(content, Charsets.UTF_8)
+        if (!tempFile.renameTo(target)) {
+            target.writeText(content, Charsets.UTF_8)
+            runCatching { tempFile.delete() }
+        }
+    }
+
     // --- Calendar Reminders ---
 
     @Synchronized
@@ -86,7 +101,7 @@ class LocalUserDataStore(context: Context) {
                         }
                     )
                 }
-            remindersFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+            atomicWriteText(remindersFile(userId), arr.toString())
         }
     }
 
@@ -277,7 +292,7 @@ class LocalUserDataStore(context: Context) {
                         }
                     )
                 }
-            chatSessionsFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+            atomicWriteText(chatSessionsFile(userId), arr.toString())
         }
     }
 
@@ -403,7 +418,7 @@ class LocalUserDataStore(context: Context) {
                     }
                 )
             }
-            caseExtrasFile(userId).writeText(root.toString(), Charsets.UTF_8)
+            atomicWriteText(caseExtrasFile(userId), root.toString())
         }
     }
 
@@ -436,7 +451,7 @@ class LocalUserDataStore(context: Context) {
                 put("nextReminderTimeLabel", snapshot.nextReminderTimeLabel)
                 put("upcomingHearings", hearingsArr)
             }
-            widgetDocketFile().writeText(obj.toString(), Charsets.UTF_8)
+            atomicWriteText(widgetDocketFile(), obj.toString())
         }
     }
 
@@ -537,17 +552,14 @@ class LocalUserDataStore(context: Context) {
                     }
                 )
             }
-            aiMemoriesFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+            atomicWriteText(aiMemoriesFile(userId), arr.toString())
         }
     }
 
-    // --- v3.0 / Engine 2.0 App Scripts & Extensions Persistent Store ---
+    // --- v3.0 App Scripts & Extensions Persistent Store ---
 
     private fun appScriptsFile(userId: String): File =
         File(appFilesDir, "ecourts_app_scripts_${safeUserKey(userId)}.json")
-
-    private fun extensionAuditFile(userId: String): File =
-        File(appFilesDir, "ecourts_ext_audit_${safeUserKey(userId)}.json")
 
     @Synchronized
     fun loadAppScripts(userId: String): List<AppExtensionScript> {
@@ -559,26 +571,12 @@ class LocalUserDataStore(context: Context) {
         }
         return runCatching {
             val arr = JSONArray(file.readText(Charsets.UTF_8))
-            var needsResave = false
-            val loaded = mutableListOf<AppExtensionScript>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val (script, report) = migrateExtensionScriptObject(obj, autoGrantLegacyV1 = true)
-                if (report.migrated) needsResave = true
-                loaded.add(script)
-            }
-            // Merge any newly shipped Engine 2.0 built-in scripts (e.g. Local Document OCR) without overwriting user edits
-            val existingIds = loaded.map { it.id }.toSet()
-            defaultBuiltInAppScripts().forEach { builtIn ->
-                if (builtIn.id !in existingIds && builtIn.id == "builtin_local_document_ocr") {
-                    loaded.add(builtIn)
-                    needsResave = true
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(parseAppExtensionScriptObject(obj))
                 }
             }
-            if (needsResave) {
-                saveAppScripts(userId, loaded)
-            }
-            loaded
         }.getOrElse { defaultBuiltInAppScripts() }
     }
 
@@ -589,55 +587,7 @@ class LocalUserDataStore(context: Context) {
             scripts.take(MAX_STORED_SCRIPTS).forEach { script ->
                 arr.put(script.toJsonObject())
             }
-            appScriptsFile(userId).writeText(arr.toString(), Charsets.UTF_8)
-        }
-    }
-
-    @Synchronized
-    fun loadExtensionAuditLogs(userId: String): List<ExtensionAuditEntry> {
-        val file = extensionAuditFile(userId)
-        if (!file.exists()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(file.readText(Charsets.UTF_8))
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    add(
-                        ExtensionAuditEntry(
-                            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                            scriptId = obj.optString("scriptId"),
-                            scriptName = obj.optString("scriptName"),
-                            category = obj.optString("category", "WORKFLOW"),
-                            action = obj.optString("action"),
-                            detail = obj.optString("detail"),
-                            allowed = obj.optBoolean("allowed", true),
-                            timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis())
-                        )
-                    )
-                }
-            }.take(MAX_STORED_AUDIT_LOGS)
-        }.getOrDefault(emptyList())
-    }
-
-    @Synchronized
-    fun saveExtensionAuditLogs(userId: String, entries: List<ExtensionAuditEntry>) {
-        runCatching {
-            val arr = JSONArray()
-            entries.take(MAX_STORED_AUDIT_LOGS).forEach { e ->
-                arr.put(
-                    JSONObject().apply {
-                        put("id", e.id)
-                        put("scriptId", e.scriptId)
-                        put("scriptName", e.scriptName)
-                        put("category", e.category)
-                        put("action", e.action)
-                        put("detail", e.detail)
-                        put("allowed", e.allowed)
-                        put("timestampMillis", e.timestampMillis)
-                    }
-                )
-            }
-            extensionAuditFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+            atomicWriteText(appScriptsFile(userId), arr.toString())
         }
     }
 
@@ -646,7 +596,6 @@ class LocalUserDataStore(context: Context) {
         private const val MAX_MESSAGES_PER_SESSION = 80
         private const val MAX_STORED_MEMORIES = 120
         private const val MAX_STORED_SCRIPTS = 60
-        private const val MAX_STORED_AUDIT_LOGS = 120
     }
 }
 

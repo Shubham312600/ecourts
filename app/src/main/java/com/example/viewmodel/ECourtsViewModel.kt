@@ -7,9 +7,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -21,7 +18,6 @@ import com.example.ai.LoadedAiAttachment
 import com.example.alarm.ReminderAlarmScheduler
 import com.example.alarm.ReminderAlarmState
 import com.example.data.ActiveOrderViewerState
-import com.example.data.ActiveWorkflowStatus
 import com.example.data.AdvocateSearchBy
 import com.example.data.AiCaseSearchResultsCard
 import com.example.data.AiChatAttachment
@@ -44,43 +40,25 @@ import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CachedHearingAlarmTarget
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
-import com.example.data.DynamicUiButtonPlacement
-import com.example.data.ExtensionAuditEntry
-import com.example.data.ExtensionPermission
-import com.example.data.ExtensionValidationResult
-import com.example.data.InjectedUiButton
 import com.example.data.LiveDebugTelemetry
-import com.example.data.PendingExtensionConfirmation
-import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptActionStep
 import com.example.data.ScriptActionType
 import com.example.data.ScriptExecutionLog
+import com.example.data.ScriptResultPopup
+import com.example.data.ScriptTriggerCondition
 import com.example.data.ScriptTriggerEvent
+import com.example.data.ScriptUiButtonConfig
+import com.example.data.ScriptUiButtonSlot
+import com.example.data.ScriptUiTarget
 import com.example.data.defaultBuiltInAppScripts
-import com.example.data.exportExtensionsBackupJson
-import com.example.data.importExtensionsBackupJson
 import com.example.data.parseAppExtensionScriptJson
-import com.example.data.validateExtensionJson
-import com.example.extensions.engine.AuthorizedImageHandle
-import com.example.extensions.engine.ConfirmationDecision
-import com.example.extensions.engine.ExtensionEvent
-import com.example.extensions.engine.ExtensionEventBus
-import com.example.extensions.engine.ExtensionPermissionManager
-import com.example.extensions.engine.ExtensionWorkflowEngine
-import com.example.extensions.engine.RegisteredEventListenerInfo
-import com.example.extensions.engine.WorkflowExecutionResult
-import com.example.extensions.engine.WorkflowHostBridge
-import com.example.extensions.ocr.ImageMetadata
-import com.example.extensions.ocr.ImageProcessingEngine
-import com.example.extensions.ocr.OcrConfiguration
-import com.example.extensions.ocr.OcrEngine
-import com.example.extensions.ocr.OcrResult
-import com.example.extensions.ocr.PreprocessOptions
-import com.example.extensions.ocr.ScreenCaptureProvider
-import com.example.ui.components.AdaptiveQuickActionManager
-import com.example.ui.components.SmartActionLauncherState
-import com.example.ui.components.SmartActionType
-import kotlinx.coroutines.CompletableDeferred
+import com.example.scripts.AppScriptJsRuntime
+import com.example.scripts.JsScriptCommand
+import com.example.scripts.JsScriptExecutionResult
+import com.example.scripts.ScreenElement
+import com.example.scripts.ScreenSelectorEngine
+import com.example.scripts.ScreenSnapshot
+import com.example.scripts.ScriptTriggerMatcher
 import com.example.data.CaseAdvocateExtras
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
@@ -143,6 +121,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -151,9 +130,12 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -275,7 +257,6 @@ data class AppUiState(
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,
     val aiCaptchaInput: String = "",
-    val aiPromptDraft: String = "",
     val pendingAiAttachments: List<AiChatAttachment> = emptyList(),
     val isLoadingAttachments: Boolean = false,
     val driveState: DriveConnectionState = DriveConnectionState(),
@@ -304,19 +285,13 @@ data class AppUiState(
     val aiMemories: List<AiMemoryItem> = emptyList(),
     val appScripts: List<AppExtensionScript> = emptyList(),
     val scriptExecutionLogs: List<ScriptExecutionLog> = emptyList(),
+    val runtimeScriptUiButtons: List<ScriptUiButtonConfig> = emptyList(),
+    val activeScriptResultPopup: ScriptResultPopup? = null,
+    val lastScriptConsoleOutput: String = "",
+    val isRunningCustomScript: Boolean = false,
     val isGeneratingScriptWithAi: Boolean = false,
     val debugTelemetry: LiveDebugTelemetry = LiveDebugTelemetry(),
-    val causeListAutoSwitchBanner: String? = null,
-    val injectedUiButtons: List<InjectedUiButton> = emptyList(),
-    val lastScreenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot(),
-
-    // Scripts & Extensions Engine 2.0 state
-    val extensionAuditLogs: List<ExtensionAuditEntry> = emptyList(),
-    val activeWorkflows: List<ActiveWorkflowStatus> = emptyList(),
-    val pendingExtensionConfirmation: PendingExtensionConfirmation? = null,
-    val lastDebugWorkflowResult: WorkflowExecutionResult? = null,
-    val isNetworkOnline: Boolean = true,
-    val smartActionState: SmartActionLauncherState = SmartActionLauncherState()
+    val causeListAutoSwitchBanner: String? = null
 )
 
 class ECourtsViewModel(
@@ -335,50 +310,13 @@ class ECourtsViewModel(
         AppUiState(
             hasPersonalGeminiApiKey = localSettings?.hasPersonalGeminiApiKey() == true,
             maskedPersonalGeminiApiKey = localSettings?.getMaskedPersonalGeminiApiKey() ?: "Not configured",
-            activeAiEngineLabel = aiController.activeEngineLabel(),
-            smartActionState = AdaptiveQuickActionManager.loadState(localSettings)
+            activeAiEngineLabel = aiController.activeEngineLabel()
         )
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
-    fun updateAiPromptDraft(value: String) {
-        _uiState.update { it.copy(aiPromptDraft = value) }
-    }
-
-    fun recordSmartActionUsed(action: SmartActionType) {
-        val updated = AdaptiveQuickActionManager.markActionUsed(_uiState.value.smartActionState, action)
-        _uiState.update { it.copy(smartActionState = updated) }
-        AdaptiveQuickActionManager.persistState(localSettings, updated)
-    }
-
-    fun selectSmartLauncherApp(packageName: String, appName: String, activityName: String = "") {
-        val updated = AdaptiveQuickActionManager.selectLauncherApp(
-            state = _uiState.value.smartActionState,
-            packageName = packageName,
-            appName = appName,
-            activityName = activityName
-        )
-        _uiState.update { it.copy(smartActionState = updated) }
-        AdaptiveQuickActionManager.persistState(localSettings, updated)
-    }
-
-    fun updateAudioAutoRead(enabled: Boolean) {
-        val updated = _uiState.value.smartActionState.copy(audioAutoReadEnabled = enabled)
-        _uiState.update { it.copy(smartActionState = updated) }
-        AdaptiveQuickActionManager.persistState(localSettings, updated)
-    }
-
-    fun updateAudioSpeechRate(rate: Float) {
-        val updated = _uiState.value.smartActionState.copy(audioSpeechRate = rate.coerceIn(0.70f, 1.50f))
-        _uiState.update { it.copy(smartActionState = updated) }
-        AdaptiveQuickActionManager.persistState(localSettings, updated)
-    }
-
-    fun updateVoiceLanguageTag(langTag: String) {
-        val updated = _uiState.value.smartActionState.copy(voiceLanguageTag = langTag.trim())
-        _uiState.update { it.copy(smartActionState = updated) }
-        AdaptiveQuickActionManager.persistState(localSettings, updated)
-    }
+    private var scriptJsRuntime: AppScriptJsRuntime? = null
+    private var lastObservedScreenFingerprint: String = ""
 
     val casesState: StateFlow<UiState<List<SavedCase>>> = repository.observeCases(currentUserId)
         .map<List<SavedCase>, UiState<List<SavedCase>>> { UiState.Success(it) }
@@ -487,353 +425,6 @@ class ECourtsViewModel(
     private var loadedCaseTypesComplexKey: String = ""
     private var loadedPoliceStationsComplexKey: String = ""
 
-    // --- Scripts & Extensions Engine 2.0 Services ---
-    private val imageProcessingEngine = ImageProcessingEngine()
-    private val localOcrEngine = OcrEngine(preprocessor = imageProcessingEngine)
-    private val extensionPermissionManager = ExtensionPermissionManager { entry ->
-        _uiState.update { st ->
-            st.copy(extensionAuditLogs = (listOf(entry) + st.extensionAuditLogs).take(120))
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveExtensionAuditLogs(currentUserId, _uiState.value.extensionAuditLogs)
-        }
-    }
-    private val extensionEventBus = ExtensionEventBus(
-        scope = viewModelScope,
-        dispatcher = Dispatchers.Default,
-        permissionManager = extensionPermissionManager
-    )
-    private var pendingConfirmationDeferred: CompletableDeferred<ConfirmationDecision>? = null
-    private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
-    private var hasEverLoadedCaptcha = false
-
-    private val workflowHostBridge: WorkflowHostBridge = object : WorkflowHostBridge {
-        override fun captureScreenSnapshot(): ScreenViewSnapshot = captureLiveScreenSnapshot()
-
-        override fun selectFromScreen(snapshot: ScreenViewSnapshot, selector: String): String =
-            selectFromScreenSnapshot(snapshot, selector)
-
-        override fun getBaseTemplateVariables(snapshot: ScreenViewSnapshot): Map<String, String> {
-            val st = _uiState.value
-            val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-            return buildScreenTemplateVars(snapshot) + mapOf(
-                "today" to todayIso,
-                "state" to st.selectedState.ifBlank { "India" },
-                "district" to st.selectedDistrict.ifBlank { "District Court" },
-                "court" to st.selectedCourtHall.ifBlank { st.selectedComplex.ifBlank { "Court" } },
-                "complex" to st.selectedComplex.ifBlank { "Court Complex" },
-                "saved_count" to currentCasesList().size.toString(),
-                "list_type" to (st.selectedCauseListType?.label ?: "CIVIL"),
-                "cause_list_count" to st.causeListResults.size.toString(),
-                "case_number" to "",
-                "case_title" to "",
-                "hearing_date" to ""
-            )
-        }
-
-        override fun getNetworkStatusLabel(): String = if (_uiState.value.isNetworkOnline) "ONLINE" else "OFFLINE"
-        override fun getSavedCasesCount(): Int = currentCasesList().size
-        override fun getCauseListCount(): Int = _uiState.value.causeListResults.size
-        override fun getCourtTierName(): String = _uiState.value.courtTier.name
-
-        override suspend fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle? {
-            ImageProcessingEngine.validateAuthorizedSource(sourceSelector)
-            val normalized = sourceSelector.trim().uppercase()
-            if (normalized in setOf("SCREEN_VIEW", "CURRENT_SCREEN", "LIVE_SCREEN", "SCREENSHOT")) {
-                val bmp = ScreenCaptureProvider.captureActiveScreenSanitized() ?: return null
-                return AuthorizedImageHandle(
-                    sourceId = "screen_view_${System.currentTimeMillis()}",
-                    bitmap = bmp,
-                    label = "Active Screen View (CAPTCHA Masked)"
-                )
-            }
-            val allAttachments = buildList {
-                addAll(loadedAttachmentsById.values)
-                addAll(lastSentAttachments)
-            }.filter { att -> att.renderedBitmaps.any { !it.isRecycled } }
-            if (allAttachments.isEmpty()) return null
-
-            val chosen = if (sourceSelector.startsWith("ATTACHMENT_INDEX:", ignoreCase = true)) {
-                val idx = sourceSelector.substringAfter(":").trim().toIntOrNull() ?: 0
-                allAttachments.getOrNull(idx) ?: allAttachments.last()
-            } else {
-                allAttachments.last()
-            }
-            val bmp = chosen.renderedBitmaps.firstOrNull { !it.isRecycled } ?: return null
-            return AuthorizedImageHandle(
-                sourceId = "attachment_${chosen.meta.id}",
-                bitmap = bmp,
-                label = chosen.meta.displayName
-            )
-        }
-
-        override suspend fun runLocalOcr(bitmap: Bitmap, sourceId: String, config: OcrConfiguration): OcrResult =
-            localOcrEngine.recognize(bitmap, sourceId, config)
-
-        override suspend fun preprocessImage(bitmap: Bitmap, sourceId: String, options: PreprocessOptions): Bitmap =
-            imageProcessingEngine.preprocess(bitmap, sourceId, options)
-
-        override fun extractImageMetadata(bitmap: Bitmap, sourceId: String): ImageMetadata =
-            imageProcessingEngine.extractMetadata(bitmap, sourceId)
-
-        override suspend fun requestUserConfirmation(request: PendingExtensionConfirmation): ConfirmationDecision {
-            pendingConfirmationDeferred?.cancel()
-            val deferred = CompletableDeferred<ConfirmationDecision>()
-            pendingConfirmationDeferred = deferred
-            _uiState.update { it.copy(pendingExtensionConfirmation = request) }
-            return try {
-                deferred.await()
-            } finally {
-                if (pendingConfirmationDeferred === deferred) {
-                    pendingConfirmationDeferred = null
-                }
-                _uiState.update { st ->
-                    if (st.pendingExtensionConfirmation?.requestId == request.requestId) {
-                        st.copy(pendingExtensionConfirmation = null)
-                    } else st
-                }
-            }
-        }
-
-        override fun setAllowedAppInput(targetField: String, value: String): Boolean {
-            if (ExtensionPermissionManager.isProtectedCaptchaInputTarget(targetField)) return false
-            return when (targetField.trim().uppercase()) {
-                "AI_PROMPT", "AI_INPUT", "CHAT_INPUT", "PROMPT" -> {
-                    _uiState.update { it.copy(aiPromptDraft = value) }
-                    true
-                }
-                "CASE_STATUS_QUERY", "SEARCH_QUERY", "CASE_SEARCH_QUERY" -> {
-                    _uiState.update { it.copy(caseStatusQuery = value, caseStatusValidationError = null) }
-                    true
-                }
-                "CNR_INPUT", "CNR_NUMBER", "CNR" -> {
-                    _uiState.update {
-                        it.copy(
-                            activeSearchMode = CaseSearchMode.CNR_NUMBER,
-                            caseStatusQuery = value,
-                            caseStatusValidationError = null
-                        )
-                    }
-                    true
-                }
-                "PARTY_NAME", "PARTY_INPUT", "PARTY" -> {
-                    _uiState.update {
-                        it.copy(
-                            activeSearchMode = CaseSearchMode.PARTY_NAME,
-                            caseStatusQuery = value,
-                            caseStatusValidationError = null
-                        )
-                    }
-                    true
-                }
-                "FIR_NUMBER", "FIR_INPUT", "FIR" -> {
-                    _uiState.update {
-                        it.copy(
-                            activeSearchMode = CaseSearchMode.FIR_NUMBER,
-                            caseStatusQuery = value,
-                            caseStatusValidationError = null
-                        )
-                    }
-                    true
-                }
-                "FILING_NUMBER", "FILING_INPUT" -> {
-                    _uiState.update {
-                        it.copy(
-                            activeSearchMode = CaseSearchMode.FILING_NUMBER,
-                            caseStatusQuery = value,
-                            caseStatusValidationError = null
-                        )
-                    }
-                    true
-                }
-                "ADVOCATE_NAME", "ADVOCATE_INPUT", "ADVOCATE" -> {
-                    _uiState.update {
-                        it.copy(
-                            activeSearchMode = CaseSearchMode.ADVOCATE,
-                            caseStatusQuery = value,
-                            caseStatusValidationError = null
-                        )
-                    }
-                    true
-                }
-                "CASE_STATUS_YEAR", "SEARCH_YEAR", "YEAR" -> {
-                    _uiState.update { it.copy(caseStatusYear = value.filter { ch -> ch.isDigit() }.take(4)) }
-                    true
-                }
-                "UNDER_SECTION", "SECTION" -> {
-                    _uiState.update { it.copy(underSection = value) }
-                    true
-                }
-                "CAVEATEE" -> {
-                    _uiState.update { it.copy(caveateeText = value) }
-                    true
-                }
-                "ADVOCATE_DATE" -> {
-                    _uiState.update { it.copy(advocateDateDisplay = value) }
-                    true
-                }
-                "CAUSE_LIST_SEARCH", "CAUSE_LIST_FILTER" -> {
-                    _uiState.update { it.copy(causeListInlineSearch = value) }
-                    true
-                }
-                "CAUSE_LIST_DATE" -> {
-                    val clean = parseFlexibleIsoDate(value) ?: value
-                    _uiState.update { it.copy(causeListDateIso = clean) }
-                    true
-                }
-                "MY_CASES_SEARCH", "MY_CASES_FILTER" -> {
-                    _uiState.update { it.copy(myCasesSearchQuery = value) }
-                    true
-                }
-                "LOCATOR_QUERY", "LOCATOR_SEARCH" -> {
-                    _uiState.update { it.copy(locatorSearchQuery = value) }
-                    true
-                }
-                "AI_LOOKUP_QUERY" -> {
-                    _uiState.update { st ->
-                        val pending = st.pendingAiLookup
-                        if (pending != null) {
-                            st.copy(pendingAiLookup = pending.copy(query = value))
-                        } else {
-                            st.copy(caseStatusQuery = value, caseStatusValidationError = null)
-                        }
-                    }
-                    true
-                }
-                "AI_LOOKUP_YEAR" -> {
-                    val digits = value.filter { ch -> ch.isDigit() }.take(4)
-                    _uiState.update { st ->
-                        val pending = st.pendingAiLookup
-                        if (pending != null) {
-                            st.copy(pendingAiLookup = pending.copy(year = digits))
-                        } else {
-                            st.copy(caseStatusYear = digits)
-                        }
-                    }
-                    true
-                }
-                "AI_LOOKUP_SECTION" -> {
-                    _uiState.update { st ->
-                        val pending = st.pendingAiLookup
-                        if (pending != null) {
-                            st.copy(pendingAiLookup = pending.copy(underSection = value))
-                        } else {
-                            st.copy(underSection = value)
-                        }
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-
-        override fun copyToClipboard(label: String, text: String): Boolean {
-            val ctx = appContext ?: return false
-            return runCatching {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-                cm.setPrimaryClip(ClipData.newPlainText(label, text))
-                true
-            }.getOrDefault(false)
-        }
-
-        override fun readFromClipboard(): String {
-            val ctx = appContext ?: return ""
-            return runCatching {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
-                val clip = cm.primaryClip ?: return ""
-                if (clip.itemCount <= 0) return ""
-                clip.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-            }.getOrDefault("")
-        }
-
-        override fun showBannerMessage(message: String) {
-            showMessage(message)
-        }
-
-        override fun addInjectedUiButton(button: InjectedUiButton) {
-            _uiState.update { st ->
-                st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.id == button.id } + button)
-            }
-        }
-
-        override fun removeInjectedUiButtonsForScript(scriptId: String) {
-            _uiState.update { st ->
-                st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.scriptId == scriptId })
-            }
-        }
-
-        override fun dispatchAiPrompt(prompt: String) {
-            sendAiPrompt(prompt, appContext)
-        }
-
-        override fun navigateToTab(tabName: String): Boolean {
-            val tab = AppTab.entries.firstOrNull { it.name.equals(tabName, ignoreCase = true) } ?: return false
-            _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
-            return true
-        }
-
-        override fun switchCourtTier(tierName: String): String {
-            val tier = parseCourtTier(tierName)
-            this@ECourtsViewModel.switchCourtTier(tier)
-            return tier.label
-        }
-
-        override fun createReminder(
-            title: String,
-            dateToken: String,
-            timeRaw: String,
-            scriptName: String,
-            hearingDateVar: String
-        ): String {
-            val today = LocalDate.now()
-            val targetDateIso = when (dateToken.uppercase()) {
-                "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
-                "HEARING_MINUS_1" -> {
-                    val hRaw = hearingDateVar.trim()
-                    val parsed = runCatching { LocalDate.parse(hRaw, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
-                    val minusOne = parsed?.minusDays(1)
-                    when {
-                        minusOne != null && !minusOne.isBefore(today) -> minusOne.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        parsed != null && !parsed.isBefore(today) -> parsed.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        else -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
-                    }
-                }
-                else -> parseFlexibleIsoDate(dateToken) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
-            }
-            val targetTime = normalizeReminderTime24h(timeRaw.ifBlank { "09:00" })
-            saveReminder(
-                title = title,
-                dateIso = targetDateIso,
-                timeText = targetTime,
-                notes = "Auto-created by App Script: $scriptName"
-            )
-            return "$targetDateIso $targetTime"
-        }
-
-        override fun saveMemory(title: String, content: String) {
-            addOrUpdateAiMemory(
-                title = title,
-                content = content,
-                category = AiMemoryCategory.WORKFLOW,
-                source = "AUTO"
-            )
-        }
-
-        override fun toggleSetting(key: String, enabled: Boolean) {
-            toggleAppSettingByKey(key, enabled)
-        }
-
-        override fun summarizeCauseList(focusPrompt: String) {
-            sendAiPrompt(focusPrompt, appContext)
-        }
-    }
-
-    private val extensionWorkflowEngine = ExtensionWorkflowEngine(
-        host = workflowHostBridge,
-        permissionManager = extensionPermissionManager
-    )
-
     init {
         val savedVaultUri = localSettings?.getCaseVaultTreeUri()
         val savedVaultLabel = localSettings?.getCaseVaultFolderLabel() ?: "Downloads / eCourts AI"
@@ -847,8 +438,6 @@ class ECourtsViewModel(
         val initialAppConfig = localSettings?.getAppCustomizationConfig() ?: AppCustomizationConfig()
         val initialMemories = localUserDataStore?.loadAiMemories(currentUserId).orEmpty()
         val initialScripts = localUserDataStore?.loadAppScripts(currentUserId) ?: defaultBuiltInAppScripts()
-        val initialAuditLogs = localUserDataStore?.loadExtensionAuditLogs(currentUserId).orEmpty()
-        extensionPermissionManager.seedAuditLogs(initialAuditLogs)
         _uiState.update { st ->
             st.copy(
                 reminders = initialReminders,
@@ -861,7 +450,6 @@ class ECourtsViewModel(
                 appConfig = initialAppConfig,
                 aiMemories = initialMemories,
                 appScripts = initialScripts,
-                extensionAuditLogs = initialAuditLogs,
                 driveState = st.driveState.copy(
                     vaultTreeUri = savedVaultUri,
                     vaultFolderLabel = savedVaultLabel
@@ -869,7 +457,6 @@ class ECourtsViewModel(
             )
         }
         appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, initialReminders) }
-        registerNetworkStatusObserver()
         syncRemindersAndChatsFromCloudBestEffort()
         triggerAppScriptsForEvent(ScriptTriggerEvent.ON_APP_LAUNCH, emptyMap(), appContext)
 
@@ -952,64 +539,41 @@ class ECourtsViewModel(
                 }
             }
         }
+        // Automatic Screen Watcher & Custom Rule Trigger Engine
+        viewModelScope.launch {
+            uiState.collect { st ->
+                if (!st.appConfig.appScriptsEngineEnabled) return@collect
+                val hasWatchers = st.appScripts.any {
+                    it.enabled && (it.trigger == ScriptTriggerEvent.ON_SCREEN_DATA_CHANGED || it.trigger == ScriptTriggerEvent.CUSTOM_RULE_MATCH)
+                }
+                if (!hasWatchers) return@collect
+                val snap = buildCurrentScreenSnapshot()
+                if (snap.fingerprint != lastObservedScreenFingerprint) {
+                    lastObservedScreenFingerprint = snap.fingerprint
+                    triggerAppScriptsForEvent(ScriptTriggerEvent.ON_SCREEN_DATA_CHANGED, emptyMap(), appContext)
+                }
+            }
+        }
+
+        // Automatic Interval Timer Runner for ON_INTERVAL_TIMER scripts
+        viewModelScope.launch {
+            while (isActive) {
+                delay(15_000L)
+                val st = _uiState.value
+                if (st.appConfig.appScriptsEngineEnabled &&
+                    st.appScripts.any { it.enabled && it.trigger == ScriptTriggerEvent.ON_INTERVAL_TIMER }
+                ) {
+                    triggerAppScriptsForEvent(ScriptTriggerEvent.ON_INTERVAL_TIMER, emptyMap(), appContext)
+                }
+            }
+        }
     }
 
     override fun onCleared() {
-        unregisterNetworkStatusObserver()
-        pendingConfirmationDeferred?.cancel()
-        extensionEventBus.cancelAllRuns()
-        localOcrEngine.release()
+        scriptJsRuntime?.destroy()
+        scriptJsRuntime = null
         liveClient.release()
         super.onCleared()
-    }
-
-    private fun registerNetworkStatusObserver() {
-        val ctx = appContext ?: return
-        runCatching {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-            val activeCaps = cm.getNetworkCapabilities(cm.activeNetwork)
-            val initiallyOnline = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-            _uiState.update { it.copy(isNetworkOnline = initiallyOnline) }
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    val wasOnline = _uiState.value.isNetworkOnline
-                    _uiState.update { it.copy(isNetworkOnline = true) }
-                    if (!wasOnline) {
-                        triggerAppScriptsForEvent(
-                            event = ScriptTriggerEvent.ON_NETWORK_STATUS_CHANGED,
-                            vars = mapOf("network_status" to "ONLINE"),
-                            context = appContext
-                        )
-                    }
-                }
-
-                override fun onLost(network: Network) {
-                    val stillOnline = runCatching {
-                        cm.getNetworkCapabilities(cm.activeNetwork)
-                            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-                    }.getOrDefault(false)
-                    if (!stillOnline) {
-                        _uiState.update { it.copy(isNetworkOnline = false) }
-                        triggerAppScriptsForEvent(
-                            event = ScriptTriggerEvent.ON_NETWORK_STATUS_CHANGED,
-                            vars = mapOf("network_status" to "OFFLINE"),
-                            context = appContext
-                        )
-                    }
-                }
-            }
-            cm.registerDefaultNetworkCallback(callback)
-            registeredNetworkCallback = callback
-        }
-    }
-
-    private fun unregisterNetworkStatusObserver() {
-        val cb = registeredNetworkCallback ?: return
-        registeredNetworkCallback = null
-        runCatching {
-            val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            cm?.unregisterNetworkCallback(cb)
-        }
     }
 
     fun clearSnackbar() {
@@ -1664,20 +1228,12 @@ class ECourtsViewModel(
             _uiState.update { it.copy(isLoadingCaptcha = true, captchaInput = "") }
             liveClient.fetchCaptchaBitmap(tier, preferredRoute = targetRoute)
                 .onSuccess { bmp ->
-                    val isRefresh = hasEverLoadedCaptcha
-                    hasEverLoadedCaptcha = true
                     _uiState.update {
                         it.copy(
                             captchaBitmap = bmp,
                             isLoadingCaptcha = false
                         )
                     }
-                    // Pure lifecycle event only — CAPTCHA bitmap/characters are strictly never exposed to extensions
-                    triggerAppScriptsForEvent(
-                        event = if (isRefresh) ScriptTriggerEvent.ON_CAPTCHA_REFRESHED else ScriptTriggerEvent.ON_CAPTCHA_LOADED,
-                        vars = mapOf("status" to if (isRefresh) "REFRESHED" else "LOADED"),
-                        context = appContext
-                    )
                 }
                 .onFailure { err ->
                     Log.w(TAG, "CAPTCHA fetch failed: ${err.message}")
@@ -1846,11 +1402,6 @@ class ECourtsViewModel(
 
     fun updateCaseStatusQuery(query: String) {
         _uiState.update { it.copy(caseStatusQuery = query, caseStatusValidationError = null) }
-        triggerAppScriptsForEvent(
-            event = ScriptTriggerEvent.ON_INPUT_CHANGED,
-            vars = mapOf("query" to query, "target" to "CASE_STATUS_QUERY"),
-            context = appContext
-        )
     }
 
     fun updateCaseStatusYear(year: String) {
@@ -2079,11 +1630,6 @@ class ECourtsViewModel(
                     liveSyncError = null
                 )
             }
-            triggerAppScriptsForEvent(
-                event = ScriptTriggerEvent.ON_SEARCH_STARTED,
-                vars = mapOf("query" to q, "mode" to mode.name),
-                context = appContext
-            )
             liveClient.submitCaseStatus(
                 params = params,
                 stateCode = st.selectedStateCode,
@@ -2104,29 +1650,22 @@ class ECourtsViewModel(
                     )
                 }
                 triggerAppScriptsForEvent(
-                    event = ScriptTriggerEvent.ON_SEARCH_COMPLETED,
+                    event = ScriptTriggerEvent.ON_SEARCH_RESULTS_LOADED,
                     vars = mapOf(
-                        "query" to q,
-                        "mode" to mode.name,
-                        "result_count" to outcome.records.size.toString()
+                        "results_count" to outcome.records.size.toString(),
+                        "case_number" to (outcome.records.firstOrNull()?.caseNumber ?: outcome.directHistory?.registrationNumber.orEmpty())
                     ),
                     context = appContext
                 )
                 refreshCaptcha()
             }.onFailure { err ->
                 Log.w(TAG, "Live case status search failed", err)
-                val errText = err.localizedMessage ?: "Live search failed. Please retry."
                 _uiState.update {
                     it.copy(
                         isSubmittingCaseStatus = false,
-                        caseStatusValidationError = errText
+                        caseStatusValidationError = err.localizedMessage ?: "Live search failed. Please retry."
                     )
                 }
-                triggerAppScriptsForEvent(
-                    event = ScriptTriggerEvent.ON_SEARCH_FAILED,
-                    vars = mapOf("query" to q, "mode" to mode.name, "error" to errText),
-                    context = appContext
-                )
                 refreshCaptcha()
             }
         }
@@ -2141,18 +1680,7 @@ class ECourtsViewModel(
         viewModelScope.launch {
             val savedCase = IndianCourtDirectory.buildCaseHistory(record).toSavedCase(currentUserId)
             repository.addCase(currentUserId, savedCase)
-                .onSuccess {
-                    showMessage("Saved ${record.caseNumber} to My Cases.")
-                    triggerAppScriptsForEvent(
-                        event = ScriptTriggerEvent.ON_CASE_SAVED,
-                        vars = mapOf(
-                            "case_number" to savedCase.caseNumber,
-                            "case_title" to savedCase.title,
-                            "hearing_date" to (savedCase.nextHearingDate ?: "")
-                        ),
-                        context = appContext
-                    )
-                }
+                .onSuccess { showMessage("Saved ${record.caseNumber} to My Cases.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save case.") }
         }
     }
@@ -2171,11 +1699,6 @@ class ECourtsViewModel(
 
     fun updateCauseListInlineSearch(query: String) {
         _uiState.update { it.copy(causeListInlineSearch = query) }
-        triggerAppScriptsForEvent(
-            event = ScriptTriggerEvent.ON_INPUT_CHANGED,
-            vars = mapOf("query" to query, "target" to "CAUSE_LIST_SEARCH"),
-            context = appContext
-        )
     }
 
     fun fetchCauseList(type: CauseListType) {
@@ -2376,7 +1899,6 @@ class ECourtsViewModel(
                     }
                 }
 
-                val wasAlreadyLoaded = _uiState.value.hasFetchedCauseList
                 _uiState.update {
                     it.copy(
                         isSubmittingCauseList = false,
@@ -2392,43 +1914,24 @@ class ECourtsViewModel(
                 showMessage(
                     fallbackBanner ?: "Synced ${entries.size} live ${type.label} case(s) from eCourts."
                 )
-                val clVars = mapOf(
-                    "list_type" to type.label,
-                    "cause_list_count" to entries.size.toString(),
-                    "court" to activeState.selectedCourtHall.ifBlank { activeState.selectedComplex }
-                )
                 triggerAppScriptsForEvent(
                     event = ScriptTriggerEvent.ON_CAUSE_LIST_LOADED,
-                    vars = clVars,
-                    context = appContext
-                )
-                if (wasAlreadyLoaded) {
-                    triggerAppScriptsForEvent(
-                        event = ScriptTriggerEvent.ON_CAUSE_LIST_REFRESHED,
-                        vars = clVars,
-                        context = appContext
-                    )
-                }
-                triggerAppScriptsForEvent(
-                    event = ScriptTriggerEvent.ON_SEARCH_COMPLETED,
-                    vars = clVars + ("mode" to "CAUSE_LIST"),
+                    vars = mapOf(
+                        "list_type" to type.label,
+                        "cause_list_count" to entries.size.toString(),
+                        "court" to activeState.selectedCourtHall.ifBlank { activeState.selectedComplex }
+                    ),
                     context = appContext
                 )
                 refreshCaptcha()
             }.onFailure { failure ->
                 Log.w(TAG, "Live cause list submit failed", failure)
-                val failMsg = failure.localizedMessage ?: "Failed to fetch live Cause List."
                 _uiState.update {
                     it.copy(
                         isSubmittingCauseList = false,
-                        liveSyncError = failMsg
+                        liveSyncError = failure.localizedMessage ?: "Failed to fetch live Cause List."
                     )
                 }
-                triggerAppScriptsForEvent(
-                    event = ScriptTriggerEvent.ON_SEARCH_FAILED,
-                    vars = mapOf("mode" to "CAUSE_LIST", "error" to failMsg),
-                    context = appContext
-                )
                 refreshCaptcha()
             }
         }
@@ -2461,10 +1964,24 @@ class ECourtsViewModel(
 
     // --- Full 9-Section Live Case History Navigation & Official PDF Download ---
 
+    private fun notifyCaseOpenedScripts(history: CaseHistoryRecord) {
+        triggerAppScriptsForEvent(
+            event = ScriptTriggerEvent.ON_CASE_OPENED,
+            vars = mapOf(
+                "case_number" to history.registrationNumber,
+                "case_title" to history.title,
+                "hearing_date" to history.nextHearingDateIso
+            ),
+            context = appContext
+        )
+    }
+
     fun openCaseHistory(record: DirectoryCaseRecord) {
         val liveArgs = record.liveHistoryArgs
         if (liveArgs == null) {
-            _uiState.update { it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(record)) }
+            val history = IndianCourtDirectory.buildCaseHistory(record)
+            _uiState.update { it.copy(activeCaseHistory = history) }
+            notifyCaseOpenedScripts(history)
             return
         }
         viewModelScope.launch {
@@ -2480,14 +1997,17 @@ class ECourtsViewModel(
                 cacheFetchedHistory(enriched, extraKey = record.caseNumber)
                 lastActiveCaseKey = enriched.cnrNumber.ifBlank { enriched.registrationNumber }
                 _uiState.update { it.copy(isLoadingCaseHistory = false, activeCaseHistory = enriched) }
+                notifyCaseOpenedScripts(enriched)
             }.onFailure { err ->
                 Log.w(TAG, "Live history fetch failed, showing summary record", err)
+                val fallback = IndianCourtDirectory.buildCaseHistory(record)
                 _uiState.update {
                     it.copy(
                         isLoadingCaseHistory = false,
-                        activeCaseHistory = IndianCourtDirectory.buildCaseHistory(record)
+                        activeCaseHistory = fallback
                     )
                 }
+                notifyCaseOpenedScripts(fallback)
                 showMessage("Showing summary record (live detail error: ${err.localizedMessage ?: "session expired"}). Refresh CAPTCHA to re-sync.")
             }
         }
@@ -2496,7 +2016,9 @@ class ECourtsViewModel(
     fun openCaseHistory(entry: CauseListEntry) {
         val liveArgs = entry.liveHistoryArgs
         if (liveArgs == null) {
-            _uiState.update { it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(entry)) }
+            val history = IndianCourtDirectory.buildCaseHistory(entry)
+            _uiState.update { it.copy(activeCaseHistory = history) }
+            notifyCaseOpenedScripts(history)
             return
         }
         viewModelScope.launch {
@@ -2510,21 +2032,26 @@ class ECourtsViewModel(
             ).onSuccess { fullRecord ->
                 cacheFetchedHistory(fullRecord, extraKey = entry.caseNumber)
                 _uiState.update { it.copy(isLoadingCaseHistory = false, activeCaseHistory = fullRecord) }
+                notifyCaseOpenedScripts(fullRecord)
             }.onFailure { err ->
                 Log.w(TAG, "Live cause list history fetch failed", err)
+                val fallback = IndianCourtDirectory.buildCaseHistory(entry)
                 _uiState.update {
                     it.copy(
                         isLoadingCaseHistory = false,
-                        activeCaseHistory = IndianCourtDirectory.buildCaseHistory(entry)
+                        activeCaseHistory = fallback
                     )
                 }
+                notifyCaseOpenedScripts(fallback)
                 showMessage("Loaded cause list details (live history unavailable: ${err.localizedMessage ?: "timeout"}).")
             }
         }
     }
 
     fun openCaseHistory(savedCase: SavedCase) {
-        _uiState.update { it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(savedCase)) }
+        val history = IndianCourtDirectory.buildCaseHistory(savedCase)
+        _uiState.update { it.copy(activeCaseHistory = history) }
+        notifyCaseOpenedScripts(history)
     }
 
     fun closeCaseHistory() {
@@ -2883,36 +2410,14 @@ class ECourtsViewModel(
                         stage = existing.stage,
                         status = existing.statusEnum,
                         notes = notes
-                    ).onSuccess {
-                        showMessage("Updated notes for ${record.registrationNumber}.")
-                        triggerAppScriptsForEvent(
-                            event = ScriptTriggerEvent.ON_CASE_UPDATED,
-                            vars = mapOf(
-                                "case_number" to existing.caseNumber,
-                                "case_title" to existing.title,
-                                "hearing_date" to (existing.nextHearingDate ?: "")
-                            ),
-                            context = appContext
-                        )
-                    }.onFailure { showMessage(it.localizedMessage ?: "Could not update case notes.") }
+                    ).onSuccess { showMessage("Updated notes for ${record.registrationNumber}.") }
+                        .onFailure { showMessage(it.localizedMessage ?: "Could not update case notes.") }
                 } else {
                     showMessage("${record.registrationNumber} is already saved in My Cases.")
                 }
             } else {
-                val newSaved = record.toSavedCase(currentUserId, notes)
-                repository.addCase(currentUserId, newSaved)
-                    .onSuccess {
-                        showMessage("Added ${record.registrationNumber} to My Cases.")
-                        triggerAppScriptsForEvent(
-                            event = ScriptTriggerEvent.ON_CASE_SAVED,
-                            vars = mapOf(
-                                "case_number" to newSaved.caseNumber,
-                                "case_title" to newSaved.title,
-                                "hearing_date" to (newSaved.nextHearingDate ?: "")
-                            ),
-                            context = appContext
-                        )
-                    }
+                repository.addCase(currentUserId, record.toSavedCase(currentUserId, notes))
+                    .onSuccess { showMessage("Added ${record.registrationNumber} to My Cases.") }
                     .onFailure { showMessage(it.localizedMessage ?: "Failed to save case.") }
             }
         }
@@ -2991,6 +2496,18 @@ class ECourtsViewModel(
 
     fun openCaseDetail(caseId: String) {
         _uiState.update { it.copy(detailCaseId = caseId) }
+        val opened = currentCasesList().firstOrNull { it.id == caseId }
+        if (opened != null) {
+            triggerAppScriptsForEvent(
+                event = ScriptTriggerEvent.ON_CASE_OPENED,
+                vars = mapOf(
+                    "case_number" to opened.caseNumber,
+                    "case_title" to opened.title,
+                    "hearing_date" to opened.nextHearingDate.orEmpty()
+                ),
+                context = appContext
+            )
+        }
     }
 
     fun closeCaseDetail() {
@@ -3042,15 +2559,6 @@ class ECourtsViewModel(
                 notes = notes
             ).onSuccess {
                 showMessage("Updated ${existingCase.caseNumber}.")
-                triggerAppScriptsForEvent(
-                    event = ScriptTriggerEvent.ON_CASE_UPDATED,
-                    vars = mapOf(
-                        "case_number" to existingCase.caseNumber,
-                        "case_title" to existingCase.title,
-                        "hearing_date" to (nextHearingDate ?: existingCase.nextHearingDate ?: "")
-                    ),
-                    context = appContext
-                )
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Could not update case.")
             }
@@ -3078,20 +2586,10 @@ class ECourtsViewModel(
                 activeLivePortal = null
             )
         }
-        triggerAppScriptsForEvent(
-            event = ScriptTriggerEvent.ON_SCREEN_CHANGED,
-            vars = mapOf("screen" to destination.title),
-            context = appContext
-        )
     }
 
     fun closeDrawerDestination() {
         _uiState.update { it.copy(activeDrawerDestination = null) }
-        triggerAppScriptsForEvent(
-            event = ScriptTriggerEvent.ON_SCREEN_CHANGED,
-            vars = mapOf("screen" to _uiState.value.activeTab.name),
-            context = appContext
-        )
     }
 
     fun updateLocatorSearchQuery(query: String) {
@@ -3741,12 +3239,6 @@ class ECourtsViewModel(
         val q = pending.query.trim()
         val y = pending.year.trim()
         val mode = pending.mode
-        val resolvedCaseTypeCode = pending.caseTypeCode.ifBlank { st.selectedCaseTypeCode }
-        val resolvedCaseTypeLabel = pending.caseType.ifBlank { st.selectedCaseType }
-        val resolvedPoliceStationCode = pending.policeStationCode.ifBlank { st.selectedPoliceStationCode }
-        val resolvedPoliceStationLabel = pending.policeStation.ifBlank { st.selectedPoliceStation }
-        val resolvedActCode = pending.actCode.ifBlank { st.selectedActCode }
-        val resolvedActLabel = pending.actName.ifBlank { st.selectedActName }
 
         val validationError = when {
             mode != CaseSearchMode.CNR_NUMBER && st.selectedStateCode.isBlank() ->
@@ -3759,14 +3251,14 @@ class ECourtsViewModel(
                 "Please enter the live eCourts CAPTCHA characters shown above."
             else -> when (mode) {
                 CaseSearchMode.CASE_NUMBER -> when {
-                    resolvedCaseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
+                    pending.caseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
                     q.isBlank() -> "Please enter the Case Number."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
                 CaseSearchMode.PARTY_NAME -> when {
                     q.isBlank() -> "Please enter Petitioner or Respondent name."
-                    y.isNotBlank() && y.length != 4 -> "Please enter a valid 4-digit Year."
+                    y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
                 CaseSearchMode.FILING_NUMBER -> when {
@@ -3775,7 +3267,7 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.FIR_NUMBER -> when {
-                    resolvedPoliceStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
+                    pending.policeStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
@@ -3785,11 +3277,11 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.ACT -> when {
-                    resolvedActCode.isBlank() -> "Please pick an Act Type from the dropdown above."
+                    pending.actCode.isBlank() -> "Please pick an Act Type from the dropdown above."
                     else -> null
                 }
                 CaseSearchMode.CASE_TYPE -> when {
-                    resolvedCaseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
+                    pending.caseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
@@ -3798,7 +3290,7 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.PRE_TRIAL_APPLICATION -> when {
-                    resolvedPoliceStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
+                    pending.policeStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
                     else -> null
                 }
                 CaseSearchMode.CNR_NUMBER -> when {
@@ -3822,16 +3314,7 @@ class ECourtsViewModel(
             _uiState.update {
                 it.copy(
                     isAiBusy = true,
-                    pendingAiLookup = pending.copy(
-                        caseType = resolvedCaseTypeLabel,
-                        caseTypeCode = resolvedCaseTypeCode,
-                        policeStation = resolvedPoliceStationLabel,
-                        policeStationCode = resolvedPoliceStationCode,
-                        actName = resolvedActLabel,
-                        actCode = resolvedActCode,
-                        isSubmitting = true,
-                        errorMessage = null
-                    )
+                    pendingAiLookup = pending.copy(isSubmitting = true, errorMessage = null)
                 )
             }
             try {
@@ -3843,14 +3326,14 @@ class ECourtsViewModel(
                     courtComplex = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplex,
                     query = q,
                     year = y,
-                    caseType = resolvedCaseTypeLabel,
+                    caseType = pending.caseType,
                     statusFilter = pending.statusFilter,
-                    policeStation = resolvedPoliceStationLabel,
+                    policeStation = pending.policeStation,
                     firType = pending.firType,
                     preTrialType = pending.preTrialType,
                     advocateSearchBy = pending.advocateSearchBy,
                     advocateDateIso = pending.advocateDateDisplay,
-                    actName = resolvedActLabel,
+                    actName = pending.actName,
                     underSection = pending.underSection,
                     caveatSearchType = pending.caveatSearchType,
                     caveatee = pending.caveateeText
@@ -3860,9 +3343,9 @@ class ECourtsViewModel(
                     stateCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedStateCode,
                     distCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedDistrictCode,
                     complexRawCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplexCode,
-                    caseTypeCode = resolvedCaseTypeCode,
-                    policeStationCode = resolvedPoliceStationCode,
-                    actCode = resolvedActCode,
+                    caseTypeCode = pending.caseTypeCode,
+                    policeStationCode = pending.policeStationCode,
+                    actCode = pending.actCode,
                     captchaCode = captcha,
                     useNativeCaseStatusForAi = true
                 ).onSuccess { outcome ->
@@ -4126,7 +3609,9 @@ class ECourtsViewModel(
                 .find(hint)?.groupValues?.getOrNull(1)?.toIntOrNull()
         }
         val targetOrder = if (requestedNum != null) {
-            orders.firstOrNull { it.orderNumber == requestedNum } ?: orders.maxByOrNull { it.orderNumber }!!
+            orders.firstOrNull { it.orderNumber == requestedNum }
+                ?: orders.maxByOrNull { it.orderNumber }
+                ?: orders.last()
         } else {
             orders.maxByOrNull { it.orderNumber } ?: orders.last()
         }
@@ -4377,9 +3862,6 @@ class ECourtsViewModel(
                     pendingAiAttachments = st.pendingAiAttachments + loadedList,
                     isLoadingAttachments = false
                 )
-            }
-            if (loadedList.isNotEmpty()) {
-                recordSmartActionUsed(SmartActionType.ATTACHMENT)
             }
             if (errors.isNotEmpty()) {
                 showMessage(errors.first())
@@ -5911,12 +5393,6 @@ class ECourtsViewModel(
             )
         }
 
-        triggerAppScriptsForEvent(
-            event = ScriptTriggerEvent.ON_AI_PROMPT,
-            vars = mapOf("query" to prompt.take(240)),
-            context = context ?: appContext
-        )
-
         viewModelScope.launch {
             try {
                 // Multimodal Document Analysis path when user attaches PDF / Image / Excel / Word files
@@ -6462,11 +5938,7 @@ class ECourtsViewModel(
 
         val activePromptHooksBrief = if (st.appConfig.appScriptsEngineEnabled) {
             st.appScripts
-                .filter {
-                    it.enabled &&
-                        (it.trigger == ScriptTriggerEvent.ON_BEFORE_AI_PROMPT || it.trigger == ScriptTriggerEvent.ON_AI_PROMPT) &&
-                        ExtensionPermission.AI_REQUEST in it.grantedPermissions
-                }
+                .filter { it.enabled && it.trigger == ScriptTriggerEvent.ON_BEFORE_AI_PROMPT }
                 .flatMap { s ->
                     s.actions.filter { it.type == ScriptActionType.APPEND_PROMPT_INSTRUCTION }
                         .map { "- [${s.name}]: ${it.param1}" }
@@ -8159,18 +7631,9 @@ class ECourtsViewModel(
                     ExecutedAction(call.functionName, "Script Not Found", q) to
                         "No installed App Script matched '$q'."
                 } else {
-                    val runId = "ai_${match.id}_${UUID.randomUUID().toString().take(8)}"
-                    val result = extensionWorkflowEngine.execute(
-                        runId = runId,
-                        script = match,
-                        triggerLabel = "AI Tool",
-                        extraVars = emptyMap(),
-                        allowAiPromptDispatch = false
-                    )
-                    recordWorkflowCompletion(match, result, publishDebugResult = false)
-                    val outcome = result.summary
+                    val outcome = executeSingleAppScript(match, emptyMap(), context ?: appContext, allowAiPromptDispatch = false)
                     ExecutedAction(call.functionName, "Ran Script: ${match.name}", outcome.take(70)) to
-                        "Executed App Script **\"${match.name}\"** (${result.durationMs}ms): $outcome"
+                        "Executed App Script **\"${match.name}\"**: $outcome"
                 }
             }
 
@@ -8894,201 +8357,486 @@ class ECourtsViewModel(
         showMessage("Cleared Gemini Brain Memory Bank.")
     }
 
-    // --- Chrome-Extension-Style App Scripts Engine 2.0 CRUD, Permissions, Backup & Event Execution ---
+    // --- Chrome-Extension-Style App Scripts Engine (Custom JS, Dynamic UI Buttons, Screen Reader & Custom Triggers) ---
 
-    fun saveAppScript(script: AppExtensionScript) {
-        val inferred = script.requiredPermissions()
-        val normalized = script.copy(
-            permissions = inferred,
-            grantedPermissions = if (script.grantedPermissions.isEmpty() && !script.isBuiltIn) {
-                inferred.filterNot { it.isSensitive }.toSet()
-            } else {
-                script.grantedPermissions.intersect(inferred)
+    private fun ensureScriptJsRuntime(context: Context?): AppScriptJsRuntime? {
+        val ctx = (context ?: appContext)?.applicationContext ?: return null
+        val existing = scriptJsRuntime
+        if (existing != null) return existing
+        return AppScriptJsRuntime(ctx).also { scriptJsRuntime = it }
+    }
+
+    private fun copyTextToClipboard(text: String, context: Context?) {
+        val ctx = context ?: appContext ?: return
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("eCourts Script Output", text))
+    }
+
+    fun currentScriptScreenTarget(): ScriptUiTarget {
+        val st = _uiState.value
+        if (st.activeCaseHistory != null) return ScriptUiTarget.CASE_HISTORY
+        return when (st.activeTab) {
+            AppTab.AI -> ScriptUiTarget.AI
+            AppTab.CASE_STATUS -> ScriptUiTarget.CASE_STATUS
+            AppTab.CAUSE_LIST -> ScriptUiTarget.CAUSE_LIST
+            AppTab.MY_CASES -> ScriptUiTarget.MY_CASES
+        }
+    }
+
+    /**
+     * Builds a sanitized, structured snapshot of everything currently visible on the active screen.
+     * Security boundary: never includes CAPTCHA images/inputs, API keys, or auth credentials.
+     */
+    fun buildCurrentScreenSnapshot(): ScreenSnapshot {
+        val st = _uiState.value
+        val activeTarget = currentScriptScreenTarget()
+        val savedCases = currentCasesList()
+        val elements = mutableListOf<ScreenElement>()
+        val visibleLines = mutableListOf<String>()
+
+        fun addEl(id: String, role: String, label: String, value: String, section: String, selector: String) {
+            val clean = value.trim()
+            if (clean.isBlank()) return
+            elements.add(ScreenElement(id = id, role = role, label = label, value = clean, section = section, selector = selector))
+            visibleLines.add("$label: $clean")
+        }
+
+        val screenLabel = when {
+            st.activeCaseHistory != null -> "Case History"
+            st.activeDrawerDestination != null -> st.activeDrawerDestination.title
+            else -> activeTarget.label
+        }
+
+        // Jurisdiction
+        addEl("court_tier", "badge", "Court Tier", st.courtTier.label, "Jurisdiction", "courtTier")
+        addEl("jurisdiction_state", "field", "State", st.selectedState, "Jurisdiction", "jurisdiction.state")
+        addEl("jurisdiction_district", "field", "District", st.selectedDistrict, "Jurisdiction", "jurisdiction.district")
+        addEl("jurisdiction_complex", "field", "Court Complex", st.selectedComplex, "Jurisdiction", "jurisdiction.complex")
+        addEl("jurisdiction_court", "field", "Court / Judge", st.selectedCourtHall, "Jurisdiction", "jurisdiction.courtHall")
+
+        val stateJson = JSONObject().apply {
+            put("activeScreen", activeTarget.name)
+            put("screenLabel", screenLabel)
+            put("courtTier", st.courtTier.label)
+            put("today", LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
+            put("jurisdiction", JSONObject().apply {
+                put("state", st.selectedState)
+                put("district", st.selectedDistrict)
+                put("complex", st.selectedComplex)
+                put("courtHall", st.selectedCourtHall)
+            })
+
+            // Active Case (either Case History screen or opened SavedCase detail)
+            val detailSaved = st.detailCaseId?.let { id -> savedCases.firstOrNull { it.id == id } }
+            val activeHistory = st.activeCaseHistory
+            if (activeHistory != null) {
+                val activeCaseObj = JSONObject().apply {
+                    put("cnr", activeHistory.cnrNumber)
+                    put("caseNumber", activeHistory.registrationNumber)
+                    put("filingNumber", activeHistory.filingNumber)
+                    put("title", activeHistory.title)
+                    put("petitioner", activeHistory.petitioners.firstOrNull()?.first.orEmpty())
+                    put("respondent", activeHistory.respondents.firstOrNull()?.first.orEmpty())
+                    put("stage", activeHistory.caseStage)
+                    put("status", activeHistory.status.name)
+                    put("nextHearingDate", activeHistory.nextHearingDate)
+                    put("nextHearingDateIso", activeHistory.nextHearingDateIso)
+                    put("judge", activeHistory.courtNumberAndJudge)
+                    put("courtEstablishment", activeHistory.courtEstablishment)
+                    put("ordersCount", activeHistory.interimOrders.size)
+                    put("latestOrderTitle", activeHistory.interimOrders.lastOrNull()?.orderTitle ?: activeHistory.lastOrderTitle)
+                    put("latestOrderText", activeHistory.interimOrders.lastOrNull()?.orderText.orEmpty().take(1200))
+                }
+                put("activeCase", activeCaseObj)
+                addEl("active_case_cnr", "case", "Active Case CNR", activeHistory.cnrNumber, "Active Case", "activeCase.cnr")
+                addEl("active_case_number", "case", "Case Number", activeHistory.registrationNumber, "Active Case", "activeCase.caseNumber")
+                addEl("active_case_title", "case", "Parties", activeHistory.title, "Active Case", "activeCase.title")
+                addEl("active_case_stage", "case", "Case Stage", activeHistory.caseStage, "Active Case", "activeCase.stage")
+                addEl("active_case_next_date", "case", "Next Hearing Date", activeHistory.nextHearingDate, "Active Case", "activeCase.nextHearingDate")
+                addEl("active_case_judge", "case", "Court & Judge", activeHistory.courtNumberAndJudge, "Active Case", "activeCase.judge")
+                if (activeHistory.interimOrders.isNotEmpty()) {
+                    addEl("active_case_latest_order", "order", "Latest Order", activeHistory.interimOrders.last().orderTitle, "Active Case", "activeCase.latestOrderTitle")
+                }
+            } else if (detailSaved != null) {
+                val activeCaseObj = JSONObject().apply {
+                    put("id", detailSaved.id)
+                    put("cnr", detailSaved.cnrNumber.orEmpty())
+                    put("caseNumber", detailSaved.caseNumber)
+                    put("title", detailSaved.title)
+                    put("petitioner", detailSaved.petitioner.orEmpty())
+                    put("respondent", detailSaved.respondent.orEmpty())
+                    put("advocate", detailSaved.advocate.orEmpty())
+                    put("stage", detailSaved.stage.orEmpty())
+                    put("status", detailSaved.status)
+                    put("nextHearingDate", detailSaved.nextHearingDate.orEmpty())
+                    put("judge", detailSaved.judgeName.orEmpty())
+                    put("notes", detailSaved.notes.orEmpty())
+                }
+                put("activeCase", activeCaseObj)
+                addEl("active_case_cnr", "case", "Active Case CNR", detailSaved.cnrNumber.orEmpty(), "Active Case", "activeCase.cnr")
+                addEl("active_case_number", "case", "Case Number", detailSaved.caseNumber, "Active Case", "activeCase.caseNumber")
+                addEl("active_case_title", "case", "Parties", detailSaved.title, "Active Case", "activeCase.title")
+                addEl("active_case_stage", "case", "Stage", detailSaved.stage.orEmpty(), "Active Case", "activeCase.stage")
+                addEl("active_case_next_date", "case", "Next Hearing Date", detailSaved.nextHearingDate.orEmpty(), "Active Case", "activeCase.nextHearingDate")
+                addEl("active_case_notes", "note", "Case Notes", detailSaved.notes.orEmpty(), "Active Case", "activeCase.notes")
             }
+
+            // Case Status Search & Results
+            val searchArr = JSONArray()
+            st.caseStatusResults.take(40).forEachIndexed { idx, rec ->
+                searchArr.put(
+                    JSONObject().apply {
+                        put("caseNumber", rec.caseNumber)
+                        put("cnr", rec.cnrNumber)
+                        put("title", rec.title)
+                        put("petitioner", rec.petitioner)
+                        put("respondent", rec.respondent)
+                        put("advocate", rec.advocate)
+                        put("stage", rec.stage)
+                        put("status", rec.status.name)
+                        put("nextHearingDate", rec.nextHearingDate)
+                        put("judge", rec.judgeName)
+                    }
+                )
+                if (idx < 8 || activeTarget == ScriptUiTarget.CASE_STATUS) {
+                    addEl(
+                        id = "search_result_$idx",
+                        role = "result_row",
+                        label = "Search #${idx + 1} (${rec.caseNumber})",
+                        value = "${rec.title} | CNR: ${rec.cnrNumber} | Stage: ${rec.stage} | Next: ${rec.nextHearingDate}",
+                        section = "Case Search Results",
+                        selector = "search.results[$idx].caseNumber"
+                    )
+                }
+            }
+            put("search", JSONObject().apply {
+                put("mode", st.activeSearchMode?.name.orEmpty())
+                put("query", st.caseStatusQuery)
+                put("year", st.caseStatusYear)
+                put("caseType", st.selectedCaseType)
+                put("resultsCount", st.caseStatusResults.size)
+                put("results", searchArr)
+            })
+            if (st.caseStatusQuery.isNotBlank()) {
+                addEl("search_query", "input", "Search Query", st.caseStatusQuery, "Case Search", "search.query")
+            }
+
+            // Cause List Entries
+            val clArr = JSONArray()
+            st.causeListResults.take(60).forEachIndexed { idx, entry ->
+                clArr.put(
+                    JSONObject().apply {
+                        put("serialNo", entry.serialNo)
+                        put("caseNumber", entry.caseNumber)
+                        put("cnr", entry.cnrNumber)
+                        put("parties", entry.title)
+                        put("petitioner", entry.petitioner)
+                        put("respondent", entry.respondent)
+                        put("advocate", entry.advocate)
+                        put("stage", entry.stage)
+                        put("purpose", entry.stageGroup)
+                        put("nextDate", entry.nextDateUnderCaseNo)
+                        put("judge", entry.judgeName)
+                    }
+                )
+                if (idx < 10 || activeTarget == ScriptUiTarget.CAUSE_LIST) {
+                    addEl(
+                        id = "cause_list_$idx",
+                        role = "cause_list_row",
+                        label = "Item #${entry.serialNo} ${entry.caseNumber}",
+                        value = "${entry.title} | Stage: ${entry.stage} | Adv: ${entry.advocate} | CNR: ${entry.cnrNumber}",
+                        section = "Cause List",
+                        selector = "causeList.entries[$idx].caseNumber"
+                    )
+                }
+            }
+            put("causeList", JSONObject().apply {
+                put("date", st.causeListDateIso)
+                put("type", st.selectedCauseListType?.label.orEmpty())
+                put("count", st.causeListResults.size)
+                put("entries", clArr)
+            })
+
+            // Saved Cases
+            val savedArr = JSONArray()
+            savedCases.take(50).forEachIndexed { idx, c ->
+                savedArr.put(
+                    JSONObject().apply {
+                        put("id", c.id)
+                        put("caseNumber", c.caseNumber)
+                        put("cnr", c.cnrNumber.orEmpty())
+                        put("title", c.title)
+                        put("stage", c.stage.orEmpty())
+                        put("status", c.status)
+                        put("nextHearingDate", c.nextHearingDate.orEmpty())
+                        put("courtComplex", c.courtComplex.orEmpty())
+                        put("district", c.district)
+                    }
+                )
+                if (activeTarget == ScriptUiTarget.MY_CASES && idx < 12) {
+                    addEl(
+                        id = "saved_case_$idx",
+                        role = "saved_case",
+                        label = c.caseNumber,
+                        value = "${c.title} | CNR: ${c.cnrNumber.orEmpty()} | Next: ${c.nextHearingDate.orEmpty()} | Stage: ${c.stage.orEmpty()}",
+                        section = "My Cases",
+                        selector = "savedCases.items[$idx].caseNumber"
+                    )
+                }
+            }
+            put("savedCases", JSONObject().apply {
+                put("count", savedCases.size)
+                put("items", savedArr)
+            })
+
+            // Reminders
+            val remArr = JSONArray()
+            st.reminders.take(30).forEach { r ->
+                remArr.put(
+                    JSONObject().apply {
+                        put("id", r.id)
+                        put("title", r.title)
+                        put("dateIso", r.dateIso)
+                        put("time", r.timeText)
+                        put("completed", r.isCompleted)
+                    }
+                )
+            }
+            put("reminders", JSONObject().apply {
+                put("count", st.reminders.size)
+                put("pendingCount", st.reminders.count { !it.isCompleted })
+                put("items", remArr)
+            })
+
+            // AI Chat recent messages
+            val msgArr = JSONArray()
+            st.chatMessages.takeLast(8).forEach { m ->
+                msgArr.put(
+                    JSONObject().apply {
+                        put("role", if (m.isUser) "user" else "assistant")
+                        put("text", m.text.take(1200))
+                    }
+                )
+            }
+            val lastUser = st.chatMessages.lastOrNull { it.isUser }?.text.orEmpty()
+            val lastAi = st.chatMessages.lastOrNull { !it.isUser }?.text.orEmpty()
+            put("aiChat", JSONObject().apply {
+                put("messageCount", st.chatMessages.size)
+                put("lastUserMessage", lastUser.take(1000))
+                put("lastAiMessage", lastAi.take(1500))
+                put("recentMessages", msgArr)
+            })
+            if (activeTarget == ScriptUiTarget.AI && lastAi.isNotBlank()) {
+                addEl("ai_last_reply", "chat_message", "Last AI Reply", lastAi.take(400), "AI Chat", "aiChat.lastAiMessage")
+            }
+        }
+
+        val visibleText = visibleLines.joinToString("\n")
+        val fingerprint = listOf(
+            activeTarget.name,
+            st.selectedState,
+            st.selectedDistrict,
+            st.selectedComplex,
+            st.selectedCourtHall,
+            st.caseStatusResults.size.toString(),
+            st.causeListResults.size.toString(),
+            st.activeCaseHistory?.cnrNumber.orEmpty(),
+            st.detailCaseId.orEmpty(),
+            st.chatMessages.size.toString(),
+            savedCases.size.toString()
+        ).joinToString("|")
+
+        return ScreenSnapshot(
+            activeScreen = activeTarget,
+            screenLabel = screenLabel,
+            stateJson = stateJson,
+            elements = elements,
+            visibleText = visibleText,
+            fingerprint = fingerprint
         )
+    }
+
+    fun activeUiButtonsForScreen(screen: ScriptUiTarget): List<ScriptUiButtonConfig> {
+        val st = _uiState.value
+        if (!st.appConfig.appScriptsEngineEnabled) return emptyList()
+        val staticButtons = st.appScripts
+            .filter { it.enabled }
+            .flatMap { script ->
+                script.uiButtons.map { btn ->
+                    if (btn.scriptId.isBlank()) btn.copy(scriptId = script.id) else btn
+                }
+            }
+        val combined = LinkedHashMap<String, ScriptUiButtonConfig>()
+        staticButtons.forEach { combined[it.id] = it }
+        st.runtimeScriptUiButtons.forEach { combined[it.id] = it }
+        return combined.values.filter { btn ->
+            btn.targetScreen == ScriptUiTarget.ALL_SCREENS || btn.targetScreen == screen
+        }
+    }
+
+    fun removeDynamicScriptButton(buttonId: String) {
+        _uiState.update { st ->
+            st.copy(runtimeScriptUiButtons = st.runtimeScriptUiButtons.filterNot { it.id == buttonId })
+        }
+        showMessage("Removed dynamic UI button.")
+    }
+
+    fun clearDynamicScriptButtons() {
+        _uiState.update { it.copy(runtimeScriptUiButtons = emptyList()) }
+        showMessage("Cleared all dynamically injected UI buttons.")
+    }
+
+    fun dismissScriptResultPopup() {
+        _uiState.update { it.copy(activeScriptResultPopup = null) }
+    }
+
+    fun runScriptUiButton(button: ScriptUiButtonConfig, context: Context? = null) {
+        val ctx = context ?: appContext
+        if (button.onClickCode.isNotBlank()) {
+            val owning = _uiState.value.appScripts.firstOrNull { it.id == button.scriptId }
+            val synthetic = AppExtensionScript(
+                id = owning?.id ?: button.id,
+                name = button.label,
+                description = "UI Button Action",
+                trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
+                customCode = button.onClickCode,
+                scriptStorageJson = owning?.scriptStorageJson ?: "{}",
+                enabled = true
+            )
+            executeScriptAsync(
+                script = synthetic,
+                extraVars = mapOf("button_id" to button.id, "button_label" to button.label),
+                context = ctx,
+                allowAiPromptDispatch = true,
+                persistStatsToScriptId = owning?.id,
+                announceOutcome = false
+            )
+        } else {
+            val targetScript = _uiState.value.appScripts.firstOrNull { it.id == button.scriptId }
+            if (targetScript != null) {
+                executeScriptAsync(
+                    script = targetScript,
+                    extraVars = mapOf("button_id" to button.id, "button_label" to button.label),
+                    context = ctx,
+                    allowAiPromptDispatch = true,
+                    persistStatsToScriptId = targetScript.id,
+                    announceOutcome = false
+                )
+            } else {
+                showMessage("Button \"${button.label}\" is not linked to an installed script.")
+            }
+        }
+    }
+
+    fun testRunCustomJsCode(code: String, scriptName: String = "Live Test", context: Context? = null) {
+        val clean = code.trim()
+        if (clean.isBlank()) {
+            _uiState.update { it.copy(lastScriptConsoleOutput = "Enter JavaScript code to test.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningCustomScript = true, lastScriptConsoleOutput = "Running in sandbox…") }
+            val runtime = ensureScriptJsRuntime(context)
+            if (runtime == null) {
+                _uiState.update {
+                    it.copy(
+                        isRunningCustomScript = false,
+                        lastScriptConsoleOutput = "Error: Android context unavailable for JS sandbox."
+                    )
+                }
+                return@launch
+            }
+            val snap = buildCurrentScreenSnapshot()
+            val result = runtime.execute(
+                scriptId = "live_test",
+                scriptName = scriptName,
+                code = clean,
+                snapshot = snap,
+                storageJson = "{}",
+                triggerName = "MANUAL_TEST",
+                triggerVars = emptyMap()
+            )
+            val commandOutcomes = applyJsScriptCommands(
+                commands = result.commands,
+                scriptName = scriptName,
+                context = context,
+                allowAiPromptDispatch = true
+            )
+            val formattedConsole = buildString {
+                if (result.consoleLines.isNotEmpty()) {
+                    appendLine("— Console —")
+                    result.consoleLines.forEach { appendLine("> $it") }
+                }
+                if (commandOutcomes.isNotEmpty()) {
+                    appendLine("— Actions —")
+                    commandOutcomes.forEach { appendLine("✓ $it") }
+                }
+                if (result.returnValue.isNotBlank()) {
+                    appendLine("← Return: ${result.returnValue}")
+                }
+                if (!result.ok && !result.errorMessage.isNullOrBlank()) {
+                    appendLine("✗ ${result.errorMessage}")
+                }
+            }.trim().ifBlank { if (result.ok) "✓ Executed with no output." else "✗ Failed" }
+
+            _uiState.update {
+                it.copy(
+                    isRunningCustomScript = false,
+                    lastScriptConsoleOutput = formattedConsole
+                )
+            }
+        }
+    }
+
+    fun installStarterScriptTemplates() {
         val current = _uiState.value.appScripts.toMutableList()
-        val idx = current.indexOfFirst { it.id == normalized.id }
-        if (idx >= 0) current[idx] = normalized else current.add(0, normalized)
+        val existingIds = current.map { it.id }.toSet()
+        val toAdd = defaultBuiltInAppScripts().filter { it.id !in existingIds }
+        if (toAdd.isEmpty()) {
+            showMessage("All built-in JS & custom trigger templates are already installed.")
+            return
+        }
+        current.addAll(0, toAdd)
         _uiState.update { it.copy(appScripts = current) }
-        syncStaticUiButtonsFromScripts(current)
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, current)
         }
-        showMessage("Saved extension \"${normalized.name}\".")
+        showMessage("Installed ${toAdd.size} starter extension script(s).")
     }
 
-    fun validateScriptJsonInput(rawJson: String): ExtensionValidationResult {
-        val installedIds = _uiState.value.appScripts.map { it.id }.toSet()
-        return validateExtensionJson(rawJson, installedIds)
-    }
-
-    fun importAppScriptJson(rawJson: String, grantedPermissionsOverride: Set<ExtensionPermission>? = null) {
-        val validation = validateScriptJsonInput(rawJson)
-        if (!validation.isValid || validation.parsedScript == null) {
-            showMessage("Invalid extension JSON: ${validation.errors.firstOrNull() ?: "check syntax"}")
-            return
+    fun saveAppScript(script: AppExtensionScript) {
+        val normalizedButtons = script.uiButtons.map { btn ->
+            if (btn.scriptId.isBlank()) btn.copy(scriptId = script.id) else btn
         }
-        val parsed = validation.parsedScript
-        val granted = grantedPermissionsOverride ?: parsed.grantedPermissions
-        val installed = parsed.copy(
-            id = UUID.randomUUID().toString(),
-            isBuiltIn = false,
-            grantedPermissions = granted
-        )
-        saveAppScript(installed)
-        extensionPermissionManager.recordAudit(
-            ExtensionAuditEntry(
-                scriptId = installed.id,
-                scriptName = installed.name,
-                category = "MIGRATION",
-                action = "IMPORT_JSON",
-                detail = "Imported schema v${validation.detectedSchemaVersion} -> v${installed.schemaVersion} with ${granted.size}/${installed.requiredPermissions().size} permissions granted.",
-                allowed = true
-            )
-        )
-    }
-
-    fun toggleScriptPermission(scriptId: String, permission: ExtensionPermission, granted: Boolean) {
-        var targetName = ""
-        val updated = _uiState.value.appScripts.map { script ->
-            if (script.id == scriptId) {
-                targetName = script.name
-                val nextPerms = if (granted) script.grantedPermissions + permission else script.grantedPermissions - permission
-                script.copy(grantedPermissions = nextPerms)
-            } else script
-        }
-        _uiState.update { it.copy(appScripts = updated) }
+        val finalScript = script.copy(uiButtons = normalizedButtons)
+        val current = _uiState.value.appScripts.toMutableList()
+        val idx = current.indexOfFirst { it.id == finalScript.id }
+        if (idx >= 0) current[idx] = finalScript else current.add(0, finalScript)
+        _uiState.update { it.copy(appScripts = current) }
         viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveAppScripts(currentUserId, updated)
+            localUserDataStore?.saveAppScripts(currentUserId, current)
         }
-        extensionPermissionManager.recordAudit(
-            ExtensionAuditEntry(
-                scriptId = scriptId,
-                scriptName = targetName.ifBlank { scriptId },
-                category = "PERMISSION",
-                action = if (granted) "GRANT_${permission.name}" else "REVOKE_${permission.name}",
-                detail = if (granted) "User granted ${permission.label}" else "User revoked ${permission.label}",
-                allowed = granted
-            )
-        )
+        showMessage("Saved extension script \"${finalScript.name}\".")
     }
 
-    fun grantAllScriptPermissions(scriptId: String) {
-        var targetName = ""
-        val updated = _uiState.value.appScripts.map { script ->
-            if (script.id == scriptId) {
-                targetName = script.name
-                script.copy(grantedPermissions = script.requiredPermissions())
-            } else script
-        }
-        _uiState.update { it.copy(appScripts = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveAppScripts(currentUserId, updated)
-        }
-        extensionPermissionManager.recordAudit(
-            ExtensionAuditEntry(
-                scriptId = scriptId,
-                scriptName = targetName.ifBlank { scriptId },
-                category = "PERMISSION",
-                action = "GRANT_ALL",
-                detail = "User granted all requested permissions.",
-                allowed = true
-            )
-        )
-        showMessage("Granted all requested permissions for \"$targetName\".")
-    }
-
-    fun revokeAllScriptPermissions(scriptId: String) {
-        var targetName = ""
-        val updated = _uiState.value.appScripts.map { script ->
-            if (script.id == scriptId) {
-                targetName = script.name
-                script.copy(grantedPermissions = emptySet())
-            } else script
-        }
-        _uiState.update { it.copy(appScripts = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveAppScripts(currentUserId, updated)
-        }
-        extensionPermissionManager.recordAudit(
-            ExtensionAuditEntry(
-                scriptId = scriptId,
-                scriptName = targetName.ifBlank { scriptId },
-                category = "PERMISSION",
-                action = "REVOKE_ALL",
-                detail = "User revoked all permissions.",
-                allowed = false
-            )
-        )
-        showMessage("Revoked all permissions for \"$targetName\".")
-    }
-
-    fun exportAllScriptsBackupJson(): String = exportExtensionsBackupJson(_uiState.value.appScripts)
-
-    fun restoreScriptsFromBackupJson(rawJson: String) {
-        importExtensionsBackupJson(rawJson)
-            .onSuccess { restored ->
-                if (restored.isEmpty()) {
-                    showMessage("Backup contained 0 extensions.")
-                    return@onSuccess
-                }
-                val merged = _uiState.value.appScripts.associateBy { it.id }.toMutableMap()
-                restored.forEach { merged[it.id] = it }
-                val finalList = merged.values.toList()
-                _uiState.update { it.copy(appScripts = finalList) }
-                syncStaticUiButtonsFromScripts(finalList)
-                viewModelScope.launch(Dispatchers.IO) {
-                    localUserDataStore?.saveAppScripts(currentUserId, finalList)
-                }
-                showMessage("Restored ${restored.size} extension(s) from backup.")
+    fun importAppScriptJson(rawJson: String) {
+        parseAppExtensionScriptJson(rawJson)
+            .onSuccess { parsed ->
+                val newId = UUID.randomUUID().toString()
+                val reboundButtons = parsed.uiButtons.map { it.copy(scriptId = newId) }
+                saveAppScript(parsed.copy(id = newId, uiButtons = reboundButtons, isBuiltIn = false))
             }
             .onFailure { err ->
-                showMessage("Backup restore failed: ${err.localizedMessage ?: "invalid backup JSON"}")
+                showMessage("Invalid script JSON: ${err.localizedMessage ?: "check syntax"}")
             }
     }
-
-    fun respondToPendingConfirmation(approved: Boolean, editedValue: String? = null) {
-        val currentReq = _uiState.value.pendingExtensionConfirmation
-        val finalVal = editedValue ?: currentReq?.editableValue.orEmpty()
-        pendingConfirmationDeferred?.complete(ConfirmationDecision(approved = approved, editedValue = finalVal))
-        _uiState.update { it.copy(pendingExtensionConfirmation = null) }
-    }
-
-    fun cancelActiveWorkflow(runId: String? = null) {
-        if (runId != null) {
-            extensionEventBus.cancelRun(runId)
-        } else {
-            extensionEventBus.cancelAllRuns()
-        }
-        pendingConfirmationDeferred?.complete(ConfirmationDecision(approved = false, editedValue = ""))
-        _uiState.update { it.copy(activeWorkflows = extensionEventBus.getActiveRuns(), pendingExtensionConfirmation = null) }
-        showMessage("Cancelled running extension workflow.")
-    }
-
-    fun clearDebugWorkflowResult() {
-        _uiState.update { it.copy(lastDebugWorkflowResult = null) }
-    }
-
-    fun clearExtensionAuditLogs() {
-        extensionPermissionManager.clearAuditLogs()
-        _uiState.update { it.copy(extensionAuditLogs = emptyList()) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveExtensionAuditLogs(currentUserId, emptyList())
-        }
-    }
-
-    fun getRegisteredEventListeners(): List<RegisteredEventListenerInfo> =
-        extensionEventBus.listRegisteredListeners(_uiState.value.appScripts)
-
-    fun getRecentObservedEvents(): List<ExtensionEvent> =
-        extensionEventBus.getRecentEvents()
 
     fun deleteAppScript(scriptId: String) {
         val updated = _uiState.value.appScripts.filterNot { it.id == scriptId }
         _uiState.update { st ->
             st.copy(
                 appScripts = updated,
-                injectedUiButtons = st.injectedUiButtons.filterNot { it.scriptId == scriptId }
+                runtimeScriptUiButtons = st.runtimeScriptUiButtons.filterNot { it.scriptId == scriptId }
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -9101,264 +8849,36 @@ class ECourtsViewModel(
         val updated = _uiState.value.appScripts.map {
             if (it.id == scriptId) it.copy(enabled = enabled) else it
         }
-        _uiState.update { it.copy(appScripts = updated) }
-        syncStaticUiButtonsFromScripts(updated)
+        _uiState.update { st ->
+            st.copy(
+                appScripts = updated,
+                runtimeScriptUiButtons = if (!enabled) {
+                    st.runtimeScriptUiButtons.filterNot { it.scriptId == scriptId }
+                } else {
+                    st.runtimeScriptUiButtons
+                }
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
     }
 
     fun clearScriptExecutionLogs() {
-        _uiState.update { it.copy(scriptExecutionLogs = emptyList()) }
+        _uiState.update { it.copy(scriptExecutionLogs = emptyList(), lastScriptConsoleOutput = "") }
     }
 
-    fun runAppScriptById(scriptId: String, context: Context? = null, openDebugger: Boolean = false) {
+    fun runAppScriptById(scriptId: String, context: Context? = null) {
         val script = _uiState.value.appScripts.firstOrNull { it.id == scriptId } ?: return
-        val manualEvent = ExtensionEvent(
-            type = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
-            payload = mapOf("invoked" to if (openDebugger) "debugger" else "manual")
-        )
-        extensionEventBus.launchManualRun(
+        executeScriptAsync(
             script = script,
-            event = manualEvent,
-            onStatusChanged = { active -> _uiState.update { it.copy(activeWorkflows = active) } }
-        ) { runId, targetScript, ev ->
-            val result = extensionWorkflowEngine.execute(
-                runId = runId,
-                script = targetScript,
-                triggerLabel = if (openDebugger) "Debug Test" else "Manual Run",
-                eventId = ev.id,
-                extraVars = ev.payload,
-                allowAiPromptDispatch = true,
-                onProgress = { progress ->
-                    extensionEventBus.updateRunStatus(progress)
-                    _uiState.update { it.copy(activeWorkflows = extensionEventBus.getActiveRuns()) }
-                }
-            )
-            recordWorkflowCompletion(targetScript, result, publishDebugResult = openDebugger)
-            showMessage("Script \"${targetScript.name}\": ${result.summary}")
-        }
-    }
-
-    /**
-     * Captures a live structured snapshot of everything currently visible in the app so custom scripts
-     * and the Live Screen Inspector can read & select specific data (CNRs, Case Numbers, Dates, Parties, etc.).
-     */
-    fun inspectLiveScreenNow(): ScreenViewSnapshot {
-        val snap = captureLiveScreenSnapshot()
-        _uiState.update { it.copy(lastScreenSnapshot = snap) }
-        return snap
-    }
-
-    fun triggerInjectedUiButton(buttonId: String, context: Context? = null) {
-        val btn = _uiState.value.injectedUiButtons.firstOrNull { it.id == buttonId } ?: return
-        val payload = btn.actionPayload.trim()
-        val snap = inspectLiveScreenNow()
-        val baseVars = buildScreenTemplateVars(snap)
-        val looksLikeCode = payload.contains("screen.") ||
-            payload.contains("ui.") ||
-            payload.contains("ai.") ||
-            payload.contains("nav.") ||
-            payload.contains("reminder.") ||
-            payload.contains("memory.") ||
-            payload.contains("ocr.") ||
-            payload.contains("clipboard.") ||
-            payload.contains("let ")
-        if (looksLikeCode) {
-            val parentScript = _uiState.value.appScripts.firstOrNull { it.id == btn.scriptId }
-            val adHoc = (parentScript ?: AppExtensionScript(
-                id = btn.scriptId,
-                name = btn.label,
-                description = "Custom UI Button",
-                grantedPermissions = com.example.data.inferPermissionsFromDslCode(payload)
-            )).copy(actions = emptyList(), customCode = payload)
-            val ev = ExtensionEvent(type = ScriptTriggerEvent.MANUAL_QUICK_BUTTON)
-            extensionEventBus.launchManualRun(
-                script = adHoc,
-                event = ev,
-                onStatusChanged = { active -> _uiState.update { it.copy(activeWorkflows = active) } }
-            ) { runId, targetScript, event ->
-                val result = extensionWorkflowEngine.execute(
-                    runId = runId,
-                    script = targetScript,
-                    triggerLabel = "UI Button",
-                    eventId = event.id,
-                    extraVars = baseVars,
-                    allowAiPromptDispatch = true
-                )
-                showMessage(result.summary)
-            }
-        } else if (payload.isNotBlank()) {
-            val resolved = ExtensionWorkflowEngine.resolveTemplate(payload, baseVars)
-            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
-            sendAiPrompt(resolved, context ?: appContext)
-        } else {
-            runAppScriptById(btn.scriptId, context)
-        }
-    }
-
-    fun removeInjectedUiButton(buttonId: String) {
-        _uiState.update { st ->
-            st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.id == buttonId })
-        }
-    }
-
-    private fun syncStaticUiButtonsFromScripts(scripts: List<AppExtensionScript>) {
-        val currentDynamic = _uiState.value.injectedUiButtons
-        val enabledIds = scripts.filter { it.enabled }.map { it.id }.toSet()
-        val kept = currentDynamic.filter { it.scriptId in enabledIds }.toMutableList()
-        scripts.filter { it.enabled }.forEach { script ->
-            script.actions.filter { it.type == ScriptActionType.ADD_UI_BUTTON }.forEachIndexed { idx, step ->
-                val label = step.param1.trim().ifBlank { script.name }
-                val placement = DynamicUiButtonPlacement.entries.firstOrNull {
-                    it.name.equals(step.param2.trim(), ignoreCase = true)
-                } ?: DynamicUiButtonPlacement.FLOATING_DOCK
-                val stableId = "static_${script.id}_$idx"
-                if (kept.none { it.id == stableId }) {
-                    kept.add(
-                        InjectedUiButton(
-                            id = stableId,
-                            scriptId = script.id,
-                            label = label,
-                            actionPayload = step.param3.trim(),
-                            placement = placement,
-                            iconTag = script.iconTag
-                        )
-                    )
-                }
-            }
-        }
-        _uiState.update { it.copy(injectedUiButtons = kept) }
-    }
-
-    private fun captureLiveScreenSnapshot(): ScreenViewSnapshot {
-        val st = _uiState.value
-        val screenName = when {
-            st.activeLivePortal != null -> "Live eCourts Portal"
-            st.activeCaseHistory != null -> "Case History: ${st.activeCaseHistory.registrationNumber}"
-            st.activeDrawerDestination != null -> st.activeDrawerDestination.title
-            st.activeTab == AppTab.AI -> "AI Command Center"
-            st.activeTab == AppTab.CASE_STATUS -> "Case Status"
-            st.activeTab == AppTab.CAUSE_LIST -> "Cause List"
-            else -> "My Cases"
-        }
-        val courtHeader = listOf(st.courtTier.label, st.selectedState, st.selectedDistrict, st.selectedComplex, st.selectedCourtHall)
-            .filter { it.isNotBlank() }
-            .joinToString(" • ")
-
-        val latestAiReply = st.chatMessages.lastOrNull { !it.isUser && !it.isError && it.id != "welcome" }?.text.orEmpty()
-        val causeListRows = st.causeListResults.take(40).joinToString("\n") {
-            "#${it.serialNo} | ${it.caseNumber} | ${it.title} | ${it.stageGroup} | Adv: ${it.advocate}"
-        }
-        val caseStatusSummary = st.caseStatusResults.take(25).joinToString("\n") {
-            "${it.caseNumber} (CNR: ${it.cnrNumber}) | ${it.title} | Next: ${it.nextHearingDate}"
-        }
-        val savedCasesSummary = currentCasesList().take(35).joinToString("\n") {
-            "${it.caseNumber} (CNR: ${it.cnrNumber.orEmpty()}) | ${it.title} | Next: ${it.nextHearingDate.orEmpty()} | ${it.courtComplex.orEmpty()}"
-        }
-        val activeHistoryText = st.activeCaseHistory?.let { h ->
-            "CNR: ${h.cnrNumber} | Case: ${h.registrationNumber} | ${h.title} | Next: ${h.nextHearingDate} | Stage: ${h.caseStage}"
-        }.orEmpty()
-
-        val visibleCombined = buildString {
-            appendLine("Screen: $screenName")
-            if (courtHeader.isNotBlank()) appendLine("Court: $courtHeader")
-            if (activeHistoryText.isNotBlank()) appendLine(activeHistoryText)
-            when (st.activeTab) {
-                AppTab.AI -> {
-                    if (latestAiReply.isNotBlank()) appendLine(latestAiReply.take(2400))
-                    if (savedCasesSummary.isNotBlank()) appendLine(savedCasesSummary.take(1200))
-                }
-                AppTab.CAUSE_LIST -> {
-                    if (causeListRows.isNotBlank()) appendLine(causeListRows)
-                }
-                AppTab.CASE_STATUS -> {
-                    if (caseStatusSummary.isNotBlank()) appendLine(caseStatusSummary)
-                }
-                AppTab.MY_CASES -> {
-                    if (savedCasesSummary.isNotBlank()) appendLine(savedCasesSummary)
-                }
-            }
-        }.trim()
-
-        val cnrRegex = Regex("\\b[A-Z]{4}[0-9A-Z]{2}[0-9]{10}\\b")
-        val caseNumRegex = Regex("\\b[A-Z]{1,6}(?:\\s?[A-Z]{1,4})?[/\\-]\\d{1,6}[/\\-]\\d{4}\\b")
-        val dateRegex = Regex("\\b(?:\\d{4}-\\d{2}-\\d{2}|\\d{2}-\\d{2}-\\d{4}|\\d{2}/\\d{2}/\\d{4})\\b")
-
-        val cnrs = cnrRegex.findAll(visibleCombined.uppercase()).map { it.value }.distinct().take(20).toList()
-        val caseNums = caseNumRegex.findAll(visibleCombined.uppercase()).map { it.value }.distinct().take(30).toList()
-        val dates = dateRegex.findAll(visibleCombined).map { it.value }.distinct().take(20).toList()
-        val parties = buildList {
-            st.activeCaseHistory?.let { if (it.title.isNotBlank()) add(it.title) }
-            st.causeListResults.take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
-            st.caseStatusResults.take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
-            currentCasesList().take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
-        }.distinct().take(20)
-
-        return ScreenViewSnapshot(
-            activeScreenName = screenName,
-            activeTabName = st.activeTab.name,
-            courtHeader = courtHeader,
-            visibleText = visibleCombined,
-            cnrNumbers = cnrs,
-            caseNumbers = caseNums,
-            dates = dates,
-            parties = parties,
-            causeListSummary = causeListRows,
-            latestAiReply = latestAiReply.take(1800)
+            extraVars = emptyMap(),
+            context = context ?: appContext,
+            allowAiPromptDispatch = true,
+            persistStatsToScriptId = script.id,
+            announceOutcome = true
         )
     }
-
-    private fun selectFromScreenSnapshot(snapshot: ScreenViewSnapshot, rawSelector: String): String {
-        val sel = rawSelector.trim()
-        val upper = sel.uppercase()
-        return when {
-            upper == "CNR_NUMBERS" || upper == "CNR" -> snapshot.cnrNumbers.joinToString(", ").ifBlank { "None on screen" }
-            upper == "CASE_NUMBERS" || upper == "CASES" -> snapshot.caseNumbers.joinToString(", ").ifBlank { "None on screen" }
-            upper == "NEXT_DATES" || upper == "DATES" -> snapshot.dates.joinToString(", ").ifBlank { "None on screen" }
-            upper == "PARTIES" -> snapshot.parties.joinToString("; ").ifBlank { "None on screen" }
-            upper == "CAUSE_LIST_ROWS" || upper == "CAUSE_LIST" -> snapshot.causeListSummary.ifBlank { "No cause list loaded" }
-            upper == "LATEST_AI_REPLY" || upper == "AI_REPLY" -> snapshot.latestAiReply.ifBlank { "No AI reply yet" }
-            upper == "ALL_TEXT" || upper.isBlank() -> snapshot.visibleText.take(1600)
-            upper.startsWith("REGEX:") -> {
-                val pattern = sel.substringAfter(":").trim()
-                runCatching {
-                    Regex(pattern, RegexOption.IGNORE_CASE)
-                        .findAll(snapshot.visibleText)
-                        .map { it.value }
-                        .distinct()
-                        .take(20)
-                        .joinToString(", ")
-                }.getOrDefault("").ifBlank { "No regex match" }
-            }
-            upper.startsWith("CONTAINS:") -> {
-                val kw = sel.substringAfter(":").trim()
-                snapshot.visibleText.lines()
-                    .filter { it.contains(kw, ignoreCase = true) }
-                    .take(12)
-                    .joinToString("\n")
-                    .ifBlank { "No lines containing '$kw'" }
-            }
-            else -> {
-                // Smart keyword line selector
-                snapshot.visibleText.lines()
-                    .filter { it.contains(sel, ignoreCase = true) }
-                    .take(10)
-                    .joinToString("\n")
-                    .ifBlank { "No match for '$sel'" }
-            }
-        }
-    }
-
-    private fun buildScreenTemplateVars(snapshot: ScreenViewSnapshot): Map<String, String> = mapOf(
-        "screen_name" to snapshot.activeScreenName,
-        "screen_tab" to snapshot.activeTabName,
-        "screen_text" to snapshot.visibleText.take(1500),
-        "screen_cnrs" to snapshot.cnrNumbers.joinToString(", "),
-        "screen_cases" to snapshot.caseNumbers.joinToString(", "),
-        "screen_dates" to snapshot.dates.joinToString(", "),
-        "screen_selected" to snapshot.cnrNumbers.ifEmpty { snapshot.caseNumbers }.joinToString(", ")
-    )
 
     fun generateAndInstallAppScriptWithAi(userGoal: String, context: Context? = null) {
         val cleanGoal = userGoal.trim()
@@ -9372,7 +8892,13 @@ class ECourtsViewModel(
                 )
                 parseAppExtensionScriptJson(rawJson)
                     .onSuccess { parsed ->
-                        val installed = parsed.copy(id = UUID.randomUUID().toString(), isBuiltIn = false, enabled = true)
+                        val newId = UUID.randomUUID().toString()
+                        val installed = parsed.copy(
+                            id = newId,
+                            uiButtons = parsed.uiButtons.map { it.copy(scriptId = newId) },
+                            isBuiltIn = false,
+                            enabled = true
+                        )
                         saveAppScript(installed)
                         showMessage("Gemini created & installed script \"${installed.name}\"!")
                     }
@@ -9415,91 +8941,474 @@ class ECourtsViewModel(
     ) {
         val st = _uiState.value
         if (!st.appConfig.appScriptsEngineEnabled) return
-        if (event == ScriptTriggerEvent.ON_APP_LAUNCH) {
-            syncStaticUiButtonsFromScripts(st.appScripts)
-        }
-        val snapshot = captureLiveScreenSnapshot()
-        _uiState.update { it.copy(lastScreenSnapshot = snapshot) }
-        val mergedVars = buildScreenTemplateVars(snapshot) + vars
+        val snapshot = buildCurrentScreenSnapshot()
+        val now = System.currentTimeMillis()
+        val allowAi = event != ScriptTriggerEvent.ON_AFTER_AI_RESPONSE &&
+            event != ScriptTriggerEvent.ON_BEFORE_AI_PROMPT &&
+            event != ScriptTriggerEvent.ON_SCREEN_DATA_CHANGED &&
+            event != ScriptTriggerEvent.ON_INTERVAL_TIMER
 
-        val extraCandidates = buildSet {
-            if (event == ScriptTriggerEvent.ON_TAB_SWITCH ||
-                event == ScriptTriggerEvent.ON_TAB_CHANGED ||
-                event == ScriptTriggerEvent.ON_CAUSE_LIST_LOADED
-            ) {
-                add(ScriptTriggerEvent.ON_SCREEN_CHANGE)
-                add(ScriptTriggerEvent.ON_SCREEN_CHANGED)
-                add(ScriptTriggerEvent.ON_TEXT_MATCH_ON_SCREEN)
-            }
-            if (event == ScriptTriggerEvent.ON_SCREEN_CHANGED || event == ScriptTriggerEvent.ON_SCREEN_CHANGE) {
-                add(ScriptTriggerEvent.ON_TEXT_MATCH_ON_SCREEN)
-            }
-        }
-
-        val extEvent = ExtensionEvent(
-            type = event,
-            payload = mergedVars,
-            dedupKey = "${event.name}:${vars.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value.take(40)}" }}"
-        )
-
-        extensionEventBus.dispatch(
-            event = extEvent,
-            scripts = st.appScripts,
-            engineEnabled = st.appConfig.appScriptsEngineEnabled,
-            extraCandidateEvents = extraCandidates,
-            conditionEvaluator = { script, _ ->
-                extensionWorkflowEngine.evaluateCondition(script.conditionExpression, mergedVars, snapshot)
-            },
-            onStatusChanged = { active ->
-                _uiState.update { it.copy(activeWorkflows = active) }
-            }
-        ) { runId, script, dispatchedEvent ->
-            val allowAi = event != ScriptTriggerEvent.ON_AFTER_AI_RESPONSE &&
-                event != ScriptTriggerEvent.ON_AI_RESPONSE &&
-                event != ScriptTriggerEvent.ON_BEFORE_AI_PROMPT &&
-                event != ScriptTriggerEvent.ON_AI_PROMPT &&
-                script.trigger != ScriptTriggerEvent.ON_SCREEN_CHANGE &&
-                script.trigger != ScriptTriggerEvent.ON_SCREEN_CHANGED &&
-                event != ScriptTriggerEvent.ON_INPUT_CHANGED
-            val result = extensionWorkflowEngine.execute(
-                runId = runId,
-                script = script,
-                triggerLabel = dispatchedEvent.type.badge,
-                eventId = dispatchedEvent.id,
-                extraVars = mergedVars,
-                allowAiPromptDispatch = allowAi,
-                onProgress = { progress ->
-                    extensionEventBus.updateRunStatus(progress)
-                    _uiState.update { it.copy(activeWorkflows = extensionEventBus.getActiveRuns()) }
+        st.appScripts.forEach { script ->
+            val match = ScriptTriggerMatcher.shouldFire(script, event, snapshot, now)
+            if (match.matched) {
+                val enrichedVars = LinkedHashMap(vars)
+                if (match.matchedText.isNotBlank()) {
+                    enrichedVars["trigger_match"] = match.matchedText
                 }
-            )
-            recordWorkflowCompletion(script, result, publishDebugResult = false)
+                executeScriptAsync(
+                    script = script,
+                    extraVars = enrichedVars,
+                    context = context ?: appContext,
+                    allowAiPromptDispatch = allowAi,
+                    persistStatsToScriptId = script.id,
+                    announceOutcome = false
+                )
+            }
         }
     }
 
-    private fun recordWorkflowCompletion(
-        script: AppExtensionScript,
-        result: WorkflowExecutionResult,
-        publishDebugResult: Boolean
-    ) {
-        val now = System.currentTimeMillis()
-        val updatedScripts = _uiState.value.appScripts.map {
-            if (it.id == script.id) it.copy(runCount = it.runCount + 1, lastRunAtMillis = now) else it
+    private fun resolveScriptTemplate(
+        raw: String,
+        vars: Map<String, String>,
+        snapshot: ScreenSnapshot
+    ): String {
+        val st = _uiState.value
+        val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val merged = linkedMapOf(
+            "today" to todayIso,
+            "state" to st.selectedState.ifBlank { "India" },
+            "district" to st.selectedDistrict.ifBlank { "District Court" },
+            "court" to st.selectedCourtHall.ifBlank { st.selectedComplex.ifBlank { "Court" } },
+            "complex" to st.selectedComplex.ifBlank { "Court Complex" },
+            "saved_count" to currentCasesList().size.toString(),
+            "list_type" to (st.selectedCauseListType?.label ?: "CIVIL"),
+            "cause_list_count" to st.causeListResults.size.toString(),
+            "screen" to snapshot.activeScreen.name,
+            "screen_text" to snapshot.visibleText.take(1500),
+            "case_number" to (st.activeCaseHistory?.registrationNumber ?: ""),
+            "case_title" to (st.activeCaseHistory?.title ?: ""),
+            "hearing_date" to (st.activeCaseHistory?.nextHearingDateIso ?: ""),
+            "selected" to "",
+            "trigger_match" to ""
+        )
+        merged.putAll(vars)
+        var out = raw
+        merged.forEach { (k, v) ->
+            out = out.replace("{{$k}}", v, ignoreCase = true)
         }
+        return out
+    }
+
+    private fun applyJsScriptCommands(
+        commands: List<JsScriptCommand>,
+        scriptName: String,
+        context: Context?,
+        allowAiPromptDispatch: Boolean
+    ): List<String> {
+        val notes = mutableListOf<String>()
+        commands.forEach { cmd ->
+            when (cmd) {
+                is JsScriptCommand.AddUiButton -> {
+                    _uiState.update { st ->
+                        val updated = st.runtimeScriptUiButtons.filterNot { it.id == cmd.button.id } + cmd.button
+                        st.copy(runtimeScriptUiButtons = updated.takeLast(12))
+                    }
+                    notes.add("Added button '${cmd.button.label}'")
+                }
+                is JsScriptCommand.RemoveUiButton -> {
+                    _uiState.update { st ->
+                        st.copy(runtimeScriptUiButtons = st.runtimeScriptUiButtons.filterNot { it.id == cmd.buttonId })
+                    }
+                    notes.add("Removed button '${cmd.buttonId}'")
+                }
+                is JsScriptCommand.Toast -> {
+                    showMessage(cmd.message)
+                    notes.add(cmd.message.take(48))
+                }
+                is JsScriptCommand.ShowResult -> {
+                    _uiState.update {
+                        it.copy(
+                            activeScriptResultPopup = ScriptResultPopup(
+                                title = cmd.title,
+                                content = cmd.content,
+                                scriptName = scriptName
+                            )
+                        )
+                    }
+                    notes.add("Opened '${cmd.title}'")
+                }
+                is JsScriptCommand.CopyToClipboard -> {
+                    copyTextToClipboard(cmd.text, context)
+                    notes.add("Copied ${cmd.text.length} chars")
+                }
+                is JsScriptCommand.NavigateTab -> {
+                    val tab = AppTab.entries.firstOrNull { it.name.equals(cmd.tabName, ignoreCase = true) }
+                    if (tab != null) {
+                        _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
+                        notes.add("Opened ${tab.name}")
+                    }
+                }
+                is JsScriptCommand.AskAi -> {
+                    if (allowAiPromptDispatch) {
+                        _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+                        sendAiPrompt(cmd.prompt, context)
+                        notes.add("Sent AI prompt")
+                    }
+                }
+                is JsScriptCommand.CreateReminder -> {
+                    val today = LocalDate.now()
+                    val dateIso = when (cmd.dateIso.uppercase()) {
+                        "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        else -> parseFlexibleIsoDate(cmd.dateIso) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                    }
+                    val targetTime = normalizeReminderTime24h(cmd.time24h.ifBlank { "09:00" })
+                    saveReminder(
+                        title = cmd.title,
+                        dateIso = dateIso,
+                        timeText = targetTime,
+                        notes = "Created by JS Script: $scriptName"
+                    )
+                    notes.add("Reminder ($dateIso $targetTime)")
+                }
+                is JsScriptCommand.RememberFact -> {
+                    addOrUpdateAiMemory(
+                        title = cmd.title,
+                        content = cmd.content,
+                        category = AiMemoryCategory.WORKFLOW,
+                        source = "AUTO"
+                    )
+                    notes.add("Saved memory")
+                }
+                is JsScriptCommand.ToggleSetting -> {
+                    toggleAppSettingByKey(cmd.key, cmd.enabled)
+                    notes.add("${cmd.key}=${cmd.enabled}")
+                }
+            }
+        }
+        return notes
+    }
+
+    private fun executeScriptAsync(
+        script: AppExtensionScript,
+        extraVars: Map<String, String>,
+        context: Context?,
+        allowAiPromptDispatch: Boolean,
+        persistStatsToScriptId: String?,
+        announceOutcome: Boolean
+    ) {
+        viewModelScope.launch {
+            val outcome = executeSingleAppScriptSuspend(
+                script = script,
+                extraVars = extraVars,
+                context = context,
+                allowAiPromptDispatch = allowAiPromptDispatch,
+                persistStatsToScriptId = persistStatsToScriptId
+            )
+            if (announceOutcome) {
+                showMessage("Script \"${script.name}\": $outcome")
+            }
+        }
+    }
+
+    private fun executeSingleAppScript(
+        script: AppExtensionScript,
+        extraVars: Map<String, String>,
+        context: Context?,
+        allowAiPromptDispatch: Boolean
+    ): String {
+        executeScriptAsync(
+            script = script,
+            extraVars = extraVars,
+            context = context,
+            allowAiPromptDispatch = allowAiPromptDispatch,
+            persistStatsToScriptId = script.id,
+            announceOutcome = false
+        )
+        return "Dispatched"
+    }
+
+    private suspend fun executeSingleAppScriptSuspend(
+        script: AppExtensionScript,
+        extraVars: Map<String, String>,
+        context: Context?,
+        allowAiPromptDispatch: Boolean,
+        persistStatsToScriptId: String?
+    ): String {
+        val snapshot = buildCurrentScreenSnapshot()
+        val workingVars = LinkedHashMap(extraVars)
+        val outcomes = mutableListOf<String>()
+        val consoleLines = mutableListOf<String>()
+        var allOk = true
+        var updatedStorageJson: String? = null
+
+        // 1. Run primary custom JavaScript code if present
+        if (script.customCode.isNotBlank()) {
+            val runtime = ensureScriptJsRuntime(context)
+            if (runtime == null) {
+                allOk = false
+                outcomes.add("JS sandbox unavailable")
+            } else {
+                val jsResult: JsScriptExecutionResult = runtime.execute(
+                    scriptId = script.id,
+                    scriptName = script.name,
+                    code = script.customCode,
+                    snapshot = snapshot,
+                    storageJson = script.scriptStorageJson,
+                    triggerName = script.trigger.name,
+                    triggerVars = workingVars
+                )
+                consoleLines.addAll(jsResult.consoleLines)
+                if (jsResult.updatedStorageJson != null) {
+                    updatedStorageJson = jsResult.updatedStorageJson
+                }
+                val cmdNotes = applyJsScriptCommands(
+                    commands = jsResult.commands,
+                    scriptName = script.name,
+                    context = context,
+                    allowAiPromptDispatch = allowAiPromptDispatch
+                )
+                outcomes.addAll(cmdNotes)
+                if (jsResult.returnValue.isNotBlank()) {
+                    workingVars["selected"] = jsResult.returnValue
+                    if (cmdNotes.isEmpty()) outcomes.add(jsResult.returnValue.take(64))
+                }
+                if (!jsResult.ok) {
+                    allOk = false
+                    outcomes.add("JS Err: ${jsResult.errorMessage ?: "failed"}")
+                    consoleLines.add("ERROR: ${jsResult.errorMessage}")
+                }
+            }
+        }
+
+        // 2. Run structured visual action pipeline steps
+        for (step in script.actions) {
+            val p1 = resolveScriptTemplate(step.param1, workingVars, snapshot).trim()
+            val p2 = resolveScriptTemplate(step.param2, workingVars, snapshot).trim()
+            val p3 = resolveScriptTemplate(step.param3, workingVars, snapshot).trim()
+            runCatching {
+                when (step.type) {
+                    ScriptActionType.RUN_CUSTOM_JS -> {
+                        val runtime = ensureScriptJsRuntime(context)
+                        if (runtime != null && step.param1.isNotBlank()) {
+                            val res = runtime.execute(
+                                scriptId = script.id,
+                                scriptName = script.name,
+                                code = step.param1,
+                                snapshot = snapshot,
+                                storageJson = updatedStorageJson ?: script.scriptStorageJson,
+                                triggerName = script.trigger.name,
+                                triggerVars = workingVars
+                            )
+                            consoleLines.addAll(res.consoleLines)
+                            if (res.updatedStorageJson != null) updatedStorageJson = res.updatedStorageJson
+                            outcomes.addAll(applyJsScriptCommands(res.commands, script.name, context, allowAiPromptDispatch))
+                            if (res.returnValue.isNotBlank()) {
+                                workingVars["selected"] = res.returnValue
+                                outcomes.add(res.returnValue.take(48))
+                            }
+                            if (!res.ok) {
+                                allOk = false
+                                outcomes.add("JS Err: ${res.errorMessage ?: "failed"}")
+                            }
+                        }
+                    }
+                    ScriptActionType.EXTRACT_SCREEN_INFO -> {
+                        val extracted = ScreenSelectorEngine.selectValues(snapshot, p1)
+                        val joined = extracted.joinToString("\n")
+                        workingVars["selected"] = joined
+                        consoleLines.add("select($p1) -> ${extracted.size} item(s)")
+                        if (joined.isBlank()) {
+                            outcomes.add("No match for '$p1'")
+                        } else {
+                            when (p2.uppercase()) {
+                                "COPY" -> {
+                                    copyTextToClipboard(joined, context)
+                                    showMessage("Copied ${extracted.size} selected item(s) from screen.")
+                                    outcomes.add("Copied ${extracted.size} item(s)")
+                                }
+                                "ASK_AI" -> {
+                                    if (allowAiPromptDispatch) {
+                                        val prefix = p3.ifBlank { "Analyze this extracted screen information:" }
+                                        _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+                                        sendAiPrompt("$prefix\n\n$joined", context)
+                                        outcomes.add("Sent ${extracted.size} item(s) to AI")
+                                    }
+                                }
+                                else -> {
+                                    _uiState.update {
+                                        it.copy(
+                                            activeScriptResultPopup = ScriptResultPopup(
+                                                title = p3.ifBlank { "Selected From ${snapshot.screenLabel}" },
+                                                content = joined,
+                                                scriptName = script.name
+                                            )
+                                        )
+                                    }
+                                    outcomes.add("Extracted ${extracted.size} item(s)")
+                                }
+                            }
+                        }
+                    }
+                    ScriptActionType.ADD_UI_BUTTON -> {
+                        val target = ScriptUiTarget.entries.firstOrNull {
+                            it.name.equals(p2, ignoreCase = true)
+                        } ?: ScriptUiTarget.ALL_SCREENS
+                        val btn = ScriptUiButtonConfig(
+                            id = "dyn_${script.id}_${p1.hashCode()}",
+                            label = p1.ifBlank { script.name.take(22) },
+                            iconTag = script.iconTag,
+                            targetScreen = target,
+                            slot = ScriptUiButtonSlot.TOP_RIBBON,
+                            onClickCode = step.param3,
+                            scriptId = script.id,
+                            isRuntimeDynamic = true
+                        )
+                        _uiState.update { st ->
+                            val updated = st.runtimeScriptUiButtons.filterNot { it.id == btn.id } + btn
+                            st.copy(runtimeScriptUiButtons = updated.takeLast(12))
+                        }
+                        outcomes.add("Added UI button '${btn.label}'")
+                    }
+                    ScriptActionType.COPY_TO_CLIPBOARD -> {
+                        if (p1.isNotBlank()) {
+                            copyTextToClipboard(p1, context)
+                            showMessage("Copied to clipboard.")
+                            outcomes.add("Copied text")
+                        }
+                    }
+                    ScriptActionType.RUN_AI_PROMPT -> {
+                        if (allowAiPromptDispatch && p1.isNotBlank()) {
+                            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+                            sendAiPrompt(p1, context)
+                            outcomes.add("Sent AI prompt")
+                        } else {
+                            outcomes.add("Prompt queued")
+                        }
+                    }
+                    ScriptActionType.APPEND_PROMPT_INSTRUCTION -> {
+                        outcomes.add("Prompt hook active")
+                    }
+                    ScriptActionType.CREATE_REMINDER -> {
+                        val today = LocalDate.now()
+                        val targetDateIso = when (p2.uppercase()) {
+                            "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                            "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                            "HEARING_MINUS_1" -> {
+                                val hRaw = workingVars["hearing_date"].orEmpty().trim()
+                                val parsed = runCatching { LocalDate.parse(hRaw, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+                                val minusOne = parsed?.minusDays(1)
+                                when {
+                                    minusOne != null && !minusOne.isBefore(today) -> minusOne.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    parsed != null && !parsed.isBefore(today) -> parsed.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    else -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                }
+                            }
+                            else -> parseFlexibleIsoDate(p2) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        }
+                        val targetTime = normalizeReminderTime24h(p3.ifBlank { "09:00" })
+                        if (p1.isNotBlank()) {
+                            saveReminder(
+                                title = p1,
+                                dateIso = targetDateIso,
+                                timeText = targetTime,
+                                notes = "Auto-created by App Script: ${script.name}"
+                            )
+                            outcomes.add("Reminder set ($targetDateIso $targetTime)")
+                        }
+                    }
+                    ScriptActionType.REMEMBER_FACT -> {
+                        if (p1.isNotBlank() || p2.isNotBlank()) {
+                            addOrUpdateAiMemory(
+                                title = p1.ifBlank { "Script Memory" },
+                                content = p2.ifBlank { p1 },
+                                category = AiMemoryCategory.WORKFLOW,
+                                source = "AUTO"
+                            )
+                            outcomes.add("Saved memory")
+                        }
+                    }
+                    ScriptActionType.NAVIGATE_TAB -> {
+                        val tab = AppTab.entries.firstOrNull { it.name.equals(p1, ignoreCase = true) }
+                        if (tab != null) {
+                            _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
+                            outcomes.add("Opened ${tab.name}")
+                        }
+                    }
+                    ScriptActionType.SWITCH_COURT_TIER -> {
+                        val tier = parseCourtTier(p1)
+                        switchCourtTier(tier)
+                        outcomes.add("Switched to ${tier.label}")
+                    }
+                    ScriptActionType.TOGGLE_SETTING -> {
+                        val flag = p2.equals("true", ignoreCase = true) || p2.equals("on", ignoreCase = true)
+                        toggleAppSettingByKey(p1, flag)
+                        outcomes.add("Toggled $p1=$flag")
+                    }
+                    ScriptActionType.SHOW_ALERT_BANNER -> {
+                        if (p1.isNotBlank()) {
+                            showMessage(p1)
+                            outcomes.add(p1.take(48))
+                        }
+                    }
+                    ScriptActionType.SUMMARIZE_CAUSE_LIST -> {
+                        if (allowAiPromptDispatch) {
+                            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+                            val focus = p1.ifBlank { "Summarize the currently loaded cause list in a clean stage-wise table." }
+                            sendAiPrompt(focus, context)
+                            outcomes.add("Summarized cause list")
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                allOk = false
+                outcomes.add("Err: ${err.localizedMessage ?: "failed"}")
+            }
+        }
+
+        val summary = outcomes.joinToString(" • ").ifBlank { "Completed" }
+        val consoleText = consoleLines.joinToString("\n")
+        val now = System.currentTimeMillis()
+        val logEntry = ScriptExecutionLog(
+            scriptId = script.id,
+            scriptName = script.name,
+            triggerLabel = script.trigger.badge,
+            summary = summary,
+            consoleOutput = consoleText,
+            timestampMillis = now,
+            success = allOk
+        )
+        val updatedScripts = if (persistStatsToScriptId != null) {
+            _uiState.value.appScripts.map {
+                if (it.id == persistStatsToScriptId) {
+                    it.copy(
+                        runCount = it.runCount + 1,
+                        lastRunAtMillis = now,
+                        scriptStorageJson = updatedStorageJson ?: it.scriptStorageJson
+                    )
+                } else it
+            }
+        } else {
+            _uiState.value.appScripts
+        }
+
         _uiState.update { st ->
             st.copy(
                 appScripts = updatedScripts,
-                scriptExecutionLogs = (listOf(result.logEntry) + st.scriptExecutionLogs).take(60),
-                lastDebugWorkflowResult = if (publishDebugResult) result else st.lastDebugWorkflowResult,
+                scriptExecutionLogs = (listOf(logEntry) + st.scriptExecutionLogs).take(60),
+                lastScriptConsoleOutput = consoleText.ifBlank { st.lastScriptConsoleOutput },
                 debugTelemetry = st.debugTelemetry.copy(
                     totalScriptRuns = st.debugTelemetry.totalScriptRuns + 1,
-                    lastEventLabel = "Ext: ${script.name.take(18)} (${result.durationMs}ms)"
+                    lastEventLabel = "Script: ${script.name.take(22)}"
                 )
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveAppScripts(currentUserId, updatedScripts)
+        if (persistStatsToScriptId != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                localUserDataStore?.saveAppScripts(currentUserId, updatedScripts)
+            }
         }
+        return summary
     }
 }
 

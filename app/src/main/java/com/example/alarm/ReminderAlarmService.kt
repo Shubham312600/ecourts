@@ -70,14 +70,12 @@ class ReminderAlarmService : Service() {
             }
 
             else -> {
-                val alarm = extractAlarmFromIntent(intent) ?: ActiveRingingAlarm(
-                    reminderId = "reminder_${System.currentTimeMillis()}",
-                    userId = "",
-                    title = "Court Reminder",
-                    dateIso = "",
-                    timeText = "10:00",
-                    notes = null
-                )
+                val alarm = extractAlarmFromIntent(intent)
+                if (alarm == null) {
+                    Log.w(TAG, "Ignoring null or empty alarm start intent to prevent phantom ringing")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 currentAlarm = alarm
                 ReminderAlarmState.setActive(alarm)
 
@@ -96,7 +94,7 @@ class ReminderAlarmService : Service() {
                 // Auto-silence after 2 minutes so it never drains battery endlessly
                 handler.removeCallbacks(autoStopRunnable)
                 handler.postDelayed(autoStopRunnable, AUTO_STOP_TIMEOUT_MS)
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
     }
@@ -146,8 +144,9 @@ class ReminderAlarmService : Service() {
         )
 
         for (uri in candidateUris) {
+            var candidatePlayer: MediaPlayer? = null
             val started = runCatching {
-                val player = MediaPlayer().apply {
+                val player = MediaPlayer().also { candidatePlayer = it }.apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_ALARM)
@@ -162,6 +161,7 @@ class ReminderAlarmService : Service() {
                 mediaPlayer = player
                 true
             }.onFailure { err ->
+                runCatching { candidatePlayer?.release() }
                 Log.w(TAG, "Could not start alarm sound with uri=$uri", err)
             }.getOrDefault(false)
 
@@ -356,14 +356,22 @@ class ReminderAlarmService : Service() {
         private const val AUTO_STOP_TIMEOUT_MS = 120_000L
 
         fun stopActiveAlarm(context: Context) {
-            val intent = Intent(context.applicationContext, ReminderAlarmService::class.java).apply {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, ReminderAlarmService::class.java).apply {
                 action = ACTION_STOP_ALARM
             }
-            runCatching { context.applicationContext.startService(intent) }
+            val started = runCatching { appCtx.startService(intent) }.isSuccess
+            if (!started) {
+                runCatching { appCtx.stopService(Intent(appCtx, ReminderAlarmService::class.java)) }
+                ReminderAlarmState.setActive(null)
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NOTIFICATION_ID)
+            }
         }
 
         fun snoozeActiveAlarm(context: Context, alarm: ActiveRingingAlarm) {
-            val intent = Intent(context.applicationContext, ReminderAlarmService::class.java).apply {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, ReminderAlarmService::class.java).apply {
                 action = ACTION_SNOOZE_ALARM
                 putExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, alarm.reminderId)
                 putExtra(ReminderAlarmScheduler.EXTRA_USER_ID, alarm.userId)
@@ -372,17 +380,32 @@ class ReminderAlarmService : Service() {
                 putExtra(ReminderAlarmScheduler.EXTRA_TIME_TEXT, alarm.timeText)
                 putExtra(ReminderAlarmScheduler.EXTRA_NOTES, alarm.notes.orEmpty())
             }
-            runCatching { context.applicationContext.startService(intent) }
+            val started = runCatching { appCtx.startService(intent) }.isSuccess
+            if (!started) {
+                if (alarm.reminderId != "test_alarm_preview") {
+                    ReminderAlarmScheduler.scheduleSnoozeAlarm(appCtx, alarm, snoozeMinutes = 5)
+                }
+                stopActiveAlarm(appCtx)
+            }
         }
 
         fun completeActiveAlarm(context: Context, alarm: ActiveRingingAlarm) {
-            val intent = Intent(context.applicationContext, ReminderAlarmService::class.java).apply {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, ReminderAlarmService::class.java).apply {
                 action = ACTION_COMPLETE_REMINDER
                 putExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID, alarm.reminderId)
                 putExtra(ReminderAlarmScheduler.EXTRA_USER_ID, alarm.userId)
                 putExtra(ReminderAlarmScheduler.EXTRA_TITLE, alarm.title)
             }
-            runCatching { context.applicationContext.startService(intent) }
+            val started = runCatching { appCtx.startService(intent) }.isSuccess
+            if (!started) {
+                if (alarm.reminderId.isNotBlank() && alarm.reminderId != "test_alarm_preview") {
+                    LocalUserDataStore(appCtx).markReminderCompleted(alarm.userId, alarm.reminderId)
+                    ReminderAlarmScheduler.cancelReminderAlarm(appCtx, alarm.reminderId)
+                    ReminderAlarmState.emitReminderCompleted(alarm.reminderId)
+                }
+                stopActiveAlarm(appCtx)
+            }
         }
     }
 }

@@ -233,10 +233,12 @@ class CasesRepository(
             val uid = requireUserId(userId)
             val validIds = caseIds.filter { it.isNotBlank() }.distinct()
             if (validIds.isEmpty()) return Result.success(0)
-            val batch = db.batch()
             val col = db.collection("users").document(uid).collection("cases")
-            validIds.forEach { id -> batch.delete(col.document(id)) }
-            batch.commit().await()
+            validIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { id -> batch.delete(col.document(id)) }
+                batch.commit().await()
+            }
             Result.success(validIds.size)
         } catch (e: CancellationException) {
             throw e

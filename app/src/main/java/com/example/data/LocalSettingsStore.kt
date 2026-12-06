@@ -142,13 +142,13 @@ class LocalSettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_COURTROOM_LOW_GLARE, enabled).apply()
     }
 
-    // --- v2.0 / v3.0 Major Release Announcement ---
+    // --- v4.0 Major Release Announcement ---
 
     fun hasSeenWhatsNewV2(): Boolean =
-        prefs.getBoolean(KEY_SEEN_WHATS_NEW_V3, false)
+        prefs.getBoolean(KEY_SEEN_WHATS_NEW_V4, false)
 
     fun markWhatsNewV2Seen() {
-        prefs.edit().putBoolean(KEY_SEEN_WHATS_NEW_V3, true).apply()
+        prefs.edit().putBoolean(KEY_SEEN_WHATS_NEW_V4, true).apply()
     }
 
     // --- v3.0 Master App Customization & Developer/Debug Toggle Config ---
@@ -235,61 +235,6 @@ class LocalSettingsStore(context: Context) {
         return complex to court
     }
 
-    // --- Smart Action Launcher & Adaptive Quick Action Persistence ---
-
-    fun getSmartActionLastType(): String =
-        prefs.getString(KEY_SMART_ACTION_LAST_TYPE, "NONE").orEmpty().ifBlank { "NONE" }
-
-    fun saveSmartActionLastType(actionTypeName: String) {
-        prefs.edit().putString(KEY_SMART_ACTION_LAST_TYPE, actionTypeName).apply()
-    }
-
-    fun getSmartLauncherPackage(): String =
-        prefs.getString(KEY_SMART_LAUNCHER_PKG, "").orEmpty().trim()
-
-    fun getSmartLauncherLabel(): String =
-        prefs.getString(KEY_SMART_LAUNCHER_LABEL, "").orEmpty().trim()
-
-    fun getSmartLauncherActivity(): String =
-        prefs.getString(KEY_SMART_LAUNCHER_ACTIVITY, "").orEmpty().trim()
-
-    fun saveSmartLauncherApp(packageName: String, displayName: String, activityName: String = "") {
-        prefs.edit()
-            .putString(KEY_SMART_LAUNCHER_PKG, packageName.trim())
-            .putString(KEY_SMART_LAUNCHER_LABEL, displayName.trim())
-            .putString(KEY_SMART_LAUNCHER_ACTIVITY, activityName.trim())
-            .apply()
-    }
-
-    fun clearSmartLauncherApp() {
-        prefs.edit()
-            .remove(KEY_SMART_LAUNCHER_PKG)
-            .remove(KEY_SMART_LAUNCHER_LABEL)
-            .remove(KEY_SMART_LAUNCHER_ACTIVITY)
-            .apply()
-    }
-
-    fun isAudioAutoReadEnabled(): Boolean =
-        prefs.getBoolean(KEY_AUDIO_AUTO_READ_ENABLED, false)
-
-    fun setAudioAutoReadEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AUDIO_AUTO_READ_ENABLED, enabled).apply()
-    }
-
-    fun getAudioSpeechRate(): Float =
-        prefs.getFloat(KEY_AUDIO_SPEECH_RATE, 1.0f).coerceIn(0.70f, 1.50f)
-
-    fun setAudioSpeechRate(rate: Float) {
-        prefs.edit().putFloat(KEY_AUDIO_SPEECH_RATE, rate.coerceIn(0.70f, 1.50f)).apply()
-    }
-
-    fun getVoiceInputLanguageTag(): String =
-        prefs.getString(KEY_VOICE_INPUT_LANG, "").orEmpty().trim()
-
-    fun setVoiceInputLanguageTag(langTag: String) {
-        prefs.edit().putString(KEY_VOICE_INPUT_LANG, langTag.trim()).apply()
-    }
-
     private fun prefixFor(tier: CourtTier): String =
         if (tier == CourtTier.HIGH_COURT) "hc_" else "dc_"
 
@@ -306,7 +251,7 @@ class LocalSettingsStore(context: Context) {
         private const val KEY_AUTO_ALARM_MORNING_TIME = "auto_alarm_morning_time"
         private const val KEY_READING_FONT_SCALE = "reading_font_scale"
         private const val KEY_COURTROOM_LOW_GLARE = "courtroom_low_glare"
-        private const val KEY_SEEN_WHATS_NEW_V3 = "seen_whats_new_v3_0_0"
+        private const val KEY_SEEN_WHATS_NEW_V4 = "seen_whats_new_v4_0_0"
 
         // v3.0 Master Customization & Developer Keys
         private const val KEY_CFG_FULL_GEMINI_BRAIN = "cfg_full_gemini_brain"
@@ -330,15 +275,6 @@ class LocalSettingsStore(context: Context) {
         private const val KEY_CFG_DEBUG_HUD = "cfg_live_debug_hud"
         private const val KEY_CFG_VERBOSE_SYNC = "cfg_verbose_sync"
         private const val KEY_CFG_SCRIPTS_ENGINE = "cfg_scripts_engine"
-
-        // Smart Action Launcher & Audio Options Keys
-        private const val KEY_SMART_ACTION_LAST_TYPE = "smart_action_last_type"
-        private const val KEY_SMART_LAUNCHER_PKG = "smart_launcher_pkg"
-        private const val KEY_SMART_LAUNCHER_LABEL = "smart_launcher_label"
-        private const val KEY_SMART_LAUNCHER_ACTIVITY = "smart_launcher_activity"
-        private const val KEY_AUDIO_AUTO_READ_ENABLED = "audio_auto_read_enabled"
-        private const val KEY_AUDIO_SPEECH_RATE = "audio_speech_rate"
-        private const val KEY_VOICE_INPUT_LANG = "voice_input_lang"
     }
 }
 
