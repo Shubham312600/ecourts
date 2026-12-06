@@ -1391,71 +1391,16 @@ fun LiveCaptchaCard(
                 ECourtsFieldLabel(label = "Live Govt CAPTCHA Verification", required = true)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = PureWhite,
-                    border = BorderStroke(1.dp, ecColors.cardBorder),
-                    shadowElevation = 1.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        when {
-                            isLoadingCaptcha -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                    color = RoyalBlue
-                                )
-                            }
-                            captchaBitmap != null -> {
-                                Image(
-                                    bitmap = captchaBitmap.asImageBitmap(),
-                                    contentDescription = "Official eCourts Live CAPTCHA",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(50.dp)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            else -> {
-                                Text(
-                                    text = "Tap refresh to load CAPTCHA",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF475467)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, ecColors.cardBorder),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clickable(enabled = !isLoadingCaptcha, onClick = onRefreshCaptcha)
-                        .testTag("${testTagPrefix}_refresh_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Refresh CAPTCHA",
-                            tint = RoyalBlue,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-            }
+            ClearCaptchaDisplaySection(
+                captchaBitmap = captchaBitmap,
+                isLoading = isLoadingCaptcha,
+                loadingMessage = "Loading CAPTCHA…",
+                emptyMessage = "Tap refresh to load CAPTCHA",
+                onRefreshCaptcha = onRefreshCaptcha,
+                refreshEnabled = !isLoadingCaptcha,
+                boxHeight = 64.dp,
+                testTagPrefix = testTagPrefix
+            )
 
             OutlinedTextField(
                 value = captchaInput,

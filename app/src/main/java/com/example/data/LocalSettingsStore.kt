@@ -279,6 +279,13 @@ class LocalSettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_AI_TTS_AUTO_READ, enabled).apply()
     }
 
+    fun getCaptchaCleanMode(): String =
+        prefs.getString(KEY_CAPTCHA_CLEAN_MODE, "CLEAN").orEmpty().ifBlank { "CLEAN" }
+
+    fun saveCaptchaCleanMode(mode: String) {
+        prefs.edit().putString(KEY_CAPTCHA_CLEAN_MODE, mode.trim().ifBlank { "CLEAN" }).apply()
+    }
+
     private fun prefixFor(tier: CourtTier): String =
         if (tier == CourtTier.HIGH_COURT) "hc_" else "dc_"
 
@@ -326,6 +333,7 @@ class LocalSettingsStore(context: Context) {
         private const val KEY_SMART_LAUNCHER_APP_PKG = "smart_launcher_app_package"
         private const val KEY_SMART_LAUNCHER_APP_NAME = "smart_launcher_app_name"
         private const val KEY_AI_TTS_AUTO_READ = "ai_tts_auto_read_enabled"
+        private const val KEY_CAPTCHA_CLEAN_MODE = "captcha_clean_view_mode"
     }
 }
 

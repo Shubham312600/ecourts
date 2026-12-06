@@ -36,6 +36,7 @@ com/example/scripts/AppScriptJsRuntime.kt
 com/example/scripts/ScreenInspectorAndTriggerEngine.kt
 com/example/ui/components/AdvocateCaseToolsSection.kt
 com/example/ui/components/AnimatedAiJudgeView.kt
+com/example/ui/components/CaptchaClarityProcessor.kt
 com/example/ui/components/CommonComponents.kt
 com/example/ui/components/InAppOrderViewerDialog.kt
 com/example/ui/components/JudicialDashboardComponents.kt
