@@ -8,6 +8,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -110,8 +113,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -163,9 +168,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.AdaptiveQuickActionManager
 import com.example.ui.components.AiJudgeCommandCenterHero
 import com.example.ui.components.AnimatedAiRespondingHeader
 import com.example.ui.components.AnimatedNeuralSendLoader
+import com.example.ui.components.AppLauncherManager
+import com.example.ui.components.AppSelectionDialog
+import com.example.ui.components.AudioOptionsDialog
 import com.example.ui.components.CompactAiJudgeCompanionBar
 import com.example.ui.components.InlineLegalDocumentPreviewCard
 import com.example.ui.components.JudicialAiAvatarBadge
@@ -176,6 +185,10 @@ import com.example.ui.components.JudicialWatermarkBackdrop
 import com.example.ui.components.LegalDocumentStudioDialog
 import com.example.ui.components.PulsingLiveDot
 import com.example.ui.components.RichAiResponseContent
+import com.example.ui.components.SmartActionButton
+import com.example.ui.components.SmartActionLauncherState
+import com.example.ui.components.SmartActionType
+import com.example.ui.components.SmartMainButtonDispatch
 import com.example.ui.components.StaggeredEntranceItem
 import com.example.ui.components.animatedJudicialBorderGlow
 import com.example.ui.components.drawCourtDomeArchitecture
@@ -200,6 +213,8 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TurquoiseAccent
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -298,7 +313,14 @@ fun AiAssistantScreen(
     injectedUiButtons: List<InjectedUiButton> = emptyList(),
     onTriggerInjectedUiButton: (String) -> Unit = {},
     aiPromptDraft: String = "",
-    onAiPromptDraftChange: (String) -> Unit = {}
+    onAiPromptDraftChange: (String) -> Unit = {},
+    smartActionState: SmartActionLauncherState = SmartActionLauncherState(),
+    onRecordSmartActionUsed: (SmartActionType) -> Unit = {},
+    onSelectSmartLauncherApp: (packageName: String, appName: String, activityName: String) -> Unit = { _, _, _ -> },
+    onToggleVoiceAutoSend: (Boolean) -> Unit = {},
+    onToggleAudioAutoRead: (Boolean) -> Unit = {},
+    onAudioSpeechRateChange: (Float) -> Unit = {},
+    onVoiceLanguageTagChange: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf(aiPromptDraft) }
@@ -310,7 +332,101 @@ fun AiAssistantScreen(
     var isVoiceListeningActive by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showChatHistoryDialog by remember { mutableStateOf(false) }
+    var isSmartActionMenuOpen by remember { mutableStateOf(false) }
+    var showAudioOptionsDialog by remember { mutableStateOf(false) }
+    var showAppLauncherDialog by remember { mutableStateOf(false) }
+    var selectedAppIconBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var lastAppLaunchMs by remember { mutableLongStateOf(0L) }
+    var isTtsReady by remember { mutableStateOf(false) }
+    var isTtsSpeaking by remember { mutableStateOf(false) }
+    var lastAutoReadMessageId by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+
+    // Android Back always closes the Smart Action dropdown first before leaving the screen
+    BackHandler(enabled = isSmartActionMenuOpen) {
+        isSmartActionMenuOpen = false
+    }
+
+    // Load current installed app icon safely off the main thread whenever saved package changes
+    LaunchedEffect(smartActionState.selectedAppPackage) {
+        val pkg = smartActionState.selectedAppPackage
+        selectedAppIconBitmap = if (pkg.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                AppLauncherManager.loadAppIconBitmap(context, pkg)
+            }
+        }
+    }
+
+    // Manage real Android TextToSpeech lifecycle for Audio Options output
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(context) {
+        var engineRef: TextToSpeech? = null
+        engineRef = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                runCatching {
+                    engineRef?.language = Locale.getDefault()
+                    engineRef?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            isTtsSpeaking = true
+                        }
+                        override fun onDone(utteranceId: String?) {
+                            isTtsSpeaking = false
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            isTtsSpeaking = false
+                        }
+                    })
+                }
+                isTtsReady = true
+            }
+        }
+        ttsEngine = engineRef
+        onDispose {
+            isTtsReady = false
+            isTtsSpeaking = false
+            runCatching {
+                engineRef?.stop()
+                engineRef?.shutdown()
+            }
+            ttsEngine = null
+        }
+    }
+
+    fun speakTextAloud(rawText: String) {
+        val cleaned = rawText
+            .replace(Regex("[*#`>_~]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(3500)
+        if (cleaned.isBlank()) {
+            onVoiceError("No AI response text available to read aloud yet.")
+            return
+        }
+        val engine = ttsEngine
+        if (engine == null || !isTtsReady) {
+            onVoiceError("Audio output (Text-to-Speech) is still initializing or unavailable on this device.")
+            return
+        }
+        runCatching {
+            val langTag = smartActionState.voiceLanguageTag
+            if (langTag.isNotBlank()) {
+                engine.language = Locale.forLanguageTag(langTag)
+            }
+            engine.setSpeechRate(smartActionState.audioSpeechRate.coerceIn(0.70f, 1.50f))
+            engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, "ecourts_ai_${System.currentTimeMillis()}")
+        }.onFailure {
+            isTtsSpeaking = false
+            onVoiceError("Could not play audio output on this device.")
+        }
+    }
+
+    fun stopSpeakingAloud() {
+        runCatching { ttsEngine?.stop() }
+        isTtsSpeaking = false
+    }
 
     val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
     val todaysCount = savedCases.count { it.nextHearingDate == todayIso }
@@ -451,6 +567,81 @@ fun AiAssistantScreen(
             lastAiMsg.id
         } else null
     }
+    // Auto-read completed AI responses aloud when user explicitly enabled Auto-Read in Audio Options
+    LaunchedEffect(latestResponseKey, smartActionState.audioAutoReadEnabled, isTtsReady) {
+        val msg = lastAiMsg
+        if (smartActionState.audioAutoReadEnabled &&
+            isTtsReady &&
+            msg != null &&
+            latestResponseKey != null &&
+            latestResponseKey != lastAutoReadMessageId
+        ) {
+            lastAutoReadMessageId = latestResponseKey
+            speakTextAloud(msg.text)
+        }
+    }
+
+    fun launchVoiceCommandIntent() {
+        val langTag = smartActionState.voiceLanguageTag
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                if (langTag.isNotBlank()) langTag else Locale.getDefault().toLanguageTag()
+            )
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+        }
+        try {
+            isVoiceListeningActive = true
+            onRecordSmartActionUsed(SmartActionType.AUDIO)
+            voiceLauncher.launch(intent)
+        } catch (_: Exception) {
+            isVoiceListeningActive = false
+            onVoiceError("Voice recognition is unavailable on this device.")
+        }
+    }
+
+    fun triggerAttachmentPicker() {
+        if (isLoadingAttachments) return
+        if (pendingAttachments.size >= 3) {
+            onVoiceError("Maximum 3 attachments per message reached.")
+            return
+        }
+        onRecordSmartActionUsed(SmartActionType.ATTACHMENT)
+        onPickAttachments()
+    }
+
+    fun triggerSavedAppLaunch() {
+        val now = System.currentTimeMillis()
+        if (AdaptiveQuickActionManager.isLaunchDebounced(now, lastAppLaunchMs)) return
+        val pkg = smartActionState.selectedAppPackage
+        val label = smartActionState.selectedAppLabel
+        val activity = smartActionState.selectedAppActivity
+        if (pkg.isBlank() || !AppLauncherManager.isAppLaunchable(context, pkg)) {
+            onVoiceError(
+                if (label.isNotBlank()) {
+                    "$label is no longer installed. Please select another app."
+                } else {
+                    "Select an app to launch."
+                }
+            )
+            showAppLauncherDialog = true
+            return
+        }
+        lastAppLaunchMs = now
+        AppLauncherManager.launchApp(context, pkg, label, activity)
+            .onSuccess {
+                onRecordSmartActionUsed(SmartActionType.APP_LAUNCHER)
+            }
+            .onFailure { err ->
+                onVoiceError(err.message ?: "Unable to launch $label.")
+                showAppLauncherDialog = true
+            }
+    }
+
     val judgeController = rememberAiJudgeStateController(
         isBusy = isBusy,
         isStreaming = lastMsg?.isStreaming == true && !isLastThinkingPlaceholder,
@@ -1073,7 +1264,245 @@ fun AiAssistantScreen(
                 }
                 }
 
-                // Quick Action & Extension Script Chips Row (glowing dark-navy/cyan pills matching reference!)
+                // Pending File Attachment Preview Tray (PDF, Images, Excel, Word)
+                AnimatedVisibility(visible = pendingAttachments.isNotEmpty() || isLoadingAttachments) {
+                    Surface(
+                        color = if (ecColors.isDark) Color(0xE8091F4B) else Color(0xF0EBF5FF),
+                        border = BorderStroke(0.8.dp, CyanHighlight.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isLoadingAttachments) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = CyanHighlight
+                                )
+                                Text(
+                                    text = "Reading file…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                                )
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(pendingAttachments, key = { it.id }) { att ->
+                                    AttachmentPreviewChip(
+                                        attachment = att,
+                                        onRemove = { onRemoveAttachment(att.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Adaptive AI Input Bar: [ SMART ACTION DROPDOWN ] [ AI PROMPT INPUT ] [ SEND BUTTON ]
+                // Positioned above Quick Actions & Bottom Navigation so the upward dropdown expands
+                // cleanly into the AI Judge / Main Content area and never obscures input, Send, or quick chips.
+                val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
+                val inputBarShape = RoundedCornerShape(28.dp)
+                Surface(
+                    shape = inputBarShape,
+                    color = if (ecColors.isDark) Color(0xE60B2457) else Color(0xD9D4F1FF),
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.3.dp, CyanHighlight.copy(alpha = if (ecColors.isDark) 0.65f else 0.85f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = inputBarShape,
+                            ambientColor = CyanHighlight.copy(alpha = 0.45f),
+                            spotColor = CyanHighlight.copy(alpha = 0.55f),
+                            clip = false
+                        )
+                        .testTag("ai_adaptive_input_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SmartActionButton(
+                            state = smartActionState,
+                            selectedAppIcon = selectedAppIconBitmap,
+                            isMenuOpen = isSmartActionMenuOpen,
+                            enabled = !isBusy,
+                            isLoading = isLoadingAttachments,
+                            onMainActionClick = {
+                                val isInstalled = smartActionState.selectedAppPackage.isNotBlank() &&
+                                    AppLauncherManager.isAppLaunchable(context, smartActionState.selectedAppPackage)
+                                when (AdaptiveQuickActionManager.resolveMainTapDispatch(smartActionState, isInstalled)) {
+                                    SmartMainButtonDispatch.OPEN_DROPDOWN -> {
+                                        isSmartActionMenuOpen = true
+                                    }
+                                    SmartMainButtonDispatch.OPEN_ATTACHMENT_PICKER -> {
+                                        isSmartActionMenuOpen = false
+                                        triggerAttachmentPicker()
+                                    }
+                                    SmartMainButtonDispatch.OPEN_AUDIO_OPTIONS -> {
+                                        isSmartActionMenuOpen = false
+                                        onRecordSmartActionUsed(SmartActionType.AUDIO)
+                                        showAudioOptionsDialog = true
+                                    }
+                                    SmartMainButtonDispatch.LAUNCH_SAVED_APP -> {
+                                        isSmartActionMenuOpen = false
+                                        triggerSavedAppLaunch()
+                                    }
+                                    SmartMainButtonDispatch.OPEN_APP_PICKER_MISSING_APP -> {
+                                        isSmartActionMenuOpen = false
+                                        if (smartActionState.selectedAppLabel.isNotBlank()) {
+                                            onVoiceError("${smartActionState.selectedAppLabel} is no longer installed. Please choose an app.")
+                                        }
+                                        showAppLauncherDialog = true
+                                    }
+                                }
+                            },
+                            onChevronClick = {
+                                isSmartActionMenuOpen = !isSmartActionMenuOpen
+                            },
+                            onDismissMenu = {
+                                isSmartActionMenuOpen = false
+                            },
+                            onSelectAttachment = {
+                                isSmartActionMenuOpen = false
+                                triggerAttachmentPicker()
+                            },
+                            onSelectAudioOptions = {
+                                isSmartActionMenuOpen = false
+                                onRecordSmartActionUsed(SmartActionType.AUDIO)
+                                showAudioOptionsDialog = true
+                            },
+                            onSelectAppLauncher = {
+                                isSmartActionMenuOpen = false
+                                showAppLauncherDialog = true
+                            }
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(24.dp))
+                                .animatedJudicialBorderGlow(
+                                    active = isBusy,
+                                    cornerRadius = 24.dp,
+                                    strokeWidth = 2.dp
+                                )
+                        ) {
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = {
+                                    inputText = it
+                                    onAiPromptDraftChange(it)
+                                },
+                                enabled = !isBusy,
+                                placeholder = {
+                                    Text(
+                                        text = if (isBusy) {
+                                            "AI is thinking…"
+                                        } else if (pendingAttachments.isNotEmpty()) {
+                                            "Ask AI about attached file(s)…"
+                                        } else {
+                                            stringResource(R.string.ai_placeholder)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                singleLine = false,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(24.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (canSend) {
+                                            val textToSend = inputText
+                                            inputText = ""
+                                            onAiPromptDraftChange("")
+                                            onSendPrompt(textToSend)
+                                        }
+                                    }
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = if (ecColors.isDark) MaterialTheme.colorScheme.surface else PureWhite,
+                                    unfocusedContainerColor = if (ecColors.isDark) MaterialTheme.colorScheme.surface else PureWhite,
+                                    disabledContainerColor = if (ecColors.isDark) MaterialTheme.colorScheme.surface else PureWhite,
+                                    focusedBorderColor = if (isBusy) Color.Transparent else RoyalBlue,
+                                    unfocusedBorderColor = if (isBusy) Color.Transparent else Color.Transparent,
+                                    disabledBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_command_input")
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .pressSpringScale(0.92f, enabled = canSend)
+                                .shadow(if (canSend || isBusy) 6.dp else 2.dp, CircleShape, clip = false)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        isBusy -> Brush.linearGradient(listOf(DeepJudicialNavy, RoyalBlue, ElectricBlue))
+                                        canSend -> Brush.linearGradient(listOf(ElectricBlue, RoyalBlue, Color(0xFF0642A8)))
+                                        else -> Brush.linearGradient(
+                                            listOf(
+                                                ElectricBlue.copy(alpha = 0.85f),
+                                                RoyalBlue.copy(alpha = 0.85f)
+                                            )
+                                        )
+                                    }
+                                )
+                                .clickable(enabled = canSend) {
+                                    val textToSend = inputText
+                                    inputText = ""
+                                    onAiPromptDraftChange("")
+                                    onSendPrompt(textToSend)
+                                }
+                                .testTag("ai_send_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedContent(
+                                targetState = isBusy,
+                                transitionSpec = {
+                                    (scaleIn(initialScale = 0.72f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
+                                        (scaleOut(targetScale = 0.72f, animationSpec = tween(160)) + fadeOut(tween(160)))
+                                },
+                                label = "send_button_morph"
+                            ) { busy ->
+                                if (busy) {
+                                    AnimatedNeuralSendLoader(size = 24.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Send AI Command",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Quick Action & Extension Script Chips Row (directly below the AI input bar, above bottom nav)
                 if (appConfig.quickActionChipsEnabled) {
                     val manualScripts = remember(quickActionScripts, appConfig.appScriptsEngineEnabled) {
                         if (appConfig.appScriptsEngineEnabled) {
@@ -1088,7 +1517,7 @@ fun AiAssistantScreen(
                         } else emptyList()
                     }
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1145,7 +1574,7 @@ fun AiAssistantScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Bolt,
                                         contentDescription = null,
-                                        tint = CyanHighlight,
+                                        tint = BurnishedGold,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
@@ -1167,10 +1596,10 @@ fun AiAssistantScreen(
                                 slideDistancePx = if (appConfig.judicialAnimationsEnabled) 14f else 0f
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(if (isFreshHomeHero) 22.dp else 14.dp),
+                                    shape = RoundedCornerShape(if (isFreshHomeHero) 22.dp else 16.dp),
                                     color = if (isFreshHomeHero) Color(0xCC061B4A) else MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(
-                                        width = if (isFreshHomeHero) 1.dp else 1.dp,
+                                        width = 1.dp,
                                         color = if (isFreshHomeHero) CyanHighlight.copy(alpha = 0.65f) else ecColors.cardBorder
                                     ),
                                     shadowElevation = 3.dp,
@@ -1179,6 +1608,7 @@ fun AiAssistantScreen(
                                         .clickable(enabled = !isBusy) {
                                             if (cmd.label in prefillChipLabels) {
                                                 inputText = cmd.prompt
+                                                onAiPromptDraftChange(cmd.prompt)
                                             } else {
                                                 onSendPrompt(cmd.prompt)
                                             }
@@ -1211,226 +1641,63 @@ fun AiAssistantScreen(
             }
         }
 
-        // Pending File Attachment Preview Tray (PDF, Images, Excel, Word)
-        AnimatedVisibility(visible = pendingAttachments.isNotEmpty() || isLoadingAttachments) {
-            Surface(
-                color = ecColors.iceSurface,
-                border = BorderStroke(0.5.dp, ecColors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (isLoadingAttachments) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = RoyalBlue
-                        )
-                        Text(
-                            text = "Reading file…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        items(pendingAttachments, key = { it.id }) { att ->
-                            AttachmentPreviewChip(
-                                attachment = att,
-                                onRemove = { onRemoveAttachment(att.id) }
-                            )
-                        }
-                    }
-                }
-            }
+        // Audio Options Dialog (Voice Input + Real Android TTS Audio Output)
+        if (showAudioOptionsDialog) {
+            AudioOptionsDialog(
+                voiceAutoSend = voiceAutoSend,
+                audioAutoReadEnabled = smartActionState.audioAutoReadEnabled,
+                audioSpeechRate = smartActionState.audioSpeechRate,
+                voiceLanguageTag = smartActionState.voiceLanguageTag,
+                isSpeaking = isTtsSpeaking,
+                hasReadableAiReply = !lastAiMsg?.text.isNullOrBlank(),
+                onToggleVoiceAutoSend = onToggleVoiceAutoSend,
+                onToggleAudioAutoRead = onToggleAudioAutoRead,
+                onSpeechRateChange = onAudioSpeechRateChange,
+                onVoiceLanguageChange = onVoiceLanguageTagChange,
+                onStartVoiceInput = { launchVoiceCommandIntent() },
+                onReadLatestReply = { speakTextAloud(lastAiMsg?.text.orEmpty()) },
+                onTestAudioOutput = {
+                    speakTextAloud("eCourts AI audio output is ready.")
+                },
+                onStopSpeaking = { stopSpeakingAloud() },
+                onDismiss = { showAudioOptionsDialog = false }
+            )
         }
 
-        // Bottom Composer Bar with Attach + Voice + Pill Input + Circular Royal Blue Send
-        val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
-        Surface(
-            color = if (ecColors.isDark) MaterialTheme.colorScheme.surface else Color(0xFFF3F8FF),
-            shadowElevation = 6.dp,
-            border = BorderStroke(0.8.dp, ecColors.cardBorderSoft),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val attachEnabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .pressSpringScale(0.92f, enabled = attachEnabled)
-                        .shadow(2.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
-                        .border(1.dp, ecColors.cardBorder, CircleShape)
-                        .clickable(enabled = attachEnabled, onClick = onPickAttachments)
-                        .testTag("ai_attach_file_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AttachFile,
-                        contentDescription = "Attach PDF, Image, or Excel file",
-                        tint = if (attachEnabled) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .pressSpringScale(0.92f, enabled = !isBusy)
-                        .shadow(2.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
-                        .border(1.dp, ecColors.cardBorder, CircleShape)
-                        .clickable(enabled = !isBusy) {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(
-                                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                )
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
-                            }
-                            try {
-                                isVoiceListeningActive = true
-                                voiceLauncher.launch(intent)
-                            } catch (_: Exception) {
-                                isVoiceListeningActive = false
-                                onVoiceError("Voice recognition is unavailable on this device.")
+        // Installed Android App Launcher Selection Dialog
+        if (showAppLauncherDialog) {
+            AppSelectionDialog(
+                context = context,
+                currentPackage = smartActionState.selectedAppPackage,
+                currentLabel = smartActionState.selectedAppLabel,
+                currentIcon = selectedAppIconBitmap,
+                onSelectApp = { entry, launchImmediately ->
+                    onSelectSmartLauncherApp(entry.packageName, entry.appName, entry.activityName)
+                    selectedAppIconBitmap = entry.iconBitmap
+                    showAppLauncherDialog = false
+                    if (launchImmediately) {
+                        val now = System.currentTimeMillis()
+                        if (!AdaptiveQuickActionManager.isLaunchDebounced(now, lastAppLaunchMs)) {
+                            lastAppLaunchMs = now
+                            AppLauncherManager.launchApp(
+                                context = context,
+                                packageName = entry.packageName,
+                                displayName = entry.appName,
+                                activityName = entry.activityName
+                            ).onFailure { err ->
+                                onVoiceError(err.message ?: "Unable to launch ${entry.appName}.")
                             }
                         }
-                        .testTag("ai_voice_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Mic,
-                        contentDescription = "Voice Command",
-                        tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(26.dp))
-                        .animatedJudicialBorderGlow(
-                            active = isBusy,
-                            cornerRadius = 26.dp,
-                            strokeWidth = 2.dp
-                        )
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = {
-                            inputText = it
-                            onAiPromptDraftChange(it)
-                        },
-                        enabled = !isBusy,
-                        placeholder = {
-                            Text(
-                                text = if (isBusy) {
-                                    "AI is thinking…"
-                                } else if (pendingAttachments.isNotEmpty()) {
-                                    "Ask AI about attached file(s)…"
-                                } else {
-                                    stringResource(R.string.ai_placeholder)
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        singleLine = false,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(26.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (canSend) {
-                                    val textToSend = inputText
-                                    inputText = ""
-                                    onAiPromptDraftChange("")
-                                    onSendPrompt(textToSend)
-                                }
-                            }
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            disabledContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = if (isBusy) Color.Transparent else RoyalBlue,
-                            unfocusedBorderColor = if (isBusy) Color.Transparent else ecColors.cardBorder,
-                            disabledBorderColor = Color.Transparent
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ai_command_input")
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .pressSpringScale(0.92f, enabled = canSend)
-                        .shadow(if (canSend || isBusy) 5.dp else 1.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                isBusy -> Brush.linearGradient(listOf(DeepJudicialNavy, RoyalBlue, ElectricBlue))
-                                canSend -> Brush.linearGradient(listOf(ElectricBlue, RoyalBlue, Color(0xFF0642A8)))
-                                else -> Brush.linearGradient(
-                                    listOf(
-                                        RoyalBlue.copy(alpha = 0.45f),
-                                        DeepJudicialNavy.copy(alpha = 0.45f)
-                                    )
-                                )
-                            }
-                        )
-                        .clickable(enabled = canSend) {
-                            val textToSend = inputText
-                            inputText = ""
-                            onAiPromptDraftChange("")
-                            onSendPrompt(textToSend)
-                        }
-                        .testTag("ai_send_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AnimatedContent(
-                        targetState = isBusy,
-                        transitionSpec = {
-                            (scaleIn(initialScale = 0.72f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
-                                (scaleOut(targetScale = 0.72f, animationSpec = tween(160)) + fadeOut(tween(160)))
-                        },
-                        label = "send_button_morph"
-                    ) { busy ->
-                        if (busy) {
-                            AnimatedNeuralSendLoader(size = 24.dp)
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send AI Command",
-                                tint = PureWhite,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
+                    } else {
+                        onVoiceError("Saved ${entry.appName} as your Smart App Launcher shortcut.")
                     }
-                }
-            }
+                },
+                onLaunchCurrentApp = {
+                    showAppLauncherDialog = false
+                    triggerSavedAppLaunch()
+                },
+                onDismiss = { showAppLauncherDialog = false }
+            )
         }
 
         val studioDoc = studioDocumentState

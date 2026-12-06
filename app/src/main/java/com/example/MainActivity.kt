@@ -757,7 +757,16 @@ private fun AuthenticatedECourtsApp(
                                                 viewModel.triggerInjectedUiButton(btnId, context)
                                             },
                                             aiPromptDraft = uiState.aiPromptDraft,
-                                            onAiPromptDraftChange = viewModel::updateAiPromptDraft
+                                            onAiPromptDraftChange = viewModel::updateAiPromptDraft,
+                                            smartActionState = uiState.smartActionState,
+                                            onRecordSmartActionUsed = viewModel::recordSmartActionUsed,
+                                            onSelectSmartLauncherApp = viewModel::selectSmartLauncherApp,
+                                            onToggleVoiceAutoSend = { enabled ->
+                                                viewModel.saveUserPreferences(preferences.copy(voiceAutoSend = enabled))
+                                            },
+                                            onToggleAudioAutoRead = viewModel::updateAudioAutoRead,
+                                            onAudioSpeechRateChange = viewModel::updateAudioSpeechRate,
+                                            onVoiceLanguageTagChange = viewModel::updateVoiceLanguageTag
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(

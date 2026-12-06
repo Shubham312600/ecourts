@@ -77,6 +77,9 @@ import com.example.extensions.ocr.OcrEngine
 import com.example.extensions.ocr.OcrResult
 import com.example.extensions.ocr.PreprocessOptions
 import com.example.extensions.ocr.ScreenCaptureProvider
+import com.example.ui.components.AdaptiveQuickActionManager
+import com.example.ui.components.SmartActionLauncherState
+import com.example.ui.components.SmartActionType
 import kotlinx.coroutines.CompletableDeferred
 import com.example.data.CaseAdvocateExtras
 import com.example.data.CaseHistoryRecord
@@ -312,7 +315,8 @@ data class AppUiState(
     val activeWorkflows: List<ActiveWorkflowStatus> = emptyList(),
     val pendingExtensionConfirmation: PendingExtensionConfirmation? = null,
     val lastDebugWorkflowResult: WorkflowExecutionResult? = null,
-    val isNetworkOnline: Boolean = true
+    val isNetworkOnline: Boolean = true,
+    val smartActionState: SmartActionLauncherState = SmartActionLauncherState()
 )
 
 class ECourtsViewModel(
@@ -331,13 +335,49 @@ class ECourtsViewModel(
         AppUiState(
             hasPersonalGeminiApiKey = localSettings?.hasPersonalGeminiApiKey() == true,
             maskedPersonalGeminiApiKey = localSettings?.getMaskedPersonalGeminiApiKey() ?: "Not configured",
-            activeAiEngineLabel = aiController.activeEngineLabel()
+            activeAiEngineLabel = aiController.activeEngineLabel(),
+            smartActionState = AdaptiveQuickActionManager.loadState(localSettings)
         )
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
     fun updateAiPromptDraft(value: String) {
         _uiState.update { it.copy(aiPromptDraft = value) }
+    }
+
+    fun recordSmartActionUsed(action: SmartActionType) {
+        val updated = AdaptiveQuickActionManager.markActionUsed(_uiState.value.smartActionState, action)
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun selectSmartLauncherApp(packageName: String, appName: String, activityName: String = "") {
+        val updated = AdaptiveQuickActionManager.selectLauncherApp(
+            state = _uiState.value.smartActionState,
+            packageName = packageName,
+            appName = appName,
+            activityName = activityName
+        )
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun updateAudioAutoRead(enabled: Boolean) {
+        val updated = _uiState.value.smartActionState.copy(audioAutoReadEnabled = enabled)
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun updateAudioSpeechRate(rate: Float) {
+        val updated = _uiState.value.smartActionState.copy(audioSpeechRate = rate.coerceIn(0.70f, 1.50f))
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun updateVoiceLanguageTag(langTag: String) {
+        val updated = _uiState.value.smartActionState.copy(voiceLanguageTag = langTag.trim())
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
     }
 
     val casesState: StateFlow<UiState<List<SavedCase>>> = repository.observeCases(currentUserId)
@@ -4337,6 +4377,9 @@ class ECourtsViewModel(
                     pendingAiAttachments = st.pendingAiAttachments + loadedList,
                     isLoadingAttachments = false
                 )
+            }
+            if (loadedList.isNotEmpty()) {
+                recordSmartActionUsed(SmartActionType.ATTACHMENT)
             }
             if (errors.isNotEmpty()) {
                 showMessage(errors.first())
