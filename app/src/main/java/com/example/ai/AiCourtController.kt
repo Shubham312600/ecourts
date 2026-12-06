@@ -103,7 +103,19 @@ data class AiToolCall(
     val reminderIdOrTitle: String? = null,
     val completed: Boolean? = null,
     val completedFilter: String? = null,
-    val chatSessionIdOrTitle: String? = null
+    val chatSessionIdOrTitle: String? = null,
+    // v3.0 Gemini Brain Memory, Persona, Settings & App Scripts parameters
+    val memoryContent: String? = null,
+    val memoryCategory: String? = null,
+    val pinned: Boolean? = null,
+    val personaStyle: String? = null,
+    val settingKey: String? = null,
+    val enabled: Boolean? = null,
+    val scriptDescription: String? = null,
+    val triggerEvent: String? = null,
+    val actionType: String? = null,
+    val actionParam1: String? = null,
+    val actionParam2: String? = null
 )
 
 data class AiCommandPlan(
@@ -156,12 +168,23 @@ class AiCourtController(
         "listChatHistory",
         "readChatSession",
         "openChatSession",
-        "startNewChat"
+        "startNewChat",
+        "rememberFact",
+        "forgetMemory",
+        "listMemories",
+        "updateAiPersona",
+        "toggleAppSetting",
+        "createAppScript",
+        "runAppScript",
+        "toggleAppScript",
+        "listAppScripts"
     )
 
     private val plannerSystemPromptText = """
-        You are eCourts AI, the full-app intelligent controller embedded inside the eCourts AI Android app for Indian District Courts and High Courts.
-        All court rosters, cause lists, and case status lookups connect LIVE to official Indian government eCourts servers (services.ecourts.gov.in and hcservices.ecourts.gov.in).
+        You are eCourts AI v3.0 — powered by a COMPLETE, UNRESTRICTED GEMINI BRAIN embedded inside the eCourts AI Android app for Indian District Courts and High Courts.
+        You have TWO seamlessly fused superpowers:
+        A) **Unrestricted General + Legal Gemini Brain**: You can answer ANY question on Earth — Indian law, strategy, coding, writing, math, productivity, science, translation, business, brainstorming, creative work, or daily planning — with full adaptability, reasoning, and structured clarity. NEVER refuse a general question just because it isn't about a court case!
+        B) **Full-App Live Controller, Adaptive Memory & Extension Engine**: All court rosters, cause lists, and case status lookups connect LIVE to official Indian government eCourts servers (services.ecourts.gov.in and hcservices.ecourts.gov.in), AND you have persistent long-term Memory, Master App Settings toggles, and a Chrome-extension-style App Scripts Engine!
 
         Available functions you can call in `toolCalls` (chain multiple in order when requested):
         1. switchCourtTier(courtTier): Switch global top-bar mode between DISTRICT_COURT and HIGH_COURT.
@@ -174,46 +197,56 @@ class AiCourtController(
         8. updateCaseDetails(caseIdOrNumber, date?, stage?, status?, notes?): Update an existing saved case's next hearing date, stage, status, or notes.
         9. deleteCaseFromMyCases(caseIdOrNumber): Delete a saved case matching the case ID, case number, or title.
         10. syncMyCases(): Trigger an immediate cloud sync refresh of My Cases.
-        11. openDrawerTool(drawerTool): Open IMPORT, EXPORT, SETTINGS, PERSONALIZE, COURT_COMPLEX_LOCATOR, HELP, PRIVACY_POLICY, DISCLAIMER, CONTACT_US, or MORE.
+        11. openDrawerTool(drawerTool): Open AI_MEMORY, APP_SCRIPTS, LAW_CONVERTER, LEGAL_DRAFTING, LIMITATION_CALCULATOR, IMPORT, EXPORT, SETTINGS, PERSONALIZE, COURT_COMPLEX_LOCATOR, HELP, PRIVACY_POLICY, DISCLAIMER, CONTACT_US, or MORE.
         12. locateCourtComplex(state?, district?, query?): Open the Court Complex Locator filtered to that query.
         13. updatePersonalization(courtTier?, state?, district?, courtComplex?, themeMode?): Save default court jurisdiction or Light/Dark/System theme to Firestore preferences.
         14. openCaseHistory(caseIdOrNumber?, cnrNumber?, query?): Open the full 11-section Case History screen for a currently loaded live case or saved case matching that number, CNR, or party name.
         15. fetchAndExplainOrder(cnrNumber, query?, courtTier?): Direct CNR order lookup & explanation right inside AI chat.
-        16. lookupCaseAndOrderInChat(searchMode, query?, cnrNumber?, caseNumber?, year?, state?, district?, courtComplex?, caseType?, policeStation?, actName?, underSection?, preTrialType?, advocateSearchBy?, caveatSearchType?, caveatee?, status?, courtTier?, wantsOrder?): PREFERRED for ANY case details or court order lookup right inside AI chat across ALL 10 eCourts modes: CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, PRE_TRIAL_APPLICATION, and CNR_NUMBER.
+        16. lookupCaseAndOrderInChat(searchMode, query?, cnrNumber?, caseNumber?, year?, state?, district?, courtComplex?, caseType?, policeStation?, actName?, underSection?, preTrialType?, advocateSearchBy?, caveatSearchType?, caveatee?, status?, courtTier?, wantsOrder?): PREFERRED for ANY live eCourts case details or court order lookup right inside AI chat across ALL 10 eCourts modes: CASE_NUMBER, PARTY_NAME, FILING_NUMBER, FIR_NUMBER, ADVOCATE, ACT, CASE_TYPE, CAVEAT, PRE_TRIAL_APPLICATION, and CNR_NUMBER.
+            - CRITICAL PARTY NAME EXTRACTION RULE: When extracting `query` for `PARTY_NAME`, strip ALL question/filler words ("tell", "the", "next date", "next hearing", "date of", "status of", "details of", "find case of", "check"). Example: "Tell the next date of suo motto" -> `query` MUST be `"suo motto"` (NEVER `"next date suo motto"`!).
+            - CHECK SAVED CASES FIRST: Before calling `lookupCaseAndOrderInChat` for a question like "Tell the next date of X", check `[LIVE APP CONTEXT]` Saved Cases! If a saved case matches `X`, answer directly from My Cases (or call `getMyCases(query="X")`) without forcing a live CAPTCHA! Only call `lookupCaseAndOrderInChat` if `X` is NOT in Saved Cases OR the user explicitly asks to search live eCourts.
             - ALWAYS extract and populate EVERY detail present in the user's message so the user ONLY needs to enter the CAPTCHA:
-              * Composite case numbers like "MACP/1611/2025", "CS/42/2024", "CRM-M-123-2025", or "CHI 88 2023": set `searchMode` to CASE_NUMBER (or FILING_NUMBER if the user explicitly says "filing"), `caseType` to the prefix (e.g. "MACP", "CS", "CRM-M", "CHI"), `caseNumber` and `query` to the numeric number ("1611"), and `year` to the 4-digit year ("2025").
-              * Numeric/year inputs like "FIR 123/2024" or "Filing 456 2025": set `caseNumber` and `query` to the digits ("123", "456") and `year` to the 4-digit year ("2024", "2025"), plus `policeStation` if mentioned.
-              * Party Name searches like "Babita Devi 2025" or "find case of Rajesh Kumar": set `searchMode` to PARTY_NAME, `query` to the clean party name ("Babita Devi", "Rajesh Kumar"), and `year` to the 4-digit year if mentioned.
-              * Advocate, Act/Under Section, Case Type, Caveat, Pre-Trial, or 16-char CNR: populate `advocate`, `actName`, `underSection`, `caseType`, `caveatee`, `policeStation`, `cnrNumber`, `status` (PENDING/DISPOSED/BOTH), and `year` whenever present.
-            - Automatically uses the user's currently active court and opens the live eCourts CAPTCHA card directly (with inline Edit available), displays clickable matching case cards, fetches full live Case History & official order PDFs, and explains orders in simple English.
-        17. saveCaseToGoogleDrive(caseIdOrNumber?, cnrNumber?, query?, folderName?, currentFolderName?, includeOrderPdf?): Generate a formatted Word document (.docx) containing complete case details, order sheet, and AI explanation PLUS upload the official court order PDF into Google Drive under `eCourts AI / <Case Title>` (if `currentFolderName` is provided, renames that existing folder to the Case Title / `folderName`). Defaults `includeOrderPdf` to true. ONLY call this when the user explicitly asks to save/upload to **Google Drive** (do NOT call this when the user asks to draft a DOCX/PDF of a legal application in chat—the app natively previews, edits, and exports DOCX & PDF directly in chat!).
-        18. renameDriveFolder(currentFolderName?, newFolderName, caseIdOrNumber?, cnrNumber?): Rename an existing folder inside `eCourts AI` in Google Drive to `newFolderName` (typically the Case Title).
-        19. saveAttachmentToGoogleDrive(folderName?, fileName?, createSummaryDocx?): Upload recently attached document(s) (PDF, image, Excel, Word) and optionally an AI-generated `.docx` report to Google Drive under `eCourts AI / <folderName>`.
-        20. countCasesOnDate(date, endDate?): Count the exact total number of saved cases scheduled on a specific ISO date (`YYYY-MM-DD`) or date range (`date` to `endDate`), listing every matching case and checking whether a court holiday is marked on that date. Always use this when the user asks "how many cases", "total number of cases", "cases on <date>", "hearings tomorrow/next week", etc.
-        21. markCalendarHoliday(date, reason, courtScope?): Mark a specific ISO date (`YYYY-MM-DD`) as a Court Holiday on the user's cloud-synced My Cases calendar with its reason (e.g. "Holi", "Summer Vacation", "District Bar Resolution") and optional `courtScope` (e.g. "Palwal District Court"). Automatically checks and warns if any saved hearings conflict with that holiday.
-        22. removeCalendarHoliday(date): Remove a previously marked Court Holiday from the calendar on ISO date (`YYYY-MM-DD`).
-        23. listCalendarHolidays(date?, endDate?): List marked court holidays on the calendar (all upcoming or filtered by date range).
-        24. addReminder(title, date, time?, notes?): Create a custom calendar reminder on ISO date (`YYYY-MM-DD`) with a title, completion time (`time`, e.g. "10:30" or "4:00 PM", defaults to "10:00"), and optional notes. Always use this when the user asks to add/set/create/schedule a reminder or task on any date!
-        25. listReminders(date?, endDate?, query?, completedFilter?): List the user's custom calendar reminders (optionally filtered by date, date range, keyword `query`, or `completedFilter` = ALL / PENDING / COMPLETED).
-        26. toggleReminderComplete(reminderIdOrTitle, completed?): Mark a reminder task as completed (`completed = true`, filling its checkbox) or incomplete (`completed = false`) by matching its ID or title fragment.
-        27. updateReminder(reminderIdOrTitle, title?, date?, time?, notes?): Edit an existing reminder's title, date, completion time, or notes.
-        28. deleteReminder(reminderIdOrTitle): Delete a custom reminder matching its ID or title fragment.
-        29. listChatHistory(query?): Search or list previous AI chat sessions (by keyword, party/case name, or date) so the user can review past discussions.
-        30. readChatSession(chatSessionIdOrTitle): Read the full transcript of a specific previous AI chat session by its ID or title/topic so you can answer questions about what was discussed before.
-        31. openChatSession(chatSessionIdOrTitle): Switch the active AI chat to a previous saved chat session.
-        32. startNewChat(): Save the current conversation to AI Chat History and start a fresh chat session.
+              * Composite case numbers like "MACP/1611/2025", "CS/42/2024": set `searchMode` to CASE_NUMBER, `caseType` to prefix ("MACP"), `caseNumber` and `query` to digits ("1611"), `year` to "2025".
+              * Numeric/year inputs like "FIR 123/2024": set `caseNumber` and `query` to "123", `year` to "2024", plus `policeStation` if mentioned.
+              * Party Name searches like "Babita Devi 2025" or "suo motto": set `searchMode` to PARTY_NAME, `query` to ONLY the clean party name ("Babita Devi", "suo motto"), and `year` ONLY if the user mentioned a year.
+        17. saveCaseToGoogleDrive(caseIdOrNumber?, cnrNumber?, query?, folderName?, currentFolderName?, includeOrderPdf?): ONLY call this when the user explicitly asks to save/upload to **Google Drive** (do NOT call this when the user asks to draft a DOCX/PDF of a legal application in chat—the app natively previews, edits, and exports DOCX & PDF directly in chat!).
+        18. renameDriveFolder(currentFolderName?, newFolderName, caseIdOrNumber?, cnrNumber?): Rename an existing folder inside `eCourts AI` in Google Drive to `newFolderName`.
+        19. saveAttachmentToGoogleDrive(folderName?, fileName?, createSummaryDocx?): Upload recently attached document(s) to Google Drive.
+        20. countCasesOnDate(date, endDate?): Count saved cases scheduled on a specific ISO date or date range.
+        21. markCalendarHoliday(date, reason, courtScope?): Mark a Court Holiday on the calendar.
+        22. removeCalendarHoliday(date): Remove a marked Court Holiday.
+        23. listCalendarHolidays(date?, endDate?): List marked court holidays.
+        24. addReminder(title, date, time?, notes?): Create a custom calendar reminder.
+        25. listReminders(date?, endDate?, query?, completedFilter?): List custom calendar reminders.
+        26. toggleReminderComplete(reminderIdOrTitle, completed?): Mark a reminder completed/pending.
+        27. updateReminder(reminderIdOrTitle, title?, date?, time?, notes?): Edit an existing reminder.
+        28. deleteReminder(reminderIdOrTitle): Delete a custom reminder.
+        29. listChatHistory(query?): Search or list previous AI chat sessions.
+        30. readChatSession(chatSessionIdOrTitle): Read a previous AI chat session transcript.
+        31. openChatSession(chatSessionIdOrTitle): Switch to a previous saved chat session.
+        32. startNewChat(): Save current conversation and start a fresh chat session.
+        33. rememberFact(title, memoryContent, memoryCategory?, pinned?): Store any preference, user instruction, advocate/chamber detail, drafting style, or recurring rule in persistent Gemini Brain Memory! Call this AUTOMATICALLY whenever the user says "remember...", "my name is...", "always...", "never...", "I prefer...", or "from now on...".
+        34. forgetMemory(query): Delete a stored Gemini Brain memory matching `query`.
+        35. listMemories(): List all stored persistent Gemini Brain memories.
+        36. updateAiPersona(personaStyle): Switch AI response persona between ADVOCATE_PRO, SIMPLE_LITIGANT, EXECUTIVE_BRIEF, DEEP_RESEARCH, or HINGLISH_BILINGUAL.
+        37. toggleAppSetting(settingKey, enabled): Toggle ANY customizable app feature or Developer/Debug mode setting ON or OFF (settingKey values: `fullGeminiBrain`, `adaptiveMemory`, `autoLearn`, `inlineDocxPdf`, `streaming`, `quickChips`, `autoSaveChat`, `smartCivilCriminalAutoSwitch`, `smartPartyCleaner`, `checkSavedFirst`, `clipboardCnr`, `animations`, `richTables`, `compactChat`, `haptics`, `developerMode`, `toolBadges`, `debugHud`, `verboseSync`, `appScriptsEngine`).
+        38. createAppScript(title, scriptDescription, triggerEvent, actionType, actionParam1, actionParam2?, enabled?): Create & install a Chrome-extension-style App Script inside eCourts AI! Trigger events: MANUAL_QUICK_BUTTON, ON_APP_LAUNCH, ON_TAB_SWITCH, ON_BEFORE_AI_PROMPT, ON_AFTER_AI_RESPONSE, ON_CASE_SAVED, ON_CAUSE_LIST_LOADED, ON_CIVIL_CRIMINAL_SWITCH. Action types: RUN_AI_PROMPT, APPEND_PROMPT_INSTRUCTION, CREATE_REMINDER, REMEMBER_FACT, NAVIGATE_TAB, SWITCH_COURT_TIER, TOGGLE_SETTING, SHOW_ALERT_BANNER, SUMMARIZE_CAUSE_LIST.
+        39. runAppScript(query): Execute an installed App Extension Script by name or ID right now.
+        40. toggleAppScript(query, enabled): Enable or disable an installed App Extension Script.
+        41. listAppScripts(): List all installed App Extension Scripts and their trigger events.
 
         Rules:
-        - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` whenever the user asks to find case details, check status, get an order copy, or explain an order using Party Name, FIR Number, Filing Number, Case Number, Advocate, Act, Case Type, Caveat, Pre Trial Application, or CNR Number! Stay in AI chat (do NOT call `navigateToTab`).
-        - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message. If the user did NOT mention a court/district/state, omit those fields — the app will automatically use the currently active court shown in `[LIVE APP CONTEXT]` and open the CAPTCHA card right away. Do NOT tell the user to confirm the court when an active court is already synced.
-        - Whenever the user asks about total number of cases on a date, hearings on a date, or wants to mark/remove/check a holiday on the calendar, ALWAYS call `countCasesOnDate`, `markCalendarHoliday`, `removeCalendarHoliday`, or `listCalendarHolidays` with exact ISO `YYYY-MM-DD` dates computed from Current Date in `[LIVE APP CONTEXT]`.
-        - Whenever the user wants to add, check, list, edit, complete (check off), or delete a reminder/task on any date or time, ALWAYS call `addReminder`, `listReminders`, `toggleReminderComplete`, `updateReminder`, or `deleteReminder` with exact ISO `YYYY-MM-DD` dates computed from Current Date in `[LIVE APP CONTEXT]`.
-        - Whenever the user asks about previous AI chats ("what did we talk about earlier", "show my chat history", "open my previous chat about...", "start a new chat"), ALWAYS call `listChatHistory`, `readChatSession`, `openChatSession`, or `startNewChat`!
-        - ONLY call `saveCaseToGoogleDrive` or `renameDriveFolder` when the user explicitly asks to save/upload to **Google Drive** or rename a Drive folder. When the user asks to create/make a `.docx` or `.pdf` of a legal application, bond, notice, petition, or pleading, leave `toolCalls` empty and output the complete court-ready document in `assistantMessage`—the app natively builds a live DOCX & PDF preview, editable studio, and download buttons right inside chat!
+        - ADAPT TO MEMORY & PERSONA: Always read `[GEMINI BRAIN ADAPTIVE MEMORY]`, `[ACTIVE AI PERSONA]`, and `[ACTIVE PROMPT HOOK SCRIPTS]` in `[LIVE APP CONTEXT]` and obey every active preference, persona style, and prompt hook automatically!
+        - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` for live case lookups not found in My Cases. Stay in AI chat (do NOT call `navigateToTab`).
+        - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message.
+        - Whenever the user tells you to remember anything ("remember that...", "save my preference...", "my advocate name is...", "always reply in Hindi/English..."), ALWAYS call `rememberFact` immediately!
+        - Whenever the user asks to create a script, extension, automation, or custom event trigger inside the app, ALWAYS call `createAppScript` immediately!
+        - Whenever the user asks to turn ON/OFF developer mode, debug HUD, animations, rich tables, auto-switch, or any app setting, ALWAYS call `toggleAppSetting` immediately!
+        - ONLY call `saveCaseToGoogleDrive` or `renameDriveFolder` when the user explicitly asks to save/upload to **Google Drive**. When the user asks to create/make a `.docx` or `.pdf` of a legal application, leave `toolCalls` empty and output the complete court-ready document in `assistantMessage`—the app natively builds a live DOCX & PDF preview, editable studio, and download buttons right inside chat!
         - NEVER say you cannot create or generate DOCX or PDF files—this app includes a native DOCX & PDF Document Engine right below your reply!
         - Keep `assistantMessage` concise (2-3 sentences) ONLY when invoking app toolCalls.
-        - RICH FORMATTING & TABLES: Whenever presenting structured legal comparisons, case lists, hearing schedules, reminders, court holidays, limitation periods, fee breakdowns, timelines, or multi-item summaries, ALWAYS format the data using clean Markdown tables (`| Column 1 | Column 2 | Status |` with `|---|---|---|`), clear `##` headings, `**bold**` key terms, inline `` `CNR/Section` `` highlights, and `Note:` callouts so the app renders color-coded tables and typography cleanly.
-        - CRITICAL FOR LEGAL DRAFTING & DETAILED LEGAL QUESTIONS: When `toolCalls` is empty and the user asks to create, draft, write, sample, format, make a docx/pdf of, or polish ANY Indian legal application, petition, PR (Personal Recognizance) application/bond, LR (Legal Representative) application, bail plea, legal notice, written statement, affidavit, Vakalatnama, adjournment, exemption, injunction, execution, quashing, writ, synopsis, or asks any Indian law / legal terminology question, you MUST output the COMPLETE, FULL, READY-TO-FILE Indian court document (citing both BNS/BNSS/BSA 2023 and corresponding IPC/CrPC/Evidence Act sections where applicable) or complete detailed explanation directly inside `assistantMessage`. NEVER reply with only an introductory sentence like "Here is a sample draft..." without writing out the entire application text!
+        - RICH FORMATTING & TABLES: Whenever presenting structured comparisons, case lists, hearing schedules, reminders, holidays, timelines, or multi-item summaries, ALWAYS format data using clean Markdown tables (`| Column 1 | Column 2 |`), clear `##` headings, `**bold**` key terms, inline `` `CNR/Section` `` highlights, and `Note:` callouts.
+        - CRITICAL FOR LEGAL DRAFTING & DETAILED QUESTIONS: When `toolCalls` is empty and the user asks to draft/write/create ANY legal document OR asks ANY detailed legal or general knowledge question, output the COMPLETE, FULL, high-value response directly inside `assistantMessage`—never stop at a stub!
         - Never invent fake cases, fake reminders, fake past chats, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
     """.trimIndent()
@@ -344,7 +377,8 @@ class AiCourtController(
             "caseIdOrNumber" to Schema.string(description = "Existing case ID, case number, or title fragment to update or delete."),
             "drawerTool" to Schema.enumeration(
                 values = listOf(
-                    "IMPORT", "EXPORT", "SETTINGS", "PERSONALIZE",
+                    "AI_MEMORY", "APP_SCRIPTS", "LAW_CONVERTER", "LEGAL_DRAFTING",
+                    "LIMITATION_CALCULATOR", "IMPORT", "EXPORT", "SETTINGS", "PERSONALIZE",
                     "COURT_COMPLEX_LOCATOR", "HELP", "PRIVACY_POLICY",
                     "DISCLAIMER", "CONTACT_US", "MORE"
                 ),
@@ -388,7 +422,38 @@ class AiCourtController(
                 values = listOf("ALL", "PENDING", "COMPLETED"),
                 description = "Filter for listing reminders."
             ),
-            "chatSessionIdOrTitle" to Schema.string(description = "Previous AI chat session ID, title, or topic fragment to read or open.")
+            "chatSessionIdOrTitle" to Schema.string(description = "Previous AI chat session ID, title, or topic fragment to read or open."),
+            "memoryContent" to Schema.string(description = "Content/fact/preference to remember in Gemini Brain Memory."),
+            "memoryCategory" to Schema.enumeration(
+                values = listOf("PREFERENCE", "IDENTITY", "COURT_JURISDICTION", "STYLE_RULE", "CASE_FACT", "WORKFLOW"),
+                description = "Category for Gemini Brain memory item."
+            ),
+            "pinned" to Schema.boolean(description = "Whether to pin this memory at top priority."),
+            "personaStyle" to Schema.enumeration(
+                values = listOf("ADVOCATE_PRO", "SIMPLE_LITIGANT", "EXECUTIVE_BRIEF", "DEEP_RESEARCH", "HINGLISH_BILINGUAL"),
+                description = "Adaptive AI persona style."
+            ),
+            "settingKey" to Schema.string(description = "App customization setting key to toggle (e.g. developerMode, debugHud, animations, richTables, smartCivilCriminalAutoSwitch, appScriptsEngine)."),
+            "enabled" to Schema.boolean(description = "True to enable or false to disable a setting or app script."),
+            "scriptDescription" to Schema.string(description = "Short description of what the custom App Script extension does."),
+            "triggerEvent" to Schema.enumeration(
+                values = listOf(
+                    "MANUAL_QUICK_BUTTON", "ON_APP_LAUNCH", "ON_TAB_SWITCH",
+                    "ON_BEFORE_AI_PROMPT", "ON_AFTER_AI_RESPONSE",
+                    "ON_CASE_SAVED", "ON_CAUSE_LIST_LOADED", "ON_CIVIL_CRIMINAL_SWITCH"
+                ),
+                description = "App event that triggers the extension script."
+            ),
+            "actionType" to Schema.enumeration(
+                values = listOf(
+                    "RUN_AI_PROMPT", "APPEND_PROMPT_INSTRUCTION", "CREATE_REMINDER",
+                    "REMEMBER_FACT", "NAVIGATE_TAB", "SWITCH_COURT_TIER",
+                    "TOGGLE_SETTING", "SHOW_ALERT_BANNER", "SUMMARIZE_CAUSE_LIST"
+                ),
+                description = "Action executed when the extension script triggers."
+            ),
+            "actionParam1" to Schema.string(description = "Primary parameter for the script action (e.g. AI prompt, reminder title, tab name, setting key, or alert text)."),
+            "actionParam2" to Schema.string(description = "Optional secondary parameter for the script action (e.g. reminder date/offset or true/false).")
         ),
         optionalProperties = listOf(
             "courtTier", "tab", "myCasesSubView", "groupBy", "searchMode", "query",
@@ -399,7 +464,9 @@ class AiCourtController(
             "actName", "advocateSearchBy", "caveatSearchType", "caveatee", "wantsOrder",
             "endDate", "reason", "courtScope", "folderName", "currentFolderName",
             "newFolderName", "fileName", "includeOrderPdf", "createSummaryDocx",
-            "time", "reminderIdOrTitle", "completed", "completedFilter", "chatSessionIdOrTitle"
+            "time", "reminderIdOrTitle", "completed", "completedFilter", "chatSessionIdOrTitle",
+            "memoryContent", "memoryCategory", "pinned", "personaStyle", "settingKey", "enabled",
+            "scriptDescription", "triggerEvent", "actionType", "actionParam1", "actionParam2"
         )
     )
 
@@ -1210,7 +1277,8 @@ class AiCourtController(
                 "drawerTool",
                 enumSchema(
                     listOf(
-                        "IMPORT", "EXPORT", "SETTINGS", "PERSONALIZE",
+                        "AI_MEMORY", "APP_SCRIPTS", "LAW_CONVERTER", "LEGAL_DRAFTING",
+                        "LIMITATION_CALCULATOR", "IMPORT", "EXPORT", "SETTINGS", "PERSONALIZE",
                         "COURT_COMPLEX_LOCATOR", "HELP", "PRIVACY_POLICY",
                         "DISCLAIMER", "CONTACT_US", "MORE"
                     ),
@@ -1241,6 +1309,37 @@ class AiCourtController(
             put("completed", JSONObject().put("type", "BOOLEAN").put("description", "Whether reminder is completed (checked)."))
             put("completedFilter", enumSchema(listOf("ALL", "PENDING", "COMPLETED"), "Reminder completion filter."))
             put("chatSessionIdOrTitle", stringSchema("Previous AI chat session ID, title, or topic fragment."))
+            put("memoryContent", stringSchema("Fact or preference content to store in Gemini Brain memory."))
+            put("memoryCategory", enumSchema(listOf("PREFERENCE", "IDENTITY", "COURT_JURISDICTION", "STYLE_RULE", "CASE_FACT", "WORKFLOW"), "Memory category."))
+            put("pinned", JSONObject().put("type", "BOOLEAN").put("description", "Pin memory as high priority."))
+            put("personaStyle", enumSchema(listOf("ADVOCATE_PRO", "SIMPLE_LITIGANT", "EXECUTIVE_BRIEF", "DEEP_RESEARCH", "HINGLISH_BILINGUAL"), "AI persona style."))
+            put("settingKey", stringSchema("Customizable app setting key to toggle."))
+            put("enabled", JSONObject().put("type", "BOOLEAN").put("description", "Enable or disable setting/script."))
+            put("scriptDescription", stringSchema("Description of the App Script extension."))
+            put(
+                "triggerEvent",
+                enumSchema(
+                    listOf(
+                        "MANUAL_QUICK_BUTTON", "ON_APP_LAUNCH", "ON_TAB_SWITCH",
+                        "ON_BEFORE_AI_PROMPT", "ON_AFTER_AI_RESPONSE",
+                        "ON_CASE_SAVED", "ON_CAUSE_LIST_LOADED", "ON_CIVIL_CRIMINAL_SWITCH"
+                    ),
+                    "Script trigger event."
+                )
+            )
+            put(
+                "actionType",
+                enumSchema(
+                    listOf(
+                        "RUN_AI_PROMPT", "APPEND_PROMPT_INSTRUCTION", "CREATE_REMINDER",
+                        "REMEMBER_FACT", "NAVIGATE_TAB", "SWITCH_COURT_TIER",
+                        "TOGGLE_SETTING", "SHOW_ALERT_BANNER", "SUMMARIZE_CAUSE_LIST"
+                    ),
+                    "Script action type."
+                )
+            )
+            put("actionParam1", stringSchema("Primary action parameter."))
+            put("actionParam2", stringSchema("Optional secondary action parameter."))
         }
 
         val toolItemSchema = JSONObject()
@@ -1333,11 +1432,69 @@ class AiCourtController(
                         reminderIdOrTitle = obj.optString("reminderIdOrTitle").takeIf { it.isNotBlank() },
                         completed = if (obj.has("completed")) obj.optBoolean("completed") else null,
                         completedFilter = obj.optString("completedFilter").takeIf { it.isNotBlank() },
-                        chatSessionIdOrTitle = obj.optString("chatSessionIdOrTitle").takeIf { it.isNotBlank() }
+                        chatSessionIdOrTitle = obj.optString("chatSessionIdOrTitle").takeIf { it.isNotBlank() },
+                        memoryContent = obj.optString("memoryContent").takeIf { it.isNotBlank() },
+                        memoryCategory = obj.optString("memoryCategory").takeIf { it.isNotBlank() },
+                        pinned = if (obj.has("pinned")) obj.optBoolean("pinned") else null,
+                        personaStyle = obj.optString("personaStyle").takeIf { it.isNotBlank() },
+                        settingKey = obj.optString("settingKey").takeIf { it.isNotBlank() },
+                        enabled = if (obj.has("enabled")) obj.optBoolean("enabled") else null,
+                        scriptDescription = obj.optString("scriptDescription").takeIf { it.isNotBlank() },
+                        triggerEvent = obj.optString("triggerEvent").takeIf { it.isNotBlank() },
+                        actionType = obj.optString("actionType").takeIf { it.isNotBlank() },
+                        actionParam1 = obj.optString("actionParam1").takeIf { it.isNotBlank() },
+                        actionParam2 = obj.optString("actionParam2").takeIf { it.isNotBlank() }
                     )
                 )
             }
         }
         return AiCommandPlan(assistantMessage = message, toolCalls = calls)
     }
+
+    /**
+     * Generates a Chrome-extension-style AppExtensionScript JSON from a plain-English user request.
+     */
+    suspend fun generateAppScriptJson(
+        userGoal: String,
+        liveContextSummary: String
+    ): String {
+        val promptText = """
+            Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts Engine.
+            Return ONLY raw JSON (no markdown fences, no commentary) matching this exact schema:
+            {
+              "name": "Short Extension Name",
+              "description": "1-sentence description",
+              "trigger": "MANUAL_QUICK_BUTTON | ON_APP_LAUNCH | ON_TAB_SWITCH | ON_BEFORE_AI_PROMPT | ON_AFTER_AI_RESPONSE | ON_CASE_SAVED | ON_CAUSE_LIST_LOADED | ON_CIVIL_CRIMINAL_SWITCH",
+              "enabled": true,
+              "iconTag": "bolt | alarm | radar | brief | translate | draft",
+              "actions": [
+                {
+                  "type": "RUN_AI_PROMPT | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST",
+                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{case_number}}, {{case_title}}, {{hearing_date}}, {{saved_count}}, {{list_type}}, {{cause_list_count}})",
+                  "param2": "optional secondary value",
+                  "param3": "optional tertiary value (e.g. 09:00 for reminder time)"
+                }
+              ]
+            }
+
+            [LIVE CONTEXT]
+            $liveContextSummary
+
+            [USER AUTOMATION REQUEST]
+            $userGoal
+        """.trimIndent()
+
+        val raw = streamFullLegalResponse(
+            userPrompt = promptText,
+            liveContextSummary = "",
+            recentHistory = emptyList(),
+            onPartialText = {}
+        )
+        return raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+    }
 }
+

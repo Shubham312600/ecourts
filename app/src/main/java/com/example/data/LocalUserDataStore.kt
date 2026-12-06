@@ -479,8 +479,108 @@ class LocalUserDataStore(context: Context) {
         }.getOrDefault(WidgetDocketSnapshot())
     }
 
+    // --- v3.0 Gemini Brain Persistent Adaptive Memories ---
+
+    private fun aiMemoriesFile(userId: String): File =
+        File(appFilesDir, "ecourts_ai_memories_${safeUserKey(userId)}.json")
+
+    @Synchronized
+    fun loadAiMemories(userId: String): List<AiMemoryItem> {
+        val file = aiMemoriesFile(userId)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val title = obj.optString("title").trim()
+                    val content = obj.optString("content").trim()
+                    if (id.isBlank() || (title.isBlank() && content.isBlank())) continue
+                    val category = AiMemoryCategory.entries.firstOrNull {
+                        it.name.equals(obj.optString("category"), ignoreCase = true)
+                    } ?: AiMemoryCategory.PREFERENCE
+                    add(
+                        AiMemoryItem(
+                            id = id,
+                            title = title.ifBlank { content.take(40) },
+                            content = content.ifBlank { title },
+                            category = category,
+                            isPinned = obj.optBoolean("isPinned", false),
+                            isActive = obj.optBoolean("isActive", true),
+                            source = obj.optString("source", "USER").ifBlank { "USER" },
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<AiMemoryItem> { it.isPinned }.thenByDescending { it.updatedAtMillis })
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveAiMemories(userId: String, memories: List<AiMemoryItem>) {
+        runCatching {
+            val arr = JSONArray()
+            memories.take(MAX_STORED_MEMORIES).forEach { m ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", m.id)
+                        put("title", m.title)
+                        put("content", m.content)
+                        put("category", m.category.name)
+                        put("isPinned", m.isPinned)
+                        put("isActive", m.isActive)
+                        put("source", m.source)
+                        put("createdAtMillis", m.createdAtMillis)
+                        put("updatedAtMillis", m.updatedAtMillis)
+                    }
+                )
+            }
+            aiMemoriesFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
+    // --- v3.0 App Scripts & Extensions Persistent Store ---
+
+    private fun appScriptsFile(userId: String): File =
+        File(appFilesDir, "ecourts_app_scripts_${safeUserKey(userId)}.json")
+
+    @Synchronized
+    fun loadAppScripts(userId: String): List<AppExtensionScript> {
+        val file = appScriptsFile(userId)
+        if (!file.exists()) {
+            val defaults = defaultBuiltInAppScripts()
+            saveAppScripts(userId, defaults)
+            return defaults
+        }
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(parseAppExtensionScriptObject(obj))
+                }
+            }
+        }.getOrElse { defaultBuiltInAppScripts() }
+    }
+
+    @Synchronized
+    fun saveAppScripts(userId: String, scripts: List<AppExtensionScript>) {
+        runCatching {
+            val arr = JSONArray()
+            scripts.take(MAX_STORED_SCRIPTS).forEach { script ->
+                arr.put(script.toJsonObject())
+            }
+            appScriptsFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
     companion object {
         private const val MAX_STORED_SESSIONS = 60
         private const val MAX_MESSAGES_PER_SESSION = 80
+        private const val MAX_STORED_MEMORIES = 120
+        private const val MAX_STORED_SCRIPTS = 60
     }
 }
+

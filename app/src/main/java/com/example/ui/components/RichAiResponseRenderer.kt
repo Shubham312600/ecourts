@@ -81,13 +81,27 @@ fun RichAiResponseContent(
     rawText: String,
     isDarkTextOverride: Boolean = false,
     isStreaming: Boolean = false,
+    richFormattingEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val ecColors = LocalECourtsColors.current
     val isDark = if (isDarkTextOverride) false else ecColors.isDark
+    val baseInk = if (isDark) Color(0xFFF0F6FF) else PrimaryInk
+
+    if (!richFormattingEnabled) {
+        SelectionContainer {
+            Text(
+                text = rawText,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                color = baseInk,
+                modifier = modifier.fillMaxWidth()
+            )
+        }
+        return
+    }
+
     val blocks = remember(rawText) { parseAiResponseBlocks(rawText) }
 
-    val baseInk = if (isDark) Color(0xFFF0F6FF) else PrimaryInk
     val headingInk = if (isDark) CyanHighlight else DeepJudicialNavy
     val accentBlue = if (isDark) Color(0xFF5CC8FF) else RoyalBlue
     val accentGold = if (isDark) GoldAccentRich else Color(0xFF9C7219)
@@ -439,7 +453,26 @@ private fun JudicialAiDataTable(
     accentGold: Color
 ) {
     val colCount = maxOf(headers.size, rows.maxOfOrNull { it.size } ?: 0).coerceAtLeast(1)
-    // Adaptive column widths based on content length so party names & descriptions never clip tightly
+    val fitToContainerWidth = colCount <= 2
+    val columnWeights = remember(headers, rows, colCount) {
+        if (colCount == 1) {
+            listOf(1f)
+        } else if (colCount == 2) {
+            val len0 = maxOf(
+                headers.getOrNull(0)?.replace("**", "")?.trim()?.length ?: 6,
+                rows.maxOfOrNull { it.getOrNull(0)?.replace("**", "")?.trim()?.length ?: 0 } ?: 6
+            ).coerceIn(8, 30)
+            val len1 = maxOf(
+                headers.getOrNull(1)?.replace("**", "")?.trim()?.length ?: 12,
+                rows.maxOfOrNull { it.getOrNull(1)?.replace("**", "")?.trim()?.length ?: 0 } ?: 12
+            ).coerceIn(12, 68)
+            val ratio0 = (len0.toFloat() / (len0 + len1).toFloat()).coerceIn(0.32f, 0.46f)
+            listOf(ratio0, 1f - ratio0)
+        } else {
+            emptyList()
+        }
+    }
+    // Adaptive column widths for 3+ column scrollable tables
     val colWidths = remember(headers, rows, colCount) {
         List(colCount) { c ->
             val maxChars = maxOf(
@@ -447,16 +480,14 @@ private fun JudicialAiDataTable(
                 rows.maxOfOrNull { it.getOrNull(c)?.replace("**", "")?.trim()?.length ?: 0 } ?: 0
             )
             when {
-                colCount == 1 -> 260.dp
-                maxChars <= 6 -> 74.dp
-                maxChars <= 14 -> 110.dp
-                maxChars <= 26 -> 142.dp
-                maxChars <= 45 -> 178.dp
-                else -> 212.dp
+                maxChars <= 6 -> 78.dp
+                maxChars <= 14 -> 114.dp
+                maxChars <= 26 -> 150.dp
+                maxChars <= 45 -> 186.dp
+                else -> 220.dp
             }
         }
     }
-    val totalTableWidthDp = colWidths.fold(0f) { acc, dp -> acc + dp.value }
     val scrollState = rememberScrollState()
     val borderColor = if (isDark) Color(0xFF28457B) else Color(0xFFC9DDF5)
     val evenRowBg = if (isDark) Color(0xFF0E2147) else PureWhite
@@ -474,13 +505,18 @@ private fun JudicialAiDataTable(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(scrollState)
+                modifier = if (fitToContainerWidth) {
+                    Modifier.fillMaxWidth()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scrollState)
+                }
             ) {
                 // Table Header Row
                 Row(
                     modifier = Modifier
+                        .then(if (fitToContainerWidth) Modifier.fillMaxWidth() else Modifier)
                         .background(
                             Brush.horizontalGradient(
                                 listOf(DeepJudicialNavy, RoyalBlueDeep, Color(0xFF0A4AB2))
@@ -490,10 +526,13 @@ private fun JudicialAiDataTable(
                 ) {
                     for (c in 0 until colCount) {
                         val headerText = headers.getOrNull(c).orEmpty()
+                        val cellModifier = if (fitToContainerWidth) {
+                            Modifier.weight(columnWeights[c])
+                        } else {
+                            Modifier.width(colWidths[c])
+                        }
                         Box(
-                            modifier = Modifier
-                                .width(colWidths[c])
-                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                            modifier = cellModifier.padding(horizontal = 10.dp, vertical = 9.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             Text(
@@ -502,7 +541,8 @@ private fun JudicialAiDataTable(
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 0.3.sp
                                 ),
-                                color = if (c == 0) GoldAccentRich else PureWhite
+                                color = if (c == 0) GoldAccentRich else PureWhite,
+                                softWrap = true
                             )
                         }
                         if (c < colCount - 1) {
@@ -522,16 +562,20 @@ private fun JudicialAiDataTable(
                     val rowBg = if (rIdx % 2 == 0) evenRowBg else oddRowBg
                     Row(
                         modifier = Modifier
+                            .then(if (fitToContainerWidth) Modifier.fillMaxWidth() else Modifier)
                             .background(rowBg)
                             .height(IntrinsicSize.Min)
                     ) {
                         for (c in 0 until colCount) {
                             val cell = row.getOrNull(c).orEmpty().trim()
                             val badgeColor = detectSemanticStatusColor(cell)
+                            val cellModifier = if (fitToContainerWidth) {
+                                Modifier.weight(columnWeights[c])
+                            } else {
+                                Modifier.width(colWidths[c])
+                            }
                             Box(
-                                modifier = Modifier
-                                    .width(colWidths[c])
-                                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                                modifier = cellModifier.padding(horizontal = 10.dp, vertical = 9.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                                 if (badgeColor != null) {
@@ -560,7 +604,8 @@ private fun JudicialAiDataTable(
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontWeight = if (c == 0) FontWeight.SemiBold else FontWeight.Normal,
                                             lineHeight = 19.sp
-                                        )
+                                        ),
+                                        softWrap = true
                                     )
                                 }
                             }
@@ -577,11 +622,11 @@ private fun JudicialAiDataTable(
                 }
             }
         }
-        if (totalTableWidthDp > 290f) {
+        if (!fitToContainerWidth) {
             Text(
-                text = "↔ Swipe table horizontally to view all columns",
+                text = "↔ Swipe table horizontally to view all $colCount columns",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = if (isDark) CyanHighlight.copy(alpha = 0.72f) else RoyalBlue.copy(alpha = 0.72f),
+                color = if (isDark) CyanHighlight.copy(alpha = 0.76f) else RoyalBlue.copy(alpha = 0.76f),
                 modifier = Modifier.padding(start = 4.dp)
             )
         }

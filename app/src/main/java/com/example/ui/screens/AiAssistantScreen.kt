@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.History
@@ -77,6 +79,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -136,6 +139,8 @@ import com.example.data.AiChatSession
 import com.example.data.AiDriveUploadCard
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiPendingCaseLookup
+import com.example.data.AppCustomizationConfig
+import com.example.data.AppExtensionScript
 import com.example.data.AppTab
 import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
@@ -143,6 +148,7 @@ import com.example.data.DirectoryCaseRecord
 import com.example.data.DriveConnectionState
 import com.example.data.ExecutedAction
 import com.example.data.SavedCase
+import com.example.data.ScriptTriggerEvent
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
 import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
 import com.example.drive.LocalCaseVaultManager
@@ -277,7 +283,13 @@ fun AiAssistantScreen(
     onStartNewChat: () -> Unit = {},
     onDeleteChatSession: (String) -> Unit = {},
     onAskAiAboutChatSession: (AiChatSession) -> Unit = {},
-    onUpdateChatMessageText: (String, String) -> Unit = { _, _ -> }
+    onUpdateChatMessageText: (String, String) -> Unit = { _, _ -> },
+    appConfig: AppCustomizationConfig = AppCustomizationConfig(),
+    aiMemoriesCount: Int = 0,
+    quickActionScripts: List<AppExtensionScript> = emptyList(),
+    onOpenAiMemory: () -> Unit = {},
+    onOpenAppScripts: () -> Unit = {},
+    onRunAppScript: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -592,9 +604,9 @@ fun AiAssistantScreen(
                             .testTag("ai_new_chat_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.AddComment,
@@ -603,11 +615,77 @@ fun AiAssistantScreen(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "New Chat",
+                                text = "New",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = PureWhite,
                                 maxLines = 1
+                            )
+                        }
+                    }
+
+                    // Gemini Brain Memory Pill
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (appConfig.adaptiveMemoryEnabled) BurnishedGold.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .pressSpringScale(0.94f)
+                            .clickable(onClick = onOpenAiMemory)
+                            .testTag("ai_memory_pill_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Psychology,
+                                contentDescription = "Gemini Brain Memory",
+                                tint = if (appConfig.adaptiveMemoryEnabled) BurnishedGold else PureWhite.copy(alpha = 0.6f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "$aiMemoriesCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PureWhite
+                            )
+                        }
+                    }
+
+                    // Chrome-Style App Scripts Pill
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (appConfig.appScriptsEngineEnabled) CyanHighlight.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .pressSpringScale(0.94f)
+                            .clickable(onClick = onOpenAppScripts)
+                            .testTag("ai_scripts_pill_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Extension,
+                                contentDescription = "App Scripts & Extensions",
+                                tint = if (appConfig.appScriptsEngineEnabled) CyanHighlight else PureWhite.copy(alpha = 0.6f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "${quickActionScripts.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PureWhite
                             )
                         }
                     }
@@ -855,7 +933,8 @@ fun AiAssistantScreen(
                                 onOpenDocumentStudio = { msgId, fullText, startEdit ->
                                     studioDocumentState = Triple(msgId, fullText, startEdit)
                                 },
-                                onNotify = onVoiceError
+                                onNotify = onVoiceError,
+                                appConfig = appConfig
                             )
                         }
                     }
@@ -911,51 +990,94 @@ fun AiAssistantScreen(
                     }
                 }
 
-                // Quick Action Chips Row (elevated white judicial pills floating over wave)
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    itemsIndexed(quickCommands, key = { _, cmd -> cmd.label }) { idx, cmd ->
-                        StaggeredEntranceItem(
-                            index = idx,
-                            key = "chip_${cmd.label}",
-                            slideDistancePx = 14f
-                        ) {
+                // Quick Action & Extension Script Chips Row (respects Settings toggle)
+                if (appConfig.quickActionChipsEnabled) {
+                    val manualScripts = remember(quickActionScripts, appConfig.appScriptsEngineEnabled) {
+                        if (appConfig.appScriptsEngineEnabled) {
+                            quickActionScripts.filter {
+                                it.enabled && it.trigger == ScriptTriggerEvent.MANUAL_QUICK_BUTTON
+                            }
+                        } else emptyList()
+                    }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(manualScripts, key = { "script_${it.id}" }) { script ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, ecColors.cardBorder),
+                                color = DeepJudicialNavy,
+                                border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.75f)),
                                 shadowElevation = 3.dp,
                                 modifier = Modifier
                                     .pressSpringScale(0.94f, enabled = !isBusy)
-                                    .clickable(enabled = !isBusy) {
-                                        if (cmd.label in prefillChipLabels) {
-                                            inputText = cmd.prompt
-                                        } else {
-                                            onSendPrompt(cmd.prompt)
-                                        }
-                                    }
-                                    .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
+                                    .clickable(enabled = !isBusy) { onRunAppScript(script.id) }
+                                    .testTag("quick_script_chip_${script.id}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = cmd.icon,
+                                        imageVector = Icons.Filled.Bolt,
                                         contentDescription = null,
-                                        tint = cmd.iconTint,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = CyanHighlight,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = cmd.label,
+                                        text = script.name,
                                         style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                            }
+                        }
+
+                        itemsIndexed(quickCommands, key = { _, cmd -> cmd.label }) { idx, cmd ->
+                            StaggeredEntranceItem(
+                                index = idx,
+                                key = "chip_${cmd.label}",
+                                slideDistancePx = if (appConfig.judicialAnimationsEnabled) 14f else 0f
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier
+                                        .pressSpringScale(0.94f, enabled = !isBusy)
+                                        .clickable(enabled = !isBusy) {
+                                            if (cmd.label in prefillChipLabels) {
+                                                inputText = cmd.prompt
+                                            } else {
+                                                onSendPrompt(cmd.prompt)
+                                            }
+                                        }
+                                        .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = cmd.icon,
+                                            contentDescription = null,
+                                            tint = cmd.iconTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = cmd.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1247,7 +1369,8 @@ private fun ChatBubbleItem(
     onSavePendingToCaseVault: (String) -> Unit,
     onRetryPendingDriveUpload: (String) -> Unit,
     onOpenDocumentStudio: (messageId: String, fullText: String, startInEditMode: Boolean) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    appConfig: AppCustomizationConfig = AppCustomizationConfig()
 ) {
     val context = LocalContext.current
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
@@ -1260,8 +1383,8 @@ private fun ChatBubbleItem(
             modifier = Modifier.widthIn(max = 350.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Executed App Function Cards (shown before/above AI text)
-            AnimatedVisibility(visible = message.actions.isNotEmpty()) {
+            // Executed App Function Cards (respects Settings toggle)
+            AnimatedVisibility(visible = appConfig.showAiToolCallBadges && message.actions.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     message.actions.forEach { action ->
                         val clickable = action.targetTab != null || action.toolName == "openAiCaseHistory"
@@ -1428,7 +1551,7 @@ private fun ChatBubbleItem(
                     } else null,
                     shadowElevation = if (isStreamingAiBubble) 6.dp else if (message.isUser) 2.dp else 3.dp,
                     modifier = Modifier.animatedJudicialBorderGlow(
-                        active = isStreamingAiBubble,
+                        active = isStreamingAiBubble && appConfig.judicialAnimationsEnabled,
                         cornerRadius = 18.dp,
                         strokeWidth = 2.dp
                     )
@@ -1446,8 +1569,11 @@ private fun ChatBubbleItem(
                                     Modifier
                                 }
                             )
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(
+                                horizontal = if (appConfig.compactChatBubbles) 11.dp else 14.dp,
+                                vertical = if (appConfig.compactChatBubbles) 8.dp else 12.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(if (appConfig.compactChatBubbles) 5.dp else 8.dp)
                     ) {
                         if (message.attachments.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1496,7 +1622,8 @@ private fun ChatBubbleItem(
                         } else if (!message.isUser && !message.isError) {
                             RichAiResponseContent(
                                 rawText = message.text,
-                                isStreaming = message.isStreaming
+                                isStreaming = message.isStreaming,
+                                richFormattingEnabled = appConfig.richAiTablesAndColorsEnabled
                             )
                         } else {
                             Row(
@@ -1526,7 +1653,8 @@ private fun ChatBubbleItem(
                         }
 
                         // Inline DOCX & PDF Preview + 1-Tap Download Card right inside the AI bubble
-                        val showInlineDocPreview = !message.isUser &&
+                        val showInlineDocPreview = appConfig.inlineDocxPdfPreviewEnabled &&
+                            !message.isUser &&
                             !message.isError &&
                             !message.isStreaming &&
                             message.id != "welcome" &&

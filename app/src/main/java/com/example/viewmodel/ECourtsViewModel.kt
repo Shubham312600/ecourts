@@ -24,15 +24,27 @@ import com.example.data.AiChatSession
 import com.example.data.AiDriveUploadCard
 import com.example.data.AiDriveUploadedFile
 import com.example.data.AiLookupStep
+import com.example.data.AiMemoryCategory
+import com.example.data.AiMemoryItem
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiOrderOfferItem
 import com.example.data.AiPendingCaseLookup
+import com.example.data.AiPersonaStyle
 import com.example.data.AiSessionSyncState
+import com.example.data.AppCustomizationConfig
+import com.example.data.AppExtensionScript
 import com.example.data.AppTab
 import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CachedHearingAlarmTarget
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
+import com.example.data.LiveDebugTelemetry
+import com.example.data.ScriptActionStep
+import com.example.data.ScriptActionType
+import com.example.data.ScriptExecutionLog
+import com.example.data.ScriptTriggerEvent
+import com.example.data.defaultBuiltInAppScripts
+import com.example.data.parseAppExtensionScriptJson
 import com.example.data.CaseAdvocateExtras
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
@@ -222,7 +234,7 @@ data class AppUiState(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI. Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive, manage custom calendar reminders with checkboxes, or ask about your previous AI chats anytime."
+            text = "Welcome to eCourts AI v3.0 — now powered by a full Gemini Brain with persistent Adaptive Memory, Smart Civil/Criminal Court Auto-Switch, Master Customization & Developer Toggles, and Chrome-extension-style App Scripts. Ask me anything (legal, general, or automation), tell me preferences to remember, or build custom app scripts in seconds."
         )
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,
@@ -248,7 +260,16 @@ data class AppUiState(
     val courtroomLowGlareMode: Boolean = false,
     val showWhatsNewV2Dialog: Boolean = false,
     val draftPrefillCaseId: String? = null,
-    val isBatchRefreshingCases: Boolean = false
+    val isBatchRefreshingCases: Boolean = false,
+
+    // eCourts AI v3.0 Major Release — Gemini Brain Memory, Master Controls & App Scripts Engine
+    val appConfig: AppCustomizationConfig = AppCustomizationConfig(),
+    val aiMemories: List<AiMemoryItem> = emptyList(),
+    val appScripts: List<AppExtensionScript> = emptyList(),
+    val scriptExecutionLogs: List<ScriptExecutionLog> = emptyList(),
+    val isGeneratingScriptWithAi: Boolean = false,
+    val debugTelemetry: LiveDebugTelemetry = LiveDebugTelemetry(),
+    val causeListAutoSwitchBanner: String? = null
 )
 
 class ECourtsViewModel(
@@ -389,6 +410,9 @@ class ECourtsViewModel(
         val initialFontScale = localSettings?.getReadingFontScale() ?: 1.0f
         val initialLowGlare = localSettings?.isCourtroomLowGlareEnabled() ?: false
         val shouldShowWhatsNewV2 = localSettings != null && !localSettings.hasSeenWhatsNewV2()
+        val initialAppConfig = localSettings?.getAppCustomizationConfig() ?: AppCustomizationConfig()
+        val initialMemories = localUserDataStore?.loadAiMemories(currentUserId).orEmpty()
+        val initialScripts = localUserDataStore?.loadAppScripts(currentUserId) ?: defaultBuiltInAppScripts()
         _uiState.update { st ->
             st.copy(
                 reminders = initialReminders,
@@ -398,6 +422,9 @@ class ECourtsViewModel(
                 readingFontScale = initialFontScale,
                 courtroomLowGlareMode = initialLowGlare,
                 showWhatsNewV2Dialog = shouldShowWhatsNewV2,
+                appConfig = initialAppConfig,
+                aiMemories = initialMemories,
+                appScripts = initialScripts,
                 driveState = st.driveState.copy(
                     vaultTreeUri = savedVaultUri,
                     vaultFolderLabel = savedVaultLabel
@@ -406,6 +433,7 @@ class ECourtsViewModel(
         }
         appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, initialReminders) }
         syncRemindersAndChatsFromCloudBestEffort()
+        triggerAppScriptsForEvent(ScriptTriggerEvent.ON_APP_LAUNCH, emptyMap(), appContext)
 
         viewModelScope.launch {
             casesState.collect { state ->
@@ -521,9 +549,15 @@ class ECourtsViewModel(
                 activeTab = tab,
                 activeDrawerDestination = null,
                 activeCaseHistory = null,
-                activeLivePortal = null
+                activeLivePortal = null,
+                debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Tab -> ${tab.name}")
             )
         }
+        triggerAppScriptsForEvent(
+            event = ScriptTriggerEvent.ON_TAB_SWITCH,
+            vars = mapOf("tab" to tab.name),
+            context = appContext
+        )
         val st = _uiState.value
         if (tab == AppTab.CAUSE_LIST && cascadeJob?.isActive != true) {
             val route = if (st.courtTier == CourtTier.HIGH_COURT) {
@@ -1612,14 +1646,137 @@ class ECourtsViewModel(
             st.selectedStateCode.isBlank() -> "Official States are still syncing. Please wait or tap Refresh."
             st.selectedDistrictCode.isBlank() -> "Please select a District / Bench."
             st.selectedComplexCode.isBlank() -> "Please select a Court Complex."
-            st.selectedCourtCode.isBlank() -> "Please select a Court / Judge."
-            captcha.isBlank() -> "Please enter the live CAPTCHA code before fetching ${type.label} Cause List."
+            st.selectedCourtCode.isBlank() && !st.appConfig.smartCivilCriminalAutoSwitch -> "Please select a Court / Judge."
             else -> null
         }
 
         if (err != null) {
             _uiState.update { it.copy(liveSyncError = err) }
             showMessage(err)
+            return
+        }
+
+        val districtKey = "${st.courtTier.name}_${st.selectedState}_${st.selectedDistrict}"
+
+        // v3.0 Smart Civil / Criminal Court Complex & Judge Auto-Switch
+        if (st.appConfig.smartCivilCriminalAutoSwitch && st.courtTier == CourtTier.DISTRICT_COURT) {
+            val currentComplexScore = scoreCourtOptionForListType(st.selectedComplex, type)
+            val currentCourtScore = scoreCourtOptionForListType(st.selectedCourtHall, type)
+            val remembered = localSettings?.getLastCourtForListType(districtKey, type)
+
+            // 1. Check if the currently selected Court Complex belongs strictly to the opposite jurisdiction
+            //    or if we have another complex in the same district specifically dedicated to this list type.
+            val betterComplex: ECourtsOption? = if (currentComplexScore < 0) {
+                remembered?.first?.takeIf { it.isNotBlank() && !it.equals(st.selectedComplex, ignoreCase = true) }
+                    ?.let { rem -> st.liveComplexes.firstOrNull { it.label.equals(rem, ignoreCase = true) } }
+                    ?: st.liveComplexes
+                        .filter { it.code != st.selectedComplexCode }
+                        .maxByOrNull { scoreCourtOptionForListType(it.label, type) }
+                        ?.takeIf { scoreCourtOptionForListType(it.label, type) > currentComplexScore }
+            } else {
+                null
+            }
+
+            if (betterComplex != null) {
+                viewModelScope.launch {
+                    val switchNote = "Auto-switched Court Complex to \"${betterComplex.label}\" for ${type.label} Cause List."
+                    _uiState.update {
+                        it.copy(
+                            selectedComplex = betterComplex.label,
+                            selectedComplexCode = betterComplex.code,
+                            selectedCauseListType = type,
+                            causeListAutoSwitchBanner = switchNote,
+                            liveSyncError = null,
+                            debugTelemetry = it.debugTelemetry.copy(
+                                lastEventLabel = "AutoSwitch(${type.label})",
+                                lastCourtSwitchNote = switchNote
+                            )
+                        )
+                    }
+                    localSettings?.saveJurisdiction(
+                        tier = st.courtTier,
+                        state = st.selectedState,
+                        district = st.selectedDistrict,
+                        complex = betterComplex.label,
+                        courtHall = ""
+                    )
+                    showMessage(switchNote)
+                    triggerAppScriptsForEvent(
+                        event = ScriptTriggerEvent.ON_CIVIL_CRIMINAL_SWITCH,
+                        vars = mapOf("list_type" to type.label, "court" to betterComplex.label),
+                        context = appContext
+                    )
+                    cascadeFromComplex(
+                        tier = st.courtTier,
+                        stateCode = st.selectedStateCode,
+                        distCode = st.selectedDistrictCode,
+                        complexCode = betterComplex.code,
+                        preferredCourt = remembered?.second?.takeIf { it.isNotBlank() }
+                    )
+                    // Also pick the best matching judge inside the newly loaded complex
+                    val refreshed = _uiState.value
+                    val bestJudge = pickBestCourtForListType(refreshed.liveCauseListCourts, type)
+                    if (bestJudge != null && bestJudge.code != refreshed.selectedCourtCode) {
+                        selectCauseListCourtByLabel(bestJudge.label)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            causeListAutoSwitchBanner = "Auto-switched to ${betterComplex.label} • ${it.selectedCourtHall.ifBlank { "Matching ${type.label} Court" }} (${type.label}). Enter the live CAPTCHA and tap ${type.label}."
+                        )
+                    }
+                }
+                return
+            }
+
+            // 2. Within the current complex, if the selected judge/court is strictly opposite (e.g. Civil Judge when CRIMINAL clicked)
+            //    or blank, automatically switch to the best matching Civil/Criminal court/judge BEFORE submitting!
+            if (st.selectedCourtCode.isBlank() || currentCourtScore < 0) {
+                val rememberedJudge = remembered?.second?.takeIf { it.isNotBlank() }
+                    ?.let { lbl -> st.liveCauseListCourts.firstOrNull { !it.isHeader && it.label.equals(lbl, ignoreCase = true) } }
+                    ?.takeIf { scoreCourtOptionForListType(it.label, type) >= 0 }
+                val autoJudge = rememberedJudge
+                    ?: pickBestCourtForListType(st.liveCauseListCourts, type)
+                if (autoJudge != null && autoJudge.code != st.selectedCourtCode) {
+                    val switchNote = "Auto-switched court to \"${autoJudge.label}\" for ${type.label} Cause List."
+                    _uiState.update {
+                        it.copy(
+                            selectedCourtHall = autoJudge.label,
+                            selectedCourtCode = autoJudge.code,
+                            selectedCauseListType = type,
+                            causeListAutoSwitchBanner = switchNote,
+                            debugTelemetry = it.debugTelemetry.copy(
+                                lastEventLabel = "AutoJudge(${type.label})",
+                                lastCourtSwitchNote = switchNote
+                            )
+                        )
+                    }
+                    localSettings?.saveJurisdiction(
+                        tier = st.courtTier,
+                        state = st.selectedState,
+                        district = st.selectedDistrict,
+                        complex = st.selectedComplex,
+                        courtHall = autoJudge.label
+                    )
+                    triggerAppScriptsForEvent(
+                        event = ScriptTriggerEvent.ON_CIVIL_CRIMINAL_SWITCH,
+                        vars = mapOf("list_type" to type.label, "court" to autoJudge.label),
+                        context = appContext
+                    )
+                }
+            }
+        }
+
+        val activeState = _uiState.value
+        if (activeState.selectedCourtCode.isBlank()) {
+            val msg = "Please select a Court / Judge."
+            _uiState.update { it.copy(liveSyncError = msg) }
+            showMessage(msg)
+            return
+        }
+        if (captcha.isBlank()) {
+            val msg = "Please enter the live CAPTCHA code before fetching ${type.label} Cause List."
+            _uiState.update { it.copy(liveSyncError = msg) }
+            showMessage(msg)
             return
         }
 
@@ -1632,19 +1789,53 @@ class ECourtsViewModel(
                 )
             }
             liveClient.submitCauseList(
-                tier = st.courtTier,
-                state = st.selectedState,
-                stateCode = st.selectedStateCode,
-                district = st.selectedDistrict,
-                distCode = st.selectedDistrictCode,
-                courtComplex = st.selectedComplex,
-                complexRawCode = st.selectedComplexCode,
-                courtLabel = st.selectedCourtHall,
-                courtCode = st.selectedCourtCode,
-                dateIso = st.causeListDateIso,
+                tier = activeState.courtTier,
+                state = activeState.selectedState,
+                stateCode = activeState.selectedStateCode,
+                district = activeState.selectedDistrict,
+                distCode = activeState.selectedDistrictCode,
+                courtComplex = activeState.selectedComplex,
+                complexRawCode = activeState.selectedComplexCode,
+                courtLabel = activeState.selectedCourtHall,
+                courtCode = activeState.selectedCourtCode,
+                dateIso = activeState.causeListDateIso,
                 listType = type,
                 captchaCode = captcha
             ).onSuccess { entries ->
+                if (entries.isNotEmpty() && activeState.appConfig.autoLearnPreferences) {
+                    localSettings?.saveLastCourtForListType(
+                        districtKey = districtKey,
+                        type = type,
+                        complexLabel = activeState.selectedComplex,
+                        courtLabel = activeState.selectedCourtHall
+                    )
+                }
+
+                // If 0 results returned and Smart Civil/Criminal Auto-Switch is ON, check if another complex
+                // in the same district explicitly matches Civil or Criminal and switch proactively!
+                var fallbackBanner: String? = null
+                if (entries.isEmpty() && activeState.appConfig.smartCivilCriminalAutoSwitch && activeState.courtTier == CourtTier.DISTRICT_COURT) {
+                    val altComplex = activeState.liveComplexes
+                        .filter { it.code != activeState.selectedComplexCode }
+                        .firstOrNull { scoreCourtOptionForListType(it.label, type) > scoreCourtOptionForListType(activeState.selectedComplex, type) }
+                    if (altComplex != null) {
+                        fallbackBanner = "0 ${type.label} entries in ${activeState.selectedComplex}. Auto-switched to ${altComplex.label} — enter new CAPTCHA to fetch."
+                        _uiState.update {
+                            it.copy(
+                                selectedComplex = altComplex.label,
+                                selectedComplexCode = altComplex.code,
+                                causeListAutoSwitchBanner = fallbackBanner
+                            )
+                        }
+                        cascadeFromComplex(
+                            tier = activeState.courtTier,
+                            stateCode = activeState.selectedStateCode,
+                            distCode = activeState.selectedDistrictCode,
+                            complexCode = altComplex.code
+                        )
+                    }
+                }
+
                 _uiState.update {
                     it.copy(
                         isSubmittingCauseList = false,
@@ -1652,10 +1843,23 @@ class ECourtsViewModel(
                         causeListResults = entries,
                         hasFetchedCauseList = true,
                         lastSyncedTime = currentClockLabel(),
-                        liveSyncError = null
+                        liveSyncError = null,
+                        causeListAutoSwitchBanner = fallbackBanner ?: it.causeListAutoSwitchBanner,
+                        debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "CauseList(${type.label}:${entries.size})")
                     )
                 }
-                showMessage("Synced ${entries.size} live ${type.label} case(s) from eCourts.")
+                showMessage(
+                    fallbackBanner ?: "Synced ${entries.size} live ${type.label} case(s) from eCourts."
+                )
+                triggerAppScriptsForEvent(
+                    event = ScriptTriggerEvent.ON_CAUSE_LIST_LOADED,
+                    vars = mapOf(
+                        "list_type" to type.label,
+                        "cause_list_count" to entries.size.toString(),
+                        "court" to activeState.selectedCourtHall.ifBlank { activeState.selectedComplex }
+                    ),
+                    context = appContext
+                )
                 refreshCaptcha()
             }.onFailure { failure ->
                 Log.w(TAG, "Live cause list submit failed", failure)
@@ -1679,7 +1883,18 @@ class ECourtsViewModel(
         viewModelScope.launch {
             val savedCase = IndianCourtDirectory.buildCaseHistory(entry).toSavedCase(currentUserId)
             repository.addCase(currentUserId, savedCase)
-                .onSuccess { showMessage("Added ${entry.caseNumber} to My Cases.") }
+                .onSuccess {
+                    showMessage("Added ${entry.caseNumber} to My Cases.")
+                    triggerAppScriptsForEvent(
+                        event = ScriptTriggerEvent.ON_CASE_SAVED,
+                        vars = mapOf(
+                            "case_number" to savedCase.caseNumber,
+                            "case_title" to savedCase.title,
+                            "hearing_date" to (savedCase.nextHearingDate ?: "")
+                        ),
+                        context = appContext
+                    )
+                }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to add case.") }
         }
     }
@@ -2214,6 +2429,15 @@ class ECourtsViewModel(
                 .onSuccess {
                     _uiState.update { it.copy(showAddCaseDialog = false, addCasePrefillDate = null) }
                     showMessage("Saved ${savedCase.caseNumber} to My Cases.")
+                    triggerAppScriptsForEvent(
+                        event = ScriptTriggerEvent.ON_CASE_SAVED,
+                        vars = mapOf(
+                            "case_number" to savedCase.caseNumber,
+                            "case_title" to savedCase.title,
+                            "hearing_date" to (savedCase.nextHearingDate ?: "")
+                        ),
+                        context = appContext
+                    )
                 }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not save case.") }
         }
@@ -4848,6 +5072,7 @@ class ECourtsViewModel(
 
     private fun persistCurrentChatSession() {
         val st = _uiState.value
+        if (!st.appConfig.autoSaveChatHistory) return
         val meaningfulMessages = st.chatMessages.filter { it.id != "welcome" && !it.isStreaming }
         if (meaningfulMessages.isEmpty()) return
 
@@ -5278,6 +5503,7 @@ class ECourtsViewModel(
                     return@launch
                 }
 
+                val aiStartMs = System.currentTimeMillis()
                 val contextSummary = buildLiveContextSummary()
 
                 // Direct non-JSON streaming path for legal applications, samples, petitions, notices, and drafting prompts
@@ -5294,13 +5520,15 @@ class ECourtsViewModel(
                         liveContextSummary = contextSummary,
                         recentHistory = conversationHistory.takeLast(8),
                         onPartialText = { partial ->
-                            updateAiMessage(
-                                id = pendingAiId,
-                                text = partial,
-                                actions = emptyList(),
-                                isStreaming = true,
-                                isError = false
-                            )
+                            if (_uiState.value.appConfig.streamingResponsesEnabled) {
+                                updateAiMessage(
+                                    id = pendingAiId,
+                                    text = partial,
+                                    actions = emptyList(),
+                                    isStreaming = true,
+                                    isError = false
+                                )
+                            }
                         }
                     ).ifBlank { "Unable to draft the document right now. Please try again." }
 
@@ -5311,12 +5539,25 @@ class ECourtsViewModel(
                         isStreaming = false,
                         isError = false
                     )
-                    _uiState.update { it.copy(lastAiErrorRaw = null) }
+                    _uiState.update {
+                        it.copy(
+                            lastAiErrorRaw = null,
+                            debugTelemetry = it.debugTelemetry.copy(
+                                lastAiLatencyMs = (System.currentTimeMillis() - aiStartMs).coerceAtLeast(1L),
+                                lastEventLabel = "Gemini Draft Complete"
+                            )
+                        )
+                    }
                     conversationHistory.add(content("user") { text(prompt) })
                     conversationHistory.add(content("model") { text(drafted.take(3500)) })
                     if (conversationHistory.size > 16) {
                         conversationHistory.subList(0, conversationHistory.size - 16).clear()
                     }
+                    triggerAppScriptsForEvent(
+                        event = ScriptTriggerEvent.ON_AFTER_AI_RESPONSE,
+                        vars = mapOf("prompt" to prompt, "last_response" to drafted.take(400)),
+                        context = context ?: appContext
+                    )
                     return@launch
                 }
 
@@ -5435,13 +5676,30 @@ class ECourtsViewModel(
                     isStreaming = false,
                     isError = false
                 )
-                _uiState.update { it.copy(lastAiErrorRaw = null) }
+                _uiState.update {
+                    it.copy(
+                        lastAiErrorRaw = null,
+                        debugTelemetry = it.debugTelemetry.copy(
+                            lastAiLatencyMs = (System.currentTimeMillis() - aiStartMs).coerceAtLeast(1L),
+                            lastEventLabel = if (executedActions.isNotEmpty()) {
+                                "AI Tools: ${executedActions.joinToString(",") { a -> a.toolName }.take(28)}"
+                            } else {
+                                "Gemini Brain Reply"
+                            }
+                        )
+                    )
+                }
 
                 conversationHistory.add(content("user") { text(prompt) })
                 conversationHistory.add(content("model") { text(finalReply.take(3500)) })
                 if (conversationHistory.size > 16) {
                     conversationHistory.subList(0, conversationHistory.size - 16).clear()
                 }
+                triggerAppScriptsForEvent(
+                    event = ScriptTriggerEvent.ON_AFTER_AI_RESPONSE,
+                    vars = mapOf("prompt" to prompt, "last_response" to finalReply.take(400)),
+                    context = context ?: appContext
+                )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI command timed out after fallback attempt", e)
                 val raw = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "timeout"}"
@@ -5568,10 +5826,45 @@ class ECourtsViewModel(
             "None fetched yet."
         }
 
+        val activeMemoriesBrief = if (st.appConfig.adaptiveMemoryEnabled) {
+            st.aiMemories.filter { it.isActive }.take(25).joinToString("\n") { m ->
+                val pinMark = if (m.isPinned) "[PINNED] " else ""
+                "- $pinMark[${m.category.label}] ${m.title}: ${m.content}"
+            }.ifBlank { "No custom memories stored yet. Call rememberFact whenever the user shares preferences or asks you to remember anything." }
+        } else {
+            "Adaptive Memory is currently paused by user setting."
+        }
+
+        val activePromptHooksBrief = if (st.appConfig.appScriptsEngineEnabled) {
+            st.appScripts
+                .filter { it.enabled && it.trigger == ScriptTriggerEvent.ON_BEFORE_AI_PROMPT }
+                .flatMap { s ->
+                    s.actions.filter { it.type == ScriptActionType.APPEND_PROMPT_INSTRUCTION }
+                        .map { "- [${s.name}]: ${it.param1}" }
+                }
+                .joinToString("\n")
+                .ifBlank { "None active." }
+        } else {
+            "Scripts Engine disabled."
+        }
+
+        val scriptsSummaryBrief = st.appScripts.take(15).joinToString("\n") { s ->
+            val stateTag = if (s.enabled) "ON" else "OFF"
+            "- [$stateTag] ${s.name} (Trigger=${s.trigger.name}, Runs=${s.runCount}): ${s.description.take(90)}"
+        }.ifBlank { "No app scripts installed." }
+
         return """
             Current Date: $todayIso
             Active Court Tier: ${st.courtTier.name}
             Active Tab: ${st.activeTab.name}
+            Full Gemini Brain Mode: ${st.appConfig.fullGeminiBrainMode}
+            [ACTIVE AI PERSONA]: ${st.appConfig.aiPersonaStyle.label} — ${st.appConfig.aiPersonaStyle.systemDirective}
+            [GEMINI BRAIN ADAPTIVE MEMORY] (${st.aiMemories.count { it.isActive }} active):
+            $activeMemoriesBrief
+            [ACTIVE PROMPT HOOK SCRIPTS (OBEY THESE AUTOMATICALLY)]:
+            $activePromptHooksBrief
+            [INSTALLED APP SCRIPTS & EXTENSIONS] (${st.appScripts.size} total, Engine=${st.appConfig.appScriptsEngineEnabled}):
+            $scriptsSummaryBrief
             Google Drive Connected: ${st.driveState.isConnected} (Root Folder: ${st.driveState.rootFolderName})
             Live Synced Jurisdiction: ${st.selectedState.ifBlank { "Syncing…" }} / ${st.selectedDistrict.ifBlank { "-" }} / ${st.selectedComplex.ifBlank { "-" }}
             Selected Cause List Court: ${st.selectedCourtHall.ifBlank { "-" }} (Date: ${st.causeListDateIso})
@@ -5718,19 +6011,49 @@ class ECourtsViewModel(
                     }
                 }
             }
-        } else if (resolvedMode == CaseSearchMode.PARTY_NAME && cleanedQuery.isBlank() && userPrompt.isNotBlank()) {
-            cleanedQuery = userPrompt
-                .replace(Regex("\\b(19\\d{2}|20\\d{2})\\b"), " ")
-                .replace(
-                    Regex(
-                        "\\b(search|find|check|get|show|explain|fetch|lookup|latest|court|case|cases|order|orders|copy|pdf|details|detail|status|party|name|by|for|of|in|on|from|to|the|a|an|and|or|its|their|this|that|my|please|pls|tell|me|give|also|want|need|see|view|download|read|all|related|any|about|with|pending|disposed|both|year|accurate|accurately)\\b",
-                        RegexOption.IGNORE_CASE
-                    ),
-                    " "
-                )
-                .replace(Regex("[^A-Za-z.\\s]"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
+        } else if (resolvedMode == CaseSearchMode.PARTY_NAME) {
+            val sourceForParty = cleanedQuery.ifBlank { userPrompt }
+            if (sourceForParty.isNotBlank()) {
+                cleanedQuery = if (st.appConfig.smartPartyQueryCleaner) {
+                    sanitizePartyNameQuery(sourceForParty).ifBlank {
+                        sanitizePartyNameQuery(userPrompt)
+                    }.ifBlank { cleanedQuery }
+                } else {
+                    sourceForParty.trim()
+                }
+            }
+
+            // Check user's Saved Cases first before forcing a live CAPTCHA when asking for next date/details!
+            val explicitLiveForce = Regex("\\b(live|ecourts|portal|captcha|online)\\b", RegexOption.IGNORE_CASE)
+                .containsMatchIn(userPrompt)
+            if (st.appConfig.checkSavedCasesBeforeLiveLookup && !explicitLiveForce && cleanedQuery.length >= 3) {
+                val savedMatches = currentCasesList().filter { c ->
+                    c.title.contains(cleanedQuery, ignoreCase = true) ||
+                        c.caseNumber.contains(cleanedQuery, ignoreCase = true) ||
+                        (c.petitioner?.contains(cleanedQuery, ignoreCase = true) == true) ||
+                        (c.respondent?.contains(cleanedQuery, ignoreCase = true) == true)
+                }
+                if (savedMatches.isNotEmpty()) {
+                    val tableRows = savedMatches.take(8).joinToString("\n") { c ->
+                        "| ${c.caseNumber} | ${c.title} | ${c.nextHearingDate ?: "Not set"} | ${c.stage ?: c.status} |"
+                    }
+                    val instantReply = buildString {
+                        appendLine("## Matching Saved Case(s) for \"$cleanedQuery\"")
+                        appendLine()
+                        appendLine("| Case No. | Title | Next Hearing Date | Stage / Status |")
+                        appendLine("|---|---|---|---|")
+                        appendLine(tableRows)
+                        appendLine()
+                        append("Tip: Say **\"search live eCourts for $cleanedQuery\"** anytime if you want to refresh directly from the government portal.")
+                    }
+                    return ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Found in My Cases (${savedMatches.size})",
+                        detail = cleanedQuery,
+                        targetTab = AppTab.MY_CASES
+                    ) to instantReply
+                }
+            }
         }
 
         if (resolvedYear.length != 4) {
@@ -7071,6 +7394,182 @@ class ECourtsViewModel(
                 ) to "Saved your previous conversation to AI Chat History and started a fresh chat."
             }
 
+            "rememberFact" -> {
+                val memContent = listOfNotNull(call.memoryContent, call.notes, call.query, call.title)
+                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                val memTitle = call.title?.trim()?.takeIf { it.isNotBlank() }
+                    ?: memContent.take(44).ifBlank { "Saved Preference" }
+                val cat = AiMemoryCategory.entries.firstOrNull {
+                    it.name.equals(call.memoryCategory, ignoreCase = true)
+                } ?: AiMemoryCategory.PREFERENCE
+                if (memContent.isBlank()) {
+                    ExecutedAction(call.functionName, "Memory Empty", "Specify what to remember.") to
+                        "Tell me what preference, fact, or instruction you want me to remember."
+                } else {
+                    addOrUpdateAiMemory(
+                        title = memTitle,
+                        content = memContent,
+                        category = cat,
+                        isPinned = call.pinned ?: false,
+                        source = "AI"
+                    )
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "Saved to Gemini Memory",
+                        detail = "$memTitle (${cat.label})"
+                    ) to "Stored in persistent Gemini Brain Memory: **$memTitle** — $memContent."
+                }
+            }
+
+            "forgetMemory" -> {
+                val q = listOfNotNull(call.query, call.title, call.memoryContent)
+                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                val match = _uiState.value.aiMemories.firstOrNull {
+                    q.isNotBlank() && (it.title.contains(q, true) || it.content.contains(q, true) || it.id == q)
+                }
+                if (match == null) {
+                    ExecutedAction(call.functionName, "Memory Not Found", "No memory matched '$q'.") to
+                        "No stored Gemini Brain memory matched '$q'."
+                } else {
+                    deleteAiMemory(match.id)
+                    ExecutedAction(call.functionName, "Memory Forgotten", match.title) to
+                        "Removed \"${match.title}\" from Gemini Brain Memory."
+                }
+            }
+
+            "listMemories" -> {
+                val memories = _uiState.value.aiMemories
+                val report = if (memories.isEmpty()) {
+                    "Your Gemini Brain Memory Bank is currently empty. Tell me any preference, advocate detail, or rule to remember!"
+                } else {
+                    buildString {
+                        appendLine("## Gemini Brain Adaptive Memory (${memories.size} saved)")
+                        appendLine()
+                        appendLine("| Memory | Category | Details | Status |")
+                        appendLine("|---|---|---|---|")
+                        memories.take(25).forEach { m ->
+                            val status = if (!m.isActive) "Paused" else if (m.isPinned) "Pinned" else "Active"
+                            appendLine("| **${m.title}** | ${m.category.label} | ${m.content} | $status |")
+                        }
+                    }
+                }
+                ExecutedAction(call.functionName, "Gemini Memory (${memories.size})", "Active adaptive memories") to report
+            }
+
+            "updateAiPersona" -> {
+                val style = AiPersonaStyle.entries.firstOrNull {
+                    it.name.equals(call.personaStyle, ignoreCase = true) ||
+                        it.label.equals(call.personaStyle, ignoreCase = true)
+                } ?: AiPersonaStyle.ADVOCATE_PRO
+                updateAiPersona(style)
+                ExecutedAction(call.functionName, "AI Persona Updated", style.label) to
+                    "Switched Gemini Brain persona to **${style.label}** (${style.shortHint})."
+            }
+
+            "toggleAppSetting" -> {
+                val key = listOfNotNull(call.settingKey, call.query, call.title)
+                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                val targetState = call.enabled ?: true
+                val label = toggleAppSettingByKey(key, targetState)
+                if (label == null) {
+                    ExecutedAction(call.functionName, "Unknown Setting", key) to
+                        "Could not match app setting '$key'. Open Settings to toggle any feature or Developer/Debug mode directly."
+                } else {
+                    ExecutedAction(
+                        toolName = call.functionName,
+                        label = "$label: ${if (targetState) "ON" else "OFF"}",
+                        detail = "Updated live in Settings"
+                    ) to "Updated **$label** to **${if (targetState) "ON" else "OFF"}** immediately."
+                }
+            }
+
+            "createAppScript" -> {
+                val name = listOfNotNull(call.title, call.query)
+                    .firstOrNull { it.isNotBlank() }?.trim() ?: "Custom AI Script"
+                val desc = call.scriptDescription?.trim()?.ifBlank { null }
+                    ?: "Custom extension script created by Gemini Brain."
+                val trigger = ScriptTriggerEvent.entries.firstOrNull {
+                    it.name.equals(call.triggerEvent, ignoreCase = true)
+                } ?: ScriptTriggerEvent.MANUAL_QUICK_BUTTON
+                val actionType = ScriptActionType.entries.firstOrNull {
+                    it.name.equals(call.actionType, ignoreCase = true)
+                } ?: ScriptActionType.RUN_AI_PROMPT
+                val param1 = call.actionParam1?.trim()?.ifBlank { null }
+                    ?: call.notes?.trim()?.ifBlank { null }
+                    ?: "Summarize today's court schedule"
+                val script = AppExtensionScript(
+                    name = name,
+                    description = desc,
+                    trigger = trigger,
+                    actions = listOf(
+                        ScriptActionStep(
+                            type = actionType,
+                            param1 = param1,
+                            param2 = call.actionParam2.orEmpty().trim()
+                        )
+                    ),
+                    enabled = call.enabled ?: true,
+                    isBuiltIn = false,
+                    iconTag = "bolt"
+                )
+                saveAppScript(script)
+                ExecutedAction(
+                    toolName = call.functionName,
+                    label = "Installed Script: $name",
+                    detail = "Trigger: ${trigger.label} • Action: ${actionType.label}"
+                ) to "Created and installed App Extension Script **\"$name\"** (Trigger: **${trigger.label}**, Action: **${actionType.label}**). You can test, edit, or toggle it anytime in **Scripts & Extensions**."
+            }
+
+            "runAppScript" -> {
+                val q = listOfNotNull(call.query, call.title)
+                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                val match = _uiState.value.appScripts.firstOrNull {
+                    q.isNotBlank() && (it.id == q || it.name.contains(q, true))
+                }
+                if (match == null) {
+                    ExecutedAction(call.functionName, "Script Not Found", q) to
+                        "No installed App Script matched '$q'."
+                } else {
+                    val outcome = executeSingleAppScript(match, emptyMap(), context ?: appContext, allowAiPromptDispatch = false)
+                    ExecutedAction(call.functionName, "Ran Script: ${match.name}", outcome.take(70)) to
+                        "Executed App Script **\"${match.name}\"**: $outcome"
+                }
+            }
+
+            "toggleAppScript" -> {
+                val q = listOfNotNull(call.query, call.title)
+                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                val targetState = call.enabled ?: true
+                val match = _uiState.value.appScripts.firstOrNull {
+                    q.isNotBlank() && (it.id == q || it.name.contains(q, true))
+                }
+                if (match == null) {
+                    ExecutedAction(call.functionName, "Script Not Found", q) to
+                        "No installed App Script matched '$q'."
+                } else {
+                    toggleAppScriptEnabled(match.id, targetState)
+                    ExecutedAction(
+                        call.functionName,
+                        "Script ${if (targetState) "Enabled" else "Disabled"}",
+                        match.name
+                    ) to "Set App Script **\"${match.name}\"** to **${if (targetState) "ON" else "OFF"}**."
+                }
+            }
+
+            "listAppScripts" -> {
+                val scripts = _uiState.value.appScripts
+                val report = buildString {
+                    appendLine("## Installed App Scripts & Extensions (${scripts.size})")
+                    appendLine()
+                    appendLine("| Extension | Trigger | Status | Runs |")
+                    appendLine("|---|---|---|---|")
+                    scripts.forEach { s ->
+                        appendLine("| **${s.name}** | ${s.trigger.badge} | ${if (s.enabled) "Active" else "Paused"} | ${s.runCount} |")
+                    }
+                }
+                ExecutedAction(call.functionName, "App Scripts (${scripts.size})", "Extensions Studio") to report
+            }
+
             else -> {
                 ExecutedAction(call.functionName, call.functionName, "Action acknowledged.") to
                     "Unhandled action ${call.functionName}."
@@ -7487,4 +7986,550 @@ class ECourtsViewModel(
         }
         return scheduledCount
     }
+
+    // ═══════════════════════════════════════════════════════════════════════════════
+    // eCOURTS AI v3.0 MAJOR RELEASE — GEMINI BRAIN MEMORY, MASTER SETTINGS,
+    // SMART CIVIL/CRIMINAL AUTO-SWITCH & CHROME-STYLE APP SCRIPTS ENGINE
+    // ═══════════════════════════════════════════════════════════════════════════════
+
+    fun dismissCauseListAutoSwitchBanner() {
+        _uiState.update { it.copy(causeListAutoSwitchBanner = null) }
+    }
+
+    /**
+     * Strips conversational question fillers ("next date of", "status of", "tell me", etc.)
+     * so prompts like "Tell the next date of suo motto" extract clean "suo motto".
+     */
+    private fun sanitizePartyNameQuery(raw: String): String {
+        return raw
+            .replace(Regex("\\b(19\\d{2}|20\\d{2})\\b"), " ")
+            .replace(
+                Regex(
+                    "\\b(search|find|check|get|show|explain|fetch|lookup|latest|next|date|dates|hearing|hearings|when|what|where|which|who|is|was|will|be|are|stage|listed|upcoming|scheduled|today|tomorrow|yesterday|court|case|cases|order|orders|copy|pdf|details|detail|status|party|name|number|no|by|for|of|in|on|from|to|the|a|an|and|or|its|their|this|that|my|please|pls|tell|me|give|also|want|need|see|view|download|read|all|related|any|about|with|pending|disposed|both|year|accurate|accurately|live|ecourts)\\b",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
+            .replace(Regex("[^A-Za-z.\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /**
+     * Scores how well a Court Complex or Judge/Court label matches CIVIL vs CRIMINAL cause lists.
+     * Positive = good match, 0 = mixed/neutral (e.g. District & Sessions Judge), Negative = opposite jurisdiction.
+     */
+    private fun scoreCourtOptionForListType(label: String, type: CauseListType): Int {
+        val lower = label.lowercase()
+        val hasCivil = Regex("\\b(civil|munsif|small\\s+cause|commercial|family|mact|motor\\s+accident|rent|sub\\s+judge)\\b").containsMatchIn(lower)
+        val hasCriminal = Regex("\\b(criminal|cjm|chief\\s+judicial\\s+magistrate|acjm|jmfc|judicial\\s+magistrate|metropolitan\\s+magistrate|magistrate|ndps|pocso|excise|juvenile|sessions)\\b").containsMatchIn(lower)
+        val isMixedDistrictSessions = (lower.contains("district") && lower.contains("sessions")) ||
+            (hasCivil && hasCriminal)
+        return when (type) {
+            CauseListType.CIVIL -> when {
+                isMixedDistrictSessions -> 1
+                hasCivil && !hasCriminal -> 3
+                hasCriminal && !hasCivil -> -3
+                else -> 0
+            }
+            CauseListType.CRIMINAL -> when {
+                isMixedDistrictSessions -> 1
+                hasCriminal && !hasCivil -> 3
+                hasCivil && !hasCriminal -> -3
+                else -> 0
+            }
+        }
+    }
+
+    private fun pickBestCourtForListType(courts: List<ECourtsOption>, type: CauseListType): ECourtsOption? {
+        val selectable = courts.filter { !it.isHeader && it.code.isNotBlank() }
+        if (selectable.isEmpty()) return null
+        return selectable.maxByOrNull { scoreCourtOptionForListType(it.label, type) }
+    }
+
+    // --- Master App Customization & Developer/Debug Mode Controls ---
+
+    fun updateAppCustomizationConfig(transform: (AppCustomizationConfig) -> AppCustomizationConfig) {
+        val updated = transform(_uiState.value.appConfig)
+        localSettings?.saveAppCustomizationConfig(updated)
+        _uiState.update {
+            it.copy(
+                appConfig = updated,
+                debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Config Updated")
+            )
+        }
+    }
+
+    fun resetAppCustomizationToDefaults() {
+        val defaults = AppCustomizationConfig()
+        localSettings?.saveAppCustomizationConfig(defaults)
+        _uiState.update { it.copy(appConfig = defaults) }
+        showMessage("Reset all app customization & developer toggles to defaults.")
+    }
+
+    fun updateAiPersona(style: AiPersonaStyle) {
+        updateAppCustomizationConfig { it.copy(aiPersonaStyle = style) }
+        showMessage("Gemini Brain persona set to ${style.label}.")
+    }
+
+    fun toggleAppSettingByKey(rawKey: String, enabled: Boolean): String? {
+        val k = rawKey.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val label: String
+        when {
+            k.contains("geminibrain") || k == "fullbrain" -> {
+                updateAppCustomizationConfig { it.copy(fullGeminiBrainMode = enabled) }
+                label = "Full Gemini Brain Mode"
+            }
+            k.contains("memory") -> {
+                updateAppCustomizationConfig { it.copy(adaptiveMemoryEnabled = enabled) }
+                label = "Adaptive Long-Term Memory"
+            }
+            k.contains("autolearn") -> {
+                updateAppCustomizationConfig { it.copy(autoLearnPreferences = enabled) }
+                label = "Auto-Learn Preferences"
+            }
+            k.contains("docx") || k.contains("pdfpreview") -> {
+                updateAppCustomizationConfig { it.copy(inlineDocxPdfPreviewEnabled = enabled) }
+                label = "Inline DOCX & PDF Preview"
+            }
+            k.contains("stream") -> {
+                updateAppCustomizationConfig { it.copy(streamingResponsesEnabled = enabled) }
+                label = "Live Streaming Replies"
+            }
+            k.contains("quickchip") || k.contains("chips") -> {
+                updateAppCustomizationConfig { it.copy(quickActionChipsEnabled = enabled) }
+                label = "AI Quick-Action Chips"
+            }
+            k.contains("autosavechat") || k.contains("chathistory") -> {
+                updateAppCustomizationConfig { it.copy(autoSaveChatHistory = enabled) }
+                label = "Auto-Save Chat History"
+            }
+            k.contains("civil") || k.contains("criminal") || k.contains("autoswitch") -> {
+                updateAppCustomizationConfig { it.copy(smartCivilCriminalAutoSwitch = enabled) }
+                label = "Smart Civil/Criminal Court Auto-Switch"
+            }
+            k.contains("partyclean") || k.contains("queryclean") -> {
+                updateAppCustomizationConfig { it.copy(smartPartyQueryCleaner = enabled) }
+                label = "Smart Party Query Cleaner"
+            }
+            k.contains("savedfirst") || k.contains("checksaved") -> {
+                updateAppCustomizationConfig { it.copy(checkSavedCasesBeforeLiveLookup = enabled) }
+                label = "Check My Cases Before Live CAPTCHA"
+            }
+            k.contains("clipboard") || k.contains("cnrdetector") -> {
+                updateAppCustomizationConfig { it.copy(smartClipboardCnrDetector = enabled) }
+                label = "Smart Clipboard CNR Detector"
+            }
+            k.contains("anim") || k.contains("motion") -> {
+                updateAppCustomizationConfig { it.copy(judicialAnimationsEnabled = enabled) }
+                label = "Judicial Motion & Animations"
+            }
+            k.contains("table") || k.contains("richtext") -> {
+                updateAppCustomizationConfig { it.copy(richAiTablesAndColorsEnabled = enabled) }
+                label = "Rich AI Tables & Colors"
+            }
+            k.contains("compact") -> {
+                updateAppCustomizationConfig { it.copy(compactChatBubbles = enabled) }
+                label = "Compact Chat Bubbles"
+            }
+            k.contains("haptic") -> {
+                updateAppCustomizationConfig { it.copy(hapticFeedbackEnabled = enabled) }
+                label = "Haptic Feedback"
+            }
+            k.contains("developermode") || k == "devmode" || k == "debugmode" -> {
+                updateAppCustomizationConfig {
+                    it.copy(
+                        developerModeEnabled = enabled,
+                        showLiveDebugHud = if (enabled) it.showLiveDebugHud else false
+                    )
+                }
+                label = "Developer & Debug Mode"
+            }
+            k.contains("toolbadge") -> {
+                updateAppCustomizationConfig { it.copy(showAiToolCallBadges = enabled) }
+                label = "Show AI Tool Badges"
+            }
+            k.contains("hud") || k.contains("debughud") -> {
+                updateAppCustomizationConfig {
+                    it.copy(
+                        developerModeEnabled = if (enabled) true else it.developerModeEnabled,
+                        showLiveDebugHud = enabled
+                    )
+                }
+                label = "Live Debug HUD"
+            }
+            k.contains("verbose") -> {
+                updateAppCustomizationConfig { it.copy(verboseSyncDiagnostics = enabled) }
+                label = "Verbose Sync Diagnostics"
+            }
+            k.contains("script") || k.contains("extension") -> {
+                updateAppCustomizationConfig { it.copy(appScriptsEngineEnabled = enabled) }
+                label = "App Scripts & Extensions Engine"
+            }
+            else -> return null
+        }
+        showMessage("$label turned ${if (enabled) "ON" else "OFF"}.")
+        return label
+    }
+
+    // --- Gemini Brain Persistent Adaptive Memory CRUD ---
+
+    fun addOrUpdateAiMemory(
+        title: String,
+        content: String,
+        category: AiMemoryCategory = AiMemoryCategory.PREFERENCE,
+        isPinned: Boolean = false,
+        source: String = "USER",
+        existingId: String? = null
+    ) {
+        val cleanTitle = title.trim().ifBlank { content.trim().take(42) }
+        val cleanContent = content.trim()
+        if (cleanContent.isBlank()) return
+        val now = System.currentTimeMillis()
+        val current = _uiState.value.aiMemories.toMutableList()
+        val matchIdx = current.indexOfFirst {
+            (existingId != null && it.id == existingId) ||
+                it.title.equals(cleanTitle, ignoreCase = true)
+        }
+        val item = if (matchIdx >= 0) {
+            current[matchIdx].copy(
+                title = cleanTitle,
+                content = cleanContent,
+                category = category,
+                isPinned = isPinned,
+                isActive = true,
+                updatedAtMillis = now
+            )
+        } else {
+            AiMemoryItem(
+                title = cleanTitle,
+                content = cleanContent,
+                category = category,
+                isPinned = isPinned,
+                isActive = true,
+                source = source,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        }
+        if (matchIdx >= 0) current[matchIdx] = item else current.add(0, item)
+        val sorted = current.sortedWith(compareByDescending<AiMemoryItem> { it.isPinned }.thenByDescending { it.updatedAtMillis })
+        _uiState.update { it.copy(aiMemories = sorted) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAiMemories(currentUserId, sorted)
+        }
+    }
+
+    fun deleteAiMemory(memoryId: String) {
+        val updated = _uiState.value.aiMemories.filterNot { it.id == memoryId }
+        _uiState.update { it.copy(aiMemories = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAiMemories(currentUserId, updated)
+        }
+        showMessage("Deleted memory from Gemini Brain.")
+    }
+
+    fun toggleAiMemoryPin(memoryId: String) {
+        val updated = _uiState.value.aiMemories
+            .map { if (it.id == memoryId) it.copy(isPinned = !it.isPinned, updatedAtMillis = System.currentTimeMillis()) else it }
+            .sortedWith(compareByDescending<AiMemoryItem> { it.isPinned }.thenByDescending { it.updatedAtMillis })
+        _uiState.update { it.copy(aiMemories = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAiMemories(currentUserId, updated)
+        }
+    }
+
+    fun toggleAiMemoryActive(memoryId: String) {
+        val updated = _uiState.value.aiMemories
+            .map { if (it.id == memoryId) it.copy(isActive = !it.isActive, updatedAtMillis = System.currentTimeMillis()) else it }
+        _uiState.update { it.copy(aiMemories = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAiMemories(currentUserId, updated)
+        }
+    }
+
+    fun clearAllAiMemories() {
+        _uiState.update { it.copy(aiMemories = emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAiMemories(currentUserId, emptyList())
+        }
+        showMessage("Cleared Gemini Brain Memory Bank.")
+    }
+
+    // --- Chrome-Extension-Style App Scripts Engine CRUD & Event Execution ---
+
+    fun saveAppScript(script: AppExtensionScript) {
+        val current = _uiState.value.appScripts.toMutableList()
+        val idx = current.indexOfFirst { it.id == script.id }
+        if (idx >= 0) current[idx] = script else current.add(0, script)
+        _uiState.update { it.copy(appScripts = current) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAppScripts(currentUserId, current)
+        }
+        showMessage("Saved extension script \"${script.name}\".")
+    }
+
+    fun importAppScriptJson(rawJson: String) {
+        parseAppExtensionScriptJson(rawJson)
+            .onSuccess { parsed ->
+                saveAppScript(parsed.copy(id = UUID.randomUUID().toString(), isBuiltIn = false))
+            }
+            .onFailure { err ->
+                showMessage("Invalid script JSON: ${err.localizedMessage ?: "check syntax"}")
+            }
+    }
+
+    fun deleteAppScript(scriptId: String) {
+        val updated = _uiState.value.appScripts.filterNot { it.id == scriptId }
+        _uiState.update { it.copy(appScripts = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAppScripts(currentUserId, updated)
+        }
+        showMessage("Removed extension script.")
+    }
+
+    fun toggleAppScriptEnabled(scriptId: String, enabled: Boolean) {
+        val updated = _uiState.value.appScripts.map {
+            if (it.id == scriptId) it.copy(enabled = enabled) else it
+        }
+        _uiState.update { it.copy(appScripts = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAppScripts(currentUserId, updated)
+        }
+    }
+
+    fun clearScriptExecutionLogs() {
+        _uiState.update { it.copy(scriptExecutionLogs = emptyList()) }
+    }
+
+    fun runAppScriptById(scriptId: String, context: Context? = null) {
+        val script = _uiState.value.appScripts.firstOrNull { it.id == scriptId } ?: return
+        val outcome = executeSingleAppScript(script, emptyMap(), context ?: appContext, allowAiPromptDispatch = true)
+        showMessage("Script \"${script.name}\": $outcome")
+    }
+
+    fun generateAndInstallAppScriptWithAi(userGoal: String, context: Context? = null) {
+        val cleanGoal = userGoal.trim()
+        if (cleanGoal.isBlank() || _uiState.value.isGeneratingScriptWithAi) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingScriptWithAi = true) }
+            try {
+                val rawJson = aiController.generateAppScriptJson(
+                    userGoal = cleanGoal,
+                    liveContextSummary = buildLiveContextSummary()
+                )
+                parseAppExtensionScriptJson(rawJson)
+                    .onSuccess { parsed ->
+                        val installed = parsed.copy(id = UUID.randomUUID().toString(), isBuiltIn = false, enabled = true)
+                        saveAppScript(installed)
+                        showMessage("Gemini created & installed script \"${installed.name}\"!")
+                    }
+                    .onFailure {
+                        // Safe deterministic fallback if model returned non-JSON text
+                        val fallback = AppExtensionScript(
+                            name = cleanGoal.take(36),
+                            description = cleanGoal,
+                            trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
+                            actions = listOf(
+                                ScriptActionStep(
+                                    type = ScriptActionType.NAVIGATE_TAB,
+                                    param1 = "AI"
+                                ),
+                                ScriptActionStep(
+                                    type = ScriptActionType.RUN_AI_PROMPT,
+                                    param1 = cleanGoal
+                                )
+                            ),
+                            enabled = true,
+                            isBuiltIn = false,
+                            iconTag = "bolt"
+                        )
+                        saveAppScript(fallback)
+                        showMessage("Created quick AI script \"${fallback.name}\".")
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage("Could not generate script: ${e.localizedMessage ?: "AI error"}")
+            } finally {
+                _uiState.update { it.copy(isGeneratingScriptWithAi = false) }
+            }
+        }
+    }
+
+    private fun triggerAppScriptsForEvent(
+        event: ScriptTriggerEvent,
+        vars: Map<String, String>,
+        context: Context?
+    ) {
+        val st = _uiState.value
+        if (!st.appConfig.appScriptsEngineEnabled) return
+        val matching = st.appScripts.filter { it.enabled && it.trigger == event }
+        if (matching.isEmpty()) return
+        matching.forEach { script ->
+            executeSingleAppScript(
+                script = script,
+                extraVars = vars,
+                context = context ?: appContext,
+                allowAiPromptDispatch = event != ScriptTriggerEvent.ON_AFTER_AI_RESPONSE && event != ScriptTriggerEvent.ON_BEFORE_AI_PROMPT
+            )
+        }
+    }
+
+    private fun resolveScriptTemplate(raw: String, vars: Map<String, String>): String {
+        val st = _uiState.value
+        val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val merged = linkedMapOf(
+            "today" to todayIso,
+            "state" to st.selectedState.ifBlank { "India" },
+            "district" to st.selectedDistrict.ifBlank { "District Court" },
+            "court" to st.selectedCourtHall.ifBlank { st.selectedComplex.ifBlank { "Court" } },
+            "complex" to st.selectedComplex.ifBlank { "Court Complex" },
+            "saved_count" to currentCasesList().size.toString(),
+            "list_type" to (st.selectedCauseListType?.label ?: "CIVIL"),
+            "cause_list_count" to st.causeListResults.size.toString(),
+            "case_number" to "",
+            "case_title" to "",
+            "hearing_date" to ""
+        )
+        merged.putAll(vars)
+        var out = raw
+        merged.forEach { (k, v) ->
+            out = out.replace("{{$k}}", v, ignoreCase = true)
+        }
+        return out
+    }
+
+    private fun executeSingleAppScript(
+        script: AppExtensionScript,
+        extraVars: Map<String, String>,
+        context: Context?,
+        allowAiPromptDispatch: Boolean
+    ): String {
+        val outcomes = mutableListOf<String>()
+        var allOk = true
+        for (step in script.actions) {
+            val p1 = resolveScriptTemplate(step.param1, extraVars).trim()
+            val p2 = resolveScriptTemplate(step.param2, extraVars).trim()
+            val p3 = resolveScriptTemplate(step.param3, extraVars).trim()
+            runCatching {
+                when (step.type) {
+                    ScriptActionType.RUN_AI_PROMPT -> {
+                        if (allowAiPromptDispatch && p1.isNotBlank()) {
+                            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+                            sendAiPrompt(p1, context)
+                            outcomes.add("Sent AI prompt")
+                        } else {
+                            outcomes.add("Prompt queued")
+                        }
+                    }
+                    ScriptActionType.APPEND_PROMPT_INSTRUCTION -> {
+                        outcomes.add("Prompt hook active")
+                    }
+                    ScriptActionType.CREATE_REMINDER -> {
+                        val today = LocalDate.now()
+                        val targetDateIso = when (p2.uppercase()) {
+                            "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                            "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                            "HEARING_MINUS_1" -> {
+                                val hRaw = extraVars["hearing_date"].orEmpty().trim()
+                                val parsed = runCatching { LocalDate.parse(hRaw, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+                                val minusOne = parsed?.minusDays(1)
+                                when {
+                                    minusOne != null && !minusOne.isBefore(today) -> minusOne.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    parsed != null && !parsed.isBefore(today) -> parsed.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                    else -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                }
+                            }
+                            else -> parseFlexibleIsoDate(p2) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        }
+                        val targetTime = normalizeReminderTime24h(p3.ifBlank { "09:00" })
+                        if (p1.isNotBlank()) {
+                            saveReminder(
+                                title = p1,
+                                dateIso = targetDateIso,
+                                timeText = targetTime,
+                                notes = "Auto-created by App Script: ${script.name}"
+                            )
+                            outcomes.add("Reminder set ($targetDateIso $targetTime)")
+                        }
+                    }
+                    ScriptActionType.REMEMBER_FACT -> {
+                        if (p1.isNotBlank() || p2.isNotBlank()) {
+                            addOrUpdateAiMemory(
+                                title = p1.ifBlank { "Script Memory" },
+                                content = p2.ifBlank { p1 },
+                                category = AiMemoryCategory.WORKFLOW,
+                                source = "AUTO"
+                            )
+                            outcomes.add("Saved memory")
+                        }
+                    }
+                    ScriptActionType.NAVIGATE_TAB -> {
+                        val tab = AppTab.entries.firstOrNull { it.name.equals(p1, ignoreCase = true) }
+                        if (tab != null) {
+                            _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
+                            outcomes.add("Opened ${tab.name}")
+                        }
+                    }
+                    ScriptActionType.SWITCH_COURT_TIER -> {
+                        val tier = parseCourtTier(p1)
+                        switchCourtTier(tier)
+                        outcomes.add("Switched to ${tier.label}")
+                    }
+                    ScriptActionType.TOGGLE_SETTING -> {
+                        val flag = p2.equals("true", ignoreCase = true) || p2.equals("on", ignoreCase = true)
+                        toggleAppSettingByKey(p1, flag)
+                        outcomes.add("Toggled $p1=$flag")
+                    }
+                    ScriptActionType.SHOW_ALERT_BANNER -> {
+                        if (p1.isNotBlank()) {
+                            showMessage(p1)
+                            outcomes.add(p1.take(48))
+                        }
+                    }
+                    ScriptActionType.SUMMARIZE_CAUSE_LIST -> {
+                        if (allowAiPromptDispatch) {
+                            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+                            val focus = p1.ifBlank { "Summarize the currently loaded cause list in a clean stage-wise table." }
+                            sendAiPrompt(focus, context)
+                            outcomes.add("Summarized cause list")
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                allOk = false
+                outcomes.add("Err: ${err.localizedMessage ?: "failed"}")
+            }
+        }
+
+        val summary = outcomes.joinToString(" • ").ifBlank { "Completed" }
+        val now = System.currentTimeMillis()
+        val logEntry = ScriptExecutionLog(
+            scriptId = script.id,
+            scriptName = script.name,
+            triggerLabel = script.trigger.badge,
+            summary = summary,
+            timestampMillis = now,
+            success = allOk
+        )
+        val updatedScripts = _uiState.value.appScripts.map {
+            if (it.id == script.id) it.copy(runCount = it.runCount + 1, lastRunAtMillis = now) else it
+        }
+        _uiState.update { st ->
+            st.copy(
+                appScripts = updatedScripts,
+                scriptExecutionLogs = (listOf(logEntry) + st.scriptExecutionLogs).take(50),
+                debugTelemetry = st.debugTelemetry.copy(
+                    totalScriptRuns = st.debugTelemetry.totalScriptRuns + 1,
+                    lastEventLabel = "Script: ${script.name.take(22)}"
+                )
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAppScripts(currentUserId, updatedScripts)
+        }
+        return summary
+    }
 }
+

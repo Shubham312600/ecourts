@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -104,6 +106,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.AiMemoryCategory
+import com.example.data.AiMemoryItem
+import com.example.data.AiPersonaStyle
+import com.example.data.AppCustomizationConfig
+import com.example.data.AppExtensionScript
 import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CalendarHoliday
 import com.example.data.CaseAdvocateExtras
@@ -113,6 +120,7 @@ import com.example.data.DriveConnectionState
 import com.example.data.IndianCourtDirectory
 import com.example.data.LegalDraftTemplate
 import com.example.data.SavedCase
+import com.example.data.ScriptExecutionLog
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.data.formatReminderTime12h
@@ -421,6 +429,8 @@ fun ECourtsDrawerSheet(
 }
 
 private fun drawerIconFor(dest: DrawerDestination): ImageVector = when (dest) {
+    DrawerDestination.AI_MEMORY -> Icons.Filled.Psychology
+    DrawerDestination.APP_SCRIPTS -> Icons.Filled.Extension
     DrawerDestination.LAW_CONVERTER -> Icons.Filled.Balance
     DrawerDestination.LEGAL_DRAFTING -> Icons.Filled.Description
     DrawerDestination.LIMITATION_CALCULATOR -> Icons.Filled.Calculate
@@ -484,7 +494,28 @@ fun DrawerToolScreen(
     onEnhanceLegalDraftWithAi: (LegalDraftTemplate, SavedCase?, String) -> Unit = { _, _, _ -> },
     onScheduleLimitationAlarm: (title: String, dateIso: String, notes: String) -> Unit = { _, _, _ -> },
     onShowWhatsNewV2: () -> Unit = {},
-    onShowMessage: (String) -> Unit = {}
+    onShowMessage: (String) -> Unit = {},
+    appConfig: AppCustomizationConfig = AppCustomizationConfig(),
+    aiMemories: List<AiMemoryItem> = emptyList(),
+    appScripts: List<AppExtensionScript> = emptyList(),
+    scriptExecutionLogs: List<ScriptExecutionLog> = emptyList(),
+    isGeneratingScriptWithAi: Boolean = false,
+    onUpdateAppConfig: ((AppCustomizationConfig) -> AppCustomizationConfig) -> Unit = {},
+    onResetAppConfigDefaults: () -> Unit = {},
+    onOpenDrawerDestination: (DrawerDestination) -> Unit = {},
+    onUpdateAiPersona: (AiPersonaStyle) -> Unit = {},
+    onSaveAiMemory: (id: String?, title: String, content: String, category: AiMemoryCategory, pinned: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onDeleteAiMemory: (String) -> Unit = {},
+    onToggleAiMemoryPin: (String) -> Unit = {},
+    onToggleAiMemoryActive: (String) -> Unit = {},
+    onClearAllAiMemories: () -> Unit = {},
+    onSaveAppScript: (AppExtensionScript) -> Unit = {},
+    onImportAppScriptJson: (String) -> Unit = {},
+    onDeleteAppScript: (String) -> Unit = {},
+    onToggleAppScriptEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onRunAppScriptNow: (String) -> Unit = {},
+    onGenerateAppScriptWithAi: (String) -> Unit = {},
+    onClearScriptLogs: () -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -500,6 +531,36 @@ fun DrawerToolScreen(
         )
 
         when (destination) {
+            DrawerDestination.AI_MEMORY -> AiMemoryManagerContent(
+                memories = aiMemories,
+                appConfig = appConfig,
+                onUpdatePersona = onUpdateAiPersona,
+                onToggleAdaptiveMemory = { enabled ->
+                    onUpdateAppConfig { it.copy(adaptiveMemoryEnabled = enabled) }
+                },
+                onSaveMemory = onSaveAiMemory,
+                onDeleteMemory = onDeleteAiMemory,
+                onTogglePin = onToggleAiMemoryPin,
+                onToggleActive = onToggleAiMemoryActive,
+                onClearAllMemories = onClearAllAiMemories
+            )
+            DrawerDestination.APP_SCRIPTS -> AppScriptsStudioContent(
+                scripts = appScripts,
+                logs = scriptExecutionLogs,
+                scriptsEngineEnabled = appConfig.appScriptsEngineEnabled,
+                isGeneratingWithAi = isGeneratingScriptWithAi,
+                onToggleEngineEnabled = { enabled ->
+                    onUpdateAppConfig { it.copy(appScriptsEngineEnabled = enabled) }
+                },
+                onToggleScriptEnabled = onToggleAppScriptEnabled,
+                onRunScriptNow = onRunAppScriptNow,
+                onSaveScript = onSaveAppScript,
+                onImportScriptJson = onImportAppScriptJson,
+                onDeleteScript = onDeleteAppScript,
+                onGenerateScriptWithAi = onGenerateAppScriptWithAi,
+                onClearLogs = onClearScriptLogs,
+                onNotify = onShowMessage
+            )
             DrawerDestination.LAW_CONVERTER -> LawConverterContent(
                 onAskAiSectionComparison = onAskAiFromTool,
                 onShowMessage = onShowMessage
@@ -545,7 +606,14 @@ fun DrawerToolScreen(
                 onSavePersonalGeminiApiKey = onSavePersonalGeminiApiKey,
                 onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
                 onTestAiConnection = onTestAiConnection,
-                onSignOut = onSignOut
+                onSignOut = onSignOut,
+                appConfig = appConfig,
+                memoriesCount = aiMemories.count { it.isActive },
+                activeScriptsCount = appScripts.count { it.enabled },
+                totalScriptsCount = appScripts.size,
+                onUpdateAppConfig = onUpdateAppConfig,
+                onResetAppConfigDefaults = onResetAppConfigDefaults,
+                onOpenDrawerDestination = onOpenDrawerDestination
             )
             DrawerDestination.PERSONALIZE -> PersonalizeToolContent(
                 preferences = preferences,
@@ -781,7 +849,14 @@ private fun SettingsToolContent(
     onSavePersonalGeminiApiKey: (String) -> Unit,
     onClearPersonalGeminiApiKey: () -> Unit,
     onTestAiConnection: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    appConfig: AppCustomizationConfig = AppCustomizationConfig(),
+    memoriesCount: Int = 0,
+    activeScriptsCount: Int = 0,
+    totalScriptsCount: Int = 0,
+    onUpdateAppConfig: ((AppCustomizationConfig) -> AppCustomizationConfig) -> Unit = {},
+    onResetAppConfigDefaults: () -> Unit = {},
+    onOpenDrawerDestination: (DrawerDestination) -> Unit = {}
 ) {
     val context = LocalContext.current
     val ecColors = LocalECourtsColors.current
@@ -796,6 +871,17 @@ private fun SettingsToolContent(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // v3.0.0 Master App Customization, Developer & Debug Toggle Center
+        MasterSettingsCustomizationSection(
+            appConfig = appConfig,
+            memoriesCount = memoriesCount,
+            activeScriptsCount = activeScriptsCount,
+            totalScriptsCount = totalScriptsCount,
+            onUpdateConfig = onUpdateAppConfig,
+            onResetDefaults = onResetAppConfigDefaults,
+            onOpenDrawerDestination = onOpenDrawerDestination
+        )
+
         // Unified Elevated Settings Container matching Screen 8 reference layout
         Card(
             shape = RoundedCornerShape(22.dp),

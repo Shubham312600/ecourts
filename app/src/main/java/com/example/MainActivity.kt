@@ -92,6 +92,7 @@ import com.example.alarm.ReminderAlarmState
 import com.example.auth.signOutUser
 import com.example.data.AppTab
 import com.example.data.CasesRepository
+import com.example.data.DrawerDestination
 import com.example.data.GroupedCourtItem
 import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
@@ -113,6 +114,7 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CaseHistoryScreen
 import com.example.ui.screens.CaseStatusScreen
 import com.example.ui.screens.CauseListScreen
+import com.example.ui.screens.DeveloperDebugHudBar
 import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
 import com.example.ui.screens.LiveGovtPortalScreen
@@ -545,7 +547,41 @@ private fun AuthenticatedECourtsApp(
                                         },
                                         onScheduleLimitationAlarm = viewModel::scheduleQuickReminderAlarm,
                                         onShowWhatsNewV2 = viewModel::openWhatsNewV2,
-                                        onShowMessage = viewModel::showMessage
+                                        onShowMessage = viewModel::showMessage,
+                                        appConfig = uiState.appConfig,
+                                        aiMemories = uiState.aiMemories,
+                                        appScripts = uiState.appScripts,
+                                        scriptExecutionLogs = uiState.scriptExecutionLogs,
+                                        isGeneratingScriptWithAi = uiState.isGeneratingScriptWithAi,
+                                        onUpdateAppConfig = viewModel::updateAppCustomizationConfig,
+                                        onResetAppConfigDefaults = viewModel::resetAppCustomizationToDefaults,
+                                        onOpenDrawerDestination = viewModel::openDrawerDestination,
+                                        onUpdateAiPersona = viewModel::updateAiPersona,
+                                        onSaveAiMemory = { id, title, content, category, pinned ->
+                                            viewModel.addOrUpdateAiMemory(
+                                                title = title,
+                                                content = content,
+                                                category = category,
+                                                isPinned = pinned,
+                                                source = "USER",
+                                                existingId = id
+                                            )
+                                        },
+                                        onDeleteAiMemory = viewModel::deleteAiMemory,
+                                        onToggleAiMemoryPin = viewModel::toggleAiMemoryPin,
+                                        onToggleAiMemoryActive = viewModel::toggleAiMemoryActive,
+                                        onClearAllAiMemories = viewModel::clearAllAiMemories,
+                                        onSaveAppScript = viewModel::saveAppScript,
+                                        onImportAppScriptJson = viewModel::importAppScriptJson,
+                                        onDeleteAppScript = viewModel::deleteAppScript,
+                                        onToggleAppScriptEnabled = viewModel::toggleAppScriptEnabled,
+                                        onRunAppScriptNow = { scriptId ->
+                                            viewModel.runAppScriptById(scriptId, context)
+                                        },
+                                        onGenerateAppScriptWithAi = { goal ->
+                                            viewModel.generateAndInstallAppScriptWithAi(goal, context)
+                                        },
+                                        onClearScriptLogs = viewModel::clearScriptExecutionLogs
                                     )
                                 }
 
@@ -671,7 +707,15 @@ private fun AuthenticatedECourtsApp(
                                             onAskAiAboutChatSession = { session ->
                                                 viewModel.askAiAboutChatSession(session, context)
                                             },
-                                            onUpdateChatMessageText = viewModel::updateAiChatMessageText
+                                            onUpdateChatMessageText = viewModel::updateAiChatMessageText,
+                                            appConfig = uiState.appConfig,
+                                            aiMemoriesCount = uiState.aiMemories.count { it.isActive },
+                                            quickActionScripts = uiState.appScripts,
+                                            onOpenAiMemory = { viewModel.openDrawerDestination(DrawerDestination.AI_MEMORY) },
+                                            onOpenAppScripts = { viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS) },
+                                            onRunAppScript = { scriptId ->
+                                                viewModel.runAppScriptById(scriptId, context)
+                                            }
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(
@@ -783,7 +827,10 @@ private fun AuthenticatedECourtsApp(
                                             onOpenCaseHistory = viewModel::openCaseHistory,
                                             onSaveEntry = viewModel::saveCauseListEntryToMyCases,
                                             onAskAiBrief = viewModel::askAiAboutCauseList,
-                                            onOpenLivePortal = viewModel::openLivePortal
+                                            onOpenLivePortal = viewModel::openLivePortal,
+                                            autoSwitchBanner = uiState.causeListAutoSwitchBanner,
+                                            smartAutoSwitchEnabled = uiState.appConfig.smartCivilCriminalAutoSwitch,
+                                            onDismissAutoSwitchBanner = viewModel::dismissCauseListAutoSwitchBanner
                                         )
 
                                         AppTab.MY_CASES -> MyCasesScreen(
@@ -842,8 +889,21 @@ private fun AuthenticatedECourtsApp(
                                 }
                             }
 
-                            // Feature 11: Floating Smart Clipboard CNR Detector Pill
-                            if (!isOverlayScreen) {
+                            // v3.0.0 Live Developer & Debug Telemetry HUD (only when Developer Mode + Live HUD are ON)
+                            if (uiState.appConfig.developerModeEnabled && uiState.appConfig.showLiveDebugHud && !isOverlayScreen) {
+                                DeveloperDebugHudBar(
+                                    telemetry = uiState.debugTelemetry,
+                                    aiEngineLabel = uiState.activeAiEngineLabel,
+                                    memoriesCount = uiState.aiMemories.count { it.isActive },
+                                    activeScriptsCount = uiState.appScripts.count { it.enabled },
+                                    onOpenScripts = { viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS) },
+                                    onOpenSettings = { viewModel.openDrawerDestination(DrawerDestination.SETTINGS) },
+                                    modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            }
+
+                            // Feature 11: Floating Smart Clipboard CNR Detector Pill (respects Settings toggle)
+                            if (!isOverlayScreen && uiState.appConfig.smartClipboardCnrDetector) {
                                 SmartClipboardCnrBanner(
                                     detectedCnr = detectedClipboardCnr,
                                     onSearchCnr = { cnr ->

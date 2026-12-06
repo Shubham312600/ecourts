@@ -95,6 +95,8 @@ enum class MyCasesGroupBy {
 }
 
 enum class DrawerDestination(val title: String) {
+    AI_MEMORY("Gemini Brain Memory"),
+    APP_SCRIPTS("Scripts & Extensions"),
     LAW_CONVERTER("Law Converter (IPC↔BNS)"),
     LEGAL_DRAFTING("Legal Drafting (.docx)"),
     LIMITATION_CALCULATOR("Limitation Calculator"),

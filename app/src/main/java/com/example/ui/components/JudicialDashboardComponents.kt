@@ -540,7 +540,7 @@ fun CaseListShimmerSkeleton(modifier: Modifier = Modifier) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// MAJOR RELEASE 2.0.0 — "WHAT'S NEW" WELCOME SHEET
+// MAJOR RELEASE 3.0.0 — "WHAT'S NEW" WELCOME SHEET
 // ═══════════════════════════════════════════════════════════════════════════════
 
 @Composable
@@ -550,14 +550,11 @@ fun WhatsNewV2Dialog(
 ) {
     val highlights = remember {
         listOf(
-            "Auto Hearing Alarms & AI Morning Brief" to "Evening-before & morning-of audible alarms for saved hearings + 1-tap daily court brief.",
-            "IPC ↔ BNS / CrPC ↔ BNSS / IEA ↔ BSA Converter" to "Instant offline & AI section converter built right into the menu.",
-            "Client Ledger & 1-Tap WhatsApp Updates" to "Track client phones, appearance fees, court expenses, balance due & send formatted WhatsApp hearing updates.",
-            "AI Legal Drafting (.docx)" to "Pre-filled Vakalatnama, Adjournment, Legal Notice, Bail Application & Synopsis exported straight to Word.",
-            "Post-Hearing Voice Notes & Case Diary" to "Dictate hearing notes inside any case and structure them into minutes with Gemini AI.",
-            "Limitation Calculator + Court Holidays" to "Auto-rolls filing deadlines past Sundays and your marked Court Holidays (Sec. 4 Limitation Act).",
-            "Batch Case Alerts & Home Screen Widget" to "Detect hearing date & order changes plus view Today's Docket directly on your Android home screen.",
-            "Major UI Upgrade" to "Today's Command Strip, Visual Case Timeline, Smart Clipboard CNR Detector, Shimmer Loaders, Swipe Actions & Courtroom Low-Glare Reading Mode."
+            "Complete Gemini Brain + Persistent Adaptive Memory" to "Unrestricted general & legal intelligence that remembers your advocate profile, preferences, and drafting rules permanently across sessions. Manage or switch AI Personas anytime.",
+            "Chrome-Extension-Style App Scripts Engine" to "Build event-driven scripts (App Launch, Case Saved, Cause List Loaded, Prompt Hooks, or 1-Tap Quick Chips) visually, via JSON, or with 1-click Gemini AI script generation.",
+            "Smart Civil / Criminal Court Auto-Switch" to "Tap CIVIL or CRIMINAL on Cause List and the app automatically switches the Court Complex & Judge accordingly — remembering your last Civil and Criminal court per district.",
+            "Master App Customization & Developer/Debug Mode" to "Dedicated ON/OFF toggle center inside Settings for every AI, court, UI motion, and Developer/Debug feature including a Live Debug Telemetry HUD.",
+            "Smart Saved-Cases-First & Table Layout Fixes" to "Queries like 'next date of suo motto' clean party names automatically and check My Cases first; 2-column AI tables now wrap cleanly with zero edge clipping."
         )
     }
 
@@ -582,13 +579,13 @@ fun WhatsNewV2Dialog(
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "eCourts AI v2.0.0",
+                    text = "eCourts AI v3.0.0",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Major Advocate Edition Release",
+                    text = "Gemini Brain & Extensions Major Release",
                     style = MaterialTheme.typography.labelLarge,
                     color = GoldAccent,
                     fontWeight = FontWeight.Bold
@@ -637,14 +634,14 @@ fun WhatsNewV2Dialog(
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Explore v2.0", fontWeight = FontWeight.Bold)
+                Text("Explore v3.0", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             Button(
                 onClick = {
                     onDismiss()
-                    onOpenTool(DrawerDestination.LAW_CONVERTER)
+                    onOpenTool(DrawerDestination.APP_SCRIPTS)
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ElectricBlue,
@@ -652,7 +649,7 @@ fun WhatsNewV2Dialog(
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Try IPC↔BNS", fontWeight = FontWeight.Bold)
+                Text("Try Scripts", fontWeight = FontWeight.Bold)
             }
         }
     )

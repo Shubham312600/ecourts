@@ -136,7 +136,10 @@ fun CauseListScreen(
     onOpenCaseHistory: (CauseListEntry) -> Unit,
     onSaveEntry: (CauseListEntry) -> Unit,
     onAskAiBrief: () -> Unit,
-    onOpenLivePortal: (LivePortalRequest) -> Unit
+    onOpenLivePortal: (LivePortalRequest) -> Unit,
+    autoSwitchBanner: String? = null,
+    smartAutoSwitchEnabled: Boolean = true,
+    onDismissAutoSwitchBanner: () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     var showDatePicker by remember { mutableStateOf(false) }
@@ -495,6 +498,73 @@ fun CauseListScreen(
                                     Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
                                 }
                             }
+                        }
+                    }
+
+                    if (!autoSwitchBanner.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SuccessGreen.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cause_list_auto_switch_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = SuccessGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = autoSwitchBanner,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (ecColors.isDark) PureWhite else DeepJudicialNavy,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onDismissAutoSwitchBanner,
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Dismiss auto-switch notice",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (smartAutoSwitchEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Smart Auto-Switch ON • Auto-matches Civil/Criminal Court Complex & Judge",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
