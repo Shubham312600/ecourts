@@ -872,26 +872,50 @@ class ECourtsLiveClient(
                 CaseStatusFilter.BOTH -> "Both"
             }
 
+            val normalizedCnr = if (params.mode == CaseSearchMode.CNR_NUMBER) {
+                ECourtsHtmlParser.normalizeIndianCnr(params.query)
+            } else {
+                params.query.trim().uppercase()
+            }
+
             if (params.courtTier == CourtTier.DISTRICT_COURT) {
                 val bridge = webViewBridge
                 if (params.mode == CaseSearchMode.CNR_NUMBER && bridge != null && session.lastCaptchaFromWebView) {
                     val res = bridge.submitDistrictCnrNative(
-                        cino = params.query.trim().uppercase(),
+                        cino = normalizedCnr,
                         captchaCode = captcha
                     )
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
                     absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "searchByCNR ($modeTag) -> received")
+                    if (!res.alertMessage.isNullOrBlank() && res.rawText.isBlank()) {
+                        throw IOException(res.alertMessage)
+                    }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, ECourtsPortalRoute.DISTRICT_CNR_HOME)
                     val html = unwrapAjaxResponseOrThrow(res.rawText, "casetype_list", "case_data", "data_list", "con", "html")
+                    ECourtsHtmlParser.extractServerErrorFromHtml(html)?.let { errMsg ->
+                        throw IOException(errMsg)
+                    }
+                    if (!res.alertMessage.isNullOrBlank() &&
+                        !html.contains("Case Details", ignoreCase = true) &&
+                        !html.contains("Filing Number", ignoreCase = true)
+                    ) {
+                        throw IOException(res.alertMessage)
+                    }
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
                         tier = params.courtTier,
                         state = params.state,
                         district = params.district,
                         courtComplex = params.courtComplex,
-                        fallbackCaseNumber = params.query.trim(),
-                        fallbackCnr = params.query.trim().uppercase()
+                        fallbackCaseNumber = normalizedCnr,
+                        fallbackCnr = normalizedCnr
                     )
+                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(fullHistory, html, normalizedCnr)) {
+                        throw IOException(
+                            res.alertMessage?.takeIf { it.isNotBlank() }
+                                ?: "No live case record returned by eCourts for CNR $normalizedCnr. Please verify all 16 characters (4 letters + 12 digits) and the CAPTCHA, then try again."
+                        )
+                    }
                     _sessionDiagnostics.update { it.copy(lastRequestSummary = "searchByCNR -> OK") }
                     return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
                 }
@@ -906,7 +930,7 @@ class ECourtsLiveClient(
 
                 val (endpoint, payload) = when (params.mode) {
                     CaseSearchMode.CNR_NUMBER -> "?p=cnr_status/searchByCNR" to linkedMapOf(
-                        "cino" to params.query.trim().uppercase(),
+                        "cino" to normalizedCnr,
                         "fcaptcha_code" to captcha
                     )
 
@@ -1093,15 +1117,23 @@ class ECourtsLiveClient(
                 if (params.mode == CaseSearchMode.CNR_NUMBER ||
                     (html.contains("Case Details", true) && html.contains("CNR Number", true) && !html.contains("viewHistory(", true))
                 ) {
+                    ECourtsHtmlParser.extractServerErrorFromHtml(html)?.let { errMsg ->
+                        throw IOException(errMsg)
+                    }
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
                         tier = params.courtTier,
                         state = params.state,
                         district = params.district,
                         courtComplex = params.courtComplex,
-                        fallbackCaseNumber = params.query.trim(),
-                        fallbackCnr = params.query.trim().uppercase()
+                        fallbackCaseNumber = normalizedCnr,
+                        fallbackCnr = normalizedCnr
                     )
+                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(fullHistory, html, normalizedCnr)) {
+                        throw IOException(
+                            "No live case record returned by eCourts for CNR $normalizedCnr. Please verify all 16 characters (4 letters + 12 digits) and the CAPTCHA, then try again."
+                        )
+                    }
                     _sessionDiagnostics.update { it.copy(lastRequestSummary = "${params.mode.name} -> OK (History)") }
                     return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
                 }
@@ -1122,7 +1154,7 @@ class ECourtsLiveClient(
                 val hcParams = if (params.mode == CaseSearchMode.CNR_NUMBER) {
                     mapOf(
                         "action_code" to "searchByCNR",
-                        "cino" to params.query.trim().uppercase(),
+                        "cino" to normalizedCnr,
                         "captcha" to captcha
                     )
                 } else {
@@ -1143,6 +1175,11 @@ class ECourtsLiveClient(
                     preferWebView = session.lastCaptchaFromWebView || webViewBridge != null
                 )
                 val html = unwrapAjaxResponseOrThrow(raw, "case_data", "con", "data_list", "html")
+                if (params.mode == CaseSearchMode.CNR_NUMBER) {
+                    ECourtsHtmlParser.extractServerErrorFromHtml(html)?.let { errMsg ->
+                        throw IOException(errMsg)
+                    }
+                }
                 if (params.mode == CaseSearchMode.CNR_NUMBER && html.contains("Case Details", true)) {
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
@@ -1150,10 +1187,12 @@ class ECourtsLiveClient(
                         state = params.state,
                         district = params.district,
                         courtComplex = params.courtComplex,
-                        fallbackCaseNumber = params.query.trim(),
-                        fallbackCnr = params.query.trim().uppercase()
+                        fallbackCaseNumber = normalizedCnr,
+                        fallbackCnr = normalizedCnr
                     )
-                    return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
+                    if (ECourtsHtmlParser.hasMeaningfulCaseHistory(fullHistory, html, normalizedCnr)) {
+                        return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
+                    }
                 }
                 val records = ECourtsHtmlParser.parseCaseStatusTableHtml(
                     html = html,
@@ -1767,7 +1806,10 @@ class ECourtsLiveClient(
             checkPlainTextServerError(trimmed)
             return trimmed
         }
-        val json = JSONObject(trimmed)
+        val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: run {
+            checkPlainTextServerError(trimmed)
+            return trimmed
+        }
         updateTokenFromJson(dcSession, json)
 
         val errormsg = json.optString("errormsg").ifBlank { json.optString("error") }.trim()
@@ -1777,15 +1819,31 @@ class ECourtsLiveClient(
         }.orEmpty()
 
         // Dynamic fallback: eCourts endpoints sometimes return HTML under mode-specific JSON keys
-        // (e.g. party_data, case_list, disp_data, etc.). Scan all keys before treating as empty.
+        // (e.g. party_data, case_list, disp_data, etc.). Never pick CAPTCHA or alert fragments as case data!
         if (dataHtml.isBlank()) {
-            val ignoredKeys = setOf("errormsg", "error", "app_token", "status", "message", "msg")
+            val ignoredKeys = setOf(
+                "errormsg",
+                "error",
+                "app_token",
+                "status",
+                "message",
+                "msg",
+                "div_captcha",
+                "captcha",
+                "captcha_div",
+                "captcha_html",
+                "captcha_image",
+                "csrf_token",
+                "token"
+            )
             val iter = json.keys()
             while (iter.hasNext()) {
                 val k = iter.next()
-                if (k.lowercase() in ignoredKeys) continue
+                val kLow = k.lowercase()
+                if (kLow in ignoredKeys || "captcha" in kLow) continue
                 val candidate = json.optString(k).trim()
                 if (candidate.isNotBlank() && candidate != "null" &&
+                    !candidate.contains("securimage", ignoreCase = true) &&
                     (candidate.contains("<table", ignoreCase = true) ||
                         candidate.contains("<tr", ignoreCase = true) ||
                         candidate.contains("viewHistory", ignoreCase = true) ||
@@ -1797,7 +1855,16 @@ class ECourtsLiveClient(
             }
         }
 
-        if (errormsg.isNotBlank() && (status == 0 || dataHtml.isBlank())) {
+        val errLower = errormsg.lowercase()
+        val isExplicitRejectionError = errormsg.isNotBlank() && (
+            status == 0 ||
+                dataHtml.isBlank() ||
+                "captcha" in errLower ||
+                "invalid" in errLower ||
+                "does not exist" in errLower ||
+                "not found" in errLower
+            )
+        if (isExplicitRejectionError) {
             val cleaned = ECourtsHtmlParser.unescapeInline(errormsg)
             checkPlainTextServerError(cleaned)
             throw IOException(cleaned)
@@ -1812,13 +1879,20 @@ class ECourtsLiveClient(
     private fun checkPlainTextServerError(text: String) {
         val lower = text.lowercase()
         when {
-            "invalid captcha" in lower || "captcha does not match" in lower || "wrong captcha" in lower ->
+            "invalid captcha" in lower ||
+                "captcha does not match" in lower ||
+                "captcha code does not match" in lower ||
+                "wrong captcha" in lower ||
+                "please enter valid captcha" in lower ||
+                "enter valid captcha" in lower ->
                 throw IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA and try again.")
-            "invalid request" in lower ->
+            "invalid request" in lower || "session expired" in lower ->
                 throw IOException("eCourts session expired. Please enter the refreshed CAPTCHA and try again.")
-            "record not found" in lower && !lower.contains("<tr") ->
+            "enter valid 16" in lower || "valid 16 digit" in lower || "invalid cnr" in lower ->
+                throw IOException("Invalid 16-character CNR format. Official CNRs have 4 letters + 12 digits (e.g. HRPL010020272025).")
+            ("record not found" in lower || "no record found" in lower) && !lower.contains("<tr") ->
                 throw IOException("No records found on official eCourts server for this selection.")
-            "this case code does not exists" in lower || "does not exist" in lower ->
+            "this case code does not" in lower || "case code does not exist" in lower || "cnr does not exist" in lower ->
                 throw IOException("No case found matching that CNR number on official eCourts.")
         }
     }

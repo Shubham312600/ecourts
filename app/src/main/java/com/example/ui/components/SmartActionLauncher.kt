@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AttachFile
@@ -44,7 +45,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.AlertDialog
@@ -211,7 +211,7 @@ object AdaptiveQuickActionManager {
                         return@mapNotNull null
                     }
                     if (pm.getLaunchIntentForPackage(pkg) == null) return@mapNotNull null
-                    val label = runCatching { info.loadLabel(pm)?.toString()?.trim() }
+                    val label = runCatching { info.loadLabel(pm).toString().trim() }
                         .getOrNull()
                         .orEmpty()
                         .ifBlank { pkg }
@@ -1009,7 +1009,7 @@ fun AppLauncherSelectionDialog(
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.OpenInNew,
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                     contentDescription = null,
                                     modifier = Modifier.size(14.dp)
                                 )

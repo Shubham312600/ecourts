@@ -53,6 +53,7 @@ import com.example.data.ScriptUiButtonSlot
 import com.example.data.ScriptUiTarget
 import com.example.data.defaultBuiltInAppScripts
 import com.example.data.parseAppExtensionScriptJson
+import com.example.network.ECourtsHtmlParser
 import com.example.scripts.AppScriptJsRuntime
 import com.example.scripts.JsScriptCommand
 import com.example.scripts.JsScriptExecutionResult
@@ -1638,9 +1639,13 @@ class ECourtsViewModel(
                     st.selectedPoliceStationCode.isBlank() -> "Please select a Police Station."
                     else -> null
                 }
-                CaseSearchMode.CNR_NUMBER -> when {
-                    q.length < 10 -> "Please enter a valid 16-character CNR Number."
-                    else -> null
+                CaseSearchMode.CNR_NUMBER -> {
+                    val normCnr = ECourtsHtmlParser.normalizeIndianCnr(q)
+                    when {
+                        !ECourtsHtmlParser.isValidIndianCnr(normCnr) ->
+                            "Please enter a valid 16-character CNR Number (4 letters + 12 digits, e.g. HRPL010020272025)."
+                        else -> null
+                    }
                 }
             }
         }
@@ -1650,13 +1655,22 @@ class ECourtsViewModel(
             return
         }
 
+        val finalQuery = if (mode == CaseSearchMode.CNR_NUMBER) {
+            ECourtsHtmlParser.normalizeIndianCnr(q)
+        } else {
+            q
+        }
+        if (mode == CaseSearchMode.CNR_NUMBER && finalQuery != st.caseStatusQuery) {
+            _uiState.update { it.copy(caseStatusQuery = finalQuery) }
+        }
+
         val params = CaseStatusSearchParams(
             mode = mode,
             courtTier = st.courtTier,
             state = st.selectedState,
             district = st.selectedDistrict,
             courtComplex = st.selectedComplex,
-            query = q,
+            query = finalQuery,
             year = y,
             caseType = st.selectedCaseType,
             statusFilter = st.selectedStatusFilter,
@@ -3203,10 +3217,10 @@ class ECourtsViewModel(
         val fallbackPet = source.petitioner.takeIf { sourceHasRealPet } ?: splitFromTitle.first
         val fallbackResp = source.respondent.takeIf { sourceHasRealResp } ?: splitFromTitle.second
 
-        val fetchedPetGeneric = fetched.petitioners.isEmpty() ||
-            fetched.petitioners.first().first.equals("Petitioner", ignoreCase = true)
-        val fetchedRespGeneric = fetched.respondents.isEmpty() ||
-            fetched.respondents.first().first.equals("Respondent", ignoreCase = true)
+        val fetchedPetGeneric = fetched.petitioners.firstOrNull()?.first.isNullOrBlank() ||
+            fetched.petitioners.firstOrNull()?.first.equals("Petitioner", ignoreCase = true)
+        val fetchedRespGeneric = fetched.respondents.firstOrNull()?.first.isNullOrBlank() ||
+            fetched.respondents.firstOrNull()?.first.equals("Respondent", ignoreCase = true)
 
         val pets = if (fetchedPetGeneric && fallbackPet.isNotBlank()) {
             listOf(fallbackPet to source.advocate)
@@ -3327,9 +3341,13 @@ class ECourtsViewModel(
         if (pending.isSubmitting || st.isAiBusy) return
 
         val captcha = st.aiCaptchaInput.trim()
-        val q = pending.query.trim()
-        val y = pending.year.trim()
         val mode = pending.mode
+        val q = if (mode == CaseSearchMode.CNR_NUMBER) {
+            ECourtsHtmlParser.normalizeIndianCnr(pending.query)
+        } else {
+            pending.query.trim()
+        }
+        val y = pending.year.trim()
 
         val validationError = when {
             mode != CaseSearchMode.CNR_NUMBER && st.selectedStateCode.isBlank() ->
@@ -3385,7 +3403,8 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.CNR_NUMBER -> when {
-                    q.length < 10 -> "Please enter a valid 16-character CNR Number."
+                    !ECourtsHtmlParser.isValidIndianCnr(q) ->
+                        "Please enter a valid 16-character CNR Number (4 letters + 12 digits, e.g. HRPL010020272025)."
                     else -> null
                 }
             }
@@ -3393,7 +3412,7 @@ class ECourtsViewModel(
 
         if (validationError != null) {
             _uiState.update {
-                it.copy(pendingAiLookup = pending.copy(errorMessage = validationError))
+                it.copy(pendingAiLookup = pending.copy(query = q, errorMessage = validationError))
             }
             return
         }
@@ -3405,7 +3424,7 @@ class ECourtsViewModel(
             _uiState.update {
                 it.copy(
                     isAiBusy = true,
-                    pendingAiLookup = pending.copy(isSubmitting = true, errorMessage = null)
+                    pendingAiLookup = pending.copy(query = q, isSubmitting = true, errorMessage = null)
                 )
             }
             try {
@@ -3465,7 +3484,21 @@ class ECourtsViewModel(
                                 requestedOrderHint = pending.requestedOrderHint
                             )
                         }.onFailure { err ->
-                            val single = outcome.records.first()
+                            val single = outcome.records.firstOrNull()
+                            if (single == null) {
+                                _uiState.update { current ->
+                                    current.copy(
+                                        isAiBusy = false,
+                                        chatMessages = current.chatMessages + AiChatMessage(
+                                            id = UUID.randomUUID().toString(),
+                                            isUser = false,
+                                            text = "Could not load full Case History from eCourts (${err.localizedMessage ?: "server busy"}). Please try again.",
+                                            isError = true
+                                        )
+                                    )
+                                }
+                                return@onFailure
+                            }
                             val courtLabel = listOf(st.selectedComplex, st.selectedDistrict, st.selectedState)
                                 .filter { it.isNotBlank() }
                                 .joinToString(", ")
@@ -3611,12 +3644,20 @@ class ECourtsViewModel(
         appendLine("Case Summary: ${fullHistory.registrationNumber.ifBlank { fullHistory.cnrNumber }}")
         if (fullHistory.title.isNotBlank()) appendLine("• Parties: ${fullHistory.title}")
         if (fullHistory.cnrNumber.isNotBlank()) appendLine("• CNR Number: ${fullHistory.cnrNumber}")
-        if (fullHistory.caseType.isNotBlank()) appendLine("• Case Type: ${fullHistory.caseType}")
-        if (fullHistory.filingNumber.isNotBlank() || fullHistory.filingDate.isNotBlank()) {
+        if (fullHistory.caseType.isNotBlank() && fullHistory.caseType != "-") {
+            appendLine("• Case Type: ${fullHistory.caseType}")
+        }
+        val hasFilingNo = fullHistory.filingNumber.isNotBlank() && fullHistory.filingNumber != "-"
+        val hasFilingDate = fullHistory.filingDate.isNotBlank() && fullHistory.filingDate != "-"
+        if (hasFilingNo || hasFilingDate) {
             appendLine("• Filing: ${fullHistory.filingNumber.ifBlank { "-" }} (${fullHistory.filingDate.ifBlank { "-" }})")
         }
-        if (fullHistory.registrationDate.isNotBlank()) {
-            appendLine("• Registered: ${fullHistory.registrationNumber.ifBlank { "-" }} (${fullHistory.registrationDate})")
+        val hasRegNo = fullHistory.registrationNumber.isNotBlank() && fullHistory.registrationNumber != "-"
+        val hasRegDate = fullHistory.registrationDate.isNotBlank() && fullHistory.registrationDate != "-"
+        if (hasRegNo && hasRegDate) {
+            appendLine("• Registered: ${fullHistory.registrationNumber} (${fullHistory.registrationDate})")
+        } else if (hasRegDate) {
+            appendLine("• Registered: ${fullHistory.registrationDate}")
         }
         if (fullHistory.petitioners.isNotEmpty()) {
             val formatted = fullHistory.petitioners.joinToString("; ") { (name, adv) ->
@@ -3630,16 +3671,21 @@ class ECourtsViewModel(
             }
             appendLine("• Respondent & Advocate: $formatted")
         }
-        val court = fullHistory.courtEstablishment.ifBlank { fullHistory.courtNumberAndJudge }
+        val court = fullHistory.courtEstablishment.trim().trim(',').trim()
+            .ifBlank { fullHistory.courtNumberAndJudge.trim().trim(',').trim() }
         if (court.isNotBlank()) appendLine("• Court: $court")
-        if (fullHistory.courtNumberAndJudge.isNotBlank() && fullHistory.courtNumberAndJudge != court) {
-            appendLine("• Judge: ${fullHistory.courtNumberAndJudge}")
+        val judgeClean = fullHistory.courtNumberAndJudge.trim().trim(',').trim()
+        if (judgeClean.isNotBlank() && judgeClean != court) {
+            appendLine("• Judge: $judgeClean")
         }
         appendLine("• Stage / Status: ${fullHistory.caseStage.ifBlank { fullHistory.status.label }}")
-        if (fullHistory.firstHearingDate.isNotBlank()) {
+        if (fullHistory.firstHearingDate.isNotBlank() && fullHistory.firstHearingDate != "-") {
             appendLine("• First Hearing: ${fullHistory.firstHearingDate}")
         }
-        appendLine("• Next Hearing Date: ${fullHistory.nextHearingDate.ifBlank { fullHistory.lastBusinessDate.ifBlank { "Not listed" } }}")
+        val nextHearingDisplay = fullHistory.nextHearingDate.takeIf { it.isNotBlank() && it != "-" }
+            ?: fullHistory.lastBusinessDate.takeIf { it.isNotBlank() && it != "-" }
+            ?: "Not listed"
+        appendLine("• Next Hearing Date: $nextHearingDisplay")
         if (fullHistory.acts.isNotEmpty()) {
             appendLine("• Acts & Sections: ${fullHistory.acts.joinToString("; ") { "${it.actName} (${it.sections})" }}")
         }
@@ -6087,7 +6133,8 @@ class ECourtsViewModel(
         val cnrRegex = Regex("\\b[A-Za-z]{4}[0-9A-Za-z]{12}\\b")
         val cnrCandidate = listOfNotNull(call.cnrNumber, call.caseNumber, call.caseIdOrNumber, call.query, userPrompt)
             .firstNotNullOfOrNull { cnrRegex.find(it)?.value }
-            ?.uppercase()
+            ?.let { ECourtsHtmlParser.normalizeIndianCnr(it) }
+            ?.takeIf { ECourtsHtmlParser.isValidIndianCnr(it) }
 
         // Deterministic extraction of composite patterns like "MACP/1611/2025", "CS/42/2024", "CRM-M-123-2025", or "MACP 1611 2025"
         val nonCaseTypeWords = setOf(
@@ -6146,8 +6193,10 @@ class ECourtsViewModel(
         // Extract primary query & 4-digit year deterministically from both AI tool args AND raw userPrompt
         val rawPrimary = when (resolvedMode) {
             CaseSearchMode.CNR_NUMBER -> cnrCandidate
-                ?: listOfNotNull(call.cnrNumber, call.query, call.caseNumber, userPrompt).firstOrNull { it.isNotBlank() }.orEmpty()
-                    .replace(Regex("[^A-Za-z0-9]"), "").uppercase().take(16)
+                ?: ECourtsHtmlParser.normalizeIndianCnr(
+                    listOfNotNull(call.cnrNumber, call.query, call.caseNumber, userPrompt)
+                        .firstOrNull { it.isNotBlank() }.orEmpty()
+                )
             CaseSearchMode.PARTY_NAME -> listOfNotNull(call.query, call.petitioner, call.respondent, call.title)
                 .firstOrNull { it.isNotBlank() }.orEmpty().trim()
             CaseSearchMode.ADVOCATE -> listOfNotNull(call.advocate, call.query)

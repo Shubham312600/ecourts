@@ -1535,7 +1535,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
     /**
      * Submits a 16-character District CNR lookup natively on the official `?p=home/index` route,
-     * intercepting the exact raw XHR response (`searchByCNR` / `search_cnr`) off the wire.
+     * intercepting the exact raw XHR response (`searchByCNR` / `search_cnr`), portal modal/alert
+     * errors, and DOM-rendered history containers (`#history_cnr` / `#cnrResults`).
      */
     suspend fun submitDistrictCnrNative(
         cino: String,
@@ -1550,80 +1551,270 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
+                var origAlert = window.alert;
+                var captureEntries = [];
+                var fallbackTimer = null;
+                var domPollTimer = null;
+
+                function cleanup() {
+                    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+                    if (domPollTimer) { clearInterval(domPollTimer); domPollTimer = null; }
+                    try { window.alert = origAlert; } catch (ignore) {}
+                    try {
+                        if (Array.isArray(window.__ecourtsCaptureQueue) && captureEntries.length) {
+                            window.__ecourtsCaptureQueue = window.__ecourtsCaptureQueue.filter(function(item) {
+                                return captureEntries.indexOf(item) === -1;
+                            });
+                        }
+                    } catch (ignore) {}
+                }
+
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    cleanup();
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
-                function fallbackFetch() {
+
+                function readModalOrAlertError() {
+                    try {
+                        var selectors = [
+                            '#validateError .modal-body',
+                            '#validateError',
+                            '#errorModel .modal-body',
+                            '.modal.show .modal-body',
+                            '.modal.in .modal-body',
+                            '#errSpan',
+                            '#cnr_error',
+                            '.alert-danger'
+                        ];
+                        for (var i = 0; i < selectors.length; i++) {
+                            var el = document.querySelector(selectors[i]);
+                            if (!el) continue;
+                            var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                            if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+                            var txt = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
+                            if (txt && txt.length >= 4 && txt.length <= 260) {
+                                var low = txt.toLowerCase();
+                                if (low.indexOf('captcha') !== -1 ||
+                                    low.indexOf('cnr') !== -1 ||
+                                    low.indexOf('record') !== -1 ||
+                                    low.indexOf('does not exist') !== -1 ||
+                                    low.indexOf('invalid') !== -1 ||
+                                    low.indexOf('valid 16') !== -1 ||
+                                    low.indexOf('not found') !== -1) {
+                                    return txt;
+                                }
+                            }
+                        }
+                    } catch (ignore) {}
+                    return '';
+                }
+
+                function readRenderedCnrHistoryHtml() {
+                    try {
+                        var ids = ['history_cnr', 'cnrResults', 'caseHistoryDiv', 'Cnr_History', 'res_cnr', 'showList'];
+                        for (var i = 0; i < ids.length; i++) {
+                            var el = document.getElementById(ids[i]);
+                            if (el) {
+                                var h = el.innerHTML || '';
+                                if (h.indexOf('Case Details') !== -1 ||
+                                    h.indexOf('Filing Number') !== -1 ||
+                                    h.indexOf('Registration Number') !== -1 ||
+                                    h.indexOf('Petitioner and Advocate') !== -1) {
+                                    return h;
+                                }
+                            }
+                        }
+                    } catch (ignore) {}
+                    return '';
+                }
+
+                function buildCnrFormBody() {
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     var sp = new URLSearchParams();
+                    try {
+                        var cinoEl = document.getElementById('cino') || document.querySelector('input[name="cino"]');
+                        var form = cinoEl ? cinoEl.closest('form') : null;
+                        if (form) {
+                            var hidden = form.querySelectorAll('input[type="hidden"]');
+                            for (var i = 0; i < hidden.length; i++) {
+                                var nm = hidden[i].name || '';
+                                if (nm && nm !== 'app_token' && nm !== 'cino' && nm !== 'fcaptcha_code' && hidden[i].value) {
+                                    sp.append(nm, hidden[i].value);
+                                }
+                            }
+                        }
+                    } catch (ignore) {}
                     sp.append('cino', $safeCino);
                     sp.append('fcaptcha_code', $safeCaptcha);
                     sp.append('ajax_req', 'true');
                     if (tInfo.token) sp.append('app_token', tInfo.token);
-                    fetch('?p=cnr_status/searchByCNR', {
+                    return sp.toString();
+                }
+
+                function postEndpoint(endpoint, onDone) {
+                    fetch(endpoint, {
                         method: 'POST',
                         credentials: 'include',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                             'X-Requested-With': 'XMLHttpRequest'
                         },
-                        body: sp.toString()
-                    }).then(function(r) { return r.text(); }).then(function(txt) {
+                        body: buildCnrFormBody()
+                    }).then(function(r) {
+                        return r.text().then(function(txt) { return { status: r.status, txt: txt }; });
+                    }).then(function(res) {
                         if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
-                            var fresh = window.__ecourtsExtractToken(txt);
-                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=cnr_status/searchByCNR');
+                            var fresh = window.__ecourtsExtractToken(res.txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', endpoint);
                         }
-                        finish({ ok: true, rawText: txt, viaNative: false });
+                        onDone(null, res);
                     }).catch(function(err) {
-                        finish({ ok: false, error: String(err) });
+                        onDone(err, null);
+                    });
+                }
+
+                function fallbackFetch() {
+                    var modalErr = readModalOrAlertError();
+                    if (modalErr) {
+                        finish({ ok: true, rawText: '', viaNative: true, alertMessage: modalErr });
+                        return;
+                    }
+                    var domHtml = readRenderedCnrHistoryHtml();
+                    if (domHtml) {
+                        finish({ ok: true, rawText: domHtml, viaNative: true });
+                        return;
+                    }
+                    postEndpoint('?p=cnr_status/searchByCNR', function(err, res) {
+                        if (err) {
+                            postEndpoint('?p=home/search_cnr', function(err2, res2) {
+                                if (err2) {
+                                    finish({ ok: false, error: String(err2) });
+                                } else {
+                                    finish({ ok: true, rawText: (res2 && res2.txt) || '', viaNative: false });
+                                }
+                            });
+                            return;
+                        }
+                        var txt = (res && res.txt) || '';
+                        var looksEmptyOr404 = !txt.trim() || (res && res.status >= 400);
+                        if (looksEmptyOr404) {
+                            postEndpoint('?p=home/search_cnr', function(err2, res2) {
+                                if (!err2 && res2 && res2.txt && res2.txt.trim()) {
+                                    finish({ ok: true, rawText: res2.txt, viaNative: false });
+                                } else {
+                                    finish({ ok: true, rawText: txt, viaNative: false });
+                                }
+                            });
+                        } else {
+                            finish({ ok: true, rawText: txt, viaNative: false });
+                        }
                     });
                 }
 
                 try {
+                    window.alert = function(msg) {
+                        var text = String(msg || '').trim();
+                        if (text) {
+                            finish({ ok: true, rawText: '', viaNative: true, alertMessage: text });
+                        }
+                    };
+
+                    // Clear any previous rendered CNR result before triggering a fresh lookup
+                    ['history_cnr', 'cnrResults', 'caseHistoryDiv', 'Cnr_History'].forEach(function(id) {
+                        try {
+                            var el = document.getElementById(id);
+                            if (el) el.innerHTML = '';
+                        } catch (ignore) {}
+                    });
+
                     var cinoInput = document.getElementById('cino') || document.querySelector('input[name="cino"]');
                     var capInput = document.getElementById('fcaptcha_code') || document.querySelector('input[name="fcaptcha_code"]');
-                    var searchBtn = document.getElementById('searchbtn');
+                    var searchBtn = document.getElementById('searchbtn') ||
+                        document.querySelector('button[onclick*="searchCNR"], button[onclick*="searchByCNR"], input[onclick*="searchCNR"]');
 
-                    if (cinoInput) cinoInput.value = $safeCino;
-                    if (capInput) capInput.value = $safeCaptcha;
+                    if (cinoInput) {
+                        cinoInput.value = $safeCino;
+                        try { cinoInput.dispatchEvent(new Event('input', { bubbles: true })); } catch (ignore) {}
+                        try { cinoInput.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
+                        if (window.jQuery) { try { window.jQuery(cinoInput).val($safeCino).trigger('change'); } catch (ignore) {} }
+                    }
+                    if (capInput) {
+                        capInput.value = $safeCaptcha;
+                        try { capInput.dispatchEvent(new Event('input', { bubbles: true })); } catch (ignore) {}
+                        try { capInput.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
+                        if (window.jQuery) { try { window.jQuery(capInput).val($safeCaptcha).trigger('change'); } catch (ignore) {} }
+                    }
 
-                    var canInvokeNative = (cinoInput && capInput && (searchBtn || typeof searchByCNR === 'function' || typeof funSearchCNR === 'function'));
+                    var canInvokeNative = (cinoInput && capInput && (
+                        searchBtn ||
+                        typeof searchCNR === 'function' ||
+                        typeof searchByCNR === 'function' ||
+                        typeof funSearchCNR === 'function'
+                    ));
                     if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
-                        var fallbackTimer = setTimeout(function() {
+                        fallbackTimer = setTimeout(function() {
                             if (!done) fallbackFetch();
-                        }, 3500);
+                        }, 4500);
 
-                        window.__ecourtsCaptureQueue.push({
-                            matchSubstr: 'searchByCNR',
-                            resolve: function(res) {
-                                clearTimeout(fallbackTimer);
-                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                        // Also poll briefly for portal-rendered modal errors or direct DOM results
+                        var pollTicks = 0;
+                        domPollTimer = setInterval(function() {
+                            if (done) return;
+                            pollTicks++;
+                            var mErr = readModalOrAlertError();
+                            if (mErr) {
+                                finish({ ok: true, rawText: '', viaNative: true, alertMessage: mErr });
+                                return;
                             }
-                        });
-                        window.__ecourtsCaptureQueue.push({
-                            matchSubstr: 'search_cnr',
-                            resolve: function(res) {
-                                clearTimeout(fallbackTimer);
-                                finish({ ok: true, rawText: res.text || '', viaNative: true });
+                            var dHtml = readRenderedCnrHistoryHtml();
+                            if (dHtml) {
+                                finish({ ok: true, rawText: dHtml, viaNative: true });
+                                return;
                             }
-                        });
+                            if (pollTicks > 25) {
+                                clearInterval(domPollTimer);
+                                domPollTimer = null;
+                            }
+                        }, 180);
+
+                        function onCaptured(res) {
+                            var rawTxt = (res && res.text) || '';
+                            // Give portal 120ms to render any accompanying modal message if raw response had error
+                            setTimeout(function() {
+                                var mErr = readModalOrAlertError();
+                                finish({
+                                    ok: true,
+                                    rawText: rawTxt,
+                                    viaNative: true,
+                                    alertMessage: mErr || null
+                                });
+                            }, 80);
+                        }
+
+                        var patterns = ['searchByCNR', 'search_cnr', 'cnr_status'];
+                        for (var p = 0; p < patterns.length; p++) {
+                            var entry = { matchSubstr: patterns[p], resolve: onCaptured };
+                            captureEntries.push(entry);
+                            window.__ecourtsCaptureQueue.push(entry);
+                        }
 
                         try {
                             if (searchBtn) {
                                 searchBtn.click();
+                            } else if (typeof searchCNR === 'function') {
+                                searchCNR();
                             } else if (typeof searchByCNR === 'function') {
                                 searchByCNR();
                             } else {
                                 funSearchCNR();
                             }
                         } catch (invokeErr) {
-                            clearTimeout(fallbackTimer);
                             fallbackFetch();
                         }
                     } else {
@@ -1640,10 +1831,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             throw IOException(obj.optString("error", "CNR lookup failed in browser session."))
         }
         CookieManager.getInstance().flush()
+        val alertMsg = obj.optString("alertMessage").takeIf { it.isNotBlank() && it != "null" }
         WebViewRawPayload(
             rawText = obj.optString("rawText"),
             meta = extractMetaFromJson(route, obj),
-            viaNativeHandler = obj.optBoolean("viaNative", false)
+            viaNativeHandler = obj.optBoolean("viaNative", false),
+            alertMessage = alertMsg
         )
     }
 
@@ -1956,9 +2149,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
+                var captureEntry = null;
+                var fallbackTimer = null;
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+                    try {
+                        if (captureEntry && Array.isArray(window.__ecourtsCaptureQueue)) {
+                            window.__ecourtsCaptureQueue = window.__ecourtsCaptureQueue.filter(function(item) {
+                                return item !== captureEntry;
+                            });
+                        }
+                    } catch (ignore) {}
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
@@ -1998,20 +2201,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         Array.isArray(window.__ecourtsCaptureQueue);
 
                     if (canRunClick) {
-                        var timer = setTimeout(function() {
+                        fallbackTimer = setTimeout(function() {
                             if (!done) fallbackPost();
                         }, 3200);
-                        window.__ecourtsCaptureQueue.push({
+                        captureEntry = {
                             matchSubstr: 'display_pdf',
                             resolve: function(res) {
-                                clearTimeout(timer);
                                 finish({ ok: true, rawText: res.text || '', viaNative: true });
                             }
-                        });
+                        };
+                        window.__ecourtsCaptureQueue.push(captureEntry);
                         try {
                             (new Function(rawClick))();
                         } catch (invokeErr) {
-                            clearTimeout(timer);
                             fallbackPost();
                         }
                     } else {
@@ -2073,7 +2275,16 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
-                var candidates = $urlsJson;
+                var candidates = $urlsJson.slice();
+                try {
+                    var domImg = document.getElementById('captcha_image') || document.querySelector('img[src*="securimage"]');
+                    if (domImg && domImg.getAttribute) {
+                        var rawSrc = (domImg.getAttribute('src') || '').split('?')[0].trim();
+                        if (rawSrc && rawSrc.indexOf('data:') !== 0 && candidates.indexOf(rawSrc) === -1) {
+                            candidates.unshift(rawSrc);
+                        }
+                    }
+                } catch (ignore) {}
                 var idx = 0;
                 function tryNext() {
                     if (idx >= candidates.length) {
@@ -2094,6 +2305,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         reader.onloadend = function() {
                             var dataUrl = reader.result || '';
                             if (typeof dataUrl === 'string' && dataUrl.indexOf('base64,') !== -1) {
+                                // Sync page <img> to this data URL so Chromium never triggers a background securimage overwrite
+                                try {
+                                    var imgEl = document.getElementById('captcha_image');
+                                    if (imgEl) imgEl.src = dataUrl;
+                                } catch (ignore) {}
                                 var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                                 ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
                                     ok: true,
@@ -2112,8 +2328,22 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         tryNext();
                     });
                 }
+                function waitForDomCaptchaSettled(cb) {
+                    var start = Date.now();
+                    function check() {
+                        var imgEl = document.getElementById('captcha_image');
+                        var imgDone = !imgEl || imgEl.complete;
+                        var docDone = document.readyState === 'complete';
+                        if ((docDone && imgDone) || (Date.now() - start >= 1200)) {
+                            cb();
+                            return;
+                        }
+                        setTimeout(check, 90);
+                    }
+                    check();
+                }
                 function startFetch() {
-                    tryNext();
+                    waitForDomCaptchaSettled(tryNext);
                 }
                 if (typeof window.__ecourtsWaitIdle === 'function') {
                     window.__ecourtsWaitIdle(1400, startFetch);
