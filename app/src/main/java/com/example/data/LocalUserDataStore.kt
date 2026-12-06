@@ -541,10 +541,13 @@ class LocalUserDataStore(context: Context) {
         }
     }
 
-    // --- v3.0 App Scripts & Extensions Persistent Store ---
+    // --- v3.0 / Engine 2.0 App Scripts & Extensions Persistent Store ---
 
     private fun appScriptsFile(userId: String): File =
         File(appFilesDir, "ecourts_app_scripts_${safeUserKey(userId)}.json")
+
+    private fun extensionAuditFile(userId: String): File =
+        File(appFilesDir, "ecourts_ext_audit_${safeUserKey(userId)}.json")
 
     @Synchronized
     fun loadAppScripts(userId: String): List<AppExtensionScript> {
@@ -556,12 +559,26 @@ class LocalUserDataStore(context: Context) {
         }
         return runCatching {
             val arr = JSONArray(file.readText(Charsets.UTF_8))
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    add(parseAppExtensionScriptObject(obj))
+            var needsResave = false
+            val loaded = mutableListOf<AppExtensionScript>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val (script, report) = migrateExtensionScriptObject(obj, autoGrantLegacyV1 = true)
+                if (report.migrated) needsResave = true
+                loaded.add(script)
+            }
+            // Merge any newly shipped Engine 2.0 built-in scripts (e.g. Local Document OCR) without overwriting user edits
+            val existingIds = loaded.map { it.id }.toSet()
+            defaultBuiltInAppScripts().forEach { builtIn ->
+                if (builtIn.id !in existingIds && builtIn.id == "builtin_local_document_ocr") {
+                    loaded.add(builtIn)
+                    needsResave = true
                 }
             }
+            if (needsResave) {
+                saveAppScripts(userId, loaded)
+            }
+            loaded
         }.getOrElse { defaultBuiltInAppScripts() }
     }
 
@@ -576,11 +593,60 @@ class LocalUserDataStore(context: Context) {
         }
     }
 
+    @Synchronized
+    fun loadExtensionAuditLogs(userId: String): List<ExtensionAuditEntry> {
+        val file = extensionAuditFile(userId)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        ExtensionAuditEntry(
+                            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            scriptId = obj.optString("scriptId"),
+                            scriptName = obj.optString("scriptName"),
+                            category = obj.optString("category", "WORKFLOW"),
+                            action = obj.optString("action"),
+                            detail = obj.optString("detail"),
+                            allowed = obj.optBoolean("allowed", true),
+                            timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.take(MAX_STORED_AUDIT_LOGS)
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveExtensionAuditLogs(userId: String, entries: List<ExtensionAuditEntry>) {
+        runCatching {
+            val arr = JSONArray()
+            entries.take(MAX_STORED_AUDIT_LOGS).forEach { e ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", e.id)
+                        put("scriptId", e.scriptId)
+                        put("scriptName", e.scriptName)
+                        put("category", e.category)
+                        put("action", e.action)
+                        put("detail", e.detail)
+                        put("allowed", e.allowed)
+                        put("timestampMillis", e.timestampMillis)
+                    }
+                )
+            }
+            extensionAuditFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
     companion object {
         private const val MAX_STORED_SESSIONS = 60
         private const val MAX_MESSAGES_PER_SESSION = 80
         private const val MAX_STORED_MEMORIES = 120
         private const val MAX_STORED_SCRIPTS = 60
+        private const val MAX_STORED_AUDIT_LOGS = 120
     }
 }
 

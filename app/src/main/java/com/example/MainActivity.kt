@@ -117,6 +117,7 @@ import com.example.ui.screens.CauseListScreen
 import com.example.ui.screens.DeveloperDebugHudBar
 import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
+import com.example.ui.screens.ExtensionConfirmationDialog
 import com.example.ui.screens.InjectedUiButtonsDock
 import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
@@ -584,7 +585,27 @@ private fun AuthenticatedECourtsApp(
                                         },
                                         onClearScriptLogs = viewModel::clearScriptExecutionLogs,
                                         screenSnapshot = uiState.lastScreenSnapshot,
-                                        onInspectLiveScreen = { viewModel.inspectLiveScreenNow() }
+                                        onInspectLiveScreen = { viewModel.inspectLiveScreenNow() },
+                                        extensionAuditLogs = uiState.extensionAuditLogs,
+                                        activeWorkflows = uiState.activeWorkflows,
+                                        lastDebugWorkflowResult = uiState.lastDebugWorkflowResult,
+                                        registeredEventListeners = viewModel.getRegisteredEventListeners(),
+                                        recentObservedEvents = viewModel.getRecentObservedEvents(),
+                                        onValidateScriptJson = viewModel::validateScriptJsonInput,
+                                        onImportAppScriptJsonWithPermissions = { raw, perms ->
+                                            viewModel.importAppScriptJson(raw, perms)
+                                        },
+                                        onRunAppScriptDebug = { scriptId ->
+                                            viewModel.runAppScriptById(scriptId, context, openDebugger = true)
+                                        },
+                                        onCancelActiveWorkflow = viewModel::cancelActiveWorkflow,
+                                        onToggleScriptPermission = viewModel::toggleScriptPermission,
+                                        onGrantAllScriptPermissions = viewModel::grantAllScriptPermissions,
+                                        onRevokeAllScriptPermissions = viewModel::revokeAllScriptPermissions,
+                                        onExportAllScriptsBackupJson = viewModel::exportAllScriptsBackupJson,
+                                        onRestoreScriptsBackupJson = viewModel::restoreScriptsFromBackupJson,
+                                        onClearExtensionAuditLogs = viewModel::clearExtensionAuditLogs,
+                                        onClearDebugWorkflowResult = viewModel::clearDebugWorkflowResult
                                     )
                                 }
 
@@ -1113,6 +1134,18 @@ private fun AuthenticatedECourtsApp(
                 onOpenTool = { dest ->
                     viewModel.dismissWhatsNewV2()
                     viewModel.openDrawerDestination(dest)
+                }
+            )
+        }
+
+        uiState.pendingExtensionConfirmation?.let { pendingConfirm ->
+            ExtensionConfirmationDialog(
+                request = pendingConfirm,
+                onApprove = { edited ->
+                    viewModel.respondToPendingConfirmation(approved = true, editedValue = edited)
+                },
+                onDecline = {
+                    viewModel.respondToPendingConfirmation(approved = false)
                 }
             )
         }

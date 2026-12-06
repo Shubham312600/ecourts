@@ -32,9 +32,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -48,15 +51,18 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -90,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.ActiveWorkflowStatus
 import com.example.data.AiMemoryCategory
 import com.example.data.AiMemoryItem
 import com.example.data.AiPersonaStyle
@@ -97,8 +104,14 @@ import com.example.data.AppCustomizationConfig
 import com.example.data.AppExtensionScript
 import com.example.data.DrawerDestination
 import com.example.data.DynamicUiButtonPlacement
+import com.example.data.EXTENSION_ENGINE_API_VERSION
+import com.example.data.EXTENSION_SCHEMA_VERSION_CURRENT
+import com.example.data.ExtensionAuditEntry
+import com.example.data.ExtensionPermission
+import com.example.data.ExtensionValidationResult
 import com.example.data.InjectedUiButton
 import com.example.data.LiveDebugTelemetry
+import com.example.data.PendingExtensionConfirmation
 import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptActionStep
 import com.example.data.ScriptActionType
@@ -106,6 +119,10 @@ import com.example.data.ScriptExecutionLog
 import com.example.data.ScriptTriggerEvent
 import com.example.data.parseAppExtensionScriptJson
 import com.example.data.toJsonObject
+import com.example.data.validateExtensionJson
+import com.example.extensions.engine.ExtensionEvent
+import com.example.extensions.engine.RegisteredEventListenerInfo
+import com.example.extensions.engine.WorkflowExecutionResult
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CyanHighlight
 import com.example.ui.theme.DeepJudicialNavy
@@ -1139,19 +1156,49 @@ fun AppScriptsStudioContent(
     onClearLogs: () -> Unit,
     onNotify: (String) -> Unit,
     screenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot(),
-    onInspectLiveScreen: () -> Unit = {}
+    onInspectLiveScreen: () -> Unit = {},
+    auditLogs: List<ExtensionAuditEntry> = emptyList(),
+    activeWorkflows: List<ActiveWorkflowStatus> = emptyList(),
+    lastDebugResult: WorkflowExecutionResult? = null,
+    registeredListeners: List<RegisteredEventListenerInfo> = emptyList(),
+    recentEvents: List<ExtensionEvent> = emptyList(),
+    onValidateScriptJson: (String) -> ExtensionValidationResult = { raw ->
+        validateExtensionJson(raw, scripts.map { it.id }.toSet())
+    },
+    onImportScriptJsonWithPermissions: (String, Set<ExtensionPermission>?) -> Unit = { raw, _ ->
+        onImportScriptJson(raw)
+    },
+    onRunScriptDebug: (String) -> Unit = onRunScriptNow,
+    onCancelWorkflow: (String?) -> Unit = {},
+    onTogglePermission: (String, ExtensionPermission, Boolean) -> Unit = { _, _, _ -> },
+    onGrantAllPermissions: (String) -> Unit = {},
+    onRevokeAllPermissions: (String) -> Unit = {},
+    onExportBackupJson: () -> String = { "{}" },
+    onRestoreBackupJson: (String) -> Unit = {},
+    onClearAuditLogs: () -> Unit = {},
+    onClearDebugResult: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val ecColors = LocalECourtsColors.current
-    var activeTab by remember { mutableStateOf(0) } // 0 = Installed Scripts, 1 = Execution Logs
+    var activeTab by remember { mutableStateOf(0) } // 0 = Extensions, 1 = Logs & Audit, 2 = Dev Tools
+    var logSubTab by remember { mutableStateOf(0) } // 0 = Execution Logs, 1 = Security Audit
     var aiGoalInput by remember { mutableStateOf("") }
     var editingScript by remember { mutableStateOf<AppExtensionScript?>(null) }
+    var permissionScriptId by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showImportJsonDialog by remember { mutableStateOf(false) }
     var showScreenInspectorDialog by remember { mutableStateOf(false) }
+    var showRestoreBackupDialog by remember { mutableStateOf(false) }
     var importJsonText by remember { mutableStateOf("") }
+    var importSelectedPermissions by remember { mutableStateOf<Set<ExtensionPermission>>(emptySet()) }
+    var lastValidatedJson by remember { mutableStateOf("") }
+    var restoreBackupText by remember { mutableStateOf("") }
 
-    val timeFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("dd MMM, hh:mm:ss a", Locale.getDefault()) }
+    val installedIds = remember(scripts) { scripts.map { it.id }.toSet() }
+    val permissionScript = remember(scripts, permissionScriptId) {
+        scripts.firstOrNull { it.id == permissionScriptId }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1195,14 +1242,32 @@ fun AppScriptsStudioContent(
                                 )
                             }
                             Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Scripts & Extensions",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = PureWhite
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = CyanHighlight.copy(alpha = 0.22f),
+                                        border = BorderStroke(0.8.dp, CyanHighlight.copy(alpha = 0.7f))
+                                    ) {
+                                        Text(
+                                            text = "v$EXTENSION_ENGINE_API_VERSION",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = CyanHighlight,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "App Scripts & Extensions",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = PureWhite
-                                )
-                                Text(
-                                    text = "${scripts.count { it.enabled }}/${scripts.size} active • ${scripts.sumOf { it.runCount }} total runs",
+                                    text = "${scripts.count { it.enabled }}/${scripts.size} active • ${scripts.sumOf { it.runCount }} runs • Schema v$EXTENSION_SCHEMA_VERSION_CURRENT",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = CyanHighlight
                                 )
@@ -1218,68 +1283,102 @@ fun AppScriptsStudioContent(
                         )
                     }
                     Text(
-                        text = "Like Chrome Extensions for eCourts AI: hook any in-app event (App Launch, Case Saved, Cause List, AI Prompt, or 1-Tap Quick Chips) to trigger custom AI tasks, reminders, or app controls.",
+                        text = "Modular event-driven automation platform with granular capability permissions, on-device ML Kit document OCR, workflow debugger, and v1/v2 JSON compatibility.",
                         style = MaterialTheme.typography.bodySmall,
                         color = PureWhite.copy(alpha = 0.85f)
                     )
 
-                    // Segment Switcher: Extensions vs Execution Logs
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    // Live Running Workflow Banner
+                    if (activeWorkflows.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (activeTab == 0) CyanHighlight else PureWhite.copy(alpha = 0.12f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { activeTab = 0 }
+                            color = Color(0xFF0E3568),
+                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.8f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    Icons.Filled.Extension,
-                                    contentDescription = null,
-                                    tint = if (activeTab == 0) DeepJudicialNavy else PureWhite,
-                                    modifier = Modifier.size(16.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = CyanHighlight
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Extensions (${scripts.size})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (activeTab == 0) DeepJudicialNavy else PureWhite
-                                )
+                                val topRun = activeWorkflows.first()
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Running: ${topRun.scriptName} (${activeWorkflows.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Step ${topRun.currentStepIndex}/${topRun.totalSteps.coerceAtLeast(1)}: ${topRun.currentActionLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CyanHighlight,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onCancelWorkflow(topRun.runId) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Cancel,
+                                        contentDescription = "Cancel workflow",
+                                        tint = Color(0xFFFF8A80),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Cancel", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (activeTab == 1) CyanHighlight else PureWhite.copy(alpha = 0.12f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { activeTab = 1 }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                    }
+
+                    // 3-Segment Switcher: Extensions | Logs & Audit | Dev Tools
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            Triple(0, "Extensions (${scripts.size})", Icons.Filled.Extension),
+                            Triple(1, "Logs (${logs.size})", Icons.Filled.History),
+                            Triple(2, "Dev Tools", Icons.Filled.BugReport)
+                        ).forEach { (idx, label, icon) ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (activeTab == idx) CyanHighlight else PureWhite.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeTab = idx }
                             ) {
-                                Icon(
-                                    Icons.Filled.History,
-                                    contentDescription = null,
-                                    tint = if (activeTab == 1) DeepJudicialNavy else PureWhite,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Logs (${logs.size})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (activeTab == 1) DeepJudicialNavy else PureWhite
-                                )
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        icon,
+                                        contentDescription = null,
+                                        tint = if (activeTab == idx) DeepJudicialNavy else PureWhite,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (activeTab == idx) DeepJudicialNavy else PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -1379,6 +1478,8 @@ fun AppScriptsStudioContent(
                             OutlinedButton(
                                 onClick = {
                                     importJsonText = ""
+                                    importSelectedPermissions = emptySet()
+                                    lastValidatedJson = ""
                                     showImportJsonDialog = true
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -1417,6 +1518,10 @@ fun AppScriptsStudioContent(
 
             // Installed Scripts List
             items(scripts, key = { it.id }) { script ->
+                val missingPerms = remember(script) { script.missingPermissions() }
+                val missingDeps = remember(script, installedIds) {
+                    script.dependencies.filterNot { it in installedIds }
+                }
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1438,7 +1543,8 @@ fun AppScriptsStudioContent(
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState())
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
@@ -1451,6 +1557,32 @@ fun AppScriptsStudioContent(
                                             color = RoyalBlue,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = CyanHighlight.copy(alpha = 0.15f)
+                                    ) {
+                                        Text(
+                                            text = "v${script.schemaVersion}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    if (script.configuration.priority != 50) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = EmeraldGrant.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = "P${script.configuration.priority}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = EmeraldGrant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     }
                                     if (script.isBuiltIn) {
                                         Surface(
@@ -1487,6 +1619,48 @@ fun AppScriptsStudioContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 17.sp
                         )
+
+                        // Missing Permissions Warning Banner
+                        if (missingPerms.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFFFF3CD),
+                                border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { permissionScriptId = script.id }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.WarningAmber,
+                                        contentDescription = null,
+                                        tint = Color(0xFF8A5A00),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "${missingPerms.size} permission(s) not granted: ${missingPerms.joinToString { it.label }}. Tap to review.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF6B4500),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Missing Dependencies Warning
+                        if (missingDeps.isNotEmpty()) {
+                            Text(
+                                text = "Missing dependencies: ${missingDeps.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ErrorRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
 
                         // Action Pipeline Steps Preview
                         if (script.actions.isNotEmpty()) {
@@ -1532,6 +1706,7 @@ fun AppScriptsStudioContent(
                             Text(
                                 text = buildString {
                                     append("Runs: ${script.runCount}")
+                                    append(" • Perms: ${script.grantedPermissions.size}/${script.requiredPermissions().size}")
                                     script.lastRunAtMillis?.let {
                                         append(" • Last: ${timeFmt.format(Date(it))}")
                                     }
@@ -1560,9 +1735,23 @@ fun AppScriptsStudioContent(
                             ) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Run Now", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text("Run", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                                IconButton(
+                                    onClick = { onRunScriptDebug(script.id) },
+                                    enabled = scriptsEngineEnabled
+                                ) {
+                                    Icon(Icons.Filled.BugReport, contentDescription = "Debug Workflow", tint = EmeraldGrant, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { permissionScriptId = script.id }) {
+                                    Icon(
+                                        Icons.Filled.Security,
+                                        contentDescription = "Manage Permissions",
+                                        tint = if (missingPerms.isNotEmpty()) BurnishedGold else RoyalBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 IconButton(onClick = { editingScript = script }) {
                                     Icon(Icons.Filled.Edit, contentDescription = "Edit Script", tint = RoyalBlue, modifier = Modifier.size(18.dp))
                                 }
@@ -1575,7 +1764,7 @@ fun AppScriptsStudioContent(
                                                 script.toJsonObject().toString(2)
                                             )
                                         )
-                                        onNotify("Copied script JSON to clipboard.")
+                                        onNotify("Copied script JSON (schema v${script.schemaVersion}) to clipboard.")
                                     }
                                 ) {
                                     Icon(Icons.Filled.ContentCopy, contentDescription = "Copy JSON", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -1588,90 +1777,407 @@ fun AppScriptsStudioContent(
                     }
                 }
             }
-        } else {
-            // EXECUTION LOGS TAB
-            if (logs.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+        } else if (activeTab == 1) {
+            // EXECUTION LOGS & SECURITY AUDIT TAB
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MemoryFilterChip(
+                            label = "Executions (${logs.size})",
+                            selected = logSubTab == 0,
+                            onClick = { logSubTab = 0 }
+                        )
+                        MemoryFilterChip(
+                            label = "Security Audit (${auditLogs.size})",
+                            selected = logSubTab == 1,
+                            onClick = { logSubTab = 1 }
+                        )
+                    }
+                    TextButton(
+                        onClick = { if (logSubTab == 0) onClearLogs() else onClearAuditLogs() }
                     ) {
-                        TextButton(onClick = onClearLogs) {
-                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Clear Logs", color = ErrorRed)
-                        }
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = ErrorRed, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Clear", color = ErrorRed, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
 
-            if (logs.isEmpty()) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, ecColors.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
+            if (logSubTab == 0) {
+                if (logs.isEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, ecColors.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.History,
+                                    contentDescription = null,
+                                    tint = RoyalBlue.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text("No script executions yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Tap 'Run' or the Debug icon on any extension, or trigger an app event.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(logs, key = { it.id }) { log ->
+                        var expanded by remember(log.id) { mutableStateOf(false) }
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, ecColors.cardBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .clickable { if (log.stepRecords.isNotEmpty()) expanded = !expanded }
                         ) {
-                            Icon(
-                                Icons.Filled.History,
-                                contentDescription = null,
-                                tint = RoyalBlue.copy(alpha = 0.6f),
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text("No script executions yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "Tap 'Run Now' on any extension or trigger an event like saving a case or syncing a Cause List.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (log.success) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = if (log.success) SuccessGreen else ErrorRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "${log.scriptName} • ${log.triggerLabel}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = log.summary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(timeFmt.format(Date(log.timestampMillis)))
+                                                if (log.durationMs > 0L) append(" • ${log.durationMs}ms")
+                                                if (log.stepRecords.isNotEmpty()) {
+                                                    append(" • ${log.stepRecords.size} step(s)")
+                                                    append(if (expanded) " ▲" else " ▼")
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                        )
+                                    }
+                                }
+                                if (expanded && log.stepRecords.isNotEmpty()) {
+                                    HorizontalDivider(color = ecColors.cardBorderSoft)
+                                    log.stepRecords.forEach { rec ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "#${rec.stepIndex + 1} ${rec.actionType} [${rec.status}] (${rec.durationMs}ms)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = when (rec.status) {
+                                                        "OK" -> SuccessGreen
+                                                        "SKIPPED" -> BurnishedGold
+                                                        else -> ErrorRed
+                                                    }
+                                                )
+                                                if (rec.outputSummary.isNotBlank()) {
+                                                    Text(
+                                                        text = rec.outputSummary,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (!rec.errorDetail.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "Error: ${rec.errorDetail}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = ErrorRed
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             } else {
-                items(logs, key = { it.id }) { log ->
-                    Card(
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, ecColors.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Security Audit Log
+                if (auditLogs.isEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, ecColors.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = if (log.success) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
-                                contentDescription = null,
-                                tint = if (log.success) SuccessGreen else ErrorRed,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Filled.Security, contentDescription = null, tint = RoyalBlue.copy(alpha = 0.6f), modifier = Modifier.size(36.dp))
+                                Text("No security audit events yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = "${log.scriptName} • ${log.triggerLabel}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = log.summary,
+                                    text = "Permission grants, revocations, OCR runs, input writes, and blocked actions are recorded here.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                        }
+                    }
+                } else {
+                    items(auditLogs, key = { it.id }) { entry ->
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, if (entry.allowed) ecColors.cardBorder else ErrorRed.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${entry.category} • ${entry.action}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (entry.allowed) RoyalBlue else ErrorRed
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (entry.allowed) SuccessGreen.copy(alpha = 0.14f) else ErrorRed.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = if (entry.allowed) "ALLOWED" else "BLOCKED",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (entry.allowed) SuccessGreen else ErrorRed,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = timeFmt.format(Date(log.timestampMillis)),
+                                    text = "${entry.scriptName}: ${entry.detail}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = timeFmt.format(Date(entry.timestampMillis)),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                                 )
                             }
                         }
+                    }
+                }
+            }
+        } else {
+            // DEV TOOLS TAB: Backup/Restore, Event Listener Inspector, Recent Events, Safety Boundaries
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Backup & Restore All Extensions",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Export all ${scripts.size} installed extensions (v2 JSON bundle) or restore a previously saved backup.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val bundle = onExportBackupJson()
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("eCourts Extensions Backup", bundle))
+                                    onNotify("Copied backup JSON (${scripts.size} extensions) to clipboard.")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy Backup", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    restoreBackupText = ""
+                                    showRestoreBackupDialog = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Restore JSON", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Event Listener Inspector
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Registered Event Listeners (${registeredListeners.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (registeredListeners.isEmpty()) {
+                            Text(
+                                text = "No enabled extensions are currently listening to lifecycle events.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            registeredListeners.forEach { listener ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ecColors.iceSurface.copy(alpha = 0.65f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                        Text(
+                                            text = "${listener.trigger.name} • P${listener.priority} → ${listener.scriptName}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = RoyalBlue
+                                        )
+                                        if (listener.conditionExpression.isNotBlank()) {
+                                            Text(
+                                                text = "Filter: ${listener.conditionExpression}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recent Observed Events
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Recent Observed App Events (${recentEvents.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (recentEvents.isEmpty()) {
+                            Text(
+                                text = "Events will appear here as you switch tabs, search cases, load cause lists, or interact with AI.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            recentEvents.take(15).forEach { ev ->
+                                Text(
+                                    text = "• ${ev.type.name} (${timeFmt.format(Date(ev.timestampMillis))})",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Local OCR & Safety Boundaries Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Engine 2.0 Runtime & Safety Policies",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "• API Version: $EXTENSION_ENGINE_API_VERSION (Schema v$EXTENSION_SCHEMA_VERSION_CURRENT, v1 auto-migrated)\n• Local On-Device OCR: Google ML Kit Latin Text Recognition (authorized attached documents only)\n• Security Guard: Official eCourts CAPTCHA images & CAPTCHA inputs are strictly blocked from OCR and automated input writes to preserve human verification.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 18.sp
+                        )
                     }
                 }
             }
@@ -1693,20 +2199,173 @@ fun AppScriptsStudioContent(
         )
     }
 
+    // Upgraded Import JSON Dialog with live schema validator + permission review
     if (showImportJsonDialog) {
+        val validation = remember(importJsonText, scripts) {
+            if (importJsonText.isBlank()) null else onValidateScriptJson(importJsonText)
+        }
+        if (validation != null && validation.isValid && importJsonText != lastValidatedJson) {
+            lastValidatedJson = importJsonText
+            importSelectedPermissions = validation.parsedScript?.grantedPermissions.orEmpty()
+        }
         AlertDialog(
             onDismissRequest = { showImportJsonDialog = false },
-            title = { Text("Import App Script JSON", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("Import & Validate Extension JSON", fontWeight = FontWeight.ExtraBold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "Paste an eCourts AI extension script JSON object below to install it.",
+                        text = "Supports Engine 2.0 (v2) and legacy v1 JSON scripts. Validation and permission review run before installation.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = importJsonText,
                         onValueChange = { importJsonText = it },
-                        placeholder = { Text("{\"name\": \"...\", \"trigger\": \"MANUAL_QUICK_BUTTON\", \"actions\": [...]}") },
+                        placeholder = { Text("{\"schemaVersion\": 2, \"name\": \"...\", \"trigger\": \"MANUAL_QUICK_BUTTON\", \"actions\": [...]}") },
+                        minLines = 5,
+                        maxLines = 10,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (validation != null) {
+                        if (validation.errors.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ErrorRed.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Validation Errors", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = ErrorRed)
+                                    validation.errors.forEach { err ->
+                                        Text("• $err", style = MaterialTheme.typography.labelSmall, color = ErrorRed)
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SuccessGreen.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Valid JSON (schema v${validation.detectedSchemaVersion} → v$EXTENSION_SCHEMA_VERSION_CURRENT) • ${validation.parsedScript?.name.orEmpty()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
+                        if (validation.warnings.isNotEmpty()) {
+                            validation.warnings.forEach { warn ->
+                                Text("⚠ $warn", style = MaterialTheme.typography.labelSmall, color = BurnishedGold)
+                            }
+                        }
+                        if (validation.isValid && validation.requiredPermissions.isNotEmpty()) {
+                            Text(
+                                text = "Review & Grant Permissions:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            validation.requiredPermissions.forEach { perm ->
+                                val checked = perm in importSelectedPermissions
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            importSelectedPermissions = if (checked) {
+                                                importSelectedPermissions - perm
+                                            } else {
+                                                importSelectedPermissions + perm
+                                            }
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            importSelectedPermissions = if (isChecked) {
+                                                importSelectedPermissions + perm
+                                            } else {
+                                                importSelectedPermissions - perm
+                                            }
+                                        }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (perm.isSensitive) "${perm.label} (Sensitive)" else perm.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (perm.isSensitive) BurnishedGold else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = perm.description,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onImportScriptJsonWithPermissions(importJsonText, importSelectedPermissions)
+                        showImportJsonDialog = false
+                    },
+                    enabled = validation?.isValid == true
+                ) {
+                    Text("Install Script")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportJsonDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Per-Script Permission Manager Dialog
+    if (permissionScript != null) {
+        ExtensionPermissionsDialog(
+            script = permissionScript,
+            onDismiss = { permissionScriptId = null },
+            onTogglePermission = { perm, granted ->
+                onTogglePermission(permissionScript.id, perm, granted)
+            },
+            onGrantAll = { onGrantAllPermissions(permissionScript.id) },
+            onRevokeAll = { onRevokeAllPermissions(permissionScript.id) }
+        )
+    }
+
+    // Workflow Debugger Dialog
+    if (lastDebugResult != null) {
+        WorkflowDebuggerDialog(
+            result = lastDebugResult,
+            onDismiss = onClearDebugResult
+        )
+    }
+
+    // Restore Extensions Backup Dialog
+    if (showRestoreBackupDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestoreBackupDialog = false },
+            title = { Text("Restore Extensions Backup", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste an exported eCourts Extensions Backup JSON bundle (or JSON array of scripts) below.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = restoreBackupText,
+                        onValueChange = { restoreBackupText = it },
                         minLines = 6,
                         maxLines = 12,
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -1717,16 +2376,16 @@ fun AppScriptsStudioContent(
             confirmButton = {
                 Button(
                     onClick = {
-                        onImportScriptJson(importJsonText)
-                        showImportJsonDialog = false
+                        onRestoreBackupJson(restoreBackupText)
+                        showRestoreBackupDialog = false
                     },
-                    enabled = importJsonText.isNotBlank()
+                    enabled = restoreBackupText.isNotBlank()
                 ) {
-                    Text("Install Script")
+                    Text("Restore")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showImportJsonDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showRestoreBackupDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -1783,6 +2442,223 @@ fun AppScriptsStudioContent(
             }
         )
     }
+}
+
+@Composable
+private fun ExtensionPermissionsDialog(
+    script: AppExtensionScript,
+    onDismiss: () -> Unit,
+    onTogglePermission: (ExtensionPermission, Boolean) -> Unit,
+    onGrantAll: () -> Unit,
+    onRevokeAll: () -> Unit
+) {
+    val required = remember(script) { script.requiredPermissions() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("Extension Permissions", fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = script.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (required.isEmpty()) {
+                    Text("This extension requires no special capabilities.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    required.forEach { perm ->
+                        val isGranted = perm in script.grantedPermissions
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = if (perm.isSensitive) "${perm.label} (Sensitive)" else perm.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (perm.isSensitive) BurnishedGold else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = perm.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = isGranted,
+                                onCheckedChange = { onTogglePermission(perm, it) }
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onGrantAll,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Grant All", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onRevokeAll,
+                            border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Revoke All", color = ErrorRed, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}
+
+@Composable
+private fun WorkflowDebuggerDialog(
+    result: WorkflowExecutionResult,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("Workflow Debugger", fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "${result.scriptName} • ${if (result.success) "SUCCESS" else if (result.cancelled) "CANCELLED" else "FAILED"} (${result.durationMs}ms)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (result.success) SuccessGreen else ErrorRed,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(text = result.summary, style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                Text("Step-by-Step Execution (${result.stepRecords.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                result.stepRecords.forEach { rec ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = LocalECourtsColors.current.iceSurface.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "#${rec.stepIndex + 1} ${rec.actionType} • ${rec.status} • ${rec.durationMs}ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = when (rec.status) {
+                                    "OK" -> SuccessGreen
+                                    "SKIPPED" -> BurnishedGold
+                                    else -> ErrorRed
+                                }
+                            )
+                            if (rec.outputSummary.isNotBlank()) {
+                                Text(
+                                    text = rec.outputSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (!rec.errorDetail.isNullOrBlank()) {
+                                Text(
+                                    text = "Error: ${rec.errorDetail}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ErrorRed
+                                )
+                            }
+                        }
+                    }
+                }
+                if (result.finalVariables.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Captured Variables", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    result.finalVariables.entries
+                        .filter { it.key in setOf("ocr_result", "ocr_confidence", "screen_selected", "screen_cnrs", "screen_cases", "last_error", "image_handle") }
+                        .forEach { (k, v) ->
+                            if (v.isNotBlank()) {
+                                Text(
+                                    text = "$k = ${v.take(140)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+                                )
+                            }
+                        }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+fun ExtensionConfirmationDialog(
+    request: PendingExtensionConfirmation,
+    onApprove: (String) -> Unit,
+    onDecline: () -> Unit
+) {
+    var editedText by remember(request.requestId) { mutableStateOf(request.editableValue) }
+    AlertDialog(
+        onDismissRequest = onDecline,
+        title = {
+            Column {
+                Text(request.title, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "Requested by extension: ${request.scriptName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RoyalBlue
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text = request.message, style = MaterialTheme.typography.bodySmall)
+                if (request.allowEditing) {
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = { editedText = it },
+                        label = { Text(request.targetInputLabel ?: "Suggested Value") },
+                        singleLine = false,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApprove(editedText) },
+                colors = ButtonDefaults.buttonColors(containerColor = DeepJudicialNavy, contentColor = PureWhite)
+            ) {
+                Text("Approve", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDecline) {
+                Text("Decline")
+            }
+        }
+    )
 }
 
 @Composable
@@ -2067,7 +2943,7 @@ private fun ScriptEditorDialog(
                         }
 
                         Text(
-                            text = "Variables: {{today}}, {{court}}, {{screen_name}}, {{screen_selected}}, {{screen_cnrs}}, {{screen_cases}}, {{screen_dates}}, {{saved_count}}",
+                            text = "Variables: {{today}}, {{court}}, {{screen_name}}, {{screen_selected}}, {{screen_cnrs}}, {{screen_cases}}, {{screen_dates}}, {{ocr_result}}, {{ocr_confidence}}, {{saved_count}}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2085,6 +2961,7 @@ private fun ScriptEditorDialog(
                         ) {
                             listOf(
                                 "Read CNRs" to "let cnrs = screen.select(\"CNR_NUMBERS\")\n",
+                                "Local OCR" to "let text = ocr.recognize(\"LATEST_ATTACHMENT\")\nclipboard.copy(text)\nui.toast(\"OCR: \" + text)\n",
                                 "Add UI Button" to "ui.addButton(\"Quick Scan\", \"FLOATING_DOCK\", \"let c = screen.select(\\\"CASE_NUMBERS\\\"); ui.toast(c)\")\n",
                                 "If Match" to "if (contains(screen.read(), \"Bail\")) {\n  ui.toast(\"Bail case detected on screen!\")\n}\n",
                                 "Ask AI" to "ai.ask(\"Analyze these screen items: \" + screen.select(\"CASE_NUMBERS\"))\n"
@@ -2108,7 +2985,7 @@ private fun ScriptEditorDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "Supported commands: let x = screen.select(\"CNR_NUMBERS\"|\"CASE_NUMBERS\"|\"NEXT_DATES\"|\"PARTIES\"|\"REGEX:...\"), screen.read(), screen.count(...), if (contains(a, b)) { ... }, ui.addButton(label, placement, code), ui.toast(msg), ai.ask(prompt), nav.go(tab), memory.save(k, v), reminder.add(title, date, time), setting.set(key, true/false)",
+                            text = "Supported commands: let x = screen.select(...), screen.read(), screen.count(...), ocr.recognize(\"LATEST_ATTACHMENT\"), ocr.confidence(), clipboard.copy(text), log(msg), if (contains(a, b)) { ... }, ui.addButton(label, placement, code), ui.toast(msg), ai.ask(prompt), nav.go(tab), memory.save(k, v), reminder.add(title, date, time), setting.set(key, true/false)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2150,19 +3027,19 @@ private fun ScriptEditorDialog(
                                     jsonError = err.localizedMessage ?: "Invalid JSON"
                                 }
                             } else {
+                                val base = initial ?: AppExtensionScript(
+                                    id = UUID.randomUUID().toString(),
+                                    name = name.trim().ifBlank { "Custom App Script" },
+                                    description = description.trim().ifBlank { "Custom automation extension." }
+                                )
                                 onSave(
-                                    AppExtensionScript(
-                                        id = initial?.id ?: UUID.randomUUID().toString(),
+                                    base.copy(
                                         name = name.trim().ifBlank { "Custom App Script" },
                                         description = description.trim().ifBlank { "Custom automation extension." },
                                         trigger = trigger,
                                         conditionExpression = conditionExpression.trim(),
                                         customCode = customCode.trim(),
-                                        actions = steps.toList(),
-                                        enabled = initial?.enabled ?: true,
-                                        isBuiltIn = initial?.isBuiltIn ?: false,
-                                        runCount = initial?.runCount ?: 0,
-                                        lastRunAtMillis = initial?.lastRunAtMillis
+                                        actions = steps.toList()
                                     )
                                 )
                             }

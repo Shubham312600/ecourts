@@ -95,8 +95,110 @@ data class AppCustomizationConfig(
     val appScriptsEngineEnabled: Boolean = true
 )
 
+const val EXTENSION_ENGINE_API_VERSION = "2.0"
+const val EXTENSION_SCHEMA_VERSION_CURRENT = 2
+
+/**
+ * Granular capability permissions for eCourts AI Scripts & Extensions Engine 2.0.
+ * Extensions must only request the capabilities they actually use; users can grant or revoke individually.
+ */
+enum class ExtensionPermission(
+    val label: String,
+    val description: String,
+    val isSensitive: Boolean = false
+) {
+    SCREEN_READ(
+        label = "Read Active Screen",
+        description = "Read visible text, case numbers, dates, and tab metadata inside eCourts AI."
+    ),
+    IMAGE_READ(
+        label = "Read App Images",
+        description = "Access authorized user-attached document images (never CAPTCHA images or other apps).",
+        isSensitive = true
+    ),
+    OCR_PROCESS(
+        label = "On-Device OCR",
+        description = "Run local ML Kit text recognition on authorized app-owned document images.",
+        isSensitive = true
+    ),
+    APP_INPUT_WRITE(
+        label = "Populate App Inputs",
+        description = "Suggest or populate non-CAPTCHA search/prompt fields with explicit user confirmation.",
+        isSensitive = true
+    ),
+    NOTIFICATION_DISPLAY(
+        label = "Display Alerts & UI",
+        description = "Show in-app snackbars, confirmation prompts, and custom UI shortcut buttons."
+    ),
+    CASE_DATA_READ(
+        label = "Read Case & Cause List Data",
+        description = "Read saved case summaries, hearing dates, and loaded cause list counts."
+    ),
+    REMINDER_CREATE(
+        label = "Create Reminders",
+        description = "Schedule court hearing or preparation reminders inside the app."
+    ),
+    AI_REQUEST(
+        label = "Run Gemini AI Tasks",
+        description = "Dispatch prompts or append custom instructions to the in-app Gemini Brain."
+    ),
+    NETWORK_STATUS_READ(
+        label = "Read Network Status",
+        description = "Observe online/offline connectivity state inside eCourts AI."
+    )
+}
+
+/**
+ * Execution & reliability tuning parameters for v2 extension workflows.
+ */
+data class ExtensionConfiguration(
+    val timeoutMs: Long = 15_000L,
+    val maxRetries: Int = 0,
+    val retryDelayMs: Long = 500L,
+    val debounceMs: Long = 350L,
+    val priority: Int = 50,
+    val customSettings: Map<String, String> = emptyMap()
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("timeoutMs", timeoutMs.coerceIn(1_000L, 120_000L))
+        put("maxRetries", maxRetries.coerceIn(0, 5))
+        put("retryDelayMs", retryDelayMs.coerceIn(100L, 10_000L))
+        put("debounceMs", debounceMs.coerceIn(0L, 10_000L))
+        put("priority", priority.coerceIn(0, 100))
+        if (customSettings.isNotEmpty()) {
+            val cs = JSONObject()
+            customSettings.forEach { (k, v) -> cs.put(k, v) }
+            put("customSettings", cs)
+        }
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JSONObject?): ExtensionConfiguration {
+            if (obj == null) return ExtensionConfiguration()
+            val customMap = linkedMapOf<String, String>()
+            val cs = obj.optJSONObject("customSettings")
+            if (cs != null) {
+                val keys = cs.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    customMap[k] = cs.optString(k)
+                }
+            }
+            return ExtensionConfiguration(
+                timeoutMs = obj.optLong("timeoutMs", 15_000L).coerceIn(1_000L, 120_000L),
+                maxRetries = obj.optInt("maxRetries", 0).coerceIn(0, 5),
+                retryDelayMs = obj.optLong("retryDelayMs", 500L).coerceIn(100L, 10_000L),
+                debounceMs = obj.optLong("debounceMs", 350L).coerceIn(0L, 10_000L),
+                priority = obj.optInt("priority", 50).coerceIn(0, 100),
+                customSettings = customMap
+            )
+        }
+    }
+}
+
 /**
  * Events inside eCourts AI that can trigger Chrome-extension-style App Scripts automatically.
+ * Preserves all v1 enum identifiers for strict backward compatibility while adding v2 lifecycle events.
  */
 enum class ScriptTriggerEvent(val label: String, val badge: String, val description: String) {
     MANUAL_QUICK_BUTTON(
@@ -114,25 +216,50 @@ enum class ScriptTriggerEvent(val label: String, val badge: String, val descript
         badge = "Tab Switch",
         description = "Triggers whenever you switch between AI, Case Status, Cause List, and My Cases."
     ),
+    ON_TAB_CHANGED(
+        label = "On Tab Changed (v2)",
+        badge = "Tab Changed",
+        description = "Fires reliably whenever the active bottom navigation tab changes."
+    ),
     ON_BEFORE_AI_PROMPT(
         label = "Before AI Prompt",
         badge = "Prompt Hook",
         description = "Injects custom instructions or rules into Gemini Brain before answering."
+    ),
+    ON_AI_PROMPT(
+        label = "On AI Prompt (v2)",
+        badge = "AI Prompt",
+        description = "Fires whenever a prompt is submitted to the in-app Gemini assistant."
     ),
     ON_AFTER_AI_RESPONSE(
         label = "After AI Reply",
         badge = "Post-AI Hook",
         description = "Triggers follow-up actions automatically after Gemini finishes replying."
     ),
+    ON_AI_RESPONSE(
+        label = "On AI Response (v2)",
+        badge = "AI Response",
+        description = "Fires when a Gemini AI response completes."
+    ),
     ON_CASE_SAVED(
         label = "When Case Saved",
         badge = "Case Saved",
         description = "Fires automatically whenever a new case is added to My Cases."
     ),
+    ON_CASE_UPDATED(
+        label = "When Case Updated",
+        badge = "Case Updated",
+        description = "Fires automatically when an existing saved case is updated."
+    ),
     ON_CAUSE_LIST_LOADED(
         label = "When Cause List Loads",
         badge = "Cause List",
         description = "Fires immediately after live eCourts Cause List entries finish syncing."
+    ),
+    ON_CAUSE_LIST_REFRESHED(
+        label = "When Cause List Refreshes",
+        badge = "List Refresh",
+        description = "Fires whenever an already-loaded Cause List is refreshed with updated entries."
     ),
     ON_CIVIL_CRIMINAL_SWITCH(
         label = "On Civil / Criminal Switch",
@@ -144,16 +271,67 @@ enum class ScriptTriggerEvent(val label: String, val badge: String, val descript
         badge = "Screen Watch",
         description = "Reads the active screen view automatically whenever content or tabs change."
     ),
+    ON_SCREEN_CHANGED(
+        label = "On Screen Changed (v2)",
+        badge = "Screen Changed",
+        description = "Fires whenever the active screen, drawer tool, or case history view changes."
+    ),
     ON_TEXT_MATCH_ON_SCREEN(
         label = "When Screen Text Matches",
         badge = "Screen Match",
         description = "Auto-triggers whenever the live screen contains your condition keyword or pattern."
     ),
+    ON_CAPTCHA_LOADED(
+        label = "On CAPTCHA Ready (Lifecycle)",
+        badge = "CAPTCHA Ready",
+        description = "Notifies extensions that a portal CAPTCHA is ready for manual human entry (image/text protected)."
+    ),
+    ON_CAPTCHA_REFRESHED(
+        label = "On CAPTCHA Refreshed (Lifecycle)",
+        badge = "CAPTCHA Refresh",
+        description = "Notifies extensions that the portal CAPTCHA was refreshed for manual human entry."
+    ),
+    ON_SEARCH_STARTED(
+        label = "On Search Started",
+        badge = "Search Start",
+        description = "Fires when a live Case Status or Cause List search begins."
+    ),
+    ON_SEARCH_COMPLETED(
+        label = "On Search Completed",
+        badge = "Search Done",
+        description = "Fires when a live Case Status or Cause List search returns results."
+    ),
+    ON_SEARCH_FAILED(
+        label = "On Search Failed",
+        badge = "Search Error",
+        description = "Fires when a live search fails due to network or portal errors."
+    ),
+    ON_INPUT_CHANGED(
+        label = "On Search Input Changed",
+        badge = "Input Watch",
+        description = "Fires (debounced) when non-CAPTCHA search query inputs change."
+    ),
+    ON_NETWORK_STATUS_CHANGED(
+        label = "On Network Status Changed",
+        badge = "Network Watch",
+        description = "Fires whenever device internet connectivity transitions between online and offline."
+    ),
     ON_TIMER_INTERVAL(
         label = "Auto-Run Interval",
         badge = "Auto Timer",
         description = "Runs automatically on a periodic schedule while the app is open."
-    )
+    );
+
+    /**
+     * Returns equivalent event aliases so both legacy v1 triggers and v2 triggers fire seamlessly.
+     */
+    fun equivalentTriggers(): Set<ScriptTriggerEvent> = when (this) {
+        ON_TAB_SWITCH, ON_TAB_CHANGED -> setOf(ON_TAB_SWITCH, ON_TAB_CHANGED)
+        ON_SCREEN_CHANGE, ON_SCREEN_CHANGED -> setOf(ON_SCREEN_CHANGE, ON_SCREEN_CHANGED)
+        ON_BEFORE_AI_PROMPT, ON_AI_PROMPT -> setOf(ON_BEFORE_AI_PROMPT, ON_AI_PROMPT)
+        ON_AFTER_AI_RESPONSE, ON_AI_RESPONSE -> setOf(ON_AFTER_AI_RESPONSE, ON_AI_RESPONSE)
+        else -> setOf(this)
+    }
 }
 
 /**
@@ -194,6 +372,7 @@ data class ScreenViewSnapshot(
 
 /**
  * Safe sandboxed actions that an App Extension Script can execute inside eCourts AI.
+ * Preserves all 12 v1 actions and adds 13 Engine 2.0 modular actions.
  */
 enum class ScriptActionType(
     val label: String,
@@ -201,9 +380,10 @@ enum class ScriptActionType(
     val param2Hint: String = "",
     val param3Hint: String = ""
 ) {
+    // --- Existing v1 Actions (100% preserved) ---
     RUN_AI_PROMPT(
         label = "Run Gemini AI Task",
-        param1Hint = "AI prompt template (supports {{today}}, {{court}}, {{screen_selected}}, {{screen_text}}, {{saved_count}})"
+        param1Hint = "AI prompt template (supports {{today}}, {{court}}, {{screen_selected}}, {{ocr_result}}, {{saved_count}})"
     ),
     RUN_CUSTOM_CODE(
         label = "Run Custom Script Code",
@@ -250,11 +430,79 @@ enum class ScriptActionType(
     ),
     SHOW_ALERT_BANNER(
         label = "Show In-App Alert",
-        param1Hint = "Message text (supports {{court}}, {{screen_selected}}, {{case_number}}, {{saved_count}})"
+        param1Hint = "Message text (supports {{court}}, {{screen_selected}}, {{ocr_result}}, {{case_number}}, {{saved_count}})"
     ),
     SUMMARIZE_CAUSE_LIST(
         label = "AI Summarize Cause List",
         param1Hint = "Optional focus instruction (e.g. 'Highlight criminal bail & evidence stages')"
+    ),
+
+    // --- New Engine 2.0 Modular Actions ---
+    READ_IMAGE(
+        label = "Read Attached Document Image",
+        param1Hint = "Source: LATEST_ATTACHMENT or ATTACHMENT_INDEX:0 (CAPTCHA images blocked)",
+        param2Hint = "Output variable prefix (default: image)"
+    ),
+    OCR_PREPROCESS_IMAGE(
+        label = "Preprocess Document Image",
+        param1Hint = "Preset: DOCUMENT_ENHANCE, GRAYSCALE_HIGH_CONTRAST, SCALE_2X, or DENOISE",
+        param2Hint = "Contrast factor (e.g. 1.35)",
+        param3Hint = "Scale factor (e.g. 1.5)"
+    ),
+    OCR_RECOGNIZE(
+        label = "Run Local ML Kit OCR",
+        param1Hint = "Source: LATEST_ATTACHMENT or PREPROCESSED (local on-device only)",
+        param2Hint = "Max attempts (1-3, default 1)",
+        param3Hint = "Output variable (default: ocr_result)"
+    ),
+    OCR_GET_RESULT(
+        label = "Get OCR Text Result",
+        param1Hint = "Filter: FULL_TEXT, FIRST_LINE, LINES_CONTAINING:<word>, or REGEX:<pattern>",
+        param2Hint = "Variable name (default: ocr_result)"
+    ),
+    OCR_GET_CONFIDENCE(
+        label = "Get OCR Confidence Metadata",
+        param1Hint = "Variable name (default: ocr_confidence)"
+    ),
+    WAIT_FOR_SCREEN_STATE(
+        label = "Wait for Screen State",
+        param1Hint = "Target screen or tab (e.g. AI, CASE_STATUS, CAUSE_LIST, MY_CASES)",
+        param2Hint = "Timeout ms (e.g. 3000)"
+    ),
+    OBSERVE_IMAGE_CHANGE(
+        label = "Check Attachment Image Change",
+        param1Hint = "Source: LATEST_ATTACHMENT",
+        param2Hint = "Variable name for image hash (default: image_hash)"
+    ),
+    SET_APP_INPUT(
+        label = "Set App Input (Confirmed)",
+        param1Hint = "Target: CASE_STATUS_QUERY, CAUSE_LIST_SEARCH, or LOCATOR_QUERY (CAPTCHA blocked)",
+        param2Hint = "Value template (e.g. {{screen_selected}} or {{ocr_result}})",
+        param3Hint = "Confirmation prompt message"
+    ),
+    SHOW_CONFIRMATION(
+        label = "Show User Confirmation",
+        param1Hint = "Confirmation title",
+        param2Hint = "Message / suggested value to review",
+        param3Hint = "Output variable for confirmed/edited text (default: confirmed_value)"
+    ),
+    COPY_RESULT(
+        label = "Copy Result to Clipboard",
+        param1Hint = "Text or variable template to copy (e.g. {{ocr_result}} or {{screen_selected}})",
+        param2Hint = "Clipboard label (default: eCourts Extension Result)"
+    ),
+    CANCEL_WORKFLOW(
+        label = "Cancel Workflow",
+        param1Hint = "Optional cancellation reason"
+    ),
+    LOG_EXECUTION(
+        label = "Write Audit Log Entry",
+        param1Hint = "Log message template (supports {{today}}, {{ocr_result}}, {{last_output}}, etc.)"
+    ),
+    HANDLE_ACTION_ERROR(
+        label = "Handle Previous Error",
+        param1Hint = "Fallback message or recovery action note (supports {{last_error}})",
+        param2Hint = "Mode: SHOW_BANNER, LOG_ONLY, or ABORT"
     )
 }
 
@@ -262,7 +510,10 @@ data class ScriptActionStep(
     val type: ScriptActionType,
     val param1: String = "",
     val param2: String = "",
-    val param3: String = ""
+    val param3: String = "",
+    val delayBeforeMs: Long = 0L,
+    val condition: String = "",
+    val continueOnError: Boolean = false
 )
 
 data class AppExtensionScript(
@@ -278,7 +529,34 @@ data class AppExtensionScript(
     val iconTag: String = "bolt",
     val runCount: Int = 0,
     val lastRunAtMillis: Long? = null,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    // Engine 2.0 versioned schema fields (all defaulted for 100% v1 backward compatibility)
+    val schemaVersion: Int = EXTENSION_SCHEMA_VERSION_CURRENT,
+    val permissions: Set<ExtensionPermission> = emptySet(),
+    val grantedPermissions: Set<ExtensionPermission> = emptySet(),
+    val configuration: ExtensionConfiguration = ExtensionConfiguration(),
+    val dependencies: List<String> = emptyList()
+) {
+    /**
+     * Effective permissions needed by this script (declared + inferred from its steps/code).
+     */
+    fun requiredPermissions(): Set<ExtensionPermission> =
+        permissions + inferRequiredPermissionsForScript(actions, customCode, trigger)
+
+    /**
+     * Permissions required by this extension that are not currently granted.
+     */
+    fun missingPermissions(): Set<ExtensionPermission> =
+        requiredPermissions() - grantedPermissions
+}
+
+data class ActionStepExecutionRecord(
+    val stepIndex: Int,
+    val actionType: String,
+    val status: String, // "OK", "SKIPPED", "DENIED", "FAILED", "CANCELLED"
+    val outputSummary: String,
+    val durationMs: Long,
+    val errorDetail: String? = null
 )
 
 data class ScriptExecutionLog(
@@ -288,7 +566,62 @@ data class ScriptExecutionLog(
     val triggerLabel: String,
     val summary: String,
     val timestampMillis: Long = System.currentTimeMillis(),
-    val success: Boolean = true
+    val success: Boolean = true,
+    val durationMs: Long = 0L,
+    val stepRecords: List<ActionStepExecutionRecord> = emptyList(),
+    val errorDetail: String? = null,
+    val eventId: String = ""
+)
+
+data class ExtensionAuditEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val scriptId: String,
+    val scriptName: String,
+    val category: String, // "PERMISSION", "EVENT", "WORKFLOW", "SECURITY", "MIGRATION"
+    val action: String,
+    val detail: String,
+    val allowed: Boolean = true,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class PendingExtensionConfirmation(
+    val requestId: String = UUID.randomUUID().toString(),
+    val scriptId: String,
+    val scriptName: String,
+    val title: String,
+    val message: String,
+    val editableValue: String = "",
+    val allowEditing: Boolean = true,
+    val targetInputLabel: String? = null
+)
+
+data class ActiveWorkflowStatus(
+    val runId: String,
+    val scriptId: String,
+    val scriptName: String,
+    val triggerLabel: String,
+    val currentStepIndex: Int = 0,
+    val totalSteps: Int = 0,
+    val currentActionLabel: String = "Starting…",
+    val startedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class ExtensionValidationResult(
+    val isValid: Boolean,
+    val detectedSchemaVersion: Int,
+    val errors: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val requiredPermissions: Set<ExtensionPermission> = emptySet(),
+    val missingDependencies: List<String> = emptyList(),
+    val parsedScript: AppExtensionScript? = null
+)
+
+data class ExtensionMigrationReport(
+    val scriptId: String,
+    val fromVersion: Int,
+    val toVersion: Int,
+    val migrated: Boolean,
+    val notes: List<String> = emptyList()
 )
 
 data class LiveDebugTelemetry(
@@ -299,7 +632,88 @@ data class LiveDebugTelemetry(
 )
 
 /**
- * Built-in Chrome-extension-style starter scripts installed out of the box in eCourts AI v3.0.0.
+ * Infers the exact minimal set of ExtensionPermissions required by a script's actions, DSL code, and trigger.
+ */
+fun inferRequiredPermissionsForScript(
+    actions: List<ScriptActionStep>,
+    customCode: String,
+    trigger: ScriptTriggerEvent
+): Set<ExtensionPermission> = buildSet {
+    if (trigger == ScriptTriggerEvent.ON_SCREEN_CHANGE ||
+        trigger == ScriptTriggerEvent.ON_SCREEN_CHANGED ||
+        trigger == ScriptTriggerEvent.ON_TEXT_MATCH_ON_SCREEN
+    ) {
+        add(ExtensionPermission.SCREEN_READ)
+    }
+    if (trigger == ScriptTriggerEvent.ON_NETWORK_STATUS_CHANGED) {
+        add(ExtensionPermission.NETWORK_STATUS_READ)
+    }
+    if (trigger == ScriptTriggerEvent.ON_CASE_SAVED ||
+        trigger == ScriptTriggerEvent.ON_CASE_UPDATED ||
+        trigger == ScriptTriggerEvent.ON_CAUSE_LIST_LOADED ||
+        trigger == ScriptTriggerEvent.ON_CAUSE_LIST_REFRESHED
+    ) {
+        add(ExtensionPermission.CASE_DATA_READ)
+    }
+
+    actions.forEach { step ->
+        when (step.type) {
+            ScriptActionType.READ_SCREEN_SELECT,
+            ScriptActionType.WAIT_FOR_SCREEN_STATE -> add(ExtensionPermission.SCREEN_READ)
+            ScriptActionType.READ_IMAGE,
+            ScriptActionType.OCR_PREPROCESS_IMAGE,
+            ScriptActionType.OBSERVE_IMAGE_CHANGE -> add(ExtensionPermission.IMAGE_READ)
+            ScriptActionType.OCR_RECOGNIZE,
+            ScriptActionType.OCR_GET_RESULT,
+            ScriptActionType.OCR_GET_CONFIDENCE -> {
+                add(ExtensionPermission.IMAGE_READ)
+                add(ExtensionPermission.OCR_PROCESS)
+            }
+            ScriptActionType.SET_APP_INPUT -> add(ExtensionPermission.APP_INPUT_WRITE)
+            ScriptActionType.SHOW_ALERT_BANNER,
+            ScriptActionType.SHOW_CONFIRMATION,
+            ScriptActionType.ADD_UI_BUTTON,
+            ScriptActionType.COPY_RESULT -> add(ExtensionPermission.NOTIFICATION_DISPLAY)
+            ScriptActionType.CREATE_REMINDER -> add(ExtensionPermission.REMINDER_CREATE)
+            ScriptActionType.RUN_AI_PROMPT,
+            ScriptActionType.APPEND_PROMPT_INSTRUCTION,
+            ScriptActionType.REMEMBER_FACT,
+            ScriptActionType.SUMMARIZE_CAUSE_LIST -> add(ExtensionPermission.AI_REQUEST)
+            ScriptActionType.RUN_CUSTOM_CODE -> {
+                addAll(inferPermissionsFromDslCode(step.param1))
+            }
+            ScriptActionType.NAVIGATE_TAB,
+            ScriptActionType.SWITCH_COURT_TIER,
+            ScriptActionType.TOGGLE_SETTING,
+            ScriptActionType.CANCEL_WORKFLOW,
+            ScriptActionType.LOG_EXECUTION,
+            ScriptActionType.HANDLE_ACTION_ERROR -> Unit
+        }
+    }
+
+    if (customCode.isNotBlank()) {
+        addAll(inferPermissionsFromDslCode(customCode))
+    }
+}
+
+fun inferPermissionsFromDslCode(code: String): Set<ExtensionPermission> = buildSet {
+    val lower = code.lowercase()
+    if (lower.contains("screen.")) add(ExtensionPermission.SCREEN_READ)
+    if (lower.contains("image.")) add(ExtensionPermission.IMAGE_READ)
+    if (lower.contains("ocr.")) {
+        add(ExtensionPermission.IMAGE_READ)
+        add(ExtensionPermission.OCR_PROCESS)
+    }
+    if (lower.contains("input.set")) add(ExtensionPermission.APP_INPUT_WRITE)
+    if (lower.contains("ui.toast") || lower.contains("ui.addbutton") || lower.contains("alert(") || lower.contains("confirm(") || lower.contains("clipboard.copy")) {
+        add(ExtensionPermission.NOTIFICATION_DISPLAY)
+    }
+    if (lower.contains("ai.ask") || lower.contains("memory.save")) add(ExtensionPermission.AI_REQUEST)
+    if (lower.contains("reminder.add")) add(ExtensionPermission.REMINDER_CREATE)
+}
+
+/**
+ * Built-in Chrome-extension-style starter scripts installed out of the box in eCourts AI v3.0 / Engine 2.0.
  */
 fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
     AppExtensionScript(
@@ -321,7 +735,19 @@ fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
         ),
         enabled = true,
         isBuiltIn = true,
-        iconTag = "alarm"
+        iconTag = "alarm",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(
+            ExtensionPermission.CASE_DATA_READ,
+            ExtensionPermission.REMINDER_CREATE,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        grantedPermissions = setOf(
+            ExtensionPermission.CASE_DATA_READ,
+            ExtensionPermission.REMINDER_CREATE,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        configuration = ExtensionConfiguration(priority = 80)
     ),
     AppExtensionScript(
         id = "builtin_cause_list_scanner",
@@ -336,7 +762,17 @@ fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
         ),
         enabled = true,
         isBuiltIn = true,
-        iconTag = "radar"
+        iconTag = "radar",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(
+            ExtensionPermission.CASE_DATA_READ,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        grantedPermissions = setOf(
+            ExtensionPermission.CASE_DATA_READ,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        configuration = ExtensionConfiguration(priority = 70)
     ),
     AppExtensionScript(
         id = "builtin_morning_brief",
@@ -355,7 +791,17 @@ fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
         ),
         enabled = true,
         isBuiltIn = true,
-        iconTag = "brief"
+        iconTag = "brief",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(
+            ExtensionPermission.CASE_DATA_READ,
+            ExtensionPermission.AI_REQUEST
+        ),
+        grantedPermissions = setOf(
+            ExtensionPermission.CASE_DATA_READ,
+            ExtensionPermission.AI_REQUEST
+        ),
+        configuration = ExtensionConfiguration(priority = 90)
     ),
     AppExtensionScript(
         id = "builtin_bilingual_hook",
@@ -370,7 +816,11 @@ fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
         ),
         enabled = false,
         isBuiltIn = true,
-        iconTag = "translate"
+        iconTag = "translate",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(ExtensionPermission.AI_REQUEST),
+        grantedPermissions = setOf(ExtensionPermission.AI_REQUEST),
+        configuration = ExtensionConfiguration(priority = 60)
     ),
     AppExtensionScript(
         id = "builtin_quick_pr_draft",
@@ -389,7 +839,11 @@ fun defaultBuiltInAppScripts(): List<AppExtensionScript> = listOf(
         ),
         enabled = true,
         isBuiltIn = true,
-        iconTag = "draft"
+        iconTag = "draft",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(ExtensionPermission.AI_REQUEST),
+        grantedPermissions = setOf(ExtensionPermission.AI_REQUEST),
+        configuration = ExtensionConfiguration(priority = 85)
     ),
     AppExtensionScript(
         id = "builtin_screen_cnr_extractor",
@@ -412,13 +866,83 @@ ai.ask("Analyze these items selected live from my current screen ({{screen_name}
         ),
         enabled = true,
         isBuiltIn = true,
-        iconTag = "radar"
+        iconTag = "radar",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(
+            ExtensionPermission.SCREEN_READ,
+            ExtensionPermission.NOTIFICATION_DISPLAY,
+            ExtensionPermission.AI_REQUEST
+        ),
+        grantedPermissions = setOf(
+            ExtensionPermission.SCREEN_READ,
+            ExtensionPermission.NOTIFICATION_DISPLAY,
+            ExtensionPermission.AI_REQUEST
+        ),
+        configuration = ExtensionConfiguration(priority = 75)
+    ),
+    AppExtensionScript(
+        id = "builtin_local_document_ocr",
+        name = "Document Attachment Local OCR",
+        description = "Runs offline on-device ML Kit OCR on your latest attached court order, notice, or FIR photo, extracts text locally, and logs recognition quality.",
+        trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
+        actions = listOf(
+            ScriptActionStep(
+                type = ScriptActionType.READ_IMAGE,
+                param1 = "LATEST_ATTACHMENT",
+                param2 = "image"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.OCR_PREPROCESS_IMAGE,
+                param1 = "DOCUMENT_ENHANCE",
+                param2 = "1.3",
+                param3 = "1.25"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.OCR_RECOGNIZE,
+                param1 = "PREPROCESSED",
+                param2 = "2",
+                param3 = "ocr_result"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.OCR_GET_CONFIDENCE,
+                param1 = "ocr_confidence"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.LOG_EXECUTION,
+                param1 = "Local OCR extracted text ({{ocr_confidence}})"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.COPY_RESULT,
+                param1 = "{{ocr_result}}",
+                param2 = "Scanned Legal Document Text"
+            ),
+            ScriptActionStep(
+                type = ScriptActionType.SHOW_ALERT_BANNER,
+                param1 = "Local OCR complete ({{ocr_confidence}}). Copied recognized text to clipboard."
+            )
+        ),
+        enabled = true,
+        isBuiltIn = true,
+        iconTag = "ocr",
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = setOf(
+            ExtensionPermission.IMAGE_READ,
+            ExtensionPermission.OCR_PROCESS,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        grantedPermissions = setOf(
+            ExtensionPermission.IMAGE_READ,
+            ExtensionPermission.OCR_PROCESS,
+            ExtensionPermission.NOTIFICATION_DISPLAY
+        ),
+        configuration = ExtensionConfiguration(timeoutMs = 20_000L, maxRetries = 1, priority = 72)
     )
 )
 
-// --- JSON Serialization Helpers for Import / Export & Local Persistence ---
+// --- JSON Serialization, Versioned Migration, Validation & Backup/Restore Helpers ---
 
 fun AppExtensionScript.toJsonObject(): JSONObject = JSONObject().apply {
+    put("schemaVersion", schemaVersion.coerceAtLeast(1))
     put("id", id)
     put("name", name)
     put("description", description)
@@ -431,6 +955,24 @@ fun AppExtensionScript.toJsonObject(): JSONObject = JSONObject().apply {
     put("runCount", runCount)
     if (lastRunAtMillis != null) put("lastRunAtMillis", lastRunAtMillis)
     put("createdAtMillis", createdAtMillis)
+
+    val reqPerms = requiredPermissions()
+    val permsArr = JSONArray()
+    reqPerms.sortedBy { it.name }.forEach { permsArr.put(it.name) }
+    put("permissions", permsArr)
+
+    val grantedArr = JSONArray()
+    grantedPermissions.sortedBy { it.name }.forEach { grantedArr.put(it.name) }
+    put("grantedPermissions", grantedArr)
+
+    put("configuration", configuration.toJsonObject())
+
+    if (dependencies.isNotEmpty()) {
+        val depsArr = JSONArray()
+        dependencies.forEach { depsArr.put(it) }
+        put("dependencies", depsArr)
+    }
+
     val stepsArr = JSONArray()
     actions.forEach { step ->
         stepsArr.put(
@@ -439,6 +981,9 @@ fun AppExtensionScript.toJsonObject(): JSONObject = JSONObject().apply {
                 put("param1", step.param1)
                 if (step.param2.isNotBlank()) put("param2", step.param2)
                 if (step.param3.isNotBlank()) put("param3", step.param3)
+                if (step.delayBeforeMs > 0L) put("delayBeforeMs", step.delayBeforeMs)
+                if (step.condition.isNotBlank()) put("condition", step.condition)
+                if (step.continueOnError) put("continueOnError", true)
             }
         )
     }
@@ -446,16 +991,147 @@ fun AppExtensionScript.toJsonObject(): JSONObject = JSONObject().apply {
 }
 
 fun parseAppExtensionScriptJson(rawJson: String): Result<AppExtensionScript> = runCatching {
-    val obj = JSONObject(rawJson.trim())
-    parseAppExtensionScriptObject(obj)
+    val validation = validateExtensionJson(rawJson)
+    if (!validation.isValid || validation.parsedScript == null) {
+        throw IllegalArgumentException(validation.errors.joinToString("; ").ifBlank { "Invalid extension JSON" })
+    }
+    validation.parsedScript
 }
 
-fun parseAppExtensionScriptObject(obj: JSONObject): AppExtensionScript {
+/**
+ * Validates imported v1 or v2 extension JSON before installation and returns structured diagnostics.
+ */
+fun validateExtensionJson(
+    rawJson: String,
+    installedScriptIds: Set<String> = emptySet()
+): ExtensionValidationResult {
+    val trimmed = rawJson.trim()
+    if (trimmed.isBlank()) {
+        return ExtensionValidationResult(
+            isValid = false,
+            detectedSchemaVersion = 0,
+            errors = listOf("JSON input is empty.")
+        )
+    }
+    val obj = runCatching { JSONObject(trimmed) }.getOrElse { err ->
+        return ExtensionValidationResult(
+            isValid = false,
+            detectedSchemaVersion = 0,
+            errors = listOf("Malformed JSON syntax: ${err.localizedMessage ?: "unexpected token"}")
+        )
+    }
+
+    val errors = mutableListOf<String>()
+    val warnings = mutableListOf<String>()
+    val detectedVersion = if (obj.has("schemaVersion")) obj.optInt("schemaVersion", 1) else 1
+    if (detectedVersion < 1 || detectedVersion > EXTENSION_SCHEMA_VERSION_CURRENT) {
+        errors.add("Unsupported schemaVersion '$detectedVersion'. Supported versions: 1..$EXTENSION_SCHEMA_VERSION_CURRENT.")
+    }
+
+    val name = obj.optString("name").trim()
+    if (name.isBlank()) {
+        errors.add("Missing required 'name' field.")
+    }
+
+    val rawTrigger = obj.optString("trigger").trim()
+    if (rawTrigger.isNotBlank() && ScriptTriggerEvent.entries.none { it.name.equals(rawTrigger, ignoreCase = true) }) {
+        errors.add("Unsupported trigger event '$rawTrigger'.")
+    }
+
+    val actionsArr = obj.optJSONArray("actions")
+    val customCode = obj.optString("customCode").trim()
+    if ((actionsArr == null || actionsArr.length() == 0) && customCode.isBlank()) {
+        errors.add("Extension must define at least one action in 'actions' or non-empty 'customCode'.")
+    }
+
+    if (actionsArr != null) {
+        for (i in 0 until actionsArr.length()) {
+            val sObj = actionsArr.optJSONObject(i)
+            if (sObj == null) {
+                errors.add("Action at index $i is not a valid JSON object.")
+                continue
+            }
+            val rawType = sObj.optString("type").trim()
+            val parsedType = ScriptActionType.entries.firstOrNull { it.name.equals(rawType, ignoreCase = true) }
+            if (parsedType == null) {
+                errors.add("Unsupported action type '$rawType' at step ${i + 1}.")
+            } else {
+                // Guardrail check: reject extensions attempting to target CAPTCHA via OCR/input actions
+                val p1 = sObj.optString("param1").lowercase()
+                if ((parsedType == ScriptActionType.READ_IMAGE ||
+                        parsedType == ScriptActionType.OCR_RECOGNIZE ||
+                        parsedType == ScriptActionType.SET_APP_INPUT) &&
+                    p1.contains("captcha")
+                ) {
+                    errors.add("Step ${i + 1} (${parsedType.name}) targets a protected CAPTCHA resource, which is not permitted.")
+                }
+            }
+        }
+    }
+
+    val permsArr = obj.optJSONArray("permissions")
+    if (permsArr != null) {
+        for (i in 0 until permsArr.length()) {
+            val pName = permsArr.optString(i).trim()
+            if (pName.isNotBlank() && ExtensionPermission.entries.none { it.name.equals(pName, ignoreCase = true) }) {
+                warnings.add("Unknown permission '$pName' ignored.")
+            }
+        }
+    }
+
+    if (detectedVersion < EXTENSION_SCHEMA_VERSION_CURRENT) {
+        warnings.add("Legacy schema v$detectedVersion detected — will auto-migrate to v$EXTENSION_SCHEMA_VERSION_CURRENT.")
+    }
+
+    if (errors.isNotEmpty()) {
+        return ExtensionValidationResult(
+            isValid = false,
+            detectedSchemaVersion = detectedVersion,
+            errors = errors,
+            warnings = warnings
+        )
+    }
+
+    val (migratedScript, migrationReport) = migrateExtensionScriptObject(obj, autoGrantLegacyV1 = detectedVersion < 2)
+    warnings.addAll(migrationReport.notes)
+
+    val missingDeps = migratedScript.dependencies.filter { dep ->
+        dep.isNotBlank() && installedScriptIds.isNotEmpty() && dep !in installedScriptIds
+    }
+    if (missingDeps.isNotEmpty()) {
+        warnings.add("Missing dependencies: ${missingDeps.joinToString(", ")}")
+    }
+
+    return ExtensionValidationResult(
+        isValid = true,
+        detectedSchemaVersion = detectedVersion,
+        errors = emptyList(),
+        warnings = warnings.distinct(),
+        requiredPermissions = migratedScript.requiredPermissions(),
+        missingDependencies = missingDeps,
+        parsedScript = migratedScript
+    )
+}
+
+/**
+ * Backward-compatible parser & automatic v1 -> v2 migrator for local persistence and imports.
+ */
+fun parseAppExtensionScriptObject(obj: JSONObject): AppExtensionScript =
+    migrateExtensionScriptObject(obj, autoGrantLegacyV1 = true).first
+
+fun migrateExtensionScriptObject(
+    obj: JSONObject,
+    autoGrantLegacyV1: Boolean = true
+): Pair<AppExtensionScript, ExtensionMigrationReport> {
+    val fromVersion = if (obj.has("schemaVersion")) obj.optInt("schemaVersion", 1) else 1
+    val notes = mutableListOf<String>()
+
     val name = obj.optString("name").trim().ifBlank { "Custom App Script" }
     val desc = obj.optString("description").trim().ifBlank { "Custom automation extension." }
     val trigger = ScriptTriggerEvent.entries.firstOrNull {
         it.name.equals(obj.optString("trigger"), ignoreCase = true)
     } ?: ScriptTriggerEvent.MANUAL_QUICK_BUTTON
+
     val actionsArr = obj.optJSONArray("actions")
     val steps = buildList {
         if (actionsArr != null) {
@@ -469,19 +1145,73 @@ fun parseAppExtensionScriptObject(obj: JSONObject): AppExtensionScript {
                         type = type,
                         param1 = sObj.optString("param1"),
                         param2 = sObj.optString("param2"),
-                        param3 = sObj.optString("param3")
+                        param3 = sObj.optString("param3"),
+                        delayBeforeMs = sObj.optLong("delayBeforeMs", 0L).coerceIn(0L, 30_000L),
+                        condition = sObj.optString("condition").trim(),
+                        continueOnError = sObj.optBoolean("continueOnError", false)
                     )
                 )
             }
         }
     }
-    return AppExtensionScript(
-        id = obj.optString("id").trim().ifBlank { UUID.randomUUID().toString() },
+
+    val customCode = obj.optString("customCode").trim()
+    val declaredPerms = buildSet {
+        val pArr = obj.optJSONArray("permissions")
+        if (pArr != null) {
+            for (i in 0 until pArr.length()) {
+                val pName = pArr.optString(i).trim()
+                ExtensionPermission.entries.firstOrNull { it.name.equals(pName, ignoreCase = true) }?.let { add(it) }
+            }
+        }
+    }
+    val inferredPerms = inferRequiredPermissionsForScript(steps, customCode, trigger)
+    val effectiveDeclaredPerms = declaredPerms + inferredPerms
+
+    val hasExplicitGrantedField = obj.has("grantedPermissions")
+    val grantedPerms = if (hasExplicitGrantedField) {
+        buildSet {
+            val gArr = obj.optJSONArray("grantedPermissions")
+            if (gArr != null) {
+                for (i in 0 until gArr.length()) {
+                    val pName = gArr.optString(i).trim()
+                    ExtensionPermission.entries.firstOrNull { it.name.equals(pName, ignoreCase = true) }?.let { add(it) }
+                }
+            }
+        }
+    } else if (fromVersion < 2 && autoGrantLegacyV1) {
+        notes.add("Auto-granted ${effectiveDeclaredPerms.size} inferred permission(s) for legacy v1 script compatibility.")
+        effectiveDeclaredPerms
+    } else {
+        // Non-sensitive permissions default-granted on fresh v2 import unless revoked; sensitive permissions require review
+        effectiveDeclaredPerms.filterNot { it.isSensitive }.toSet()
+    }
+
+    val deps = buildList {
+        val dArr = obj.optJSONArray("dependencies")
+        if (dArr != null) {
+            for (i in 0 until dArr.length()) {
+                val dep = dArr.optString(i).trim()
+                if (dep.isNotBlank()) add(dep)
+            }
+        }
+    }
+
+    val config = ExtensionConfiguration.fromJsonObject(obj.optJSONObject("configuration"))
+    val scriptId = obj.optString("id").trim().ifBlank { UUID.randomUUID().toString() }
+
+    val migrated = fromVersion < EXTENSION_SCHEMA_VERSION_CURRENT
+    if (migrated) {
+        notes.add("Migrated extension '$name' from schema v$fromVersion to v$EXTENSION_SCHEMA_VERSION_CURRENT.")
+    }
+
+    val script = AppExtensionScript(
+        id = scriptId,
         name = name,
         description = desc,
         trigger = trigger,
         conditionExpression = obj.optString("conditionExpression").trim(),
-        customCode = obj.optString("customCode").trim(),
+        customCode = customCode,
         actions = steps,
         enabled = obj.optBoolean("enabled", true),
         isBuiltIn = obj.optBoolean("isBuiltIn", false),
@@ -490,6 +1220,63 @@ fun parseAppExtensionScriptObject(obj: JSONObject): AppExtensionScript {
         lastRunAtMillis = if (obj.has("lastRunAtMillis") && !obj.isNull("lastRunAtMillis")) {
             obj.optLong("lastRunAtMillis")
         } else null,
-        createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+        createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+        schemaVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        permissions = effectiveDeclaredPerms,
+        grantedPermissions = grantedPerms,
+        configuration = config,
+        dependencies = deps
+    )
+
+    return script to ExtensionMigrationReport(
+        scriptId = scriptId,
+        fromVersion = fromVersion,
+        toVersion = EXTENSION_SCHEMA_VERSION_CURRENT,
+        migrated = migrated,
+        notes = notes
     )
 }
+
+/**
+ * Exports all installed extensions into a versioned backup bundle JSON string.
+ */
+fun exportExtensionsBackupJson(scripts: List<AppExtensionScript>): String {
+    val root = JSONObject().apply {
+        put("bundleType", "ecourts_ai_extensions_backup")
+        put("engineApiVersion", EXTENSION_ENGINE_API_VERSION)
+        put("schemaVersion", EXTENSION_SCHEMA_VERSION_CURRENT)
+        put("exportedAtMillis", System.currentTimeMillis())
+        val arr = JSONArray()
+        scripts.forEach { arr.put(it.toJsonObject()) }
+        put("extensions", arr)
+    }
+    return root.toString(2)
+}
+
+/**
+ * Restores extensions from either a v2 backup bundle JSON or a plain JSON array of scripts.
+ */
+fun importExtensionsBackupJson(rawJson: String): Result<List<AppExtensionScript>> = runCatching {
+    val trimmed = rawJson.trim()
+    val arr: JSONArray = when {
+        trimmed.startsWith("[") -> JSONArray(trimmed)
+        trimmed.startsWith("{") -> {
+            val root = JSONObject(trimmed)
+            root.optJSONArray("extensions")
+                ?: throw IllegalArgumentException("Backup JSON is missing 'extensions' array.")
+        }
+        else -> throw IllegalArgumentException("Backup JSON must be an object or array.")
+    }
+    buildList {
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val validation = validateExtensionJson(item.toString())
+            if (validation.isValid && validation.parsedScript != null) {
+                add(validation.parsedScript)
+            } else {
+                throw IllegalArgumentException("Extension #${i + 1}: ${validation.errors.joinToString("; ")}")
+            }
+        }
+    }
+}
+

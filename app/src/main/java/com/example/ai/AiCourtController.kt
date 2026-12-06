@@ -1452,29 +1452,37 @@ class AiCourtController(
     }
 
     /**
-     * Generates a Chrome-extension-style AppExtensionScript JSON from a plain-English user request.
+     * Generates a Chrome-extension-style AppExtensionScript JSON (Engine 2.0 / Schema v2) from a plain-English user request.
      */
     suspend fun generateAppScriptJson(
         userGoal: String,
         liveContextSummary: String
     ): String {
         val promptText = """
-            Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts & Extensions Engine.
+            Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts & Extensions Engine 2.0 (Schema v2).
+            SECURITY RULE: Never create actions that attempt to read, OCR, or populate CAPTCHA images or CAPTCHA input fields. Local OCR is strictly for authorized user-attached legal document images.
             Return ONLY raw JSON (no markdown fences, no commentary) matching this exact schema:
             {
+              "schemaVersion": 2,
               "name": "Short Extension Name",
               "description": "1-sentence description",
-              "trigger": "MANUAL_QUICK_BUTTON | ON_APP_LAUNCH | ON_TAB_SWITCH | ON_BEFORE_AI_PROMPT | ON_AFTER_AI_RESPONSE | ON_CASE_SAVED | ON_CAUSE_LIST_LOADED | ON_CIVIL_CRIMINAL_SWITCH | ON_SCREEN_CHANGE | ON_TEXT_MATCH_ON_SCREEN | ON_TIMER_INTERVAL",
+              "trigger": "MANUAL_QUICK_BUTTON | ON_APP_LAUNCH | ON_TAB_CHANGED | ON_SCREEN_CHANGED | ON_CASE_SAVED | ON_CASE_UPDATED | ON_CAUSE_LIST_LOADED | ON_CAUSE_LIST_REFRESHED | ON_SEARCH_STARTED | ON_SEARCH_COMPLETED | ON_SEARCH_FAILED | ON_INPUT_CHANGED | ON_AI_PROMPT | ON_AI_RESPONSE | ON_NETWORK_STATUS_CHANGED | ON_TEXT_MATCH_ON_SCREEN | ON_CIVIL_CRIMINAL_SWITCH | ON_TIMER_INTERVAL",
               "conditionExpression": "optional condition filter, e.g. screen contains 'Bail' OR tab == 'CAUSE_LIST' OR saved_count > 0",
-              "customCode": "optional multi-line sandboxed script DSL using: let x = screen.select(\"CNR_NUMBERS\" | \"CASE_NUMBERS\" | \"NEXT_DATES\" | \"PARTIES\" | \"CAUSE_LIST_ROWS\" | \"LATEST_AI_REPLY\" | \"ALL_TEXT\" | \"REGEX:...\"); if (contains(x, \"...\")) { ... }; ui.addButton(\"Label\", \"FLOATING_DOCK | AI_QUICK_BAR | SCREEN_HEADER\", \"prompt or code\"); ui.toast(\"...\"); ai.ask(\"...\"); nav.go(\"AI | CASE_STATUS | CAUSE_LIST | MY_CASES\"); court.tier(\"DISTRICT_COURT | HIGH_COURT\"); memory.save(\"Title\", x); reminder.add(\"Title\", \"TOMORROW\", \"09:00\"); setting.set(\"key\", true); log(\"...\")",
+              "permissions": ["SCREEN_READ", "IMAGE_READ", "OCR_PROCESS", "APP_INPUT_WRITE", "NOTIFICATION_DISPLAY", "CASE_DATA_READ", "REMINDER_CREATE", "AI_REQUEST", "NETWORK_STATUS_READ"],
+              "configuration": { "timeoutMs": 15000, "maxRetries": 0, "retryDelayMs": 500, "priority": 50 },
+              "dependencies": [],
+              "customCode": "optional multi-line sandboxed script DSL using: let x = screen.select(\"CNR_NUMBERS\" | \"CASE_NUMBERS\" | \"NEXT_DATES\" | \"PARTIES\" | \"CAUSE_LIST_ROWS\" | \"LATEST_AI_REPLY\" | \"ALL_TEXT\" | \"REGEX:...\"); let t = ocr.scan(\"LATEST_ATTACHMENT\"); if (contains(x, \"...\")) { ... }; ui.addButton(\"Label\", \"FLOATING_DOCK | AI_QUICK_BAR\", \"prompt or code\"); ui.toast(\"...\"); clipboard.copy(x, \"Label\"); ai.ask(\"...\"); nav.go(\"AI | CASE_STATUS | CAUSE_LIST | MY_CASES\"); memory.save(\"Title\", x); reminder.add(\"Title\", \"TOMORROW\", \"09:00\"); log(\"...\")",
               "enabled": true,
-              "iconTag": "bolt | alarm | radar | brief | translate | draft",
+              "iconTag": "bolt | alarm | radar | brief | translate | draft | ocr",
               "actions": [
                 {
-                  "type": "RUN_AI_PROMPT | RUN_CUSTOM_CODE | READ_SCREEN_SELECT | ADD_UI_BUTTON | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST",
-                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{screen_name}}, {{screen_selected}}, {{screen_text}}, {{case_number}}, {{case_title}}, {{hearing_date}}, {{saved_count}}, {{list_type}}, {{cause_list_count}})",
-                  "param2": "optional secondary value (e.g. FLOATING_DOCK / AI_QUICK_BAR for ADD_UI_BUTTON, or variable name for READ_SCREEN_SELECT)",
-                  "param3": "optional tertiary value (e.g. button action payload for ADD_UI_BUTTON, or 09:00 for reminder time)"
+                  "type": "RUN_AI_PROMPT | RUN_CUSTOM_CODE | READ_SCREEN_SELECT | ADD_UI_BUTTON | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST | READ_IMAGE | OCR_PREPROCESS_IMAGE | OCR_RECOGNIZE | OCR_GET_RESULT | OCR_GET_CONFIDENCE | WAIT_FOR_SCREEN_STATE | OBSERVE_IMAGE_CHANGE | SET_APP_INPUT | SHOW_CONFIRMATION | COPY_RESULT | CANCEL_WORKFLOW | LOG_EXECUTION | HANDLE_ACTION_ERROR",
+                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{screen_name}}, {{screen_selected}}, {{screen_text}}, {{ocr_result}}, {{ocr_confidence}}, {{case_number}}, {{saved_count}}, {{network_status}})",
+                  "param2": "optional secondary value",
+                  "param3": "optional tertiary value",
+                  "delayBeforeMs": 0,
+                  "condition": "",
+                  "continueOnError": false
                 }
               ]
             }
