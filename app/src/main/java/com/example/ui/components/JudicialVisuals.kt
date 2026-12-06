@@ -1,5 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -30,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +85,17 @@ fun JudicialGoldenCrest(
     modifier: Modifier = Modifier,
     size: Dp = 44.dp
 ) {
+    val infinite = rememberInfiniteTransition(label = "golden_crest_glow")
+    val glowAlpha by infinite.animateFloat(
+        initialValue = 0.20f,
+        targetValue = 0.42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "crest_halo_alpha"
+    )
+
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
@@ -88,14 +108,14 @@ fun JudicialGoldenCrest(
             colors = listOf(Color(0xFFB5862A), Color(0xFFFFE28A), GoldAccent, Color(0xFF9E701C))
         )
 
-        // Halo subtle golden glow behind crest
+        // Breathing golden halo glow behind crest
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(GoldAccentRich.copy(alpha = 0.28f), Color.Transparent),
+                colors = listOf(GoldAccentRich.copy(alpha = glowAlpha), Color.Transparent),
                 center = Offset(cx, h * 0.44f),
-                radius = w * 0.52f
+                radius = w * 0.56f
             ),
-            radius = w * 0.52f,
+            radius = w * 0.56f,
             center = Offset(cx, h * 0.44f)
         )
 
@@ -397,17 +417,40 @@ fun JudicialWatermarkBackdrop(
     showBottomWave: Boolean = true
 ) {
     val isDark = LocalECourtsColors.current.isDark
+    val infinite = rememberInfiniteTransition(label = "judicial_watermark_motion")
+    val chakraRotation by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 75000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "chakra_slow_rotation"
+    )
+    val waveDrift by infinite.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bottom_wave_drift"
+    )
+
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
 
         if (showChakra) {
             val chakraRadius = (w * 0.25f).coerceAtMost(h * 0.24f)
-            drawAshokaChakraWatermark(
-                center = Offset(w * 0.5f, h * 0.62f),
-                radius = chakraRadius,
-                color = if (isDark) ElectricBlue.copy(alpha = 0.075f) else RoyalBlue.copy(alpha = 0.065f)
-            )
+            val chakraCenter = Offset(w * 0.5f, h * 0.62f)
+            rotate(degrees = chakraRotation, pivot = chakraCenter) {
+                drawAshokaChakraWatermark(
+                    center = chakraCenter,
+                    radius = chakraRadius,
+                    color = if (isDark) ElectricBlue.copy(alpha = 0.082f) else RoyalBlue.copy(alpha = 0.068f)
+                )
+            }
         }
 
         if (showCourtDome) {
@@ -425,13 +468,14 @@ fun JudicialWatermarkBackdrop(
         }
 
         if (showBottomWave) {
+            val driftPx = waveDrift * 8.dp.toPx()
             val waveTop = h - 78.dp.toPx()
             val softWave = Path().apply {
-                moveTo(0f, waveTop + 26.dp.toPx())
+                moveTo(0f, waveTop + 26.dp.toPx() + driftPx * 0.4f)
                 cubicTo(
-                    w * 0.28f, waveTop - 8.dp.toPx(),
-                    w * 0.68f, waveTop + 42.dp.toPx(),
-                    w, waveTop + 10.dp.toPx()
+                    w * 0.28f, waveTop - 8.dp.toPx() - driftPx,
+                    w * 0.68f, waveTop + 42.dp.toPx() + driftPx,
+                    w, waveTop + 10.dp.toPx() - driftPx * 0.5f
                 )
                 lineTo(w, h)
                 lineTo(0f, h)
@@ -457,11 +501,11 @@ fun JudicialWatermarkBackdrop(
             )
 
             val deepWave = Path().apply {
-                moveTo(0f, h - 32.dp.toPx())
+                moveTo(0f, h - 32.dp.toPx() - driftPx * 0.35f)
                 cubicTo(
-                    w * 0.34f, h - 6.dp.toPx(),
-                    w * 0.65f, h - 46.dp.toPx(),
-                    w, h - 22.dp.toPx()
+                    w * 0.34f, h - 6.dp.toPx() + driftPx * 0.7f,
+                    w * 0.65f, h - 46.dp.toPx() - driftPx * 0.7f,
+                    w, h - 22.dp.toPx() + driftPx * 0.35f
                 )
                 lineTo(w, h)
                 lineTo(0f, h)
@@ -489,6 +533,27 @@ fun JudicialAiAvatarBadge(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp
 ) {
+    val infinite = rememberInfiniteTransition(label = "ai_bot_life")
+    val haloPulse by infinite.animateFloat(
+        initialValue = 0.62f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bot_halo_pulse"
+    )
+    val blinkCycle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "bot_blink_cycle"
+    )
+    val isBlinking = blinkCycle in 0.90f..0.95f
+
     Box(
         modifier = modifier
             .size(size)
@@ -499,7 +564,7 @@ fun JudicialAiAvatarBadge(
                     colors = listOf(Color(0xFFF3FAFF), Color(0xFFCDEAFF), Color(0xFF9CD6FF))
                 )
             )
-            .border(1.8.dp, CyanHighlight.copy(alpha = 0.75f), CircleShape),
+            .border(1.8.dp, CyanHighlight.copy(alpha = 0.52f + haloPulse * 0.35f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
@@ -555,39 +620,51 @@ fun JudicialAiAvatarBadge(
                 cornerRadius = CornerRadius(w * 0.13f, w * 0.13f)
             )
 
-            // Glowing cyan digital eyes
+            // Glowing cyan digital eyes (with friendly periodic blink)
             val eyeY = h * 0.44f
-            drawCircle(
-                color = CyanHighlight.copy(alpha = 0.35f),
-                radius = w * 0.085f,
-                center = Offset(cx - w * 0.11f, eyeY)
-            )
-            drawCircle(
-                color = CyanHighlight,
-                radius = w * 0.055f,
-                center = Offset(cx - w * 0.11f, eyeY)
-            )
-            drawCircle(
-                color = PureWhite,
-                radius = w * 0.02f,
-                center = Offset(cx - w * 0.125f, eyeY - h * 0.015f)
-            )
+            if (isBlinking) {
+                listOf(cx - w * 0.11f, cx + w * 0.11f).forEach { ex ->
+                    drawLine(
+                        color = CyanHighlight,
+                        start = Offset(ex - w * 0.05f, eyeY),
+                        end = Offset(ex + w * 0.05f, eyeY),
+                        strokeWidth = w * 0.032f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            } else {
+                drawCircle(
+                    color = CyanHighlight.copy(alpha = 0.28f * haloPulse),
+                    radius = w * 0.088f,
+                    center = Offset(cx - w * 0.11f, eyeY)
+                )
+                drawCircle(
+                    color = CyanHighlight,
+                    radius = w * 0.055f,
+                    center = Offset(cx - w * 0.11f, eyeY)
+                )
+                drawCircle(
+                    color = PureWhite,
+                    radius = w * 0.02f,
+                    center = Offset(cx - w * 0.125f, eyeY - h * 0.015f)
+                )
 
-            drawCircle(
-                color = CyanHighlight.copy(alpha = 0.35f),
-                radius = w * 0.085f,
-                center = Offset(cx + w * 0.11f, eyeY)
-            )
-            drawCircle(
-                color = CyanHighlight,
-                radius = w * 0.055f,
-                center = Offset(cx + w * 0.11f, eyeY)
-            )
-            drawCircle(
-                color = PureWhite,
-                radius = w * 0.02f,
-                center = Offset(cx + w * 0.095f, eyeY - h * 0.015f)
-            )
+                drawCircle(
+                    color = CyanHighlight.copy(alpha = 0.28f * haloPulse),
+                    radius = w * 0.088f,
+                    center = Offset(cx + w * 0.11f, eyeY)
+                )
+                drawCircle(
+                    color = CyanHighlight,
+                    radius = w * 0.055f,
+                    center = Offset(cx + w * 0.11f, eyeY)
+                )
+                drawCircle(
+                    color = PureWhite,
+                    radius = w * 0.02f,
+                    center = Offset(cx + w * 0.095f, eyeY - h * 0.015f)
+                )
+            }
 
             // Friendly digital smile
             drawArc(
@@ -805,10 +882,22 @@ fun JudicialGradientButton(
     val effectiveBorder = if (enabled) borderColor.copy(alpha = 0.85f) else Color(0xFFCBD5E1)
     val textColor = if (enabled) PureWhite else Color(0xFF64748B)
 
+    val infinite = rememberInfiniteTransition(label = "cta_sheen")
+    val sheenOffset by infinite.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.45f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cta_sheen_offset"
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
+            .pressSpringScale(0.97f, enabled = enabled && !isLoading)
             .shadow(
                 elevation = if (enabled) 6.dp else 0.dp,
                 shape = shape,
@@ -819,10 +908,37 @@ fun JudicialGradientButton(
             .background(Brush.horizontalGradient(effectiveColors))
             .border(1.5.dp, effectiveBorder, shape)
             .clickable(enabled = enabled && !isLoading, onClick = onClick)
-            .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
-            .padding(horizontal = 18.dp),
+            .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier),
         contentAlignment = Alignment.Center
     ) {
+        if (enabled && !isLoading) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                val bandW = w * 0.26f
+                val left = w * sheenOffset - bandW
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            PureWhite.copy(alpha = 0.14f),
+                            CyanHighlight.copy(alpha = 0.12f),
+                            Color.Transparent
+                        ),
+                        start = Offset(left, 0f),
+                        end = Offset(left + bandW, h)
+                    ),
+                    topLeft = Offset(left, 0f),
+                    size = Size(bandW, h)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp),
+            contentAlignment = Alignment.Center
+        ) {
         if (isLoading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
@@ -885,6 +1001,7 @@ fun JudicialGradientButton(
                     )
                 }
             }
+        }
         }
     }
 }

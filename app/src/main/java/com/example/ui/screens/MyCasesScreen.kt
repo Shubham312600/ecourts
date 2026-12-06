@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,6 +104,8 @@ import com.example.data.MyCasesSubView
 import com.example.data.SavedCase
 import com.example.data.UiState
 import com.example.ui.components.AdvocateCaseToolsSection
+import com.example.ui.components.StaggeredEntranceItem
+import com.example.ui.components.pressSpringScale
 import com.example.ui.components.CaseListShimmerSkeleton
 import com.example.ui.components.JudicialCircleIconBadge
 import com.example.ui.components.TodaysCommandStrip
@@ -1810,14 +1813,20 @@ private fun MyCasesListContent(
                         }
                     }
                     if (remindersExpanded) {
-                        items(filteredReminders, key = { "list_rem_${it.id}" }) { reminder ->
-                            CalendarReminderItemRow(
-                                reminder = reminder,
-                                showDateBadge = true,
-                                onToggleComplete = { onToggleReminderCompleted(reminder.id) },
-                                onEdit = { onEditReminder(reminder) },
-                                onDelete = { onDeleteReminder(reminder.id) }
-                            )
+                        itemsIndexed(filteredReminders, key = { _, it -> "list_rem_${it.id}" }) { idx, reminder ->
+                            StaggeredEntranceItem(
+                                index = idx,
+                                key = "rem_anim_${reminder.id}",
+                                slideDistancePx = 16f
+                            ) {
+                                CalendarReminderItemRow(
+                                    reminder = reminder,
+                                    showDateBadge = true,
+                                    onToggleComplete = { onToggleReminderCompleted(reminder.id) },
+                                    onEdit = { onEditReminder(reminder) },
+                                    onDelete = { onDeleteReminder(reminder.id) }
+                                )
+                            }
                         }
                     }
                 }
@@ -1830,6 +1839,7 @@ private fun MyCasesListContent(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .pressSpringScale(0.98f)
                                 .clickable { expandedSections[sectionTitle] = !isExpanded }
                         ) {
                             Row(
@@ -1854,17 +1864,23 @@ private fun MyCasesListContent(
                     }
 
                     if (isExpanded) {
-                        items(sectionCases, key = { it.id }) { item ->
-                            SavedCaseRowCard(
-                                savedCase = item,
-                                selectable = true,
-                                selected = selectedIdsForDelete.contains(item.id),
-                                hasUnreadUpdate = caseExtrasById[item.id]?.hasUnreadChangeAlert == true,
-                                onToggleSelect = { onToggleDeleteSelection(item.id) },
-                                onClick = { onOpenCase(item.id) },
-                                onSwipeWhatsApp = { onShareWhatsAppUpdate(item) },
-                                onSwipeAskAi = { onAskAiAboutCase(item) }
-                            )
+                        itemsIndexed(sectionCases, key = { _, it -> it.id }) { idx, item ->
+                            StaggeredEntranceItem(
+                                index = idx,
+                                key = "case_anim_${item.id}",
+                                slideDistancePx = 18f
+                            ) {
+                                SavedCaseRowCard(
+                                    savedCase = item,
+                                    selectable = true,
+                                    selected = selectedIdsForDelete.contains(item.id),
+                                    hasUnreadUpdate = caseExtrasById[item.id]?.hasUnreadChangeAlert == true,
+                                    onToggleSelect = { onToggleDeleteSelection(item.id) },
+                                    onClick = { onOpenCase(item.id) },
+                                    onSwipeWhatsApp = { onShareWhatsAppUpdate(item) },
+                                    onSwipeAskAi = { onAskAiAboutCase(item) }
+                                )
+                            }
                         }
                     }
                 }

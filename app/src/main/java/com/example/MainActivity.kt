@@ -14,9 +14,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -547,7 +552,19 @@ private fun AuthenticatedECourtsApp(
                                 else -> {
                                     AnimatedContent(
                                         targetState = uiState.activeTab,
-                                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
+                                        transitionSpec = {
+                                            val forward = targetState.ordinal >= initialState.ordinal
+                                            val enterSlide = slideInHorizontally(
+                                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                                initialOffsetX = { fullWidth -> if (forward) fullWidth / 5 else -fullWidth / 5 }
+                                            )
+                                            val exitSlide = slideOutHorizontally(
+                                                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                                targetOffsetX = { fullWidth -> if (forward) -fullWidth / 7 else fullWidth / 7 }
+                                            )
+                                            (enterSlide + fadeIn(tween(240)) + scaleIn(initialScale = 0.985f, animationSpec = tween(260))) togetherWith
+                                                (exitSlide + fadeOut(tween(180)) + scaleOut(targetScale = 0.985f, animationSpec = tween(200)))
+                                        },
                                         label = "main_tab_transition"
                                     ) { currentTab ->
                                     when (currentTab) {

@@ -3,6 +3,11 @@ package com.example.ui.components
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -126,6 +131,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.sp
@@ -241,20 +247,28 @@ fun ECourtsTopBar(
                         ) {
                             CourtTier.entries.forEach { tier ->
                                 val selected = tier == courtTier
+                                val pillTextColor by animateColorAsState(
+                                    targetValue = if (selected) DeepJudicialNavy else PureWhite.copy(alpha = 0.92f),
+                                    animationSpec = tween(220),
+                                    label = "tier_text_color"
+                                )
+                                val pillAlpha by animateFloatAsState(
+                                    targetValue = if (selected) 1f else 0f,
+                                    animationSpec = tween(240),
+                                    label = "tier_bg_alpha"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .pressSpringScale(0.95f)
                                         .clip(RoundedCornerShape(20.dp))
                                         .background(
-                                            if (selected) {
-                                                Brush.horizontalGradient(
-                                                    colors = listOf(Color(0xFF00E5F5), ElectricBlue)
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    Color(0xFF00E5F5).copy(alpha = pillAlpha),
+                                                    ElectricBlue.copy(alpha = pillAlpha)
                                                 )
-                                            } else {
-                                                Brush.horizontalGradient(
-                                                    colors = listOf(Color.Transparent, Color.Transparent)
-                                                )
-                                            }
+                                            )
                                         )
                                         .clickable { onSelectCourtTier(tier) }
                                         .padding(vertical = 8.dp, horizontal = 6.dp)
@@ -265,7 +279,7 @@ fun ECourtsTopBar(
                                         text = tier.label,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (selected) DeepJudicialNavy else PureWhite.copy(alpha = 0.92f),
+                                        color = pillTextColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -484,11 +498,41 @@ fun ECourtsBottomBar(
                 }
                 val activeColor = if (ecColors.isDark) CyanHighlight else RoyalBlue
                 val inactiveColor = if (ecColors.isDark) Color(0xFF9FB4D1) else DeepJudicialNavy
+                val animatedTint by animateColorAsState(
+                    targetValue = if (selected) activeColor else inactiveColor,
+                    animationSpec = tween(220),
+                    label = "nav_tint_${tab.name}"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.15f else 1.0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "nav_icon_scale_${tab.name}"
+                )
+                val iconLiftPx by animateFloatAsState(
+                    targetValue = if (selected) -3.5f else 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "nav_icon_lift_${tab.name}"
+                )
+                val indicatorFraction by animateFloatAsState(
+                    targetValue = if (selected) 0.72f else 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.72f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "nav_indicator_width_${tab.name}"
+                )
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .pressSpringScale(0.92f)
                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                         .background(
                             if (selected) {
@@ -511,35 +555,43 @@ fun ECourtsBottomBar(
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
                     ) {
-                        if (tab == AppTab.MY_CASES && savedCasesCount > 0) {
-                            BadgedBox(
-                                badge = {
-                                    Badge(
-                                        containerColor = CyanHighlight,
-                                        contentColor = DeepJudicialNavy
-                                    ) {
-                                        Text(
-                                            text = if (savedCasesCount > 99) "99+" else savedCasesCount.toString(),
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                                translationY = iconLiftPx
+                            }
+                        ) {
+                            if (tab == AppTab.MY_CASES && savedCasesCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = CyanHighlight,
+                                            contentColor = DeepJudicialNavy
+                                        ) {
+                                            Text(
+                                                text = if (savedCasesCount > 99) "99+" else savedCasesCount.toString(),
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
                                     }
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = tab.label,
+                                        tint = animatedTint,
+                                        modifier = Modifier.size(24.dp)
+                                    )
                                 }
-                            ) {
+                            } else {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = tab.label,
-                                    tint = if (selected) activeColor else inactiveColor,
+                                    tint = animatedTint,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
-                        } else {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = tab.label,
-                                tint = if (selected) activeColor else inactiveColor,
-                                modifier = Modifier.size(24.dp)
-                            )
                         }
 
                         Spacer(modifier = Modifier.height(3.dp))
@@ -549,16 +601,16 @@ fun ECourtsBottomBar(
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) activeColor else inactiveColor
+                            color = animatedTint
                         )
                     }
 
-                    // Active bottom royal-blue / cyan indicator bar
-                    if (selected) {
+                    // Smoothly expanding active bottom royal-blue / cyan indicator bar
+                    if (indicatorFraction > 0.02f) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .fillMaxWidth(0.72f)
+                                .fillMaxWidth(indicatorFraction)
                                 .height(3.5.dp)
                                 .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
                                 .background(

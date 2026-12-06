@@ -2,6 +2,14 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -100,7 +109,10 @@ import com.example.ui.components.JudicialSubScreenWaveHeader
 import com.example.ui.components.JudicialWatermarkBackdrop
 import com.example.ui.components.JurisdictionShimmerSkeleton
 import com.example.ui.components.LiveCaptchaCard
+import com.example.ui.components.PulsingLiveDot
 import com.example.ui.components.SearchableDropdownField
+import com.example.ui.components.StaggeredEntranceItem
+import com.example.ui.components.pressSpringScale
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CyanHighlight
 import com.example.ui.theme.DeepJudicialNavy
@@ -228,7 +240,20 @@ fun CaseStatusScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        if (activeSearchMode == null) {
+        AnimatedContent(
+            targetState = activeSearchMode,
+            transitionSpec = {
+                if (targetState != null && initialState == null) {
+                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(240))) togetherWith
+                        (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { -it / 6 } + fadeOut(tween(180)))
+                } else {
+                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(240))) togetherWith
+                        (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 5 } + fadeOut(tween(180)))
+                }
+            },
+            label = "case_status_mode_transition"
+        ) { currentSearchMode ->
+        if (currentSearchMode == null) {
             // Mode Selection Grid View over subtle courthouse dome & cyan wave watermark
             Box(modifier = Modifier.fillMaxSize()) {
                 JudicialWatermarkBackdrop(
@@ -266,13 +291,11 @@ fun CaseStatusScreen(
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isAnySyncing) RoyalBlue else SuccessGreen)
+                                    PulsingLiveDot(
+                                        color = if (isAnySyncing) RoyalBlue else SuccessGreen,
+                                        size = 7.dp
                                     )
                                     Text(
                                         text = if (isAnySyncing) {
@@ -451,19 +474,28 @@ fun CaseStatusScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        items(CaseSearchMode.entries) { mode ->
-                            SearchModeCard(
-                                mode = mode,
-                                onClick = { onOpenMode(mode) }
-                            )
+                        itemsIndexed(CaseSearchMode.entries, key = { _, m -> m.name }) { idx, mode ->
+                            StaggeredEntranceItem(
+                                index = idx,
+                                key = "mode_${mode.name}",
+                                slideDistancePx = 22f
+                            ) {
+                                Box(modifier = Modifier.pressSpringScale(0.95f)) {
+                                    SearchModeCard(
+                                        mode = mode,
+                                        onClick = { onOpenMode(mode) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         } else {
             // Dedicated Search Form with curved sky-blue wave header
+            Column(modifier = Modifier.fillMaxSize()) {
             JudicialSubScreenWaveHeader(
-                title = activeSearchMode.formTitle,
+                title = currentSearchMode.formTitle,
                 onBack = onCloseMode,
                 backButtonTestTag = "case_status_back_button",
                 trailingContent = {
@@ -479,7 +511,7 @@ fun CaseStatusScreen(
                                 LivePortalSection.CASE_STATUS
                             }
                             val hint = buildLivePortalQueryHint(
-                                mode = activeSearchMode,
+                                mode = currentSearchMode,
                                 query = query,
                                 year = year,
                                 selectedCaseType = selectedCaseType,
@@ -528,7 +560,7 @@ fun CaseStatusScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Jurisdiction chip bar for quick state/district tweak
-                if (activeSearchMode != CaseSearchMode.CNR_NUMBER) {
+                if (currentSearchMode != CaseSearchMode.CNR_NUMBER) {
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -589,7 +621,7 @@ fun CaseStatusScreen(
                 // Mode-specific fields matching each of the 10 screenshots
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        when (activeSearchMode) {
+                        when (currentSearchMode) {
                             CaseSearchMode.CASE_NUMBER -> {
                                 SearchableDropdownField(
                                     label = "Case Type",
@@ -1055,7 +1087,7 @@ fun CaseStatusScreen(
 
                 // Results Section — Strictly exact matches only (no unrelated directory records)
                 val liveQueryHint = buildLivePortalQueryHint(
-                    mode = activeSearchMode,
+                    mode = currentSearchMode,
                     query = query,
                     year = year,
                     selectedCaseType = selectedCaseType,
@@ -1147,12 +1179,18 @@ fun CaseStatusScreen(
                             }
                         }
                     } else {
-                        itemsIndexed(results, key = { idx, record -> "${idx}_${record.cnrNumber}_${record.caseNumber}" }) { _, record ->
-                            DirectoryCaseResultCard(
-                                record = record,
-                                onOpenHistory = { onOpenCaseHistory(record) },
-                                onSave = { onSaveCase(record) }
-                            )
+                        itemsIndexed(results, key = { idx, record -> "${idx}_${record.cnrNumber}_${record.caseNumber}" }) { idx, record ->
+                            StaggeredEntranceItem(
+                                index = idx,
+                                key = "res_${record.cnrNumber}_${record.caseNumber}_$idx",
+                                slideDistancePx = 20f
+                            ) {
+                                DirectoryCaseResultCard(
+                                    record = record,
+                                    onOpenHistory = { onOpenCaseHistory(record) },
+                                    onSave = { onSaveCase(record) }
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1205,6 +1243,8 @@ fun CaseStatusScreen(
                     }
                 }
             }
+            }
+        }
         }
     }
 }

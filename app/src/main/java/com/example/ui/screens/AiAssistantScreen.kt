@@ -10,7 +10,14 @@ import android.net.Uri
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -33,6 +40,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -146,12 +154,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.AnimatedAiRespondingHeader
+import com.example.ui.components.AnimatedNeuralSendLoader
 import com.example.ui.components.JudicialAiAvatarBadge
+import com.example.ui.components.JudicialAiThinkingVisualizer
 import com.example.ui.components.JudicialGoldenCrest
 import com.example.ui.components.JudicialScalesCornerAccent
 import com.example.ui.components.JudicialWatermarkBackdrop
+import com.example.ui.components.PulsingLiveDot
+import com.example.ui.components.RichAiResponseContent
+import com.example.ui.components.StaggeredEntranceItem
+import com.example.ui.components.animatedJudicialBorderGlow
 import com.example.ui.components.drawCourtDomeArchitecture
 import com.example.ui.components.drawHeaderCyanWave
+import com.example.ui.components.pressSpringScale
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.CyanHighlight
@@ -492,19 +508,18 @@ fun AiAssistantScreen(
                             color = Color(0xFF0A2454).copy(alpha = 0.86f),
                             border = BorderStroke(1.2.dp, Color(0xFF2CD889)),
                             modifier = Modifier
+                                .pressSpringScale(0.95f)
                                 .clickable { onNavigateToTab(AppTab.MY_CASES) }
                                 .testTag("ai_today_hearings_pill")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF2CE88D))
+                                PulsingLiveDot(
+                                    color = Color(0xFF2CE88D),
+                                    size = 7.dp
                                 )
                                 Text(
                                     text = if (todaysCount > 0) "$todaysCount Today" else "Today",
@@ -530,6 +545,7 @@ fun AiAssistantScreen(
                         border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .weight(1f)
+                            .pressSpringScale(0.97f)
                             .clickable { showChatHistoryDialog = true }
                             .testTag("ai_chat_history_button")
                     ) {
@@ -565,6 +581,7 @@ fun AiAssistantScreen(
                         color = ElectricBlue.copy(alpha = 0.24f),
                         border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
                         modifier = Modifier
+                            .pressSpringScale(0.95f, enabled = !isBusy)
                             .clickable(enabled = !isBusy, onClick = onStartNewChat)
                             .testTag("ai_new_chat_button")
                     ) {
@@ -769,72 +786,15 @@ fun AiAssistantScreen(
                         .fillMaxWidth()
                 ) {
                     items(messages, key = { it.id }) { msg ->
-                        ChatBubbleItem(
-                            message = msg,
-                            isAiBusy = isBusy,
-                            inlineLookup = null,
-                            currentState = currentState,
-                            currentDistrict = currentDistrict,
-                            currentComplex = currentComplex,
-                            states = states,
-                            districts = districts,
-                            complexes = complexes,
-                            caseTypes = caseTypes,
-                            policeStations = policeStations,
-                            acts = acts,
-                            isLoadingStates = isLoadingStates,
-                            isLoadingDistricts = isLoadingDistricts,
-                            isLoadingComplexes = isLoadingComplexes,
-                            isLoadingComplexMetadata = isLoadingComplexMetadata,
-                            captchaBitmap = captchaBitmap,
-                            aiCaptchaInput = aiCaptchaInput,
-                            isLoadingCaptcha = isLoadingCaptcha,
-                            onSelectState = onSelectState,
-                            onSelectDistrict = onSelectDistrict,
-                            onSelectComplex = onSelectComplex,
-                            onConfirmLookupCourt = onConfirmLookupCourt,
-                            onEditLookupCourt = onEditLookupCourt,
-                            onUpdateLookupQuery = onUpdateLookupQuery,
-                            onUpdateLookupYear = onUpdateLookupYear,
-                            onUpdateLookupUnderSection = onUpdateLookupUnderSection,
-                            onUpdateLookupCaveatee = onUpdateLookupCaveatee,
-                            onUpdateLookupStatusFilter = onUpdateLookupStatusFilter,
-                            onUpdateLookupCaseType = onUpdateLookupCaseType,
-                            onUpdateLookupPoliceStation = onUpdateLookupPoliceStation,
-                            onUpdateLookupAct = onUpdateLookupAct,
-                            onRetryLookupDropdownSync = onRetryLookupDropdownSync,
-                            onAiCaptchaInputChange = onAiCaptchaInputChange,
-                            onRefreshAiCaptcha = onRefreshAiCaptcha,
-                            onSubmitAiLookupCaptcha = onSubmitAiLookupCaptcha,
-                            onCancelAiLookup = onCancelAiLookup,
-                            onOpenCaseDetailsFromAiResult = onOpenCaseDetailsFromAiResult,
-                            onExplainOrderFromAiResult = onExplainOrderFromAiResult,
-                            onViewOrderInApp = onViewOrderInApp,
-                            onDownloadOrderToDevice = onDownloadOrderToDevice,
-                            onSaveOrderCardToDrive = onSaveOrderCardToDrive,
-                            onExplainOlderOrder = onExplainOlderOrder,
-                            onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
-                            onActionClick = { action ->
-                                if (action.toolName == "openAiCaseHistory" && !msg.pendingCnrLookupCnr.isNullOrBlank()) {
-                                    onOpenCaseHistoryByCnr(msg.pendingCnrLookupCnr)
-                                } else {
-                                    action.targetTab?.let(onNavigateToTab)
-                                }
-                            },
-                            onOpenAiSettings = onOpenAiSettings,
-                            onSavePendingToCaseVault = onSavePendingToCaseVault,
-                            onRetryPendingDriveUpload = onRetryPendingDriveUpload,
-                            onViewFullDocument = { fullText -> viewingDocumentText = fullText },
-                            onNotify = onVoiceError
-                        )
-                    }
-
-                    // Dedicated bottom item for active inline Court / Live eCourts CAPTCHA Card
-                    // so it is ALWAYS visible and scrolled directly into view regardless of bubble height.
-                    if (pendingLookup != null) {
-                        item(key = "active_inline_lookup_${pendingLookup.messageId}") {
-                            InlineAiCaseLookupCard(
-                                pending = pendingLookup,
+                        StaggeredEntranceItem(
+                            index = 0,
+                            key = msg.id,
+                            slideDistancePx = 20f
+                        ) {
+                            ChatBubbleItem(
+                                message = msg,
+                                isAiBusy = isBusy,
+                                inlineLookup = null,
                                 currentState = currentState,
                                 currentDistrict = currentDistrict,
                                 currentComplex = currentComplex,
@@ -849,27 +809,96 @@ fun AiAssistantScreen(
                                 isLoadingComplexes = isLoadingComplexes,
                                 isLoadingComplexMetadata = isLoadingComplexMetadata,
                                 captchaBitmap = captchaBitmap,
-                                captchaInput = aiCaptchaInput,
+                                aiCaptchaInput = aiCaptchaInput,
                                 isLoadingCaptcha = isLoadingCaptcha,
                                 onSelectState = onSelectState,
                                 onSelectDistrict = onSelectDistrict,
                                 onSelectComplex = onSelectComplex,
-                                onConfirmCourt = onConfirmLookupCourt,
-                                onEditCourt = onEditLookupCourt,
-                                onUpdateQuery = onUpdateLookupQuery,
-                                onUpdateYear = onUpdateLookupYear,
-                                onUpdateUnderSection = onUpdateLookupUnderSection,
-                                onUpdateCaveatee = onUpdateLookupCaveatee,
-                                onUpdateStatusFilter = onUpdateLookupStatusFilter,
-                                onUpdateCaseType = onUpdateLookupCaseType,
-                                onUpdatePoliceStation = onUpdateLookupPoliceStation,
-                                onUpdateAct = onUpdateLookupAct,
-                                onRetryDropdownSync = onRetryLookupDropdownSync,
-                                onCaptchaInputChange = onAiCaptchaInputChange,
-                                onRefreshCaptcha = onRefreshAiCaptcha,
-                                onSubmit = onSubmitAiLookupCaptcha,
-                                onCancel = onCancelAiLookup
+                                onConfirmLookupCourt = onConfirmLookupCourt,
+                                onEditLookupCourt = onEditLookupCourt,
+                                onUpdateLookupQuery = onUpdateLookupQuery,
+                                onUpdateLookupYear = onUpdateLookupYear,
+                                onUpdateLookupUnderSection = onUpdateLookupUnderSection,
+                                onUpdateLookupCaveatee = onUpdateLookupCaveatee,
+                                onUpdateLookupStatusFilter = onUpdateLookupStatusFilter,
+                                onUpdateLookupCaseType = onUpdateLookupCaseType,
+                                onUpdateLookupPoliceStation = onUpdateLookupPoliceStation,
+                                onUpdateLookupAct = onUpdateLookupAct,
+                                onRetryLookupDropdownSync = onRetryLookupDropdownSync,
+                                onAiCaptchaInputChange = onAiCaptchaInputChange,
+                                onRefreshAiCaptcha = onRefreshAiCaptcha,
+                                onSubmitAiLookupCaptcha = onSubmitAiLookupCaptcha,
+                                onCancelAiLookup = onCancelAiLookup,
+                                onOpenCaseDetailsFromAiResult = onOpenCaseDetailsFromAiResult,
+                                onExplainOrderFromAiResult = onExplainOrderFromAiResult,
+                                onViewOrderInApp = onViewOrderInApp,
+                                onDownloadOrderToDevice = onDownloadOrderToDevice,
+                                onSaveOrderCardToDrive = onSaveOrderCardToDrive,
+                                onExplainOlderOrder = onExplainOlderOrder,
+                                onOpenCaseHistoryByCnr = onOpenCaseHistoryByCnr,
+                                onActionClick = { action ->
+                                    if (action.toolName == "openAiCaseHistory" && !msg.pendingCnrLookupCnr.isNullOrBlank()) {
+                                        onOpenCaseHistoryByCnr(msg.pendingCnrLookupCnr)
+                                    } else {
+                                        action.targetTab?.let(onNavigateToTab)
+                                    }
+                                },
+                                onOpenAiSettings = onOpenAiSettings,
+                                onSavePendingToCaseVault = onSavePendingToCaseVault,
+                                onRetryPendingDriveUpload = onRetryPendingDriveUpload,
+                                onViewFullDocument = { fullText -> viewingDocumentText = fullText },
+                                onNotify = onVoiceError
                             )
+                        }
+                    }
+
+                    // Dedicated bottom item for active inline Court / Live eCourts CAPTCHA Card
+                    // so it is ALWAYS visible and scrolled directly into view regardless of bubble height.
+                    if (pendingLookup != null) {
+                        item(key = "active_inline_lookup_${pendingLookup.messageId}") {
+                            StaggeredEntranceItem(
+                                index = 0,
+                                key = "lookup_${pendingLookup.messageId}",
+                                slideDistancePx = 28f
+                            ) {
+                                InlineAiCaseLookupCard(
+                                    pending = pendingLookup,
+                                    currentState = currentState,
+                                    currentDistrict = currentDistrict,
+                                    currentComplex = currentComplex,
+                                    states = states,
+                                    districts = districts,
+                                    complexes = complexes,
+                                    caseTypes = caseTypes,
+                                    policeStations = policeStations,
+                                    acts = acts,
+                                    isLoadingStates = isLoadingStates,
+                                    isLoadingDistricts = isLoadingDistricts,
+                                    isLoadingComplexes = isLoadingComplexes,
+                                    isLoadingComplexMetadata = isLoadingComplexMetadata,
+                                    captchaBitmap = captchaBitmap,
+                                    captchaInput = aiCaptchaInput,
+                                    isLoadingCaptcha = isLoadingCaptcha,
+                                    onSelectState = onSelectState,
+                                    onSelectDistrict = onSelectDistrict,
+                                    onSelectComplex = onSelectComplex,
+                                    onConfirmCourt = onConfirmLookupCourt,
+                                    onEditCourt = onEditLookupCourt,
+                                    onUpdateQuery = onUpdateLookupQuery,
+                                    onUpdateYear = onUpdateLookupYear,
+                                    onUpdateUnderSection = onUpdateLookupUnderSection,
+                                    onUpdateCaveatee = onUpdateLookupCaveatee,
+                                    onUpdateStatusFilter = onUpdateLookupStatusFilter,
+                                    onUpdateCaseType = onUpdateLookupCaseType,
+                                    onUpdatePoliceStation = onUpdateLookupPoliceStation,
+                                    onUpdateAct = onUpdateLookupAct,
+                                    onRetryDropdownSync = onRetryLookupDropdownSync,
+                                    onCaptchaInputChange = onAiCaptchaInputChange,
+                                    onRefreshCaptcha = onRefreshAiCaptcha,
+                                    onSubmit = onSubmitAiLookupCaptcha,
+                                    onCancel = onCancelAiLookup
+                                )
+                            }
                         }
                     }
                 }
@@ -880,39 +909,46 @@ fun AiAssistantScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(quickCommands) { cmd ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, ecColors.cardBorder),
-                            shadowElevation = 3.dp,
-                            modifier = Modifier
-                                .clickable(enabled = !isBusy) {
-                                    if (cmd.label in prefillChipLabels) {
-                                        inputText = cmd.prompt
-                                    } else {
-                                        onSendPrompt(cmd.prompt)
-                                    }
-                                }
-                                .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
+                    itemsIndexed(quickCommands, key = { _, cmd -> cmd.label }) { idx, cmd ->
+                        StaggeredEntranceItem(
+                            index = idx,
+                            key = "chip_${cmd.label}",
+                            slideDistancePx = 14f
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, ecColors.cardBorder),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier
+                                    .pressSpringScale(0.94f, enabled = !isBusy)
+                                    .clickable(enabled = !isBusy) {
+                                        if (cmd.label in prefillChipLabels) {
+                                            inputText = cmd.prompt
+                                        } else {
+                                            onSendPrompt(cmd.prompt)
+                                        }
+                                    }
+                                    .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
                             ) {
-                                Icon(
-                                    imageVector = cmd.icon,
-                                    contentDescription = null,
-                                    tint = cmd.iconTint,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = cmd.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = cmd.icon,
+                                        contentDescription = null,
+                                        tint = cmd.iconTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = cmd.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
@@ -980,6 +1016,7 @@ fun AiAssistantScreen(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
+                        .pressSpringScale(0.92f, enabled = attachEnabled)
                         .shadow(2.dp, CircleShape, clip = false)
                         .clip(CircleShape)
                         .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
@@ -999,6 +1036,7 @@ fun AiAssistantScreen(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
+                        .pressSpringScale(0.92f, enabled = !isBusy)
                         .shadow(2.dp, CircleShape, clip = false)
                         .clip(CircleShape)
                         .background(if (ecColors.isDark) ecColors.iconBadgeFill else Color(0xFFDCEEFF))
@@ -1029,55 +1067,68 @@ fun AiAssistantScreen(
                     )
                 }
 
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    placeholder = {
-                        Text(
-                            text = if (pendingAttachments.isNotEmpty()) {
-                                "Ask AI what to do with attached file(s)…"
-                            } else {
-                                stringResource(R.string.ai_placeholder)
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    singleLine = false,
-                    maxLines = 3,
-                    shape = RoundedCornerShape(26.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (canSend) {
-                                val textToSend = inputText
-                                inputText = ""
-                                onSendPrompt(textToSend)
-                            }
-                        }
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = RoyalBlue,
-                        unfocusedBorderColor = ecColors.cardBorder
-                    ),
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("ai_command_input")
-                )
+                        .animatedJudicialBorderGlow(
+                            active = isBusy,
+                            cornerRadius = 26.dp,
+                            strokeWidth = 1.8.dp
+                        )
+                ) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        placeholder = {
+                            Text(
+                                text = if (isBusy) {
+                                    "eCourts AI is responding…"
+                                } else if (pendingAttachments.isNotEmpty()) {
+                                    "Ask AI what to do with attached file(s)…"
+                                } else {
+                                    stringResource(R.string.ai_placeholder)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        singleLine = false,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(26.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                if (canSend) {
+                                    val textToSend = inputText
+                                    inputText = ""
+                                    onSendPrompt(textToSend)
+                                }
+                            }
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedBorderColor = if (isBusy) Color.Transparent else RoyalBlue,
+                            unfocusedBorderColor = if (isBusy) Color.Transparent else ecColors.cardBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ai_command_input")
+                    )
+                }
 
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .shadow(if (canSend) 4.dp else 1.dp, CircleShape, clip = false)
+                        .pressSpringScale(0.92f, enabled = canSend)
+                        .shadow(if (canSend || isBusy) 5.dp else 1.dp, CircleShape, clip = false)
                         .clip(CircleShape)
                         .background(
-                            if (canSend) {
-                                Brush.linearGradient(listOf(ElectricBlue, RoyalBlue, Color(0xFF0642A8)))
-                            } else {
-                                Brush.linearGradient(
+                            when {
+                                isBusy -> Brush.linearGradient(listOf(DeepJudicialNavy, RoyalBlue, ElectricBlue))
+                                canSend -> Brush.linearGradient(listOf(ElectricBlue, RoyalBlue, Color(0xFF0642A8)))
+                                else -> Brush.linearGradient(
                                     listOf(
                                         RoyalBlue.copy(alpha = 0.45f),
                                         DeepJudicialNavy.copy(alpha = 0.45f)
@@ -1093,19 +1144,24 @@ fun AiAssistantScreen(
                         .testTag("ai_send_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = PureWhite,
-                            strokeWidth = 2.2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send AI Command",
-                            tint = PureWhite,
-                            modifier = Modifier.size(21.dp)
-                        )
+                    AnimatedContent(
+                        targetState = isBusy,
+                        transitionSpec = {
+                            (scaleIn(initialScale = 0.72f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
+                                (scaleOut(targetScale = 0.72f, animationSpec = tween(160)) + fadeOut(tween(160)))
+                        },
+                        label = "send_button_morph"
+                    ) { busy ->
+                        if (busy) {
+                            AnimatedNeuralSendLoader(size = 24.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send AI Command",
+                                tint = PureWhite,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1326,6 +1382,17 @@ private fun ChatBubbleItem(
                     }
                 }
             } else {
+                val isStreamingAiBubble = !message.isUser && !message.isError && message.isStreaming
+                val isThinkingPlaceholder = isStreamingAiBubble && (
+                    message.text.isBlank() ||
+                        message.text.startsWith("Drafting your") ||
+                        message.text.startsWith("Loading official") ||
+                        message.text.startsWith("Reading court order") ||
+                        message.text.startsWith("Executing") ||
+                        message.text.startsWith("Analyzing ") ||
+                        message.text.startsWith("Fetching ")
+                    )
+
                 Surface(
                     shape = RoundedCornerShape(
                         topStart = 18.dp,
@@ -1338,10 +1405,15 @@ private fun ChatBubbleItem(
                         message.isUser -> DeepJudicialNavy
                         else -> MaterialTheme.colorScheme.surface
                     },
-                    border = if (!message.isUser && !message.isError) {
+                    border = if (!message.isUser && !message.isError && !isStreamingAiBubble) {
                         BorderStroke(1.dp, ecColorsBubble.cardBorder)
                     } else null,
-                    shadowElevation = if (message.isUser) 2.dp else 3.dp
+                    shadowElevation = if (isStreamingAiBubble) 6.dp else if (message.isUser) 2.dp else 3.dp,
+                    modifier = Modifier.animatedJudicialBorderGlow(
+                        active = isStreamingAiBubble,
+                        cornerRadius = 18.dp,
+                        strokeWidth = 2.dp
+                    )
                 ) {
                     Column(
                         modifier = Modifier
@@ -1394,58 +1466,62 @@ private fun ChatBubbleItem(
                             }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (message.isError) {
-                                Icon(
-                                    imageVector = Icons.Filled.ErrorOutline,
-                                    contentDescription = "Error",
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            if (message.isStreaming && message.text.isBlank()) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = RoyalBlue
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Executing command…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
+                        // Live animated responding progress bar when AI is actively streaming formatted text
+                        AnimatedAiRespondingHeader(
+                            isStreaming = isStreamingAiBubble && !isThinkingPlaceholder
+                        )
+
+                        if (isThinkingPlaceholder) {
+                            JudicialAiThinkingVisualizer(
+                                statusHint = message.text.takeIf { it.isNotBlank() }.orEmpty()
+                            )
+                        } else if (!message.isUser && !message.isError) {
+                            RichAiResponseContent(
+                                rawText = message.text,
+                                isStreaming = message.isStreaming
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (message.isError) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ErrorOutline,
+                                        contentDescription = "Error",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 SelectionContainer {
                                     Text(
                                         text = message.text,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = when {
-                                            message.isError -> MaterialTheme.colorScheme.onErrorContainer
-                                            message.isUser -> PureWhite
-                                            else -> MaterialTheme.colorScheme.onSurface
+                                        color = if (message.isError) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            PureWhite
                                         }
                                     )
                                 }
                             }
                         }
 
-                        // Document Viewer / Copy / Share actions for substantial AI replies & drafted legal applications
+                        // Document Viewer / Copy / Share actions for substantial AI replies, tables & drafted legal applications
                         val isSubstantialAiReply = !message.isUser &&
                             !message.isError &&
                             !message.isStreaming &&
                             message.id != "welcome" &&
                             message.text.length >= 160
                         if (isSubstantialAiReply) {
-                            val looksLikeApplicationDraft = message.text.length >= 280 ||
+                            val looksLikeApplicationDraft = message.text.length >= 260 ||
                                 message.text.contains("IN THE COURT", ignoreCase = true) ||
                                 message.text.contains("PRAYER", ignoreCase = true) ||
                                 message.text.contains("APPLICATION UNDER", ignoreCase = true) ||
                                 message.text.contains("SHOWETH", ignoreCase = true) ||
-                                message.text.contains("VERIFICATION", ignoreCase = true)
+                                message.text.contains("VERIFICATION", ignoreCase = true) ||
+                                message.text.contains("|---") ||
+                                message.text.contains("| ---")
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
@@ -1462,6 +1538,7 @@ private fun ChatBubbleItem(
                                         border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.45f)),
                                         modifier = Modifier
                                             .height(36.dp)
+                                            .pressSpringScale(0.95f)
                                             .testTag("ai_view_full_document_button")
                                     ) {
                                         Icon(
@@ -2815,15 +2892,10 @@ private fun LegalApplicationViewerDialog(
                                 .verticalScroll(rememberScrollState())
                                 .padding(16.dp)
                         ) {
-                            SelectionContainer {
-                                Text(
-                                    text = documentText,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        lineHeight = 23.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            RichAiResponseContent(
+                                rawText = documentText,
+                                isStreaming = false
+                            )
                         }
                     }
                 }
