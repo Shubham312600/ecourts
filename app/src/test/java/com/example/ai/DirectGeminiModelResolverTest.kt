@@ -78,4 +78,20 @@ class DirectGeminiModelResolverTest {
         assertFalse(shouldAbortDirectGeminiFallback("HTTP 503: Service temporarily overloaded"))
         assertFalse(shouldAbortDirectGeminiFallback(null))
     }
+
+    @Test
+    fun activeModelLabel_supportsPropertyAndAllOverloads() {
+        DirectGeminiModelResolver.clearCache()
+        assertEquals(DirectGeminiModelResolver.PRIMARY_MODEL, DirectGeminiModelResolver.activeModelLabel)
+        assertEquals(DirectGeminiModelResolver.PRIMARY_MODEL, DirectGeminiModelResolver.activeModelLabel())
+        assertEquals(DirectGeminiModelResolver.PRIMARY_MODEL, DirectGeminiModelResolver.activeModelLabel("fake-key"))
+        assertEquals(DirectGeminiModelResolver.PRIMARY_MODEL, DirectGeminiModelResolver.activeModelLabel(null as String?))
+        assertEquals(DirectGeminiModelResolver.PRIMARY_MODEL, DirectGeminiModelResolver.activeModelLabel(true))
+        assertEquals("gemini-2.5-flash-lite", DirectGeminiModelResolver.activeModelLabel("fake-key", "models/gemini-2.5-flash-lite"))
+
+        DirectGeminiModelResolver.recordActiveModel("models/gemini-2.5-flash-lite")
+        assertEquals("gemini-2.5-flash-lite", DirectGeminiModelResolver.activeModelLabel)
+        assertEquals("gemini-2.5-flash-lite", DirectGeminiModelResolver.activeModelLabel())
+        DirectGeminiModelResolver.clearCache()
+    }
 }

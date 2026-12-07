@@ -39,10 +39,53 @@ object DirectGeminiModelResolver {
         val timestampMs: Long
     )
 
+    @Volatile
+    private var lastActiveModel: String = PRIMARY_MODEL
+
     private val cache = ConcurrentHashMap<Int, CachedEntry>()
+
+    val activeModelLabel: String
+        get() = lastActiveModel
+
+    fun activeModelLabel(): String = lastActiveModel
+
+    fun activeModelLabel(apiKey: String?): String {
+        val trimmed = apiKey?.trim().orEmpty()
+        if (trimmed.isBlank()) return lastActiveModel
+        val cached = cache[trimmed.hashCode()]?.models?.firstOrNull()
+        return cached ?: lastActiveModel
+    }
+
+    fun activeModelLabel(apiKey: String?, preferredModel: String?): String {
+        val pref = preferredModel?.let { normalizeModelName(it) }.orEmpty()
+        val trimmed = apiKey?.trim().orEmpty()
+        if (trimmed.isNotBlank()) {
+            val cached = cache[trimmed.hashCode()]?.models
+            if (!cached.isNullOrEmpty()) {
+                val ranked = if (pref.isNotBlank()) {
+                    rankCandidateModels(cached, listOf(pref))
+                } else {
+                    rankCandidateModels(cached, DEFAULT_MODELS)
+                }
+                ranked.firstOrNull()?.let { return it }
+            }
+        }
+        return pref.ifBlank { lastActiveModel }
+    }
+
+    fun activeModelLabel(usePersonalApiKey: Boolean): String =
+        if (usePersonalApiKey) lastActiveModel else PRIMARY_MODEL
+
+    fun recordActiveModel(modelName: String) {
+        val normalized = normalizeModelName(modelName)
+        if (normalized.isNotBlank()) {
+            lastActiveModel = normalized
+        }
+    }
 
     fun clearCache() {
         cache.clear()
+        lastActiveModel = PRIMARY_MODEL
     }
 
     fun normalizeModelName(raw: String): String =
@@ -85,14 +128,18 @@ object DirectGeminiModelResolver {
         if (!forceRefresh) {
             val cached = cache[cacheKey]
             if (cached != null && (now - cached.timestampMs) < CACHE_TTL_MS && cached.models.isNotEmpty()) {
-                return rankCandidateModels(cached.models, preferredModels)
+                val ranked = rankCandidateModels(cached.models, preferredModels)
+                ranked.firstOrNull()?.let { lastActiveModel = it }
+                return ranked
             }
         }
 
         val discovered = runCatching { fetchAvailableModels(trimmedKey) }.getOrDefault(emptyList())
         if (discovered.isNotEmpty()) {
             cache[cacheKey] = CachedEntry(models = discovered, timestampMs = now)
-            return rankCandidateModels(discovered, preferredModels)
+            val ranked = rankCandidateModels(discovered, preferredModels)
+            ranked.firstOrNull()?.let { lastActiveModel = it }
+            return ranked
         }
         return fallbackList
     }
