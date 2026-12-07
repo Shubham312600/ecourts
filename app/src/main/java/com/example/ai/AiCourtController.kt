@@ -115,7 +115,18 @@ data class AiToolCall(
     val triggerEvent: String? = null,
     val actionType: String? = null,
     val actionParam1: String? = null,
-    val actionParam2: String? = null
+    val actionParam2: String? = null,
+    // v4.1 Dual-Domain Vehicle Info & My Garage parameters
+    val registrationNumber: String? = null,
+    val vehiclePortalType: String? = null,
+    val vehicleAction: String? = null,
+    val brandModel: String? = null,
+    val vehicleType: String? = null,
+    val insuranceExpiryDate: String? = null,
+    val puccValidUpto: String? = null,
+    val challanStatus: String? = null,
+    val vehicleTab: String? = null,
+    val vehicleTool: String? = null
 )
 
 data class AiCommandPlan(
@@ -177,7 +188,10 @@ class AiCourtController(
         "createAppScript",
         "runAppScript",
         "toggleAppScript",
-        "listAppScripts"
+        "listAppScripts",
+        "lookupVehicleInfo",
+        "manageGarageVehicle",
+        "openVehicleSection"
     )
 
     private val plannerSystemPromptText = """
@@ -234,10 +248,15 @@ class AiCourtController(
         39. runAppScript(query): Execute an installed App Extension Script by name or ID right now.
         40. toggleAppScript(query, enabled): Enable or disable an installed App Extension Script.
         41. listAppScripts(): List all installed App Extension Scripts and their trigger events.
+        42. lookupVehicleInfo(registrationNumber, vehiclePortalType?): SIMULTANEOUS DUAL-DOMAIN VEHICLE TOOL right inside AI chat! Decode any Indian vehicle plate (standard e.g. HR30AB1234 or BH-series e.g. 24BH1234AA) with instant RTO office, district, state, Garage compliance check, and live official Parivahan Vahan RC / MoRTH e-Challan / PUCC / Sarathi DL / Virtual Traffic Court / FASTag portal actions. Use `vehiclePortalType` in: VAHAN_RC, ECHALLAN, PUCC, SARATHI_DL, VIRTUAL_COURT, FASTAG.
+        43. manageGarageVehicle(vehicleAction, registrationNumber?, brandModel?, vehicleType?, insuranceExpiryDate?, puccValidUpto?, challanStatus?, notes?): Manage the user's cloud-synced My Garage vault right from AI chat! `vehicleAction` in: LIST, ADD, UPDATE, DELETE, CHECK_ALERTS. Always call this when the user asks to list their garage vehicles, check expiring insurance/PUCC alerts, or save/update/remove a car/bike/scooter in My Garage.
+        44. openVehicleSection(vehicleTab?, vehicleTool?): Switch workspace to the Vehicle Info hub (`vehicleTab`: HOME, INSURANCE, MY_GARAGE, SERVICES) or launch a built-in Vehicle utility (`vehicleTool`: DRIVING_EXAM, ROAD_SIGNS, TRAFFIC_PENALTIES, RTO_DIRECTORY, RESALE_ESTIMATOR, CITY_PICKER, PROFILE).
 
         Rules:
+        - SIMULTANEOUS DUAL-DOMAIN POWER: You can seamlessly combine eCourts AND Vehicle Info tools in the SAME conversation or even the SAME turn (e.g., check a traffic challan or vehicle RC in `lookupVehicleInfo` AND search/check a Virtual Court or MACT case via `lookupCaseAndOrderInChat`, or inspect `[MY GARAGE VEHICLES]` alongside `[SAVED CASES]`!).
         - ADAPT TO MEMORY & PERSONA: Always read `[GEMINI BRAIN ADAPTIVE MEMORY]`, `[ACTIVE AI PERSONA]`, and `[ACTIVE PROMPT HOOK SCRIPTS]` in `[LIVE APP CONTEXT]` and obey every active preference, persona style, and prompt hook automatically!
         - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` for live case lookups not found in My Cases. Stay in AI chat (do NOT call `navigateToTab`).
+        - Always prefer `lookupVehicleInfo` or `manageGarageVehicle` when the user mentions an Indian vehicle registration number (e.g., `HR30AB1234`, `DL01CA9999`, `MH12DE1433`, `24BH1234AA`), asks about RC details, traffic challans, PUCC, vehicle insurance expiry, or My Garage — stay in AI chat unless the user explicitly asks to open the Vehicle Info screen!
         - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message.
         - Whenever the user tells you to remember anything ("remember that...", "save my preference...", "my advocate name is...", "always reply in Hindi/English..."), ALWAYS call `rememberFact` immediately!
         - Whenever the user asks to create a script, extension, automation, or custom event trigger inside the app, ALWAYS call `createAppScript` immediately!
@@ -245,9 +264,9 @@ class AiCourtController(
         - ONLY call `saveCaseToGoogleDrive` or `renameDriveFolder` when the user explicitly asks to save/upload to **Google Drive**. When the user asks to create/make a `.docx` or `.pdf` of a legal application, leave `toolCalls` empty and output the complete court-ready document in `assistantMessage`—the app natively builds a live DOCX & PDF preview, editable studio, and download buttons right inside chat!
         - NEVER say you cannot create or generate DOCX or PDF files—this app includes a native DOCX & PDF Document Engine right below your reply!
         - Keep `assistantMessage` concise (2-3 sentences) ONLY when invoking app toolCalls.
-        - RICH FORMATTING & TABLES: Whenever presenting structured comparisons, case lists, hearing schedules, reminders, holidays, timelines, or multi-item summaries, ALWAYS format data using clean Markdown tables (`| Column 1 | Column 2 |`), clear `##` headings, `**bold**` key terms, inline `` `CNR/Section` `` highlights, and `Note:` callouts.
+        - RICH FORMATTING & TABLES: Whenever presenting structured comparisons, case lists, vehicle lists, hearing schedules, reminders, holidays, timelines, or multi-item summaries, ALWAYS format data using clean Markdown tables (`| Column 1 | Column 2 |`), clear `##` headings, `**bold**` key terms, inline `` `CNR/Section/Plate` `` highlights, and `Note:` callouts.
         - CRITICAL FOR LEGAL DRAFTING & DETAILED QUESTIONS: When `toolCalls` is empty and the user asks to draft/write/create ANY legal document OR asks ANY detailed legal or general knowledge question, output the COMPLETE, FULL, high-value response directly inside `assistantMessage`—never stop at a stub!
-        - Never invent fake cases, fake reminders, fake past chats, fake judge names, or fake database IDs; only reference real data from the live context provided.
+        - Never invent fake cases, fake vehicle owner names, fake challan amounts, fake reminders, fake past chats, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
     """.trimIndent()
 
@@ -453,7 +472,35 @@ class AiCourtController(
                 description = "Action executed when the extension script triggers."
             ),
             "actionParam1" to Schema.string(description = "Primary parameter for the script action (e.g. AI prompt, reminder title, tab name, setting key, or alert text)."),
-            "actionParam2" to Schema.string(description = "Optional secondary parameter for the script action (e.g. reminder date/offset or true/false).")
+            "actionParam2" to Schema.string(description = "Optional secondary parameter for the script action (e.g. reminder date/offset or true/false)."),
+            "registrationNumber" to Schema.string(description = "Indian vehicle registration number e.g. HR30AB1234, DL01CA9999, or 24BH1234AA."),
+            "vehiclePortalType" to Schema.enumeration(
+                values = listOf("VAHAN_RC", "ECHALLAN", "PUCC", "SARATHI_DL", "VIRTUAL_COURT", "FASTAG"),
+                description = "Official Indian MoRTH/Vehicle government portal type."
+            ),
+            "vehicleAction" to Schema.enumeration(
+                values = listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS"),
+                description = "Garage management action."
+            ),
+            "brandModel" to Schema.string(description = "Vehicle brand and model e.g. Maruti Swift ZXi or Royal Enfield Classic 350."),
+            "vehicleType" to Schema.enumeration(
+                values = listOf("CAR", "BIKE", "SCOOTER", "COMMERCIAL"),
+                description = "Vehicle category."
+            ),
+            "insuranceExpiryDate" to Schema.string(description = "Vehicle insurance expiry ISO date YYYY-MM-DD."),
+            "puccValidUpto" to Schema.string(description = "Vehicle PUCC validity ISO date YYYY-MM-DD."),
+            "challanStatus" to Schema.enumeration(
+                values = listOf("SETTLED", "PENDING", "UNCHECKED"),
+                description = "Vehicle traffic challan status."
+            ),
+            "vehicleTab" to Schema.enumeration(
+                values = listOf("HOME", "INSURANCE", "MY_GARAGE", "SERVICES"),
+                description = "Vehicle Info bottom tab to open."
+            ),
+            "vehicleTool" to Schema.enumeration(
+                values = listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "CITY_PICKER", "PROFILE"),
+                description = "Built-in Vehicle Info utility modal to open."
+            )
         ),
         optionalProperties = listOf(
             "courtTier", "tab", "myCasesSubView", "groupBy", "searchMode", "query",
@@ -466,7 +513,9 @@ class AiCourtController(
             "newFolderName", "fileName", "includeOrderPdf", "createSummaryDocx",
             "time", "reminderIdOrTitle", "completed", "completedFilter", "chatSessionIdOrTitle",
             "memoryContent", "memoryCategory", "pinned", "personaStyle", "settingKey", "enabled",
-            "scriptDescription", "triggerEvent", "actionType", "actionParam1", "actionParam2"
+            "scriptDescription", "triggerEvent", "actionType", "actionParam1", "actionParam2",
+            "registrationNumber", "vehiclePortalType", "vehicleAction", "brandModel", "vehicleType",
+            "insuranceExpiryDate", "puccValidUpto", "challanStatus", "vehicleTab", "vehicleTool"
         )
     )
 
@@ -1340,6 +1389,16 @@ class AiCourtController(
             )
             put("actionParam1", stringSchema("Primary action parameter."))
             put("actionParam2", stringSchema("Optional secondary action parameter."))
+            put("registrationNumber", stringSchema("Indian vehicle registration number e.g. HR30AB1234 or 24BH1234AA."))
+            put("vehiclePortalType", enumSchema(listOf("VAHAN_RC", "ECHALLAN", "PUCC", "SARATHI_DL", "VIRTUAL_COURT", "FASTAG"), "Official Vehicle portal type."))
+            put("vehicleAction", enumSchema(listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS"), "My Garage vault action."))
+            put("brandModel", stringSchema("Vehicle brand and model e.g. Hyundai Creta SX."))
+            put("vehicleType", enumSchema(listOf("CAR", "BIKE", "SCOOTER", "COMMERCIAL"), "Vehicle category."))
+            put("insuranceExpiryDate", stringSchema("Insurance expiry ISO date YYYY-MM-DD."))
+            put("puccValidUpto", stringSchema("PUCC validity ISO date YYYY-MM-DD."))
+            put("challanStatus", enumSchema(listOf("SETTLED", "PENDING", "UNCHECKED"), "Challan status."))
+            put("vehicleTab", enumSchema(listOf("HOME", "INSURANCE", "MY_GARAGE", "SERVICES"), "Vehicle Info bottom tab."))
+            put("vehicleTool", enumSchema(listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "CITY_PICKER", "PROFILE"), "Vehicle Info utility modal."))
         }
 
         val toolItemSchema = JSONObject()
@@ -1443,7 +1502,17 @@ class AiCourtController(
                         triggerEvent = obj.optString("triggerEvent").takeIf { it.isNotBlank() },
                         actionType = obj.optString("actionType").takeIf { it.isNotBlank() },
                         actionParam1 = obj.optString("actionParam1").takeIf { it.isNotBlank() },
-                        actionParam2 = obj.optString("actionParam2").takeIf { it.isNotBlank() }
+                        actionParam2 = obj.optString("actionParam2").takeIf { it.isNotBlank() },
+                        registrationNumber = obj.optString("registrationNumber").takeIf { it.isNotBlank() },
+                        vehiclePortalType = obj.optString("vehiclePortalType").takeIf { it.isNotBlank() },
+                        vehicleAction = obj.optString("vehicleAction").takeIf { it.isNotBlank() },
+                        brandModel = obj.optString("brandModel").takeIf { it.isNotBlank() },
+                        vehicleType = obj.optString("vehicleType").takeIf { it.isNotBlank() },
+                        insuranceExpiryDate = obj.optString("insuranceExpiryDate").takeIf { it.isNotBlank() },
+                        puccValidUpto = obj.optString("puccValidUpto").takeIf { it.isNotBlank() },
+                        challanStatus = obj.optString("challanStatus").takeIf { it.isNotBlank() },
+                        vehicleTab = obj.optString("vehicleTab").takeIf { it.isNotBlank() },
+                        vehicleTool = obj.optString("vehicleTool").takeIf { it.isNotBlank() }
                     )
                 )
             }

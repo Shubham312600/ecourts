@@ -124,7 +124,8 @@ data class LivePortalRequest(
     val section: LivePortalSection,
     val url: String = section.url,
     val title: String = "Official eCourts Portal — ${section.label}",
-    val queryHint: String? = null
+    val queryHint: String? = null,
+    val isVehiclePortal: Boolean = false
 )
 
 /**
@@ -714,6 +715,7 @@ data class AiChatMessage(
     val orderCard: AiOrderExplanationCard? = null,
     val searchResultsCard: AiCaseSearchResultsCard? = null,
     val driveCard: AiDriveUploadCard? = null,
+    val vehicleCard: AiVehicleCardData? = null,
     val attachments: List<AiChatAttachment> = emptyList(),
     val pendingCnrLookupCnr: String? = null,
     val timestampMillis: Long = System.currentTimeMillis()

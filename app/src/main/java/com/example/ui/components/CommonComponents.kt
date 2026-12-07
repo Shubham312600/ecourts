@@ -57,11 +57,22 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material.icons.outlined.BusinessCenter
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Shield
+import com.example.data.VehicleTab
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -473,7 +484,8 @@ fun ECourtsBottomBar(
     activeTab: AppTab,
     savedCasesCount: Int,
     onSelectTab: (AppTab) -> Unit,
-    visibleTabs: List<AppTab> = AppTab.entries
+    visibleTabs: List<AppTab> = AppTab.entries,
+    onSwitchToVehicleInfo: (() -> Unit)? = null
 ) {
     val ecColors = LocalECourtsColors.current
     val tabsToShow = visibleTabs.ifEmpty { listOf(AppTab.AI) }
@@ -638,6 +650,218 @@ fun ECourtsBottomBar(
                     )
                 }
             }
+
+            // One-tap switcher to Vehicle Info Hub right on the bottom bar
+            if (onSwitchToVehicleInfo != null) {
+                Box(
+                    modifier = Modifier
+                        .width(0.75.dp)
+                        .height(28.dp)
+                        .background(ecColors.cardBorder.copy(alpha = 0.7f))
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 5.dp, vertical = 8.dp)
+                        .height(52.dp)
+                        .width(56.dp)
+                        .pressSpringScale(0.92f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF1F54DD), Color(0xFF11359E))
+                            )
+                        )
+                        .clickable(onClick = onSwitchToVehicleInfo)
+                        .testTag("nav_switch_to_vehicle_info"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DirectionsCar,
+                            contentDescription = "Switch to Vehicle Info",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Vehicle",
+                            maxLines = 1,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VehicleInfoBottomBar(
+    activeTab: VehicleTab,
+    garageCount: Int,
+    onSelectTab: (VehicleTab) -> Unit,
+    onSwitchToECourts: () -> Unit,
+    onOpenDualAiChat: () -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    val mobilityBlue = Color(0xFF1F54DD)
+
+    Surface(
+        shape = shape,
+        color = ecColors.bottomBarSurface,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .height(68.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VehicleTab.entries.forEach { tab ->
+                val selected = tab == activeTab
+                val icon = when (tab) {
+                    VehicleTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+                    VehicleTab.INSURANCE -> if (selected) Icons.Filled.Shield else Icons.Outlined.Shield
+                    VehicleTab.MY_GARAGE -> if (selected) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar
+                    VehicleTab.SERVICES -> if (selected) Icons.Filled.GridView else Icons.Outlined.GridView
+                }
+                val tint = if (selected) {
+                    if (ecColors.isDark) CyanHighlight else mobilityBlue
+                } else {
+                    if (ecColors.isDark) Color(0xFF9FB4D1) else DeepJudicialNavy
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressSpringScale(0.92f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (selected) mobilityBlue.copy(alpha = if (ecColors.isDark) 0.25f else 0.11f)
+                            else Color.Transparent
+                        )
+                        .clickable { onSelectTab(tab) }
+                        .testTag("vehicle_nav_${tab.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        if (tab == VehicleTab.MY_GARAGE && garageCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(
+                                        containerColor = mobilityBlue,
+                                        contentColor = Color.White
+                                    ) {
+                                        Text(
+                                            text = garageCount.toString(),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(22.dp))
+                            }
+                        } else {
+                            Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (tab == VehicleTab.MY_GARAGE) "Garage" else tab.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = tint
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(0.75.dp)
+                    .height(28.dp)
+                    .background(ecColors.cardBorder.copy(alpha = 0.7f))
+            )
+
+            // Compact Dual-Domain AI button
+            Box(
+                modifier = Modifier
+                    .padding(start = 4.dp, end = 3.dp, top = 8.dp, bottom = 8.dp)
+                    .height(52.dp)
+                    .width(44.dp)
+                    .pressSpringScale(0.92f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ecColors.bottomBarActivePill)
+                    .clickable(onClick = onOpenDualAiChat)
+                    .testTag("vehicle_nav_open_ai"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = "Open AI Chat",
+                        tint = if (ecColors.isDark) CyanHighlight else RoyalBlue,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                        text = "AI",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (ecColors.isDark) CyanHighlight else RoyalBlue
+                    )
+                }
+            }
+
+            // One-tap return toggle to eCourts workspace
+            Box(
+                modifier = Modifier
+                    .padding(end = 5.dp, top = 8.dp, bottom = 8.dp)
+                    .height(52.dp)
+                    .width(56.dp)
+                    .pressSpringScale(0.92f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(DeepJudicialNavy, RoyalBlue)
+                        )
+                    )
+                    .clickable(onClick = onSwitchToECourts)
+                    .testTag("nav_switch_to_ecourts"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Filled.Balance,
+                        contentDescription = "Switch to eCourts",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "eCourts",
+                        maxLines = 1,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                }
+            }
         }
     }
 }
@@ -647,7 +871,9 @@ fun ECourtsNavigationRail(
     activeTab: AppTab,
     savedCasesCount: Int,
     onSelectTab: (AppTab) -> Unit,
-    visibleTabs: List<AppTab> = AppTab.entries
+    visibleTabs: List<AppTab> = AppTab.entries,
+    onToggleWorkspace: (() -> Unit)? = null,
+    isVehicleWorkspace: Boolean = false
 ) {
     val ecColors = LocalECourtsColors.current
     val tabsToShow = visibleTabs.ifEmpty { listOf(AppTab.AI) }
@@ -657,7 +883,7 @@ fun ECourtsNavigationRail(
     ) {
         Spacer(modifier = Modifier.height(12.dp))
         tabsToShow.forEach { tab ->
-            val selected = tab == activeTab
+            val selected = !isVehicleWorkspace && tab == activeTab
             val icon = when (tab) {
                 AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
                 AppTab.CASE_STATUS -> if (selected) Icons.Filled.Balance else Icons.Outlined.Balance
@@ -686,6 +912,15 @@ fun ECourtsNavigationRail(
                     }
                 },
                 label = { Text(if (tab == AppTab.AI) "AI" else tab.label) }
+            )
+        }
+        if (onToggleWorkspace != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            NavigationRailItem(
+                selected = isVehicleWorkspace,
+                onClick = onToggleWorkspace,
+                icon = { Icon(Icons.Filled.DirectionsCar, contentDescription = "Vehicle Info") },
+                label = { Text("Vehicle") }
             )
         }
     }

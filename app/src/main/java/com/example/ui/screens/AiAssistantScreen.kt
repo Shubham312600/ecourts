@@ -71,6 +71,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.EventBusy
@@ -79,6 +80,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -89,8 +91,10 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -150,6 +154,7 @@ import com.example.data.AiChatSession
 import com.example.data.AiDriveUploadCard
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiPendingCaseLookup
+import com.example.data.AiVehicleCardData
 import com.example.data.AppCustomizationConfig
 import com.example.data.AppExtensionScript
 import com.example.data.AppTab
@@ -161,6 +166,7 @@ import com.example.data.ExecutedAction
 import com.example.data.LocalSettingsStore
 import com.example.data.SavedCase
 import com.example.data.ScriptTriggerEvent
+import com.example.data.VehiclePortalKind
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
 import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
 import com.example.drive.LocalCaseVaultManager
@@ -322,7 +328,10 @@ fun AiAssistantScreen(
     isFullScreen: Boolean = false,
     onToggleFullScreen: (Boolean) -> Unit = {},
     voiceTriggerNonce: Long = 0L,
-    onToggleVoiceAutoSend: (Boolean) -> Unit = {}
+    onToggleVoiceAutoSend: (Boolean) -> Unit = {},
+    onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit = { _, _ -> },
+    onSaveVehicleFromAiCard: (String) -> Unit = {},
+    onOpenMyGarage: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -493,6 +502,7 @@ fun AiAssistantScreen(
                     "CASES" -> msg.orderCard != null ||
                         msg.searchResultsCard != null ||
                         msg.driveCard != null ||
+                        msg.vehicleCard != null ||
                         !msg.pendingCnrLookupCnr.isNullOrBlank() ||
                         msg.actions.isNotEmpty()
                     else -> true
@@ -502,6 +512,9 @@ fun AiAssistantScreen(
                 msg.text.contains(q, ignoreCase = true) ||
                     msg.orderCard?.caseTitle?.contains(q, ignoreCase = true) == true ||
                     msg.orderCard?.cnrNumber?.contains(q, ignoreCase = true) == true ||
+                    msg.vehicleCard?.registrationNumber?.contains(q, ignoreCase = true) == true ||
+                    msg.vehicleCard?.rtoOfficeName?.contains(q, ignoreCase = true) == true ||
+                    msg.vehicleCard?.rtoCode?.contains(q, ignoreCase = true) == true ||
                     msg.searchResultsCard?.summaryText?.contains(q, ignoreCase = true) == true ||
                     msg.searchResultsCard?.modeTitle?.contains(q, ignoreCase = true) == true ||
                     msg.actions.any {
@@ -1602,7 +1615,10 @@ fun AiAssistantScreen(
                                 onWelcomeArrowClick = {
                                     showHeroJudgeStage = false
                                     onNavigateToTab(AppTab.CASE_STATUS)
-                                }
+                                },
+                                onOpenVehiclePortal = onOpenVehiclePortal,
+                                onSaveVehicleFromAiCard = onSaveVehicleFromAiCard,
+                                onOpenMyGarage = onOpenMyGarage
                             )
                         }
                     }
@@ -2143,7 +2159,10 @@ private fun ChatBubbleItem(
     onNotify: (String) -> Unit,
     appConfig: AppCustomizationConfig = AppCustomizationConfig(),
     isFullScreen: Boolean = false,
-    onWelcomeArrowClick: () -> Unit = {}
+    onWelcomeArrowClick: () -> Unit = {},
+    onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit = { _, _ -> },
+    onSaveVehicleFromAiCard: (String) -> Unit = {},
+    onOpenMyGarage: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
@@ -2562,6 +2581,214 @@ private fun ChatBubbleItem(
                     onRetryPendingDriveUpload = onRetryPendingDriveUpload,
                     onNotify = onNotify
                 )
+            }
+
+            // Dual-Domain Vehicle Info & My Garage Quick Action Card
+            val vehicleCard = message.vehicleCard
+            if (vehicleCard != null) {
+                InlineVehicleActionCard(
+                    card = vehicleCard,
+                    onOpenVehiclePortal = onOpenVehiclePortal,
+                    onSaveVehicle = onSaveVehicleFromAiCard,
+                    onOpenMyGarage = onOpenMyGarage
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineVehicleActionCard(
+    card: AiVehicleCardData,
+    onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit,
+    onSaveVehicle: (String) -> Unit,
+    onOpenMyGarage: () -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val mobilityBlue = Color(0xFF1F54DD)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.2.dp, mobilityBlue.copy(alpha = 0.45f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = mobilityBlue.copy(alpha = 0.12f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DirectionsCar,
+                        contentDescription = null,
+                        tint = mobilityBlue,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = card.formattedPlate,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (card.inGarage) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF15803D).copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "IN GARAGE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF15803D),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = buildString {
+                            append(card.rtoOfficeName)
+                            if (card.rtoCode.isNotBlank()) append(" (${card.rtoCode})")
+                            if (card.stateName.isNotBlank()) append(" • ${card.stateName}")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (!card.brandModel.isNullOrBlank() || card.insuranceSummary != null || card.puccSummary != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ecColors.iceSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        if (!card.brandModel.isNullOrBlank()) {
+                            Text(
+                                text = "Vehicle: ${card.brandModel}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        card.insuranceSummary?.let {
+                            Text(
+                                text = "Insurance: $it",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        card.puccSummary?.let {
+                            Text(
+                                text = "PUCC: $it",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { onOpenVehiclePortal(VehiclePortalKind.VAHAN_RC, card.registrationNumber) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = mobilityBlue),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Vahan RC", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                Button(
+                    onClick = { onOpenVehiclePortal(VehiclePortalKind.ECHALLAN, card.registrationNumber) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("e-Challan", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onOpenVehiclePortal(VehiclePortalKind.PUCC, card.registrationNumber) },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("PUCC", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onOpenVehiclePortal(VehiclePortalKind.VIRTUAL_COURT, card.registrationNumber) },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Virtual Court", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!card.inGarage) {
+                    OutlinedButton(
+                        onClick = { onSaveVehicle(card.registrationNumber) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Save to Garage", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onOpenMyGarage,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Open My Garage", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }

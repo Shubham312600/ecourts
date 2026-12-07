@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.LivePortalRequest
 import com.example.data.LivePortalSection
+import com.example.data.VehiclePortalKind
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
 import com.example.ui.theme.LocalECourtsColors
@@ -291,26 +292,50 @@ fun LiveGovtPortalScreen(
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LivePortalSection.entries.forEach { section ->
-                        FilterChip(
-                            selected = activeSection == section,
-                            onClick = {
-                                activeSection = section
-                                currentUrl = section.url
-                                webViewRef?.loadUrl(section.url)
-                            },
-                            label = {
-                                Text(
-                                    text = section.label,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ecColors.cyanAccent,
-                                selectedLabelColor = ecColors.onCyanAccent
-                            ),
-                            modifier = Modifier.testTag("live_portal_chip_${section.name.lowercase()}")
-                        )
+                    if (request.isVehiclePortal) {
+                        VehiclePortalKind.entries.forEach { vKind ->
+                            FilterChip(
+                                selected = currentUrl.contains(vKind.url.removePrefix("https://").substringBefore("/"), ignoreCase = true) ||
+                                    currentUrl == vKind.url,
+                                onClick = {
+                                    currentUrl = vKind.url
+                                    webViewRef?.loadUrl(vKind.url)
+                                },
+                                label = {
+                                    Text(
+                                        text = vKind.title,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ecColors.cyanAccent,
+                                    selectedLabelColor = ecColors.onCyanAccent
+                                ),
+                                modifier = Modifier.testTag("live_vehicle_portal_chip_${vKind.name.lowercase()}")
+                            )
+                        }
+                    } else {
+                        LivePortalSection.entries.forEach { section ->
+                            FilterChip(
+                                selected = activeSection == section,
+                                onClick = {
+                                    activeSection = section
+                                    currentUrl = section.url
+                                    webViewRef?.loadUrl(section.url)
+                                },
+                                label = {
+                                    Text(
+                                        text = section.label,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ecColors.cyanAccent,
+                                    selectedLabelColor = ecColors.onCyanAccent
+                                ),
+                                modifier = Modifier.testTag("live_portal_chip_${section.name.lowercase()}")
+                            )
+                        }
                     }
                 }
 

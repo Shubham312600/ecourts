@@ -286,11 +286,84 @@ class LocalSettingsStore(context: Context) {
         prefs.edit().putString(KEY_CAPTCHA_CLEAN_MODE, mode.trim().ifBlank { "CLEAN" }).apply()
     }
 
+    // --- Verified eCourts Jurisdiction Dropdown Cache (7-day fallback for slow/flaky NIC networks) ---
+
+    fun saveCachedDistricts(tier: CourtTier, stateCode: String, options: List<ECourtsOption>) {
+        if (stateCode.isBlank() || options.isEmpty()) return
+        saveOptionCache("cache_dist_${prefixFor(tier)}${stateCode.trim()}", options)
+    }
+
+    fun getCachedDistricts(tier: CourtTier, stateCode: String): List<ECourtsOption> {
+        if (stateCode.isBlank()) return emptyList()
+        return loadOptionCache("cache_dist_${prefixFor(tier)}${stateCode.trim()}")
+    }
+
+    fun saveCachedComplexes(tier: CourtTier, stateCode: String, distCode: String, options: List<ECourtsOption>) {
+        if (stateCode.isBlank() || distCode.isBlank() || options.isEmpty()) return
+        saveOptionCache("cache_comp_${prefixFor(tier)}${stateCode.trim()}_${distCode.trim()}", options)
+    }
+
+    fun getCachedComplexes(tier: CourtTier, stateCode: String, distCode: String): List<ECourtsOption> {
+        if (stateCode.isBlank() || distCode.isBlank()) return emptyList()
+        return loadOptionCache("cache_comp_${prefixFor(tier)}${stateCode.trim()}_${distCode.trim()}")
+    }
+
+    private fun saveOptionCache(key: String, options: List<ECourtsOption>) {
+        runCatching {
+            val arr = org.json.JSONArray()
+            options.take(250).forEach { opt ->
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("c", opt.code)
+                        put("l", opt.label)
+                        put("h", opt.isHeader)
+                    }
+                )
+            }
+            val wrapper = org.json.JSONObject().apply {
+                put("ts", System.currentTimeMillis())
+                put("items", arr)
+            }
+            prefs.edit().putString(key, wrapper.toString()).apply()
+        }
+    }
+
+    private fun loadOptionCache(key: String): List<ECourtsOption> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        return runCatching {
+            val wrapper = org.json.JSONObject(raw)
+            val ts = wrapper.optLong("ts", 0L)
+            if (System.currentTimeMillis() - ts > DROPDOWN_CACHE_TTL_MS) return@runCatching emptyList()
+            val arr = wrapper.optJSONArray("items") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val code = obj.optString("c")
+                    val label = obj.optString("l")
+                    val isHeader = obj.optBoolean("h", false)
+                    if (label.isNotBlank()) add(ECourtsOption(code = code, label = label, isHeader = isHeader))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // --- Vehicle Info Hub Preferences ---
+
+    fun getVehicleCity(): String =
+        prefs.getString(KEY_VEHICLE_CITY, "Palwal").orEmpty().ifBlank { "Palwal" }
+
+    fun saveVehicleCity(city: String) {
+        val cleaned = city.trim().ifBlank { "Palwal" }
+        prefs.edit().putString(KEY_VEHICLE_CITY, cleaned).apply()
+    }
+
     private fun prefixFor(tier: CourtTier): String =
         if (tier == CourtTier.HIGH_COURT) "hc_" else "dc_"
 
     companion object {
         private const val PREFS_NAME = "ecourts_ai_local_settings"
+        private const val DROPDOWN_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val KEY_VEHICLE_CITY = "vehicle_hub_selected_city"
         private const val KEY_LAST_TIER = "last_court_tier"
         private const val KEY_PERSONAL_GEMINI_API_KEY = "personal_gemini_api_key"
         private const val KEY_CASE_VAULT_TREE_URI = "case_vault_tree_uri"

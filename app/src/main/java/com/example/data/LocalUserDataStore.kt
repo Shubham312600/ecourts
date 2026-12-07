@@ -706,6 +706,102 @@ class LocalUserDataStore(context: Context) {
         }
     }
 
+    // --- My Garage Vehicles Local Cache ---
+
+    private fun garageVehiclesFile(userId: String): File =
+        File(appFilesDir, "ecourts_garage_vehicles_${safeUserKey(userId)}.json")
+
+    @Synchronized
+    fun loadGarageVehicles(userId: String): List<GarageVehicle> {
+        val file = garageVehiclesFile(userId)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val regNo = normalizeIndianPlate(obj.optString("registrationNumber"))
+                    val brand = obj.optString("brandModel").trim()
+                    if (id.isBlank() || regNo.isBlank() || brand.isBlank()) continue
+                    add(
+                        GarageVehicle(
+                            id = id,
+                            userId = obj.optString("userId", userId).ifBlank { userId },
+                            registrationNumber = regNo,
+                            vehicleType = parseVehicleType(obj.optString("vehicleType")),
+                            brandModel = brand,
+                            ownerName = obj.optString("ownerName").takeIf { it.isNotBlank() },
+                            fuelType = obj.optString("fuelType").takeIf { it.isNotBlank() },
+                            rtoCode = obj.optString("rtoCode").takeIf { it.isNotBlank() },
+                            rtoOfficeName = obj.optString("rtoOfficeName").takeIf { it.isNotBlank() },
+                            registrationDate = obj.optString("registrationDate").takeIf { it.isNotBlank() },
+                            fitnessValidUpto = obj.optString("fitnessValidUpto").takeIf { it.isNotBlank() },
+                            insuranceExpiryDate = obj.optString("insuranceExpiryDate").takeIf { it.isNotBlank() },
+                            insuranceProvider = obj.optString("insuranceProvider").takeIf { it.isNotBlank() },
+                            insurancePolicyType = parseInsurancePolicyType(obj.optString("insurancePolicyType")),
+                            insurancePolicyNumber = obj.optString("insurancePolicyNumber").takeIf { it.isNotBlank() },
+                            puccValidUpto = obj.optString("puccValidUpto").takeIf { it.isNotBlank() },
+                            puccCertificateNo = obj.optString("puccCertificateNo").takeIf { it.isNotBlank() },
+                            challanStatus = parseChallanStatus(obj.optString("challanStatus")),
+                            lastChallanCheckedDate = obj.optString("lastChallanCheckedDate").takeIf { it.isNotBlank() },
+                            pendingChallanCount = obj.optInt("pendingChallanCount", 0).coerceIn(0, 999),
+                            fastagBank = obj.optString("fastagBank").takeIf { it.isNotBlank() },
+                            fastagBalanceNote = obj.optString("fastagBalanceNote").takeIf { it.isNotBlank() },
+                            odometerKm = if (obj.has("odometerKm") && !obj.isNull("odometerKm")) obj.optInt("odometerKm") else null,
+                            notes = obj.optString("notes").takeIf { it.isNotBlank() },
+                            documentEntries = parseVehicleDocuments(obj.optString("documentEntriesJson")),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.sortedByDescending { it.updatedAtMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveGarageVehicles(userId: String, vehicles: List<GarageVehicle>) {
+        runCatching {
+            val arr = JSONArray()
+            vehicles.take(50).forEach { v ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", v.id)
+                        put("userId", v.userId.ifBlank { userId })
+                        put("registrationNumber", normalizeIndianPlate(v.registrationNumber))
+                        put("vehicleType", v.vehicleType.name)
+                        put("brandModel", v.brandModel.trim().take(120))
+                        v.ownerName?.takeIf { it.isNotBlank() }?.let { put("ownerName", it.take(120)) }
+                        v.fuelType?.takeIf { it.isNotBlank() }?.let { put("fuelType", it.take(40)) }
+                        v.rtoCode?.takeIf { it.isNotBlank() }?.let { put("rtoCode", it.take(12)) }
+                        v.rtoOfficeName?.takeIf { it.isNotBlank() }?.let { put("rtoOfficeName", it.take(140)) }
+                        v.registrationDate?.takeIf { it.isNotBlank() }?.let { put("registrationDate", it.take(10)) }
+                        v.fitnessValidUpto?.takeIf { it.isNotBlank() }?.let { put("fitnessValidUpto", it.take(10)) }
+                        v.insuranceExpiryDate?.takeIf { it.isNotBlank() }?.let { put("insuranceExpiryDate", it.take(10)) }
+                        v.insuranceProvider?.takeIf { it.isNotBlank() }?.let { put("insuranceProvider", it.take(100)) }
+                        v.insurancePolicyType?.let { put("insurancePolicyType", it.name) }
+                        v.insurancePolicyNumber?.takeIf { it.isNotBlank() }?.let { put("insurancePolicyNumber", it.take(80)) }
+                        v.puccValidUpto?.takeIf { it.isNotBlank() }?.let { put("puccValidUpto", it.take(10)) }
+                        v.puccCertificateNo?.takeIf { it.isNotBlank() }?.let { put("puccCertificateNo", it.take(80)) }
+                        put("challanStatus", v.challanStatus.name)
+                        v.lastChallanCheckedDate?.takeIf { it.isNotBlank() }?.let { put("lastChallanCheckedDate", it.take(10)) }
+                        put("pendingChallanCount", v.pendingChallanCount.coerceIn(0, 999))
+                        v.fastagBank?.takeIf { it.isNotBlank() }?.let { put("fastagBank", it.take(80)) }
+                        v.fastagBalanceNote?.takeIf { it.isNotBlank() }?.let { put("fastagBalanceNote", it.take(120)) }
+                        v.odometerKm?.let { put("odometerKm", it.coerceIn(0, 9_999_999)) }
+                        v.notes?.takeIf { it.isNotBlank() }?.let { put("notes", it.take(2000)) }
+                        val docsJson = serializeVehicleDocuments(v.documentEntries)
+                        if (docsJson.isNotBlank()) put("documentEntriesJson", docsJson)
+                        put("createdAtMillis", v.createdAtMillis)
+                        put("updatedAtMillis", v.updatedAtMillis)
+                    }
+                )
+            }
+            atomicWriteText(garageVehiclesFile(userId), arr.toString())
+        }
+    }
+
     companion object {
         private const val MAX_STORED_SESSIONS = 60
         private const val MAX_MESSAGES_PER_SESSION = 80

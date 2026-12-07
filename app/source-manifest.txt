@@ -20,6 +20,8 @@ com/example/data/LimitationCalculator.kt
 com/example/data/LocalSettingsStore.kt
 com/example/data/LocalUserDataStore.kt
 com/example/data/Models.kt
+com/example/data/VehicleModels.kt
+com/example/data/VehicleReferenceCatalog.kt
 com/example/drive/CaseDocxBuilder.kt
 com/example/drive/DriveAuthManager.kt
 com/example/drive/GoogleDriveClient.kt
@@ -58,6 +60,8 @@ com/example/ui/screens/LiveGovtPortalScreen.kt
 com/example/ui/screens/MasterControlAndScriptsScreens.kt
 com/example/ui/screens/MyCasesScreen.kt
 com/example/ui/screens/SettingsHubScreen.kt
+com/example/ui/screens/VehicleInfoHubScreen.kt
+com/example/ui/screens/VehicleToolsAndDialogs.kt
 com/example/ui/theme/Color.kt
 com/example/ui/theme/Theme.kt
 com/example/ui/theme/Type.kt

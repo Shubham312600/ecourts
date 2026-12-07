@@ -32,8 +32,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "ECourtsWebViewBridge"
-private const val PAGE_LOAD_TIMEOUT_MS = 20_000L
-private const val JS_CALL_TIMEOUT_MS = 22_000L
+private const val PAGE_LOAD_TIMEOUT_MS = 35_000L
+private const val JS_CALL_TIMEOUT_MS = 30_000L
 
 enum class ECourtsPortalRoute(val tier: CourtTier, val url: String, val label: String) {
     DISTRICT_CAUSE_LIST(
@@ -989,36 +989,63 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }
 
                     function fallbackFetch() {
-                        var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
-                        var params = new URLSearchParams();
-                        params.append('state_code', $safeState);
-                        params.append('ajax_req', 'true');
-                        if (tInfo.token) params.append('app_token', tInfo.token);
-                        fetch('?p=casestatus/fillDistrict', {
-                            method: 'POST',
-                            credentials: 'include',
-                            headers: {
-                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                'X-Requested-With': 'XMLHttpRequest'
-                            },
-                            body: params.toString()
-                        }).then(function(r) { return r.text(); }).then(function(txt) {
-                            if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
-                                var fresh = window.__ecourtsExtractToken(txt);
-                                if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillDistrict');
-                            }
-                            finish({ ok: true, rawText: txt });
-                        }).catch(function(err) {
-                            finish({ ok: false, error: 'Fetch failed: ' + String(err) });
-                        });
+                        function runFetch() {
+                            var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                            var params = new URLSearchParams();
+                            params.append('state_code', $safeState);
+                            params.append('ajax_req', 'true');
+                            if (tInfo.token) params.append('app_token', tInfo.token);
+                            fetch('?p=casestatus/fillDistrict', {
+                                method: 'POST',
+                                credentials: 'include',
+                                headers: {
+                                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                    'X-Requested-With': 'XMLHttpRequest'
+                                },
+                                body: params.toString()
+                            }).then(function(r) { return r.text(); }).then(function(txt) {
+                                if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                                    var fresh = window.__ecourtsExtractToken(txt);
+                                    if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillDistrict');
+                                }
+                                var domNow = readDistOptions();
+                                if (countValid(domNow) > 0 && (!txt || txt.toLowerCase().indexOf('<option') === -1)) {
+                                    finish({ ok: true, options: domNow });
+                                } else {
+                                    finish({ ok: true, rawText: txt });
+                                }
+                            }).catch(function(err) {
+                                var domNow = readDistOptions();
+                                if (countValid(domNow) > 0) {
+                                    finish({ ok: true, options: domNow });
+                                } else {
+                                    finish({ ok: false, error: 'Fetch failed: ' + String(err) });
+                                }
+                            });
+                        }
+                        if (window.__ecourtsWaitIdle) {
+                            window.__ecourtsWaitIdle(1600, function() {
+                                var domNow = readDistOptions();
+                                if (countValid(domNow) > 0) {
+                                    finish({ ok: true, options: domNow });
+                                } else {
+                                    runFetch();
+                                }
+                            });
+                        } else {
+                            runFetch();
+                        }
                     }
 
                     if (stateSel && distSel) {
                         distSel.innerHTML = '<option value="0">Select District</option>';
                         stateSel.value = $safeState;
+                        var prevReqCount = window.__ecourtsTotalRequests || 0;
                         try {
                             if (typeof fillDistrict === 'function') {
                                 fillDistrict($safeState);
+                            } else if (window.jQuery) {
+                                window.jQuery(stateSel).val($safeState).trigger('change');
                             } else {
                                 stateSel.dispatchEvent(new Event('change', { bubbles: true }));
                             }
@@ -1033,7 +1060,15 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             if (countValid(opts) > 0) {
                                 clearInterval(timer);
                                 finish({ ok: true, options: opts });
-                            } else if (attempts >= 18) {
+                                return;
+                            }
+                            var activeReq = window.__ecourtsActiveRequests || 0;
+                            var maxAttempts = activeReq > 0 ? 60 : 44;
+                            // If nothing fired any XHR after 2s, try change event once
+                            if (attempts === 8 && (window.__ecourtsTotalRequests || 0) === prevReqCount) {
+                                try { stateSel.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
+                            }
+                            if (attempts >= maxAttempts) {
                                 clearInterval(timer);
                                 fallbackFetch();
                             }
@@ -1132,7 +1167,18 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         return c;
                     }
 
-                    function fallbackFetch() {
+                    function hasValidComplexOptionHtml(txt) {
+                        if (!txt || typeof txt !== 'string') return false;
+                        var matches = txt.match(/<option[^>]*value\s*=\s*['"]?([^'"\s>]+)['"]?[^>]*>/gi) || [];
+                        var valid = 0;
+                        for (var i = 0; i < matches.length; i++) {
+                            var m = matches[i].match(/value\s*=\s*['"]?([^'"\s>]+)['"]?/i);
+                            if (m && m[1] && m[1] !== '0' && m[1] !== '') valid++;
+                        }
+                        return valid > 0;
+                    }
+
+                    function postComplexFetch(allowPrimeDistrict) {
                         var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                         var params = new URLSearchParams();
                         params.append('state_code', $safeState);
@@ -1152,10 +1198,61 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 var fresh = window.__ecourtsExtractToken(txt);
                                 if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillcomplex');
                             }
-                            finish({ ok: true, rawText: txt });
+                            var domNow = readCompOptions();
+                            if (countValid(domNow) > 0 && !hasValidComplexOptionHtml(txt)) {
+                                finish({ ok: true, options: domNow });
+                                return;
+                            }
+                            if (!hasValidComplexOptionHtml(txt) && allowPrimeDistrict) {
+                                // Re-prime PHP session state_code via fillDistrict, then retry fillcomplex with rotated token
+                                var t2 = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                                var dp = new URLSearchParams();
+                                dp.append('state_code', $safeState);
+                                dp.append('ajax_req', 'true');
+                                if (t2.token) dp.append('app_token', t2.token);
+                                fetch('?p=casestatus/fillDistrict', {
+                                    method: 'POST',
+                                    credentials: 'include',
+                                    headers: {
+                                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                        'X-Requested-With': 'XMLHttpRequest'
+                                    },
+                                    body: dp.toString()
+                                }).then(function(r2) { return r2.text(); }).then(function(dtxt) {
+                                    if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                                        var fresh2 = window.__ecourtsExtractToken(dtxt);
+                                        if (fresh2) window.__ecourtsRecordToken(fresh2, 'Fetch-Live', '?p=casestatus/fillDistrict');
+                                    }
+                                    postComplexFetch(false);
+                                }).catch(function() {
+                                    finish({ ok: true, rawText: txt });
+                                });
+                            } else {
+                                finish({ ok: true, rawText: txt });
+                            }
                         }).catch(function(err) {
-                            finish({ ok: false, error: 'Fetch failed: ' + String(err) });
+                            var domNow = readCompOptions();
+                            if (countValid(domNow) > 0) {
+                                finish({ ok: true, options: domNow });
+                            } else {
+                                finish({ ok: false, error: 'Fetch failed: ' + String(err) });
+                            }
                         });
+                    }
+
+                    function fallbackFetch() {
+                        if (window.__ecourtsWaitIdle) {
+                            window.__ecourtsWaitIdle(1600, function() {
+                                var domNow = readCompOptions();
+                                if (countValid(domNow) > 0) {
+                                    finish({ ok: true, options: domNow });
+                                } else {
+                                    postComplexFetch(true);
+                                }
+                            });
+                        } else {
+                            postComplexFetch(true);
+                        }
                     }
 
                     if (stateSel && distSel && compSel) {
@@ -1164,9 +1261,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         ensureOpt(distSel, $safeDist);
                         distSel.value = $safeDist;
                         compSel.innerHTML = '<option value="0">Select Court Complex</option>';
+                        var prevReqCount = window.__ecourtsTotalRequests || 0;
                         try {
                             if (typeof fillCourtComplex === 'function') {
                                 fillCourtComplex($safeDist);
+                            } else if (typeof fillcomplex === 'function') {
+                                fillcomplex($safeDist);
+                            } else if (window.jQuery) {
+                                window.jQuery(distSel).val($safeDist).trigger('change');
                             } else {
                                 distSel.dispatchEvent(new Event('change', { bubbles: true }));
                             }
@@ -1181,7 +1283,17 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             if (countValid(opts) > 0) {
                                 clearInterval(timer);
                                 finish({ ok: true, options: opts });
-                            } else if (attempts >= 18) {
+                                return;
+                            }
+                            var activeReq = window.__ecourtsActiveRequests || 0;
+                            var maxAttempts = activeReq > 0 ? 60 : 44;
+                            if (attempts === 8 && (window.__ecourtsTotalRequests || 0) === prevReqCount) {
+                                try {
+                                    if (window.jQuery) window.jQuery(distSel).val($safeDist).trigger('change');
+                                    else distSel.dispatchEvent(new Event('change', { bubbles: true }));
+                                } catch (ignore) {}
+                            }
+                            if (attempts >= maxAttempts) {
                                 clearInterval(timer);
                                 fallbackFetch();
                             }
@@ -2870,20 +2982,29 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
         val firstLoadOk = runCatching {
             loadUrlAndWait(route)
-            waitForRouteDomReady(route, maxAttempts = 24)
+            waitForRouteDomReady(route, maxAttempts = 45)
         }.getOrDefault(false)
 
         if (!firstLoadOk) {
-            Log.w(TAG, "Initial WebView load did not become ready for ${route.label}; resetting WebView and retrying once.")
-            resetWebViewOnMain()
-            val retryOk = runCatching {
+            // Preserve WAF/session cookies first via a soft reload before destroying WebView.
+            Log.w(TAG, "Initial WebView load slow/incomplete for ${route.label}; attempting cookie-preserving soft reload.")
+            val softRetryOk = runCatching {
                 loadUrlAndWait(route)
-                waitForRouteDomReady(route, maxAttempts = 24)
+                waitForRouteDomReady(route, maxAttempts = 45)
             }.getOrDefault(false)
-            if (!retryOk) {
-                pageReady = false
+
+            if (!softRetryOk) {
+                Log.w(TAG, "Soft reload did not become ready for ${route.label}; resetting WebView and retrying once.")
                 resetWebViewOnMain()
-                throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
+                val hardRetryOk = runCatching {
+                    loadUrlAndWait(route)
+                    waitForRouteDomReady(route, maxAttempts = 45)
+                }.getOrDefault(false)
+                if (!hardRetryOk) {
+                    pageReady = false
+                    resetWebViewOnMain()
+                    throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
+                }
             }
         }
 
@@ -2940,7 +3061,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         for (attempt in 0 until maxAttempts) {
             val ready = runCatching { isRouteDomReady(route) }.getOrDefault(false)
             if (ready) return true
-            delay(350L)
+            delay(400L)
         }
         return false
     }

@@ -42,8 +42,8 @@ private const val DC_BASE = "https://services.ecourts.gov.in/ecourtindia_v6/"
 private const val HC_BASE = "https://hcservices.ecourts.gov.in/hcservices/"
 private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
-private const val CONNECT_TIMEOUT_MS = 16_000
-private const val READ_TIMEOUT_MS = 22_000
+private const val CONNECT_TIMEOUT_MS = 22_000
+private const val READ_TIMEOUT_MS = 30_000
 
 class ECourtsSessionResetException(message: String) : IOException(message)
 
@@ -328,8 +328,14 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    val payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
+                    var payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
                         bridge.fetchDistricts(tier, stateCode, routeOverride = preferredRoute)
+                    }
+                    if (payload.options.isEmpty()) {
+                        Log.w(TAG, "fetchDistricts returned 0 options for state=$stateCode; resetting session and retrying once.")
+                        val resetMeta = bridge.resetSession(tier, routeOverride = preferredRoute)
+                        absorbBridgeMeta(tier, resetMeta, "Empty districts -> session reset")
+                        payload = bridge.fetchDistricts(tier, stateCode, routeOverride = preferredRoute)
                     }
                     absorbBridgeMeta(tier, payload.meta, "fillDistrict -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) {
@@ -344,29 +350,31 @@ class ECourtsLiveClient(
                 }
             }
 
-            try {
-                ensureBootstrappedHttp(tier)
-                val list = if (tier == CourtTier.DISTRICT_COURT) {
-                    val body = postDistrictAjaxHttp(
-                        endpoint = "?p=casestatus/fillDistrict",
-                        params = mapOf("state_code" to stateCode)
-                    )
-                    val html = extractDropdownHtmlOrThrow(body, "dist_list", "district_list", "data_list", "con", "html")
-                    ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
-                } else {
-                    val body = postHighCourtAjaxHttp(
-                        params = mapOf("action_code" to "fillBench", "state_code" to stateCode)
-                    )
-                    ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
+            for (attempt in 0..1) {
+                try {
+                    if (attempt == 0) ensureBootstrappedHttp(tier) else bootstrapSessionHttp(tier, force = true)
+                    val list = if (tier == CourtTier.DISTRICT_COURT) {
+                        val body = postDistrictAjaxHttp(
+                            endpoint = "?p=casestatus/fillDistrict",
+                            params = mapOf("state_code" to stateCode)
+                        )
+                        val html = extractDropdownHtmlOrThrow(body, "dist_list", "district_list", "data_list", "con", "html")
+                        ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                    } else {
+                        val body = postHighCourtAjaxHttp(
+                            params = mapOf("action_code" to "fillBench", "state_code" to stateCode)
+                        )
+                        ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
+                    }
+                    if (list.isNotEmpty()) {
+                        recordHttpDiagnostics(tier, "fillDistrict -> OK (${list.size})")
+                        return@runCatching list
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.w(TAG, "HTTP fallback fetchDistricts attempt ${attempt + 1} failed: ${e.message}")
+                    if (primaryErr == null) primaryErr = e
                 }
-                if (list.isNotEmpty()) {
-                    recordHttpDiagnostics(tier, "fillDistrict -> OK (${list.size})")
-                    return@runCatching list
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.w(TAG, "HTTP fallback fetchDistricts failed: ${e.message}")
-                if (primaryErr == null) primaryErr = e
             }
 
             throw primaryErr ?: IOException("Could not load districts from official eCourts server. Tap Retry Sync.")
@@ -387,8 +395,15 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    val payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
+                    var payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
                         bridge.fetchComplexes(tier, stateCode, distCode, routeOverride = preferredRoute)
+                    }
+                    if (payload.options.isEmpty()) {
+                        Log.w(TAG, "fetchComplexes returned 0 options for state=$stateCode dist=$distCode; repairing session chain.")
+                        val resetMeta = bridge.resetSession(tier, routeOverride = preferredRoute)
+                        absorbBridgeMeta(tier, resetMeta, "Empty complexes -> repairing state->district->complex chain")
+                        runCatching { bridge.fetchDistricts(tier, stateCode, routeOverride = preferredRoute) }
+                        payload = bridge.fetchComplexes(tier, stateCode, distCode, routeOverride = preferredRoute)
                     }
                     absorbBridgeMeta(tier, payload.meta, "fillcomplex -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) {
@@ -403,22 +418,35 @@ class ECourtsLiveClient(
                 }
             }
 
-            try {
-                ensureBootstrappedHttp(tier)
-                val body = postDistrictAjaxHttp(
-                    endpoint = "?p=casestatus/fillcomplex",
-                    params = mapOf("state_code" to stateCode, "dist_code" to distCode)
-                )
-                val html = extractDropdownHtmlOrThrow(body, "complex_list", "data_list", "con", "html")
-                val list = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
-                if (list.isNotEmpty()) {
-                    recordHttpDiagnostics(tier, "fillcomplex -> OK (${list.size})")
-                    return@runCatching list
+            for (attempt in 0..1) {
+                try {
+                    if (attempt == 0) {
+                        ensureBootstrappedHttp(tier)
+                    } else {
+                        bootstrapSessionHttp(tier, force = true)
+                        // Prime PHP $_SESSION state_code before requesting complexes
+                        runCatching {
+                            postDistrictAjaxHttp(
+                                endpoint = "?p=casestatus/fillDistrict",
+                                params = mapOf("state_code" to stateCode)
+                            )
+                        }
+                    }
+                    val body = postDistrictAjaxHttp(
+                        endpoint = "?p=casestatus/fillcomplex",
+                        params = mapOf("state_code" to stateCode, "dist_code" to distCode)
+                    )
+                    val html = extractDropdownHtmlOrThrow(body, "complex_list", "data_list", "con", "html")
+                    val list = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                    if (list.isNotEmpty()) {
+                        recordHttpDiagnostics(tier, "fillcomplex -> OK (${list.size})")
+                        return@runCatching list
+                    }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    Log.w(TAG, "HTTP fallback fetchComplexes attempt ${attempt + 1} failed: ${e.message}")
+                    if (primaryErr == null) primaryErr = e
                 }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.w(TAG, "HTTP fallback fetchComplexes failed: ${e.message}")
-                if (primaryErr == null) primaryErr = e
             }
 
             throw primaryErr ?: IOException("Could not load court complexes from official eCourts server. Tap Retry Sync.")

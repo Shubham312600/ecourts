@@ -578,4 +578,129 @@ class CasesRepository(
             }
         }.getOrDefault(emptyList())
     }
+
+    // --- My Garage Vehicles Cloud Sync (/users/{userId}/vehicles/{vehicleId}) ---
+
+    suspend fun fetchGarageVehiclesFromCloud(userId: String): Result<List<GarageVehicle>> {
+        val path = "users/$userId/vehicles"
+        return try {
+            val uid = requireUserId(userId)
+            val snap = db.collection("users").document(uid).collection("vehicles").limit(50).get().await()
+            val list = snap.documents.mapNotNull { doc ->
+                val regNo = normalizeIndianPlate(doc.getString("registrationNumber").orEmpty())
+                val brand = doc.getString("brandModel")?.trim().orEmpty()
+                if (regNo.length < 4 || brand.isBlank()) return@mapNotNull null
+                val created = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
+                val updated = doc.getLong("updatedAtMillis") ?: created
+                GarageVehicle(
+                    id = doc.id,
+                    userId = uid,
+                    registrationNumber = regNo,
+                    vehicleType = parseVehicleType(doc.getString("vehicleType")),
+                    brandModel = brand,
+                    ownerName = doc.getString("ownerName")?.takeIf { it.isNotBlank() },
+                    fuelType = doc.getString("fuelType")?.takeIf { it.isNotBlank() },
+                    rtoCode = doc.getString("rtoCode")?.takeIf { it.isNotBlank() },
+                    rtoOfficeName = doc.getString("rtoOfficeName")?.takeIf { it.isNotBlank() },
+                    registrationDate = doc.getString("registrationDate")?.takeIf { it.isNotBlank() },
+                    fitnessValidUpto = doc.getString("fitnessValidUpto")?.takeIf { it.isNotBlank() },
+                    insuranceExpiryDate = doc.getString("insuranceExpiryDate")?.takeIf { it.isNotBlank() },
+                    insuranceProvider = doc.getString("insuranceProvider")?.takeIf { it.isNotBlank() },
+                    insurancePolicyType = doc.getString("insurancePolicyType")?.let { parseInsurancePolicyType(it) },
+                    insurancePolicyNumber = doc.getString("insurancePolicyNumber")?.takeIf { it.isNotBlank() },
+                    puccValidUpto = doc.getString("puccValidUpto")?.takeIf { it.isNotBlank() },
+                    puccCertificateNo = doc.getString("puccCertificateNo")?.takeIf { it.isNotBlank() },
+                    challanStatus = parseChallanStatus(doc.getString("challanStatus")),
+                    lastChallanCheckedDate = doc.getString("lastChallanCheckedDate")?.takeIf { it.isNotBlank() },
+                    pendingChallanCount = (doc.getLong("pendingChallanCount") ?: 0L).toInt().coerceIn(0, 999),
+                    fastagBank = doc.getString("fastagBank")?.takeIf { it.isNotBlank() },
+                    fastagBalanceNote = doc.getString("fastagBalanceNote")?.takeIf { it.isNotBlank() },
+                    odometerKm = doc.getLong("odometerKm")?.toInt(),
+                    notes = doc.getString("notes")?.takeIf { it.isNotBlank() },
+                    documentEntries = parseVehicleDocuments(doc.getString("documentEntriesJson")),
+                    createdAtMillis = created,
+                    updatedAtMillis = updated
+                )
+            }.sortedByDescending { it.updatedAtMillis }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertGarageVehicleInCloud(userId: String, vehicle: GarageVehicle): Result<Unit> {
+        val cleanId = vehicle.id.replace(Regex("[^a-zA-Z0-9_-]"), "").take(64).ifBlank {
+            java.util.UUID.randomUUID().toString().replace("-", "").take(24)
+        }
+        val docPath = "users/$userId/vehicles/$cleanId"
+        return try {
+            val uid = requireUserId(userId)
+            val normReg = normalizeIndianPlate(vehicle.registrationNumber)
+            require(normReg.length in 4..16 && Regex("^[A-Z0-9]{4,16}$").matches(normReg)) {
+                "Registration number must be 4-16 alphanumeric characters."
+            }
+            val isoRegex = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+            fun cleanIso(raw: String?): String? =
+                raw?.trim()?.takeIf { isoRegex.matches(it) }
+
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "registrationNumber" to normReg,
+                "vehicleType" to vehicle.vehicleType.name,
+                "brandModel" to vehicle.brandModel.trim().ifBlank { normReg }.take(120),
+                "challanStatus" to vehicle.challanStatus.name,
+                "pendingChallanCount" to vehicle.pendingChallanCount.coerceIn(0, 999),
+                "createdAtMillis" to vehicle.createdAtMillis,
+                "updatedAtMillis" to vehicle.updatedAtMillis
+            )
+            vehicle.ownerName?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { payload["ownerName"] = it }
+            vehicle.fuelType?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { payload["fuelType"] = it }
+            vehicle.rtoCode?.trim()?.takeIf { it.isNotBlank() }?.take(12)?.let { payload["rtoCode"] = it }
+            vehicle.rtoOfficeName?.trim()?.takeIf { it.isNotBlank() }?.take(140)?.let { payload["rtoOfficeName"] = it }
+            cleanIso(vehicle.registrationDate)?.let { payload["registrationDate"] = it }
+            cleanIso(vehicle.fitnessValidUpto)?.let { payload["fitnessValidUpto"] = it }
+            cleanIso(vehicle.insuranceExpiryDate)?.let { payload["insuranceExpiryDate"] = it }
+            vehicle.insuranceProvider?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { payload["insuranceProvider"] = it }
+            vehicle.insurancePolicyType?.let { payload["insurancePolicyType"] = it.name }
+            vehicle.insurancePolicyNumber?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { payload["insurancePolicyNumber"] = it }
+            cleanIso(vehicle.puccValidUpto)?.let { payload["puccValidUpto"] = it }
+            vehicle.puccCertificateNo?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { payload["puccCertificateNo"] = it }
+            cleanIso(vehicle.lastChallanCheckedDate)?.let { payload["lastChallanCheckedDate"] = it }
+            vehicle.fastagBank?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { payload["fastagBank"] = it }
+            vehicle.fastagBalanceNote?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { payload["fastagBalanceNote"] = it }
+            vehicle.odometerKm?.coerceIn(0, 9_999_999)?.let { payload["odometerKm"] = it }
+            vehicle.notes?.trim()?.takeIf { it.isNotBlank() }?.take(2000)?.let { payload["notes"] = it }
+            val docsJson = serializeVehicleDocuments(vehicle.documentEntries)
+            if (docsJson.isNotBlank()) payload["documentEntriesJson"] = docsJson
+
+            db.collection("users").document(uid).collection("vehicles").document(cleanId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteGarageVehicleInCloud(userId: String, vehicleId: String): Result<Unit> {
+        val docPath = "users/$userId/vehicles/$vehicleId"
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("users").document(uid).collection("vehicles").document(vehicleId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
 }

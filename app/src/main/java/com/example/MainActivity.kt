@@ -94,14 +94,17 @@ import com.example.alarm.ReminderAlarmState
 import com.example.auth.signOutUser
 import com.example.data.AppCustomizationEngine
 import com.example.data.AppTab
+import com.example.data.AppWorkspaceMode
 import com.example.data.CasesRepository
 import com.example.data.DrawerDestination
 import com.example.data.GroupedCourtItem
 import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
+import com.example.data.MyCasesSubView
 import com.example.data.ScriptUiButtonSlot
 import com.example.data.SettingsSection
 import com.example.data.UiState
+import com.example.data.VehicleTab
 import com.example.data.formatReminderTime12h
 import com.example.firebase.configureAppCheck
 import com.example.network.ECourtsLiveClient
@@ -115,6 +118,7 @@ import com.example.ui.components.ECourtsTopBar
 import com.example.ui.components.InAppOrderViewerDialog
 import com.example.ui.components.ScriptResultPopupDialog
 import com.example.ui.components.SmartClipboardCnrBanner
+import com.example.ui.components.VehicleInfoBottomBar
 import com.example.ui.components.WhatsNewV2Dialog
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
@@ -126,6 +130,7 @@ import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
 import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
+import com.example.ui.screens.VehicleInfoHubScreen
 import com.example.ui.theme.ECourtsAiTheme
 import com.example.viewmodel.ECourtsViewModel
 import com.example.widget.WidgetDeepLink
@@ -469,15 +474,22 @@ private fun AuthenticatedECourtsApp(
                     }
                 }
 
+                val isVehicleWorkspace = uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO &&
+                    !isOverlayScreen &&
+                    activeDrawerDest == null
                 val showChromeNav = !isOverlayScreen && !effectiveAiFullScreen
                 val showCourtTierSelector = activeDrawerDest == null &&
                     !isOverlayScreen &&
+                    !isVehicleWorkspace &&
                     uiState.activeTab != AppTab.MY_CASES
                 val showBrandBanner = activeDrawerDest != null ||
                     isOverlayScreen ||
                     uiState.activeTab != AppTab.AI
                 val headerBrandTitle = if (activeDrawerDest != null) "eCourts AI" else "eCourts"
                 val handleSelectBottomTab: (AppTab) -> Unit = { tab ->
+                    if (uiState.activeWorkspaceMode != AppWorkspaceMode.ECOURTS) {
+                        viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                    }
                     if (uiState.activeDrawerDestination != null) {
                         viewModel.closeDrawerDestination()
                     }
@@ -488,7 +500,7 @@ private fun AuthenticatedECourtsApp(
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     topBar = {
-                        if (!effectiveAiFullScreen) {
+                        if (!effectiveAiFullScreen && !isVehicleWorkspace) {
                             ECourtsTopBar(
                                 courtTier = uiState.courtTier,
                                 onOpenDrawer = { scope.launch { drawerState.open() } },
@@ -508,12 +520,29 @@ private fun AuthenticatedECourtsApp(
                     },
                     bottomBar = {
                         if (!isWideScreen && showChromeNav && !isImeVisible) {
-                            ECourtsBottomBar(
-                                activeTab = uiState.activeTab,
-                                savedCasesCount = savedCases.size,
-                                onSelectTab = handleSelectBottomTab,
-                                visibleTabs = visibleTabs
-                            )
+                            if (isVehicleWorkspace) {
+                                VehicleInfoBottomBar(
+                                    activeTab = uiState.activeVehicleTab,
+                                    garageCount = uiState.garageVehicles.size,
+                                    onSelectTab = viewModel::selectVehicleTab,
+                                    onSwitchToECourts = {
+                                        viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                    },
+                                    onOpenDualAiChat = {
+                                        viewModel.openDualDomainAiFromVehicle(context = context)
+                                    }
+                                )
+                            } else {
+                                ECourtsBottomBar(
+                                    activeTab = uiState.activeTab,
+                                    savedCasesCount = savedCases.size,
+                                    onSelectTab = handleSelectBottomTab,
+                                    visibleTabs = visibleTabs,
+                                    onSwitchToVehicleInfo = {
+                                        viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO)
+                                    }
+                                )
+                            }
                         }
                     }
                 ) { innerPadding ->
@@ -528,7 +557,9 @@ private fun AuthenticatedECourtsApp(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
                                 onSelectTab = handleSelectBottomTab,
-                                visibleTabs = visibleTabs
+                                visibleTabs = visibleTabs,
+                                onToggleWorkspace = viewModel::toggleWorkspaceMode,
+                                isVehicleWorkspace = isVehicleWorkspace
                             )
                         }
 
@@ -538,6 +569,7 @@ private fun AuthenticatedECourtsApp(
                             val showScriptUiButtons = uiState.appConfig.appScriptsEngineEnabled &&
                                 activeLivePortal == null &&
                                 activeDrawerDest == null &&
+                                !isVehicleWorkspace &&
                                 !effectiveAiFullScreen
                             val activeScriptScreen = remember(
                                 uiState.activeTab,
@@ -735,6 +767,44 @@ private fun AuthenticatedECourtsApp(
                                     )
                                 }
 
+                                isVehicleWorkspace -> {
+                                    VehicleInfoHubScreen(
+                                        activeTab = uiState.activeVehicleTab,
+                                        selectedCity = uiState.vehicleCity,
+                                        garageVehicles = uiState.garageVehicles,
+                                        selectedGarageVehicleId = uiState.selectedGarageVehicleId,
+                                        activeGarageSubTab = uiState.activeGarageSubTab,
+                                        activeToolModal = uiState.activeVehicleToolModal,
+                                        userName = userName,
+                                        userEmail = userEmail,
+                                        remindersCount = uiState.reminders.count { !it.isCompleted },
+                                        onSelectTab = viewModel::selectVehicleTab,
+                                        onSelectCity = viewModel::updateVehicleCity,
+                                        onSelectGarageVehicle = viewModel::selectGarageVehicle,
+                                        onSelectGarageSubTab = viewModel::selectGarageSubTab,
+                                        onSaveVehicle = viewModel::saveGarageVehicle,
+                                        onDeleteVehicle = viewModel::deleteGarageVehicle,
+                                        onAttachDocumentToVehicle = viewModel::attachVehicleDocument,
+                                        onRemoveDocumentFromVehicle = viewModel::removeVehicleDocument,
+                                        onScheduleExpiryReminder = viewModel::scheduleVehicleExpiryReminder,
+                                        onOpenPortal = viewModel::openVehiclePortal,
+                                        onOpenToolModal = viewModel::openVehicleToolModal,
+                                        onSwitchToECourts = {
+                                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                        },
+                                        onOpenAiChat = { prompt ->
+                                            viewModel.openDualDomainAiFromVehicle(prompt, context)
+                                        },
+                                        onOpenReminders = {
+                                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                            viewModel.selectTab(AppTab.MY_CASES)
+                                            viewModel.selectMyCasesSubView(MyCasesSubView.CALENDAR)
+                                        },
+                                        onSignOut = performSignOut,
+                                        onShowMessage = viewModel::showMessage
+                                    )
+                                }
+
                                 else -> {
                                     AnimatedContent(
                                         targetState = uiState.activeTab,
@@ -873,7 +943,13 @@ private fun AuthenticatedECourtsApp(
                                             onToggleVoiceAutoSend = { enabled ->
                                                 viewModel.saveUserPreferences(preferences.copy(voiceAutoSend = enabled))
                                             },
-                                            voiceTriggerNonce = aiVoiceTriggerNonce
+                                            voiceTriggerNonce = aiVoiceTriggerNonce,
+                                            onOpenVehiclePortal = viewModel::openVehiclePortal,
+                                            onSaveVehicleFromAiCard = viewModel::saveVehicleFromAiCard,
+                                            onOpenMyGarage = {
+                                                viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO)
+                                                viewModel.selectVehicleTab(VehicleTab.MY_GARAGE)
+                                            }
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(
