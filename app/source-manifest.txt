@@ -3,6 +3,7 @@
 com/example/MainActivity.kt
 com/example/ai/AiAttachmentExtractor.kt
 com/example/ai/AiCourtController.kt
+com/example/ai/VehicleAiController.kt
 com/example/alarm/ReminderAlarmActivity.kt
 com/example/alarm/ReminderAlarmReceiver.kt
 com/example/alarm/ReminderAlarmScheduler.kt
@@ -32,6 +33,7 @@ com/example/firebase/FirestoreErrorHandler.kt
 com/example/network/ECourtsHtmlParser.kt
 com/example/network/ECourtsLiveClient.kt
 com/example/network/ECourtsWebViewBridge.kt
+com/example/network/EVehicleLiveBridge.kt
 com/example/pdf/CourtOrderPdfExporter.kt
 com/example/pdf/LegalDocumentExporter.kt
 com/example/scripts/AppScriptJsRuntime.kt
@@ -59,6 +61,7 @@ com/example/ui/screens/DrawerToolsScreen.kt
 com/example/ui/screens/LiveGovtPortalScreen.kt
 com/example/ui/screens/MasterControlAndScriptsScreens.kt
 com/example/ui/screens/MyCasesScreen.kt
+com/example/ui/screens/NativeVehicleLiveSheets.kt
 com/example/ui/screens/SettingsHubScreen.kt
 com/example/ui/screens/VehicleInfoHubScreen.kt
 com/example/ui/screens/VehicleToolsAndDialogs.kt

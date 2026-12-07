@@ -8,14 +8,20 @@ import java.util.UUID
 
 enum class AppWorkspaceMode(val label: String) {
     ECOURTS("eCourts"),
-    VEHICLE_INFO("Vehicle Info")
+    VEHICLE_INFO("eVehicle")
+}
+
+enum class AiAgentDomain(val label: String) {
+    ECOURTS("eCourts AI"),
+    EVEHICLE("eVehicle AI")
 }
 
 enum class VehicleTab(val label: String) {
     HOME("Home"),
     INSURANCE("Insurance"),
     MY_GARAGE("My Garage"),
-    SERVICES("Services")
+    SERVICES("Services"),
+    AI("eVehicle AI")
 }
 
 enum class GarageSubTab(val label: String) {
@@ -32,8 +38,18 @@ enum class ActiveVehicleToolModal {
     TRAFFIC_PENALTIES,
     RTO_DIRECTORY,
     RESALE_ESTIMATOR,
+    FUEL_PRICES,
     CITY_PICKER,
     PROFILE
+}
+
+enum class NativeVehicleServiceTab(val label: String, val shortLabel: String) {
+    ECHALLAN("e-Challan", "Challan"),
+    VAHAN_RC("Vahan RC", "RC"),
+    PUCC("PUCC Check", "PUCC"),
+    VIRTUAL_COURT("Virtual Court", "vCourt"),
+    FASTAG("FASTag Hub", "FASTag"),
+    DRIVING_LICENCE("Sarathi DL", "DL")
 }
 
 enum class VehicleType(val label: String) {
@@ -145,8 +161,118 @@ enum class VehiclePortalKind(
         title = "Parivahan Sewa Portal",
         subtitle = "Official Ministry of Road Transport & Highways",
         url = "https://parivahan.gov.in/parivahan/"
-    )
+    );
+
+    fun toNativeServiceTab(): NativeVehicleServiceTab = when (this) {
+        VAHAN_RC, PARIVAHAN_HOME -> NativeVehicleServiceTab.VAHAN_RC
+        ECHALLAN -> NativeVehicleServiceTab.ECHALLAN
+        PUCC -> NativeVehicleServiceTab.PUCC
+        SARATHI_DL -> NativeVehicleServiceTab.DRIVING_LICENCE
+        FASTAG_NHAI -> NativeVehicleServiceTab.FASTAG
+        VIRTUAL_COURT -> NativeVehicleServiceTab.VIRTUAL_COURT
+    }
 }
+
+data class LiveChallanRecord(
+    val id: String = UUID.randomUUID().toString().replace("-", "").take(16),
+    val challanNumber: String = "",
+    val vehicleNumber: String = "",
+    val violatorName: String = "",
+    val challanDate: String = "",
+    val offence: String = "",
+    val section: String = "",
+    val place: String = "",
+    val stateOrRto: String = "",
+    val fineAmountInr: Int = 0,
+    val status: String = "Pending",
+    val isPending: Boolean = true,
+    val courtName: String = "",
+    val sourcePortal: String = "Parivahan e-Challan",
+    val fetchedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class LiveVahanRcRecord(
+    val registrationNumber: String = "",
+    val ownerName: String = "",
+    val makerModel: String = "",
+    val vehicleClass: String = "",
+    val fuelType: String = "",
+    val emissionNorms: String = "",
+    val rtoOffice: String = "",
+    val registrationDate: String = "",
+    val fitnessValidUpto: String = "",
+    val mvTaxValidUpto: String = "",
+    val insuranceCompany: String = "",
+    val insurancePolicyNo: String = "",
+    val insuranceValidUpto: String = "",
+    val puccValidUpto: String = "",
+    val puccNumber: String = "",
+    val rcStatus: String = "ACTIVE",
+    val financer: String = "",
+    val chassisMasked: String = "",
+    val engineMasked: String = "",
+    val fetchedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class LivePuccRecord(
+    val registrationNumber: String = "",
+    val certificateNumber: String = "",
+    val testDate: String = "",
+    val validUpto: String = "",
+    val fuelType: String = "",
+    val emissionNorms: String = "",
+    val centreName: String = "",
+    val status: String = "Valid",
+    val readingsSummary: String = "",
+    val fetchedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class LiveDlRecord(
+    val dlNumber: String = "",
+    val holderName: String = "",
+    val dobInput: String = "",
+    val issueDate: String = "",
+    val nonTransportValidUpto: String = "",
+    val transportValidUpto: String = "",
+    val rtoOffice: String = "",
+    val vehicleClasses: String = "",
+    val status: String = "ACTIVE",
+    val fetchedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class VehicleLiveCacheSnapshot(
+    val challansByPlate: Map<String, List<LiveChallanRecord>> = emptyMap(),
+    val rcByPlate: Map<String, LiveVahanRcRecord> = emptyMap(),
+    val puccByPlate: Map<String, LivePuccRecord> = emptyMap(),
+    val dlRecords: List<LiveDlRecord> = emptyList(),
+    val savedChassisLast5ByPlate: Map<String, String> = emptyMap()
+)
+
+data class VehicleLiveFetchState(
+    val isSheetOpen: Boolean = false,
+    val activeService: NativeVehicleServiceTab = NativeVehicleServiceTab.ECHALLAN,
+    val registrationNumber: String = "",
+    val challanSearchMode: String = "VEHICLE",
+    val challanNumberInput: String = "",
+    val dlNumberInput: String = "",
+    val dlDobInput: String = "",
+    val last5ChassisOrEngine: String = "",
+    val virtualCourtState: String = "Haryana",
+    val captchaBitmap: android.graphics.Bitmap? = null,
+    val captchaInput: String = "",
+    val isCaptchaLoading: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val requiresChassisOrEngine: Boolean = false,
+    val portalNote: String? = null,
+    val fetchedChallansByPlate: Map<String, List<LiveChallanRecord>> = emptyMap(),
+    val fetchedRcByPlate: Map<String, LiveVahanRcRecord> = emptyMap(),
+    val fetchedPuccByPlate: Map<String, LivePuccRecord> = emptyMap(),
+    val savedDlRecords: List<LiveDlRecord> = emptyList(),
+    val savedChassisLast5ByPlate: Map<String, String> = emptyMap(),
+    val aiPendingLookupMessageId: String? = null
+)
 
 data class DecodedIndianPlate(
     val normalizedPlate: String,
@@ -173,7 +299,13 @@ data class AiVehicleCardData(
     val insuranceSummary: String? = null,
     val puccSummary: String? = null,
     val challanSummary: String? = null,
-    val highlightedPortal: VehiclePortalKind? = null
+    val highlightedPortal: VehiclePortalKind? = null,
+    val liveChallans: List<LiveChallanRecord> = emptyList(),
+    val pendingChallanCount: Int = 0,
+    val totalPendingFineInr: Int = 0,
+    val liveRc: LiveVahanRcRecord? = null,
+    val livePucc: LivePuccRecord? = null,
+    val pendingLiveService: NativeVehicleServiceTab? = null
 )
 
 fun normalizeIndianPlate(raw: String): String =
@@ -207,33 +339,61 @@ fun formatIndianPlate(raw: String): String {
     return clean
 }
 
+/**
+ * Parses common Indian government portal date formats (YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY,
+ * DD-MMM-YYYY, DD MMM YYYY, YYYY/MM/DD) into canonical ISO YYYY-MM-DD.
+ */
+fun parseFlexibleIndianDateToIso(raw: String?): String? {
+    val clean = raw?.trim().orEmpty()
+    if (clean.isBlank()) return null
+    runCatching { return LocalDate.parse(clean).toString() }
+    val formatters = listOf(
+        java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("d-M-yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("d/M/yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("dd-MMM-yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("d-MMM-yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH),
+        java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd", java.util.Locale.ENGLISH)
+    )
+    for (fmt in formatters) {
+        val parsed = runCatching { LocalDate.parse(clean, fmt) }.getOrNull()
+        if (parsed != null) return parsed.toString()
+    }
+    return null
+}
+
 fun evaluateComplianceDate(isoDate: String?, today: LocalDate = LocalDate.now()): ComplianceStatusInfo {
     val clean = isoDate?.trim().orEmpty()
     if (clean.isBlank()) {
         return ComplianceStatusInfo(ComplianceHealth.NOT_SET, "Not added yet")
     }
-    val parsed = runCatching { LocalDate.parse(clean) }.getOrNull()
+    val normalizedIso = parseFlexibleIndianDateToIso(clean)
+    val parsed = normalizedIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         ?: return ComplianceStatusInfo(ComplianceHealth.NOT_SET, "Invalid date ($clean)")
+    val displayDate = normalizedIso
     val days = ChronoUnit.DAYS.between(today, parsed)
     return when {
         days < 0 -> ComplianceStatusInfo(
             health = ComplianceHealth.EXPIRED,
-            summary = "Expired ${-days}d ago ($clean)",
+            summary = "Expired ${-days}d ago ($displayDate)",
             daysRemaining = days
         )
         days == 0L -> ComplianceStatusInfo(
             health = ComplianceHealth.EXPIRING_SOON,
-            summary = "Expires today ($clean)",
+            summary = "Expires today ($displayDate)",
             daysRemaining = 0L
         )
         days <= 30L -> ComplianceStatusInfo(
             health = ComplianceHealth.EXPIRING_SOON,
-            summary = "Expiring in ${days}d ($clean)",
+            summary = "Expiring in ${days}d ($displayDate)",
             daysRemaining = days
         )
         else -> ComplianceStatusInfo(
             health = ComplianceHealth.ACTIVE,
-            summary = "Valid till $clean (${days}d left)",
+            summary = "Valid till $displayDate (${days}d left)",
             daysRemaining = days
         )
     }
@@ -241,19 +401,25 @@ fun evaluateComplianceDate(isoDate: String?, today: LocalDate = LocalDate.now())
 
 fun serializeVehicleDocuments(entries: List<VehicleDocumentEntry>): String {
     if (entries.isEmpty()) return ""
-    val arr = JSONArray()
-    entries.take(30).forEach { doc ->
-        arr.put(
-            JSONObject().apply {
-                put("id", doc.id.take(32))
-                put("docType", doc.docType.take(40))
-                put("label", doc.label.take(120))
-                put("uriString", doc.uriString.take(400))
-                put("addedDateIso", doc.addedDateIso.take(16))
-            }
-        )
+    var subset = entries.take(30)
+    while (subset.isNotEmpty()) {
+        val arr = JSONArray()
+        subset.forEach { doc ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", doc.id.take(32))
+                    put("docType", doc.docType.take(40))
+                    put("label", doc.label.take(120))
+                    put("uriString", doc.uriString.take(400))
+                    put("addedDateIso", doc.addedDateIso.take(16))
+                }
+            )
+        }
+        val encoded = arr.toString()
+        if (encoded.length <= 15_500) return encoded
+        subset = subset.dropLast(1)
     }
-    return arr.toString().take(15_500)
+    return "[]"
 }
 
 fun parseVehicleDocuments(rawJson: String?): List<VehicleDocumentEntry> {

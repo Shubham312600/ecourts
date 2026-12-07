@@ -170,7 +170,7 @@ object AiAttachmentExtractor {
     fun formatFileSize(bytes: Long): String = when {
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> "${(bytes / 1024.0).roundToInt()} KB"
-        else -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+        else -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
     private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {

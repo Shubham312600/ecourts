@@ -129,6 +129,9 @@ fun formatInr(amount: Int): String {
 fun VehicleLookupResultDialog(
     decoded: DecodedIndianPlate,
     existingVehicle: GarageVehicle?,
+    liveChallans: List<com.example.data.LiveChallanRecord> = emptyList(),
+    liveRc: com.example.data.LiveVahanRcRecord? = null,
+    livePucc: com.example.data.LivePuccRecord? = null,
     onDismiss: () -> Unit,
     onOpenPortal: (VehiclePortalKind, String) -> Unit,
     onSaveToGarage: (String) -> Unit,
@@ -137,6 +140,8 @@ fun VehicleLookupResultDialog(
 ) {
     val context = LocalContext.current
     val ecColors = LocalECourtsColors.current
+    val pendingChallans = remember(liveChallans) { liveChallans.filter { it.isPending } }
+    val pendingFineTotal = remember(pendingChallans) { pendingChallans.sumOf { it.fineAmountInr } }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -163,7 +168,7 @@ fun VehicleLookupResultDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Vehicle Registration Lookup",
+                        text = "eVehicle Instant Lookup",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = ecColors.primaryText
@@ -251,7 +256,7 @@ fun VehicleLookupResultDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Decoded RTO Information",
+                                text = "Decoded RTO & Cached Live Status",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = VehicleRoyalBlue
@@ -275,31 +280,60 @@ fun VehicleLookupResultDialog(
                                     color = VehicleActiveGreen
                                 )
                             }
+                            if (liveRc != null) {
+                                Text(
+                                    text = "Live RC: ${liveRc.makerModel.ifBlank { liveRc.vehicleClass }} • Owner: ${liveRc.ownerName.ifBlank { "Verified" }} • ${liveRc.rcStatus}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VehicleRoyalBlue
+                                )
+                            }
+                            if (pendingChallans.isNotEmpty()) {
+                                Text(
+                                    text = "Pending Challans: ${pendingChallans.size} • Total Fine ${formatInr(pendingFineTotal)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = VehicleDangerRed
+                                )
+                            } else if (liveChallans.isNotEmpty()) {
+                                Text(
+                                    text = "Challans: All ${liveChallans.size} checked challan(s) settled",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VehicleActiveGreen
+                                )
+                            }
+                            if (livePucc != null) {
+                                Text(
+                                    text = "Live PUCC: ${livePucc.status} • Valid till ${livePucc.validUpto}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VehicleActiveGreen
+                                )
+                            }
                         }
                     }
 
                     Text(
-                        text = "Official Govt Portals (Plate auto-copied for 1-tap paste)",
+                        text = "Native In-App Live Fetch (Zero WebView)",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = ecColors.secondaryText
                     )
 
-                    val portalActions = listOf(
-                        Triple(VehiclePortalKind.VAHAN_RC, "Check Official Vahan RC Details", Icons.Filled.DirectionsCar),
-                        Triple(VehiclePortalKind.ECHALLAN, "Check & Pay Traffic e-Challan", Icons.Filled.ReceiptLong),
-                        Triple(VehiclePortalKind.PUCC, "Verify PUCC Pollution Certificate", Icons.Filled.VerifiedUser),
-                        Triple(VehiclePortalKind.VIRTUAL_COURT, "Virtual Traffic Court / Contest Challan", Icons.Filled.Gavel)
+                    val nativeActions = listOf(
+                        Triple(VehiclePortalKind.ECHALLAN, "Fetch Live Traffic e-Challans In-App", Icons.Filled.ReceiptLong),
+                        Triple(VehiclePortalKind.VAHAN_RC, "Fetch Live Vahan RC Details In-App", Icons.Filled.DirectionsCar),
+                        Triple(VehiclePortalKind.PUCC, "Fetch Live PUCC Certificate In-App", Icons.Filled.VerifiedUser),
+                        Triple(VehiclePortalKind.VIRTUAL_COURT, "Check Virtual Traffic Court In-App", Icons.Filled.Gavel)
                     )
-                    portalActions.forEach { (kind, label, icon) ->
+                    nativeActions.forEach { (kind, label, icon) ->
                         OutlinedButton(
                             onClick = {
-                                copyPlateToClipboard(context, decoded.normalizedPlate)
-                                onShowMessage("Copied ${decoded.normalizedPlate} — paste on official Parivahan portal")
                                 onOpenPortal(kind, decoded.normalizedPlate)
                             },
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, ecColors.cardBorder),
+                            border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.35f)),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -312,7 +346,7 @@ fun VehicleLookupResultDialog(
                                 color = ecColors.primaryText,
                                 modifier = Modifier.weight(1f)
                             )
-                            Icon(Icons.Filled.OpenInBrowser, contentDescription = null, tint = ecColors.secondaryText, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, tint = VehicleRoyalBlue, modifier = Modifier.size(14.dp))
                         }
                     }
 
@@ -333,7 +367,7 @@ fun VehicleLookupResultDialog(
                         OutlinedButton(
                             onClick = {
                                 onDismiss()
-                                onAskAi("Explain RC, challan, and compliance rules for vehicle ${decoded.normalizedPlate} (${decoded.rtoOfficeName}).")
+                                onAskAi("Check pending challans, RC details, and compliance status for vehicle ${decoded.normalizedPlate} (${decoded.rtoOfficeName}).")
                             },
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, VehicleRoyalBlue),
@@ -1328,7 +1362,7 @@ fun VehicleProfileDialog(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Icon(Icons.Filled.AccountCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
                             Column {
-                                Text(userName?.takeIf { it.isNotBlank() } ?: "Vehicle Info User", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(userName?.takeIf { it.isNotBlank() } ?: "eVehicle User", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
                                 Text(userEmail?.takeIf { it.isNotBlank() } ?: "Signed in with Google", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
                                 Text("City: $selectedCity", style = MaterialTheme.typography.labelSmall, color = Color(0xFFBFDBFE))
                             }

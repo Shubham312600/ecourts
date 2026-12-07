@@ -26,6 +26,9 @@ class LocalUserDataStore(context: Context) {
     private fun chatSessionsFile(userId: String): File =
         File(appFilesDir, "ecourts_chat_sessions_${safeUserKey(userId)}.json")
 
+    private fun vehicleChatSessionsFile(userId: String): File =
+        File(appFilesDir, "evehicle_chat_sessions_${safeUserKey(userId)}.json")
+
     /**
      * Writes JSON safely via a sibling temporary file and atomic rename so process death
      * mid-write can never truncate or corrupt persisted user data.
@@ -186,8 +189,26 @@ class LocalUserDataStore(context: Context) {
     // --- AI Chat History Sessions ---
 
     @Synchronized
-    fun loadChatSessions(userId: String): List<AiChatSession> {
-        val file = chatSessionsFile(userId)
+    fun loadChatSessions(userId: String): List<AiChatSession> =
+        loadChatSessionsFromFile(chatSessionsFile(userId), userId, "Previous AI Chat")
+
+    @Synchronized
+    fun saveChatSessions(userId: String, sessions: List<AiChatSession>) =
+        saveChatSessionsToFile(chatSessionsFile(userId), userId, sessions)
+
+    @Synchronized
+    fun loadVehicleChatSessions(userId: String): List<AiChatSession> =
+        loadChatSessionsFromFile(vehicleChatSessionsFile(userId), userId, "Previous eVehicle AI Chat")
+
+    @Synchronized
+    fun saveVehicleChatSessions(userId: String, sessions: List<AiChatSession>) =
+        saveChatSessionsToFile(vehicleChatSessionsFile(userId), userId, sessions)
+
+    private fun loadChatSessionsFromFile(
+        file: File,
+        userId: String,
+        defaultTitle: String
+    ): List<AiChatSession> {
         if (!file.exists()) return emptyList()
         return runCatching {
             val arr = JSONArray(file.readText(Charsets.UTF_8))
@@ -240,7 +261,7 @@ class LocalUserDataStore(context: Context) {
                         AiChatSession(
                             id = id,
                             userId = obj.optString("userId", userId).ifBlank { userId },
-                            title = obj.optString("title", "Previous AI Chat").ifBlank { "Previous AI Chat" },
+                            title = obj.optString("title", defaultTitle).ifBlank { defaultTitle },
                             preview = obj.optString("preview"),
                             createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
                             updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis()),
@@ -252,8 +273,11 @@ class LocalUserDataStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    @Synchronized
-    fun saveChatSessions(userId: String, sessions: List<AiChatSession>) {
+    private fun saveChatSessionsToFile(
+        file: File,
+        userId: String,
+        sessions: List<AiChatSession>
+    ) {
         runCatching {
             val arr = JSONArray()
             sessions
@@ -296,7 +320,7 @@ class LocalUserDataStore(context: Context) {
                         }
                     )
                 }
-            atomicWriteText(chatSessionsFile(userId), arr.toString())
+            atomicWriteText(file, arr.toString())
         }
     }
 
@@ -614,9 +638,26 @@ class LocalUserDataStore(context: Context) {
     private fun aiMemoriesFile(userId: String): File =
         File(appFilesDir, "ecourts_ai_memories_${safeUserKey(userId)}.json")
 
+    private fun vehicleAiMemoriesFile(userId: String): File =
+        File(appFilesDir, "evehicle_ai_memories_${safeUserKey(userId)}.json")
+
     @Synchronized
-    fun loadAiMemories(userId: String): List<AiMemoryItem> {
-        val file = aiMemoriesFile(userId)
+    fun loadAiMemories(userId: String): List<AiMemoryItem> =
+        loadAiMemoriesFromFile(aiMemoriesFile(userId))
+
+    @Synchronized
+    fun saveAiMemories(userId: String, memories: List<AiMemoryItem>) =
+        saveAiMemoriesToFile(aiMemoriesFile(userId), memories)
+
+    @Synchronized
+    fun loadVehicleAiMemories(userId: String): List<AiMemoryItem> =
+        loadAiMemoriesFromFile(vehicleAiMemoriesFile(userId))
+
+    @Synchronized
+    fun saveVehicleAiMemories(userId: String, memories: List<AiMemoryItem>) =
+        saveAiMemoriesToFile(vehicleAiMemoriesFile(userId), memories)
+
+    private fun loadAiMemoriesFromFile(file: File): List<AiMemoryItem> {
         if (!file.exists()) return emptyList()
         return runCatching {
             val arr = JSONArray(file.readText(Charsets.UTF_8))
@@ -648,8 +689,7 @@ class LocalUserDataStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    @Synchronized
-    fun saveAiMemories(userId: String, memories: List<AiMemoryItem>) {
+    private fun saveAiMemoriesToFile(file: File, memories: List<AiMemoryItem>) {
         runCatching {
             val arr = JSONArray()
             memories.take(MAX_STORED_MEMORIES).forEach { m ->
@@ -667,7 +707,7 @@ class LocalUserDataStore(context: Context) {
                     }
                 )
             }
-            atomicWriteText(aiMemoriesFile(userId), arr.toString())
+            atomicWriteText(file, arr.toString())
         }
     }
 
@@ -799,6 +839,266 @@ class LocalUserDataStore(context: Context) {
                 )
             }
             atomicWriteText(garageVehiclesFile(userId), arr.toString())
+        }
+    }
+
+    // --- eVehicle Live Fetched Cache (Challans, Vahan RC, PUCC, DL, Chassis Last-5) ---
+
+    private fun vehicleLiveCacheFile(userId: String): File =
+        File(appFilesDir, "evehicle_live_cache_${safeUserKey(userId)}.json")
+
+    @Synchronized
+    fun loadVehicleLiveCache(userId: String): VehicleLiveCacheSnapshot {
+        val file = vehicleLiveCacheFile(userId)
+        if (!file.exists()) return VehicleLiveCacheSnapshot()
+        return runCatching {
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+
+            val challansByPlate = linkedMapOf<String, List<LiveChallanRecord>>()
+            val challansObj = root.optJSONObject("challansByPlate")
+            if (challansObj != null) {
+                val keys = challansObj.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    if (plate.isBlank()) continue
+                    val arr = challansObj.optJSONArray(plate) ?: continue
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            add(
+                                LiveChallanRecord(
+                                    id = o.optString("id").ifBlank { "${plate}_$i" },
+                                    challanNumber = o.optString("challanNumber"),
+                                    vehicleNumber = o.optString("vehicleNumber", plate),
+                                    violatorName = o.optString("violatorName"),
+                                    challanDate = o.optString("challanDate"),
+                                    offence = o.optString("offence"),
+                                    section = o.optString("section"),
+                                    place = o.optString("place"),
+                                    stateOrRto = o.optString("stateOrRto"),
+                                    fineAmountInr = o.optInt("fineAmountInr", 0),
+                                    status = o.optString("status", "Pending"),
+                                    isPending = o.optBoolean("isPending", true),
+                                    courtName = o.optString("courtName"),
+                                    sourcePortal = o.optString("sourcePortal", "Parivahan e-Challan"),
+                                    fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                                )
+                            )
+                        }
+                    }
+                    challansByPlate[plate] = list
+                }
+            }
+
+            val rcByPlate = linkedMapOf<String, LiveVahanRcRecord>()
+            val rcObj = root.optJSONObject("rcByPlate")
+            if (rcObj != null) {
+                val keys = rcObj.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    val o = rcObj.optJSONObject(plate) ?: continue
+                    rcByPlate[plate] = LiveVahanRcRecord(
+                        registrationNumber = o.optString("registrationNumber", plate),
+                        ownerName = o.optString("ownerName"),
+                        makerModel = o.optString("makerModel"),
+                        vehicleClass = o.optString("vehicleClass"),
+                        fuelType = o.optString("fuelType"),
+                        emissionNorms = o.optString("emissionNorms"),
+                        rtoOffice = o.optString("rtoOffice"),
+                        registrationDate = o.optString("registrationDate"),
+                        fitnessValidUpto = o.optString("fitnessValidUpto"),
+                        mvTaxValidUpto = o.optString("mvTaxValidUpto"),
+                        insuranceCompany = o.optString("insuranceCompany"),
+                        insurancePolicyNo = o.optString("insurancePolicyNo"),
+                        insuranceValidUpto = o.optString("insuranceValidUpto"),
+                        puccValidUpto = o.optString("puccValidUpto"),
+                        puccNumber = o.optString("puccNumber"),
+                        rcStatus = o.optString("rcStatus", "ACTIVE"),
+                        financer = o.optString("financer"),
+                        chassisMasked = o.optString("chassisMasked"),
+                        engineMasked = o.optString("engineMasked"),
+                        fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                    )
+                }
+            }
+
+            val puccByPlate = linkedMapOf<String, LivePuccRecord>()
+            val puccObj = root.optJSONObject("puccByPlate")
+            if (puccObj != null) {
+                val keys = puccObj.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    val o = puccObj.optJSONObject(plate) ?: continue
+                    puccByPlate[plate] = LivePuccRecord(
+                        registrationNumber = o.optString("registrationNumber", plate),
+                        certificateNumber = o.optString("certificateNumber"),
+                        testDate = o.optString("testDate"),
+                        validUpto = o.optString("validUpto"),
+                        fuelType = o.optString("fuelType"),
+                        emissionNorms = o.optString("emissionNorms"),
+                        centreName = o.optString("centreName"),
+                        status = o.optString("status", "Valid"),
+                        readingsSummary = o.optString("readingsSummary"),
+                        fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                    )
+                }
+            }
+
+            val dlList = buildList {
+                val dlArr = root.optJSONArray("dlRecords")
+                if (dlArr != null) {
+                    for (i in 0 until dlArr.length()) {
+                        val o = dlArr.optJSONObject(i) ?: continue
+                        val num = o.optString("dlNumber").trim()
+                        if (num.isBlank()) continue
+                        add(
+                            LiveDlRecord(
+                                dlNumber = num,
+                                holderName = o.optString("holderName"),
+                                dobInput = o.optString("dobInput"),
+                                issueDate = o.optString("issueDate"),
+                                nonTransportValidUpto = o.optString("nonTransportValidUpto"),
+                                transportValidUpto = o.optString("transportValidUpto"),
+                                rtoOffice = o.optString("rtoOffice"),
+                                vehicleClasses = o.optString("vehicleClasses"),
+                                status = o.optString("status", "ACTIVE"),
+                                fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+
+            val chassisMap = linkedMapOf<String, String>()
+            val chObj = root.optJSONObject("savedChassisLast5ByPlate")
+            if (chObj != null) {
+                val keys = chObj.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    val last5 = chObj.optString(plate).trim()
+                    if (plate.isNotBlank() && last5.isNotBlank()) chassisMap[plate] = last5
+                }
+            }
+
+            VehicleLiveCacheSnapshot(
+                challansByPlate = challansByPlate,
+                rcByPlate = rcByPlate,
+                puccByPlate = puccByPlate,
+                dlRecords = dlList,
+                savedChassisLast5ByPlate = chassisMap
+            )
+        }.getOrDefault(VehicleLiveCacheSnapshot())
+    }
+
+    @Synchronized
+    fun saveVehicleLiveCache(userId: String, snapshot: VehicleLiveCacheSnapshot) {
+        runCatching {
+            val root = JSONObject()
+
+            val challansObj = JSONObject()
+            snapshot.challansByPlate.forEach { (plate, list) ->
+                val arr = JSONArray()
+                list.take(60).forEach { c ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", c.id)
+                            put("challanNumber", c.challanNumber)
+                            put("vehicleNumber", c.vehicleNumber)
+                            put("violatorName", c.violatorName)
+                            put("challanDate", c.challanDate)
+                            put("offence", c.offence)
+                            put("section", c.section)
+                            put("place", c.place)
+                            put("stateOrRto", c.stateOrRto)
+                            put("fineAmountInr", c.fineAmountInr)
+                            put("status", c.status)
+                            put("isPending", c.isPending)
+                            put("courtName", c.courtName)
+                            put("sourcePortal", c.sourcePortal)
+                            put("fetchedAtMillis", c.fetchedAtMillis)
+                        }
+                    )
+                }
+                challansObj.put(normalizeIndianPlate(plate), arr)
+            }
+            root.put("challansByPlate", challansObj)
+
+            val rcObj = JSONObject()
+            snapshot.rcByPlate.forEach { (plate, r) ->
+                rcObj.put(
+                    normalizeIndianPlate(plate),
+                    JSONObject().apply {
+                        put("registrationNumber", r.registrationNumber)
+                        put("ownerName", r.ownerName)
+                        put("makerModel", r.makerModel)
+                        put("vehicleClass", r.vehicleClass)
+                        put("fuelType", r.fuelType)
+                        put("emissionNorms", r.emissionNorms)
+                        put("rtoOffice", r.rtoOffice)
+                        put("registrationDate", r.registrationDate)
+                        put("fitnessValidUpto", r.fitnessValidUpto)
+                        put("mvTaxValidUpto", r.mvTaxValidUpto)
+                        put("insuranceCompany", r.insuranceCompany)
+                        put("insurancePolicyNo", r.insurancePolicyNo)
+                        put("insuranceValidUpto", r.insuranceValidUpto)
+                        put("puccValidUpto", r.puccValidUpto)
+                        put("puccNumber", r.puccNumber)
+                        put("rcStatus", r.rcStatus)
+                        put("financer", r.financer)
+                        put("chassisMasked", r.chassisMasked)
+                        put("engineMasked", r.engineMasked)
+                        put("fetchedAtMillis", r.fetchedAtMillis)
+                    }
+                )
+            }
+            root.put("rcByPlate", rcObj)
+
+            val puccObj = JSONObject()
+            snapshot.puccByPlate.forEach { (plate, p) ->
+                puccObj.put(
+                    normalizeIndianPlate(plate),
+                    JSONObject().apply {
+                        put("registrationNumber", p.registrationNumber)
+                        put("certificateNumber", p.certificateNumber)
+                        put("testDate", p.testDate)
+                        put("validUpto", p.validUpto)
+                        put("fuelType", p.fuelType)
+                        put("emissionNorms", p.emissionNorms)
+                        put("centreName", p.centreName)
+                        put("status", p.status)
+                        put("readingsSummary", p.readingsSummary)
+                        put("fetchedAtMillis", p.fetchedAtMillis)
+                    }
+                )
+            }
+            root.put("puccByPlate", puccObj)
+
+            val dlArr = JSONArray()
+            snapshot.dlRecords.take(20).forEach { d ->
+                dlArr.put(
+                    JSONObject().apply {
+                        put("dlNumber", d.dlNumber)
+                        put("holderName", d.holderName)
+                        put("dobInput", d.dobInput)
+                        put("issueDate", d.issueDate)
+                        put("nonTransportValidUpto", d.nonTransportValidUpto)
+                        put("transportValidUpto", d.transportValidUpto)
+                        put("rtoOffice", d.rtoOffice)
+                        put("vehicleClasses", d.vehicleClasses)
+                        put("status", d.status)
+                        put("fetchedAtMillis", d.fetchedAtMillis)
+                    }
+                )
+            }
+            root.put("dlRecords", dlArr)
+
+            val chObj = JSONObject()
+            snapshot.savedChassisLast5ByPlate.forEach { (plate, last5) ->
+                if (plate.isNotBlank() && last5.isNotBlank()) chObj.put(normalizeIndianPlate(plate), last5.take(8))
+            }
+            root.put("savedChassisLast5ByPlate", chObj)
+
+            atomicWriteText(vehicleLiveCacheFile(userId), root.toString())
         }
     }
 

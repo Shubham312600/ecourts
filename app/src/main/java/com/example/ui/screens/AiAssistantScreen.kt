@@ -27,6 +27,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -97,6 +99,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -147,11 +150,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AiAgentDomain
 import com.example.data.AiAttachmentKind
 import com.example.data.AiChatAttachment
 import com.example.data.AiChatMessage
 import com.example.data.AiChatSession
 import com.example.data.AiDriveUploadCard
+import com.example.data.AiMemoryCategory
+import com.example.data.AiMemoryItem
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiPendingCaseLookup
 import com.example.data.AiVehicleCardData
@@ -164,8 +170,11 @@ import com.example.data.DirectoryCaseRecord
 import com.example.data.DriveConnectionState
 import com.example.data.ExecutedAction
 import com.example.data.LocalSettingsStore
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.example.data.NativeVehicleServiceTab
 import com.example.data.SavedCase
 import com.example.data.ScriptTriggerEvent
+import com.example.data.VehicleLiveFetchState
 import com.example.data.VehiclePortalKind
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
 import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
@@ -192,6 +201,7 @@ import com.example.ui.components.AnimatedAiJudgeCommandStrip
 import com.example.ui.components.AnimatedAiRespondingHeader
 import com.example.ui.components.AnimatedNeuralSendLoader
 import com.example.ui.components.AppLauncherSelectionDialog
+import com.example.ui.components.ClearCaptchaDisplaySection
 import com.example.ui.components.InlineLegalDocumentPreviewCard
 import com.example.ui.components.InstalledLaunchableApp
 import com.example.ui.components.JudicialAiAvatarBadge
@@ -331,15 +341,31 @@ fun AiAssistantScreen(
     onToggleVoiceAutoSend: (Boolean) -> Unit = {},
     onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit = { _, _ -> },
     onSaveVehicleFromAiCard: (String) -> Unit = {},
-    onOpenMyGarage: () -> Unit = {}
+    onOpenMyGarage: () -> Unit = {},
+    agentDomain: AiAgentDomain = AiAgentDomain.ECOURTS,
+    vehicleCity: String = "Palwal",
+    garageVehiclesCount: Int = 0,
+    vehicleMemories: List<AiMemoryItem> = emptyList(),
+    onSaveVehicleMemory: (id: String?, title: String, content: String, category: AiMemoryCategory, isPinned: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onDeleteVehicleMemory: (String) -> Unit = {},
+    onToggleVehicleMemoryPin: (String) -> Unit = {},
+    onToggleVehicleMemoryActive: (String) -> Unit = {},
+    onClearAllVehicleMemories: () -> Unit = {},
+    vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState(),
+    onUpdateVehicleLiveLast5Chassis: (String) -> Unit = {},
+    onUpdateVehicleLiveCaptchaInput: (String) -> Unit = {},
+    onRefreshVehicleLiveCaptcha: () -> Unit = {},
+    onSubmitVehicleLiveLookup: () -> Unit = {}
 ) {
+    val isVehicleAi = agentDomain == AiAgentDomain.EVEHICLE
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var inputText by rememberSaveable { mutableStateOf("") }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showChatHistoryDialog by remember { mutableStateOf(false) }
+    var showVehicleMemoryDialog by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
-    var showHeroJudgeStage by rememberSaveable { mutableStateOf(messages.size <= 1) }
+    var showHeroJudgeStage by rememberSaveable { mutableStateOf(!isVehicleAi && messages.size <= 1) }
     var showGreetingPulse by remember { mutableStateOf(true) }
     var showSuccessPulse by remember { mutableStateOf(false) }
     var prevBusyState by remember { mutableStateOf(isBusy) }
@@ -429,8 +455,8 @@ fun AiAssistantScreen(
     LaunchedEffect(messages.lastOrNull()?.id, messages.lastOrNull()?.isStreaming, autoReadReplies) {
         val latest = messages.lastOrNull()
         if (autoReadReplies && latest != null && !latest.isUser && !latest.isError &&
-            latest.id != "welcome" && !latest.isStreaming && latest.id != lastAutoSpokenMsgId &&
-            latest.text.isNotBlank()
+            latest.id != "welcome" && latest.id != "vehicle_welcome" && !latest.isStreaming &&
+            latest.id != lastAutoSpokenMsgId && latest.text.isNotBlank()
         ) {
             lastAutoSpokenMsgId = latest.id
             speakTextAloud(latest.text)
@@ -535,82 +561,151 @@ fun AiAssistantScreen(
     val jurisdictionLabel = listOf(currentState, currentDistrict).filter { it.isNotBlank() }.joinToString(", ")
         .ifBlank { "Syncing live…" }
 
-    val quickCommands = listOf(
-        QuickCommand(
-            label = "Today's Brief",
-            prompt = "Give me my Morning Court Docket Brief for $todayIso with today's hearings, pending reminders, and urgent preparation steps",
-            icon = Icons.Filled.Today,
-            iconTint = Color(0xFFF5A623)
-        ),
-        QuickCommand(
-            label = "Order by CNR",
-            prompt = "Get the latest court order copy and explain it for CNR ",
-            icon = Icons.AutoMirrored.Filled.TrendingUp,
-            iconTint = Color(0xFFE69A1A)
-        ),
-        QuickCommand(
-            label = "Search by Party",
-            prompt = "Find case details and latest order for party name ",
-            icon = Icons.Filled.Search,
-            iconTint = RoyalBlue
-        ),
-        QuickCommand(
-            label = "Save to Drive",
-            prompt = "Make a DOCX with case details and latest order and save it to Google Drive in the case title folder",
-            icon = Icons.Filled.CalendarMonth,
-            iconTint = Color(0xFF6B4FE0)
-        ),
-        QuickCommand(
-            label = "Cases on Date",
-            prompt = "Tell me total number of cases on $todayIso",
-            icon = Icons.Filled.Today,
-            iconTint = ElectricBlue
-        ),
-        QuickCommand(
-            label = "Mark Holiday",
-            prompt = "Mark holiday on calendar for ${LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)} with reason ",
-            icon = Icons.Filled.EventBusy,
-            iconTint = ErrorRed
-        ),
-        QuickCommand(
-            label = "Search by FIR",
-            prompt = "Find case details and order for FIR number ",
-            icon = Icons.Filled.Shield,
-            iconTint = RoyalBlue
-        ),
-        QuickCommand(
-            label = "Today's Hearings",
-            prompt = "Show my cases scheduled for today ($todayIso) and open the calendar",
-            icon = Icons.Filled.Today,
-            iconTint = SuccessGreen
-        ),
-        QuickCommand(
-            label = "Prepare Civil Cause List",
-            prompt = "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim(),
-            icon = Icons.Filled.Description,
-            iconTint = DeepJudicialNavy
-        ),
-        QuickCommand(
-            label = "Add Reminder",
-            prompt = "Add a reminder for $todayIso at 10:00 AM to ",
-            icon = Icons.Filled.NotificationsActive,
-            iconTint = TurquoiseAccent
-        ),
-        QuickCommand(
-            label = "Chat History",
-            prompt = "Show my previous AI chats and summarize what we discussed",
-            icon = Icons.Filled.History,
-            iconTint = RoyalBlue
-        ),
-        QuickCommand(
-            label = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
-            prompt = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
-            icon = Icons.Filled.SwapHoriz,
-            iconTint = TurquoiseAccent
+    val quickCommands = if (isVehicleAi) {
+        listOf(
+            QuickCommand(
+                label = "My Garage Brief",
+                prompt = "Give me a complete compliance & expiry brief of all vehicles in My Garage with insurance, PUCC, and challan alerts",
+                icon = Icons.Filled.DirectionsCar,
+                iconTint = Color(0xFF1F54DD)
+            ),
+            QuickCommand(
+                label = "Decode Plate",
+                prompt = "Decode Indian vehicle registration number and open official RC/Challan/PUCC checks for ",
+                icon = Icons.Filled.Search,
+                iconTint = RoyalBlue
+            ),
+            QuickCommand(
+                label = "Check Challan",
+                prompt = "Check traffic e-Challan & Virtual Court options for vehicle plate ",
+                icon = Icons.Filled.ReceiptLong,
+                iconTint = ErrorRed
+            ),
+            QuickCommand(
+                label = "Expiry Alerts",
+                prompt = "Check all upcoming or expired insurance and PUCC dates in My Garage",
+                icon = Icons.Filled.NotificationsActive,
+                iconTint = Color(0xFFF5A623)
+            ),
+            QuickCommand(
+                label = "Sale Agreement DOCX",
+                prompt = "Draft a complete Indian Vehicle Sale Agreement & Delivery Note (Form 29/30 checklist) ready for DOCX/PDF export",
+                icon = Icons.Filled.Description,
+                iconTint = Color(0xFF6B4FE0)
+            ),
+            QuickCommand(
+                label = "Challan Contest Draft",
+                prompt = "Draft a formal application to contest a wrong traffic e-Challan before Virtual Traffic Court / Lok Adalat under the Motor Vehicles Act",
+                icon = Icons.Filled.Gavel,
+                iconTint = DeepJudicialNavy
+            ),
+            QuickCommand(
+                label = "Insurance Claim",
+                prompt = "Explain step-by-step cashless motor insurance claim & surveyor checklist in India (IDV, NCB, Zero-Dep)",
+                icon = Icons.Filled.Shield,
+                iconTint = SuccessGreen
+            ),
+            QuickCommand(
+                label = "RTO & MV Act",
+                prompt = "Explain RTO RC ownership transfer & hypothecation removal procedure (Form 29, 30, 35) in $vehicleCity",
+                icon = Icons.Filled.VerifiedUser,
+                iconTint = TurquoiseAccent
+            ),
+            QuickCommand(
+                label = "Add Reminder",
+                prompt = "Add a reminder for $todayIso at 10:00 AM to renew vehicle insurance / PUCC for ",
+                icon = Icons.Filled.Today,
+                iconTint = ElectricBlue
+            ),
+            QuickCommand(
+                label = "Chat History",
+                prompt = "Show my previous eVehicle AI chats and summarize what we discussed",
+                icon = Icons.Filled.History,
+                iconTint = RoyalBlue
+            )
         )
-    )
+    } else {
+        listOf(
+            QuickCommand(
+                label = "Today's Brief",
+                prompt = "Give me my Morning Court Docket Brief for $todayIso with today's hearings, pending reminders, and urgent preparation steps",
+                icon = Icons.Filled.Today,
+                iconTint = Color(0xFFF5A623)
+            ),
+            QuickCommand(
+                label = "Order by CNR",
+                prompt = "Get the latest court order copy and explain it for CNR ",
+                icon = Icons.AutoMirrored.Filled.TrendingUp,
+                iconTint = Color(0xFFE69A1A)
+            ),
+            QuickCommand(
+                label = "Search by Party",
+                prompt = "Find case details and latest order for party name ",
+                icon = Icons.Filled.Search,
+                iconTint = RoyalBlue
+            ),
+            QuickCommand(
+                label = "Save to Drive",
+                prompt = "Make a DOCX with case details and latest order and save it to Google Drive in the case title folder",
+                icon = Icons.Filled.CalendarMonth,
+                iconTint = Color(0xFF6B4FE0)
+            ),
+            QuickCommand(
+                label = "Cases on Date",
+                prompt = "Tell me total number of cases on $todayIso",
+                icon = Icons.Filled.Today,
+                iconTint = ElectricBlue
+            ),
+            QuickCommand(
+                label = "Mark Holiday",
+                prompt = "Mark holiday on calendar for ${LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)} with reason ",
+                icon = Icons.Filled.EventBusy,
+                iconTint = ErrorRed
+            ),
+            QuickCommand(
+                label = "Search by FIR",
+                prompt = "Find case details and order for FIR number ",
+                icon = Icons.Filled.Shield,
+                iconTint = RoyalBlue
+            ),
+            QuickCommand(
+                label = "Today's Hearings",
+                prompt = "Show my cases scheduled for today ($todayIso) and open the calendar",
+                icon = Icons.Filled.Today,
+                iconTint = SuccessGreen
+            ),
+            QuickCommand(
+                label = "Prepare Civil Cause List",
+                prompt = "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim(),
+                icon = Icons.Filled.Description,
+                iconTint = DeepJudicialNavy
+            ),
+            QuickCommand(
+                label = "Add Reminder",
+                prompt = "Add a reminder for $todayIso at 10:00 AM to ",
+                icon = Icons.Filled.NotificationsActive,
+                iconTint = TurquoiseAccent
+            ),
+            QuickCommand(
+                label = "Chat History",
+                prompt = "Show my previous AI chats and summarize what we discussed",
+                icon = Icons.Filled.History,
+                iconTint = RoyalBlue
+            ),
+            QuickCommand(
+                label = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
+                prompt = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
+                icon = Icons.Filled.SwapHoriz,
+                iconTint = TurquoiseAccent
+            )
+        )
+    }
 
-    val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday", "Add Reminder")
+    val prefillChipLabels = if (isVehicleAi) {
+        setOf("Decode Plate", "Check Challan", "Add Reminder")
+    } else {
+        setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday", "Add Reminder")
+    }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -639,7 +734,10 @@ fun AiAssistantScreen(
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+                putExtra(
+                    RecognizerIntent.EXTRA_PROMPT,
+                    if (isVehicleAi) "Speak your eVehicle AI command…" else "Speak your eCourts AI command…"
+                )
             }
             try {
                 isVoiceListening = true
@@ -693,7 +791,11 @@ fun AiAssistantScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.horizontalGradient(
-                                listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
+                                if (isVehicleAi) {
+                                    listOf(Color(0xFF0B245C), Color(0xFF1646C2), Color(0xFF0D6E96))
+                                } else {
+                                    listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
+                                }
                             )
                         )
                         .statusBarsPadding()
@@ -720,8 +822,9 @@ fun AiAssistantScreen(
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
+                            val defaultFsTitle = if (isVehicleAi) "eVehicle AI • Full Screen" else "AI Chat • Full Screen"
                             Text(
-                                text = activeSession?.title?.ifBlank { "AI Chat • Full Screen" } ?: "AI Chat • Full Screen",
+                                text = activeSession?.title?.ifBlank { defaultFsTitle } ?: defaultFsTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = PureWhite,
@@ -737,7 +840,7 @@ fun AiAssistantScreen(
                                     size = 6.dp
                                 )
                                 Text(
-                                    text = "${aiJudgeState.badge} • ${messages.size} msg${if (messages.size == 1) "" else "s"} • ${courtTier.label}",
+                                    text = "${aiJudgeState.badge} • ${messages.size} msg${if (messages.size == 1) "" else "s"} • ${if (isVehicleAi) vehicleCity else courtTier.label}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = PureWhite.copy(alpha = 0.80f),
                                     maxLines = 1,
@@ -838,7 +941,11 @@ fun AiAssistantScreen(
                                     },
                                     placeholder = {
                                         Text(
-                                            text = "Search chat messages, CNRs, sections, orders…",
+                                            text = if (isVehicleAi) {
+                                                "Search eVehicle chats, plates, RTOs, challans…"
+                                            } else {
+                                                "Search chat messages, CNRs, sections, orders…"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -925,7 +1032,7 @@ fun AiAssistantScreen(
                                     "ALL" to "All",
                                     "AI" to "AI Replies",
                                     "USER" to "My Prompts",
-                                    "CASES" to "Cases/Orders"
+                                    "CASES" to if (isVehicleAi) "Vehicles" else "Cases/Orders"
                                 )
                                 LazyRow(
                                     modifier = Modifier.weight(1f),
@@ -978,7 +1085,11 @@ fun AiAssistantScreen(
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
+                        colors = if (isVehicleAi) {
+                            listOf(Color(0xFF0B245C), Color(0xFF1646C2), Color(0xFF0D6E96))
+                        } else {
+                            listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
+                        }
                     )
                 )
         ) {
@@ -994,22 +1105,25 @@ fun AiAssistantScreen(
                     radius = w * 0.42f,
                     center = Offset(w * 0.80f, h * 0.45f)
                 )
-                drawCourtDomeArchitecture(
-                    originX = w * 0.56f,
-                    baseY = h - 10.dp.toPx(),
-                    archWidth = w * 0.46f,
-                    archHeight = h * 0.84f,
-                    primaryColor = Color(0xFF42A5F5).copy(alpha = 0.30f),
-                    accentColor = Color(0xFFB5E4FF).copy(alpha = 0.48f),
-                    windowColor = DeepJudicialNavy.copy(alpha = 0.60f)
-                )
+                if (!isVehicleAi) {
+                    drawCourtDomeArchitecture(
+                        originX = w * 0.56f,
+                        baseY = h - 10.dp.toPx(),
+                        archWidth = w * 0.46f,
+                        archHeight = h * 0.84f,
+                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.30f),
+                        accentColor = Color(0xFFB5E4FF).copy(alpha = 0.48f),
+                        windowColor = DeepJudicialNavy.copy(alpha = 0.60f)
+                    )
+                }
                 drawHeaderCyanWave(w, h)
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 20.dp),
+                    .then(if (isVehicleAi) Modifier.statusBarsPadding() else Modifier)
+                    .padding(start = 16.dp, end = 12.dp, top = if (isVehicleAi) 10.dp else 6.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -1022,7 +1136,25 @@ fun AiAssistantScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        JudicialGoldenCrest(size = 44.dp)
+                        if (isVehicleAi) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(PureWhite.copy(alpha = 0.16f))
+                                    .border(1.2.dp, CyanHighlight.copy(alpha = 0.72f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DirectionsCar,
+                                    contentDescription = "eVehicle AI",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        } else {
+                            JudicialGoldenCrest(size = 44.dp)
+                        }
                         Box(
                             modifier = Modifier
                                 .width(1.2.dp)
@@ -1031,7 +1163,7 @@ fun AiAssistantScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "AI Command Center",
+                                text = if (isVehicleAi) "eVehicle AI" else "AI Command Center",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = PureWhite,
@@ -1039,7 +1171,11 @@ fun AiAssistantScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${courtTier.label} • $jurisdictionLabel",
+                                text = if (isVehicleAi) {
+                                    "Unrestricted Gemini Brain • $vehicleCity"
+                                } else {
+                                    "${courtTier.label} • $jurisdictionLabel"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PureWhite.copy(alpha = 0.88f),
                                 maxLines = 1,
@@ -1097,7 +1233,9 @@ fun AiAssistantScreen(
                             border = BorderStroke(1.2.dp, Color(0xFF2CD889)),
                             modifier = Modifier
                                 .pressSpringScale(0.95f)
-                                .clickable { onNavigateToTab(AppTab.MY_CASES) }
+                                .clickable {
+                                    if (isVehicleAi) onOpenMyGarage() else onNavigateToTab(AppTab.MY_CASES)
+                                }
                                 .testTag("ai_today_hearings_pill")
                         ) {
                             Row(
@@ -1110,7 +1248,11 @@ fun AiAssistantScreen(
                                     size = 7.dp
                                 )
                                 Text(
-                                    text = if (todaysCount > 0) "$todaysCount Today" else "Today",
+                                    text = if (isVehicleAi) {
+                                        if (garageVehiclesCount > 0) "$garageVehiclesCount Garage" else "Garage"
+                                    } else {
+                                        if (todaysCount > 0) "$todaysCount Today" else "Today"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF56F5AB)
@@ -1204,7 +1346,9 @@ fun AiAssistantScreen(
                             ),
                             modifier = Modifier
                                 .pressSpringScale(0.94f)
-                                .clickable(onClick = onOpenAiMemory)
+                                .clickable {
+                                    if (isVehicleAi) showVehicleMemoryDialog = true else onOpenAiMemory()
+                                }
                                 .testTag("ai_memory_pill_button")
                         ) {
                             Row(
@@ -1264,8 +1408,8 @@ fun AiAssistantScreen(
             }
         }
 
-        // Animated AI Judge Interactive Command Strip & Expandable Hero Stage
-        if (appConfig.showAiJudgeBanner) {
+        // Animated AI Judge Interactive Command Strip & Expandable Hero Stage (eCourts AI only)
+        if (!isVehicleAi && appConfig.showAiJudgeBanner) {
             AnimatedAiJudgeCommandStrip(
                 state = aiJudgeState,
                 animationsEnabled = appConfig.judicialAnimationsEnabled,
@@ -1281,6 +1425,7 @@ fun AiAssistantScreen(
             AiChatHistoryDialog(
                 sessions = chatSessions,
                 activeSessionId = activeChatSessionId,
+                isVehicleAi = isVehicleAi,
                 onDismiss = { showChatHistoryDialog = false },
                 onStartNewChat = {
                     showChatHistoryDialog = false
@@ -1295,6 +1440,18 @@ fun AiAssistantScreen(
                     onAskAiAboutChatSession(session)
                 },
                 onDeleteSession = onDeleteChatSession
+            )
+        }
+
+        if (showVehicleMemoryDialog && isVehicleAi) {
+            VehicleAiMemoryManagerDialog(
+                memories = vehicleMemories,
+                onDismiss = { showVehicleMemoryDialog = false },
+                onSaveMemory = onSaveVehicleMemory,
+                onDeleteMemory = onDeleteVehicleMemory,
+                onTogglePin = onToggleVehicleMemoryPin,
+                onToggleActive = onToggleVehicleMemoryActive,
+                onClearAll = onClearAllVehicleMemories
             )
         }
 
@@ -1614,11 +1771,17 @@ fun AiAssistantScreen(
                                 isFullScreen = isFullScreen,
                                 onWelcomeArrowClick = {
                                     showHeroJudgeStage = false
-                                    onNavigateToTab(AppTab.CASE_STATUS)
+                                    if (isVehicleAi) onOpenMyGarage() else onNavigateToTab(AppTab.CASE_STATUS)
                                 },
                                 onOpenVehiclePortal = onOpenVehiclePortal,
                                 onSaveVehicleFromAiCard = onSaveVehicleFromAiCard,
-                                onOpenMyGarage = onOpenMyGarage
+                                onOpenMyGarage = onOpenMyGarage,
+                                isVehicleAi = isVehicleAi,
+                                vehicleLiveState = vehicleLiveState,
+                                onUpdateVehicleLiveLast5Chassis = onUpdateVehicleLiveLast5Chassis,
+                                onUpdateVehicleLiveCaptchaInput = onUpdateVehicleLiveCaptchaInput,
+                                onRefreshVehicleLiveCaptcha = onRefreshVehicleLiveCaptcha,
+                                onSubmitVehicleLiveLookup = onSubmitVehicleLiveLookup
                             )
                         }
                     }
@@ -1848,7 +2011,10 @@ fun AiAssistantScreen(
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+                putExtra(
+                    RecognizerIntent.EXTRA_PROMPT,
+                    if (isVehicleAi) "Speak your eVehicle AI command…" else "Speak your eCourts AI command…"
+                )
             }
             try {
                 isVoiceListening = true
@@ -2162,17 +2328,24 @@ private fun ChatBubbleItem(
     onWelcomeArrowClick: () -> Unit = {},
     onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit = { _, _ -> },
     onSaveVehicleFromAiCard: (String) -> Unit = {},
-    onOpenMyGarage: () -> Unit = {}
+    onOpenMyGarage: () -> Unit = {},
+    isVehicleAi: Boolean = false,
+    vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState(),
+    onUpdateVehicleLiveLast5Chassis: (String) -> Unit = {},
+    onUpdateVehicleLiveCaptchaInput: (String) -> Unit = {},
+    onRefreshVehicleLiveCaptcha: () -> Unit = {},
+    onSubmitVehicleLiveLookup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
+    val isWelcomeMsg = message.id == "welcome" || message.id == "vehicle_welcome"
 
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = alignment
     ) {
         Column(
-            modifier = if ((isFullScreen && !message.isUser) || message.id == "welcome") {
+            modifier = if ((isFullScreen && !message.isUser) || isWelcomeMsg) {
                 Modifier.fillMaxWidth()
             } else {
                 Modifier.widthIn(max = 356.dp)
@@ -2233,10 +2406,15 @@ private fun ChatBubbleItem(
 
             // Message Bubble (translucent dark navy frosted glass Welcome Card integrated into AI homepage)
             val ecColorsBubble = LocalECourtsColors.current
-            if (message.id == "welcome" && !message.isUser && !message.isError) {
-                val welcomeDescription =
+            if (isWelcomeMsg && !message.isUser && !message.isError) {
+                val welcomeTitle = if (isVehicleAi) "Welcome to eVehicle AI" else "Welcome to eCourts AI"
+                val welcomeDescription = if (isVehicleAi) {
+                    "Your separate, unrestricted Gemini Brain for Indian Vehicles, RTO, Challans, Insurance, PUCC & My Garage. Decode plates, analyze RC/policy attachments, draft Form 29/30 or challan contests in DOCX/PDF, or ask anything."
+                } else {
                     "Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive, manage custom calendar."
+                }
                 WelcomeGlassHeroCard(
+                    title = welcomeTitle,
                     description = welcomeDescription,
                     onArrowClick = onWelcomeArrowClick
                 )
@@ -2399,17 +2577,19 @@ private fun ChatBubbleItem(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
                                     onClick = { onOpenDocumentStudio(message.id, message.text, false) },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.45f)),
                                     modifier = Modifier
-                                        .height(36.dp)
+                                        .heightIn(min = 36.dp)
                                         .pressSpringScale(0.95f)
                                         .testTag("ai_view_full_document_button")
                                 ) {
@@ -2424,7 +2604,9 @@ private fun ChatBubbleItem(
                                         text = "View / Edit",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = RoyalBlue
+                                        color = RoyalBlue,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                                 TextButton(
@@ -2433,8 +2615,8 @@ private fun ChatBubbleItem(
                                         cm?.setPrimaryClip(ClipData.newPlainText("eCourts AI Draft", message.text))
                                         onNotify("Copied full text to clipboard.")
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
@@ -2442,7 +2624,7 @@ private fun ChatBubbleItem(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy", style = MaterialTheme.typography.labelSmall)
+                                    Text("Copy", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                                 }
                                 TextButton(
                                     onClick = {
@@ -2457,8 +2639,8 @@ private fun ChatBubbleItem(
                                             onNotify("Unable to open share sheet.")
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Share,
@@ -2466,7 +2648,7 @@ private fun ChatBubbleItem(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Share", style = MaterialTheme.typography.labelSmall)
+                                    Text("Share", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -2583,11 +2765,17 @@ private fun ChatBubbleItem(
                 )
             }
 
-            // Dual-Domain Vehicle Info & My Garage Quick Action Card
+            // Dual-Domain eVehicle Native Live Data & Inline CAPTCHA Card
             val vehicleCard = message.vehicleCard
             if (vehicleCard != null) {
                 InlineVehicleActionCard(
+                    messageId = message.id,
                     card = vehicleCard,
+                    vehicleLiveState = vehicleLiveState,
+                    onUpdateVehicleLiveLast5Chassis = onUpdateVehicleLiveLast5Chassis,
+                    onUpdateVehicleLiveCaptchaInput = onUpdateVehicleLiveCaptchaInput,
+                    onRefreshVehicleLiveCaptcha = onRefreshVehicleLiveCaptcha,
+                    onSubmitVehicleLiveLookup = onSubmitVehicleLiveLookup,
                     onOpenVehiclePortal = onOpenVehiclePortal,
                     onSaveVehicle = onSaveVehicleFromAiCard,
                     onOpenMyGarage = onOpenMyGarage
@@ -2599,13 +2787,29 @@ private fun ChatBubbleItem(
 
 @Composable
 private fun InlineVehicleActionCard(
+    messageId: String,
     card: AiVehicleCardData,
+    vehicleLiveState: VehicleLiveFetchState,
+    onUpdateVehicleLiveLast5Chassis: (String) -> Unit,
+    onUpdateVehicleLiveCaptchaInput: (String) -> Unit,
+    onRefreshVehicleLiveCaptcha: () -> Unit,
+    onSubmitVehicleLiveLookup: () -> Unit,
     onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit,
     onSaveVehicle: (String) -> Unit,
     onOpenMyGarage: () -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
     val mobilityBlue = Color(0xFF1F54DD)
+    val livePendingForThisCard = vehicleLiveState.aiPendingLookupMessageId == messageId
+    val normalizedPlate = card.registrationNumber.uppercase().replace(Regex("[^A-Z0-9]"), "")
+    val effectiveChallans = vehicleLiveState.fetchedChallansByPlate[normalizedPlate]
+        ?.takeIf { it.isNotEmpty() }
+        ?: card.liveChallans
+    val effectiveRc = vehicleLiveState.fetchedRcByPlate[normalizedPlate] ?: card.liveRc
+    val effectivePucc = vehicleLiveState.fetchedPuccByPlate[normalizedPlate] ?: card.livePucc
+    val pendingChallans = effectiveChallans.filter { it.isPending }
+    val totalPendingFine = pendingChallans.sumOf { it.fineAmountInr }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -2674,7 +2878,13 @@ private fun InlineVehicleActionCard(
                 }
             }
 
-            if (!card.brandModel.isNullOrBlank() || card.insuranceSummary != null || card.puccSummary != null) {
+            // Live Fetched RC / Garage Summary Block
+            val hasRcOrGarageInfo = !card.brandModel.isNullOrBlank() ||
+                card.insuranceSummary != null ||
+                card.puccSummary != null ||
+                effectiveRc != null ||
+                effectivePucc != null
+            if (hasRcOrGarageInfo) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = ecColors.iceSurface,
@@ -2684,21 +2894,36 @@ private fun InlineVehicleActionCard(
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        if (!card.brandModel.isNullOrBlank()) {
+                        val modelText = effectiveRc?.makerModel?.takeIf { it.isNotBlank() } ?: card.brandModel
+                        if (!modelText.isNullOrBlank()) {
                             Text(
-                                text = "Vehicle: ${card.brandModel}",
+                                text = "Vehicle: $modelText",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        card.insuranceSummary?.let {
+                        effectiveRc?.ownerName?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                text = "Owner: $it${effectiveRc.fuelType.takeIf { f -> f.isNotBlank() }?.let { f -> " • $f" } ?: ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val insuranceText = effectiveRc?.insuranceValidUpto?.takeIf { it.isNotBlank() }
+                            ?.let { "Valid upto $it${effectiveRc.insuranceCompany.takeIf { c -> c.isNotBlank() }?.let { c -> " ($c)" } ?: ""}" }
+                            ?: card.insuranceSummary
+                        insuranceText?.let {
                             Text(
                                 text = "Insurance: $it",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        card.puccSummary?.let {
+                        val puccText = effectivePucc?.validUpto?.takeIf { it.isNotBlank() }
+                            ?.let { "Valid upto $it (${effectivePucc.status.ifBlank { "VALID" }})" }
+                            ?: effectiveRc?.puccValidUpto?.takeIf { it.isNotBlank() }
+                            ?: card.puccSummary
+                        puccText?.let {
                             Text(
                                 text = "PUCC: $it",
                                 style = MaterialTheme.typography.labelSmall,
@@ -2709,31 +2934,244 @@ private fun InlineVehicleActionCard(
                 }
             }
 
+            // Live Fetched Challans Summary inside AI Chat Card
+            if (effectiveChallans.isNotEmpty()) {
+                val hasPending = pendingChallans.isNotEmpty()
+                val challanAccent = if (hasPending) Color(0xFFB45309) else Color(0xFF15803D)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = challanAccent.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, challanAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (hasPending) {
+                                    "${pendingChallans.size} Pending Challan(s)"
+                                } else {
+                                    "All ${effectiveChallans.size} Challan(s) Settled"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = challanAccent
+                            )
+                            if (totalPendingFine > 0) {
+                                Text(
+                                    text = "₹$totalPendingFine Due",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFDC2626)
+                                )
+                            }
+                        }
+                        effectiveChallans.take(4).forEach { ch ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ch.challanNumber.ifBlank { "Traffic Challan" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = listOf(ch.offence, ch.challanDate, ch.place)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" • ")
+                                            .ifBlank { ch.sourcePortal },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (ch.fineAmountInr > 0) {
+                                        Text(
+                                            text = "₹${ch.fineAmountInr}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (ch.isPending) Color(0xFFDC2626) else Color(0xFF15803D)
+                                        )
+                                    }
+                                    Text(
+                                        text = ch.status.ifBlank { if (ch.isPending) "PENDING" else "PAID" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (ch.isPending) Color(0xFFB45309) else Color(0xFF15803D)
+                                    )
+                                }
+                            }
+                        }
+                        if (effectiveChallans.size > 4) {
+                            Text(
+                                text = "+${effectiveChallans.size - 4} more challan(s) — tap e-Challan to view all in-app",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Inline Native Live Verification & Auto-Cleaned CAPTCHA inside AI Chat
+            if (livePendingForThisCard) {
+                val activeSvc = vehicleLiveState.activeService
+                val needsLast5 = activeSvc == NativeVehicleServiceTab.ECHALLAN ||
+                    activeSvc == NativeVehicleServiceTab.PUCC
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = mobilityBlue.copy(alpha = 0.06f),
+                    border = BorderStroke(1.2.dp, mobilityBlue.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = mobilityBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Live ${activeSvc.label} Verification (100% In-App)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = mobilityBlue
+                            )
+                        }
+
+                        if (needsLast5) {
+                            OutlinedTextField(
+                                value = vehicleLiveState.last5ChassisOrEngine,
+                                onValueChange = { raw ->
+                                    val clean = raw.uppercase().filter { it.isLetterOrDigit() }.take(5)
+                                    onUpdateVehicleLiveLast5Chassis(clean)
+                                },
+                                label = { Text("Last 5 Digits of Chassis or Engine No.*") },
+                                placeholder = { Text("e.g. 48291 (saved for this vehicle)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        ClearCaptchaDisplaySection(
+                            captchaBitmap = vehicleLiveState.captchaBitmap,
+                            isLoading = vehicleLiveState.isCaptchaLoading,
+                            loadingMessage = "Loading live ${activeSvc.label} CAPTCHA…",
+                            emptyMessage = "Tap refresh to load live CAPTCHA",
+                            onRefreshCaptcha = onRefreshVehicleLiveCaptcha,
+                            refreshEnabled = !vehicleLiveState.isSubmitting
+                        )
+
+                        if (vehicleLiveState.captchaBitmap != null) {
+                            OutlinedTextField(
+                                value = vehicleLiveState.captchaInput,
+                                onValueChange = onUpdateVehicleLiveCaptchaInput,
+                                label = { Text("Enter CAPTCHA shown above") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        vehicleLiveState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFDC2626),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        vehicleLiveState.portalNote?.takeIf { it.isNotBlank() }?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        vehicleLiveState.statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF15803D),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        val canSubmit = !vehicleLiveState.isSubmitting &&
+                            !vehicleLiveState.isCaptchaLoading &&
+                            vehicleLiveState.captchaInput.isNotBlank() &&
+                            (!needsLast5 || vehicleLiveState.last5ChassisOrEngine.length >= 5)
+
+                        Button(
+                            onClick = onSubmitVehicleLiveLookup,
+                            enabled = canSubmit,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = mobilityBlue),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (vehicleLiveState.isSubmitting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = PureWhite,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Fetching Live ${activeSvc.label}…", style = MaterialTheme.typography.labelMedium)
+                            } else {
+                                Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Fetch Live ${activeSvc.label} Now", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = { onOpenVehiclePortal(VehiclePortalKind.VAHAN_RC, card.registrationNumber) },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = mobilityBlue),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Vahan RC", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                }
-                Button(
                     onClick = { onOpenVehiclePortal(VehiclePortalKind.ECHALLAN, card.registrationNumber) },
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309)),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 38.dp)
                 ) {
                     Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("e-Challan", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("Live e-Challan", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
+                Button(
+                    onClick = { onOpenVehiclePortal(VehiclePortalKind.VAHAN_RC, card.registrationNumber) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = mobilityBlue),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 38.dp)
+                ) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Live Vahan RC", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -2749,7 +3187,7 @@ private fun InlineVehicleActionCard(
                 ) {
                     Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("PUCC", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text("Live PUCC", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = { onOpenVehiclePortal(VehiclePortalKind.VIRTUAL_COURT, card.registrationNumber) },
@@ -2785,7 +3223,7 @@ private fun InlineVehicleActionCard(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Open My Garage", style = MaterialTheme.typography.labelSmall)
                 }
@@ -3486,6 +3924,7 @@ private fun DiagnosticRow(label: String, value: String) {
 private fun AiChatHistoryDialog(
     sessions: List<AiChatSession>,
     activeSessionId: String,
+    isVehicleAi: Boolean = false,
     onDismiss: () -> Unit,
     onStartNewChat: () -> Unit,
     onOpenSession: (String) -> Unit,
@@ -3564,7 +4003,7 @@ private fun AiChatHistoryDialog(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "AI Chat History",
+                                    text = if (isVehicleAi) "eVehicle AI Chat History" else "AI Chat History",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = PureWhite
@@ -3702,7 +4141,11 @@ private fun AiChatHistoryDialog(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = if (sessions.isEmpty()) {
-                                "Every conversation with eCourts AI is automatically saved here so you can reopen it or ask the AI about anything discussed earlier."
+                                if (isVehicleAi) {
+                                    "Every conversation with eVehicle AI is saved separately here (isolated from eCourts AI) so you can reopen it or ask eVehicle AI about anything discussed earlier."
+                                } else {
+                                    "Every conversation with eCourts AI is automatically saved here so you can reopen it or ask the AI about anything discussed earlier."
+                                }
                             } else {
                                 "Try another keyword or clear your search filter."
                             },
@@ -3814,9 +4257,9 @@ private fun AiChatHistoryDialog(
                                         OutlinedButton(
                                             onClick = { onOpenSession(session.id) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                             border = BorderStroke(1.dp, ecColors.cardBorder),
-                                            modifier = Modifier.height(34.dp)
+                                            modifier = Modifier.heightIn(min = 36.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.OpenInNew,
@@ -3829,21 +4272,23 @@ private fun AiChatHistoryDialog(
                                                 text = if (isActive) "Viewing" else "Open",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = RoyalBlue
+                                                color = RoyalBlue,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
 
                                         Button(
                                             onClick = { onAskAiAboutSession(session) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = DeepJudicialNavy,
                                                 contentColor = PureWhite
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(34.dp)
+                                                .heightIn(min = 36.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.AutoAwesome,
@@ -3857,6 +4302,7 @@ private fun AiChatHistoryDialog(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
+                                                softWrap = false,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -3887,6 +4333,7 @@ private fun AiChatHistoryDialog(
 
 @Composable
 private fun WelcomeGlassHeroCard(
+    title: String = "Welcome to eCourts AI",
     description: String,
     onArrowClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -3981,7 +4428,7 @@ private fun WelcomeGlassHeroCard(
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = "Welcome to eCourts AI",
+                    text = title,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 17.5.sp,
                         lineHeight = 22.sp,
@@ -4227,6 +4674,237 @@ private fun WelcomeLegalDocumentIllustration(
             radius = sealRadius * 0.28f,
             center = sealCenter
         )
+    }
+}
+
+@Composable
+private fun VehicleAiMemoryManagerDialog(
+    memories: List<AiMemoryItem>,
+    onDismiss: () -> Unit,
+    onSaveMemory: (id: String?, title: String, content: String, category: AiMemoryCategory, isPinned: Boolean) -> Unit,
+    onDeleteMemory: (String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onToggleActive: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    var titleInput by rememberSaveable { mutableStateOf("") }
+    var contentInput by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(AiMemoryCategory.PREFERENCE) }
+    var pinNew by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, ecColors.cardBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .height(620.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF0B245C), Color(0xFF1646C2), Color(0xFF0D6E96))
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Psychology,
+                                contentDescription = null,
+                                tint = BurnishedGold,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "eVehicle AI Memory Vault",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PureWhite
+                                )
+                                Text(
+                                    text = "${memories.count { it.isActive }} active • isolated from eCourts AI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = PureWhite.copy(alpha = 0.82f)
+                                )
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = PureWhite)
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = titleInput,
+                        onValueChange = { titleInput = it },
+                        label = { Text("Memory Title (e.g. Regular RTO / Insurer)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = contentInput,
+                        onValueChange = { contentInput = it },
+                        label = { Text("Fact or preference for eVehicle AI to remember") },
+                        minLines = 2,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = pinNew,
+                                onClick = { pinNew = !pinNew },
+                                label = { Text("Pin") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(14.dp))
+                                }
+                            )
+                            if (memories.isNotEmpty()) {
+                                TextButton(onClick = onClearAll) {
+                                    Text("Clear All", color = ErrorRed, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                if (contentInput.isNotBlank()) {
+                                    onSaveMemory(null, titleInput.trim(), contentInput.trim(), selectedCategory, pinNew)
+                                    titleInput = ""
+                                    contentInput = ""
+                                    pinNew = false
+                                }
+                            },
+                            enabled = contentInput.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save")
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = ecColors.cardBorder)
+
+                if (memories.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No eVehicle AI memories saved yet. Add facts above or simply tell eVehicle AI \"Remember that my regular service center is...\" in chat.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(memories, key = { it.id }) { mem ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (mem.isActive) ecColors.iceSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, if (mem.isPinned) BurnishedGold else ecColors.cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mem.title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = mem.content,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onTogglePin(mem.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Star,
+                                            contentDescription = "Pin",
+                                            tint = if (mem.isPinned) BurnishedGold else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleActive(mem.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = "Toggle Active",
+                                            tint = if (mem.isActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteMemory(mem.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Delete",
+                                            tint = ErrorRed,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

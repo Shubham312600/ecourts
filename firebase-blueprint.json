@@ -484,7 +484,13 @@
       "schema": {
         "$ref": "#/entities/AiChatSession"
       },
-      "description": "Owner-isolated subcollection storing persisted AI Command Center chat sessions."
+      "description": "Owner-isolated subcollection storing persisted eCourts AI chat sessions."
+    },
+    "/users/{userId}/vehicleChatSessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/AiChatSession"
+      },
+      "description": "Owner-isolated subcollection storing persisted eVehicle AI chat sessions, completely separate from eCourts AI chat history."
     },
     "/users/{userId}/vehicles/{vehicleId}": {
       "schema": {

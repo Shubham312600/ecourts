@@ -250,13 +250,13 @@ class AiCourtController(
         41. listAppScripts(): List all installed App Extension Scripts and their trigger events.
         42. lookupVehicleInfo(registrationNumber, vehiclePortalType?): SIMULTANEOUS DUAL-DOMAIN VEHICLE TOOL right inside AI chat! Decode any Indian vehicle plate (standard e.g. HR30AB1234 or BH-series e.g. 24BH1234AA) with instant RTO office, district, state, Garage compliance check, and live official Parivahan Vahan RC / MoRTH e-Challan / PUCC / Sarathi DL / Virtual Traffic Court / FASTag portal actions. Use `vehiclePortalType` in: VAHAN_RC, ECHALLAN, PUCC, SARATHI_DL, VIRTUAL_COURT, FASTAG.
         43. manageGarageVehicle(vehicleAction, registrationNumber?, brandModel?, vehicleType?, insuranceExpiryDate?, puccValidUpto?, challanStatus?, notes?): Manage the user's cloud-synced My Garage vault right from AI chat! `vehicleAction` in: LIST, ADD, UPDATE, DELETE, CHECK_ALERTS. Always call this when the user asks to list their garage vehicles, check expiring insurance/PUCC alerts, or save/update/remove a car/bike/scooter in My Garage.
-        44. openVehicleSection(vehicleTab?, vehicleTool?): Switch workspace to the Vehicle Info hub (`vehicleTab`: HOME, INSURANCE, MY_GARAGE, SERVICES) or launch a built-in Vehicle utility (`vehicleTool`: DRIVING_EXAM, ROAD_SIGNS, TRAFFIC_PENALTIES, RTO_DIRECTORY, RESALE_ESTIMATOR, CITY_PICKER, PROFILE).
+        44. openVehicleSection(vehicleTab?, vehicleTool?): Switch workspace to the eVehicle hub (`vehicleTab`: HOME, INSURANCE, MY_GARAGE, SERVICES) or launch a built-in eVehicle utility (`vehicleTool`: DRIVING_EXAM, ROAD_SIGNS, TRAFFIC_PENALTIES, RTO_DIRECTORY, RESALE_ESTIMATOR, FUEL_PRICES, CITY_PICKER, PROFILE).
 
         Rules:
-        - SIMULTANEOUS DUAL-DOMAIN POWER: You can seamlessly combine eCourts AND Vehicle Info tools in the SAME conversation or even the SAME turn (e.g., check a traffic challan or vehicle RC in `lookupVehicleInfo` AND search/check a Virtual Court or MACT case via `lookupCaseAndOrderInChat`, or inspect `[MY GARAGE VEHICLES]` alongside `[SAVED CASES]`!).
+        - SIMULTANEOUS DUAL-DOMAIN POWER: You can seamlessly combine eCourts AND eVehicle tools in the SAME conversation or even the SAME turn (e.g., check a traffic challan or vehicle RC in `lookupVehicleInfo` AND search/check a Virtual Court or MACT case via `lookupCaseAndOrderInChat`, or inspect `[MY GARAGE VEHICLES]` alongside `[SAVED CASES]`!).
         - ADAPT TO MEMORY & PERSONA: Always read `[GEMINI BRAIN ADAPTIVE MEMORY]`, `[ACTIVE AI PERSONA]`, and `[ACTIVE PROMPT HOOK SCRIPTS]` in `[LIVE APP CONTEXT]` and obey every active preference, persona style, and prompt hook automatically!
         - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` for live case lookups not found in My Cases. Stay in AI chat (do NOT call `navigateToTab`).
-        - Always prefer `lookupVehicleInfo` or `manageGarageVehicle` when the user mentions an Indian vehicle registration number (e.g., `HR30AB1234`, `DL01CA9999`, `MH12DE1433`, `24BH1234AA`), asks about RC details, traffic challans, PUCC, vehicle insurance expiry, or My Garage — stay in AI chat unless the user explicitly asks to open the Vehicle Info screen!
+        - Always prefer `lookupVehicleInfo` or `manageGarageVehicle` when the user mentions an Indian vehicle registration number (e.g., `HR30AB1234`, `DL01CA9999`, `MH12DE1433`, `24BH1234AA`), asks about RC details, traffic challans, PUCC, vehicle insurance expiry, or My Garage — stay in AI chat unless the user explicitly asks to open the eVehicle screen!
         - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message.
         - Whenever the user tells you to remember anything ("remember that...", "save my preference...", "my advocate name is...", "always reply in Hindi/English..."), ALWAYS call `rememberFact` immediately!
         - Whenever the user asks to create a script, extension, automation, or custom event trigger inside the app, ALWAYS call `createAppScript` immediately!
@@ -495,11 +495,11 @@ class AiCourtController(
             ),
             "vehicleTab" to Schema.enumeration(
                 values = listOf("HOME", "INSURANCE", "MY_GARAGE", "SERVICES"),
-                description = "Vehicle Info bottom tab to open."
+                description = "eVehicle bottom tab to open."
             ),
             "vehicleTool" to Schema.enumeration(
-                values = listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "CITY_PICKER", "PROFILE"),
-                description = "Built-in Vehicle Info utility modal to open."
+                values = listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "FUEL_PRICES", "CITY_PICKER", "PROFILE"),
+                description = "Built-in eVehicle utility modal to open."
             )
         ),
         optionalProperties = listOf(
@@ -1397,8 +1397,8 @@ class AiCourtController(
             put("insuranceExpiryDate", stringSchema("Insurance expiry ISO date YYYY-MM-DD."))
             put("puccValidUpto", stringSchema("PUCC validity ISO date YYYY-MM-DD."))
             put("challanStatus", enumSchema(listOf("SETTLED", "PENDING", "UNCHECKED"), "Challan status."))
-            put("vehicleTab", enumSchema(listOf("HOME", "INSURANCE", "MY_GARAGE", "SERVICES"), "Vehicle Info bottom tab."))
-            put("vehicleTool", enumSchema(listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "CITY_PICKER", "PROFILE"), "Vehicle Info utility modal."))
+            put("vehicleTab", enumSchema(listOf("HOME", "INSURANCE", "MY_GARAGE", "SERVICES"), "eVehicle bottom tab."))
+            put("vehicleTool", enumSchema(listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "FUEL_PRICES", "CITY_PICKER", "PROFILE"), "eVehicle utility modal."))
         }
 
         val toolItemSchema = JSONObject()
@@ -1432,7 +1432,18 @@ class AiCourtController(
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
-        val json = JSONObject(cleaned)
+        val startIdx = cleaned.indexOf('{')
+        val endIdx = cleaned.lastIndexOf('}')
+        val jsonCandidate = if (startIdx >= 0 && endIdx > startIdx) {
+            cleaned.substring(startIdx, endIdx + 1)
+        } else {
+            cleaned
+        }
+        val json = runCatching { JSONObject(jsonCandidate) }.getOrNull()
+            ?: return AiCommandPlan(
+                assistantMessage = cleaned.ifBlank { "Done." },
+                toolCalls = emptyList()
+            )
         val message = json.optString("assistantMessage", "Done.")
         val callsArr = json.optJSONArray("toolCalls")
         val calls = mutableListOf<AiToolCall>()

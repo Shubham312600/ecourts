@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -664,7 +666,7 @@ fun ECourtsBottomBar(
                     modifier = Modifier
                         .padding(horizontal = 5.dp, vertical = 8.dp)
                         .height(52.dp)
-                        .width(56.dp)
+                        .widthIn(min = 58.dp)
                         .pressSpringScale(0.92f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(
@@ -673,6 +675,7 @@ fun ECourtsBottomBar(
                             )
                         )
                         .clickable(onClick = onSwitchToVehicleInfo)
+                        .padding(horizontal = 6.dp)
                         .testTag("nav_switch_to_vehicle_info"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -682,14 +685,16 @@ fun ECourtsBottomBar(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.DirectionsCar,
-                            contentDescription = "Switch to Vehicle Info",
+                            contentDescription = "Switch to eVehicle",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Vehicle",
+                            text = "eVehicle",
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
@@ -728,13 +733,20 @@ fun VehicleInfoBottomBar(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            VehicleTab.entries.forEach { tab ->
+            val mainVehicleTabs = listOf(
+                VehicleTab.HOME,
+                VehicleTab.INSURANCE,
+                VehicleTab.MY_GARAGE,
+                VehicleTab.SERVICES
+            )
+            mainVehicleTabs.forEach { tab ->
                 val selected = tab == activeTab
                 val icon = when (tab) {
                     VehicleTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
                     VehicleTab.INSURANCE -> if (selected) Icons.Filled.Shield else Icons.Outlined.Shield
                     VehicleTab.MY_GARAGE -> if (selected) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar
                     VehicleTab.SERVICES -> if (selected) Icons.Filled.GridView else Icons.Outlined.GridView
+                    VehicleTab.AI -> Icons.Filled.AutoAwesome
                 }
                 val tint = if (selected) {
                     if (ecColors.isDark) CyanHighlight else mobilityBlue
@@ -801,33 +813,42 @@ fun VehicleInfoBottomBar(
                     .background(ecColors.cardBorder.copy(alpha = 0.7f))
             )
 
-            // Compact Dual-Domain AI button
+            // Dedicated Independent eVehicle AI Agent button
+            val isVehicleAiSelected = activeTab == VehicleTab.AI
             Box(
                 modifier = Modifier
                     .padding(start = 3.dp, end = 3.dp, top = 8.dp, bottom = 8.dp)
                     .height(52.dp)
-                    .width(40.dp)
+                    .widthIn(min = 44.dp)
                     .pressSpringScale(0.92f)
                     .clip(RoundedCornerShape(13.dp))
-                    .background(ecColors.bottomBarActivePill)
+                    .background(
+                        if (isVehicleAiSelected) {
+                            Brush.verticalGradient(colors = listOf(Color(0xFF0D6E96), Color(0xFF1646C2)))
+                        } else {
+                            Brush.verticalGradient(colors = listOf(ecColors.bottomBarActivePill, ecColors.bottomBarActivePill))
+                        }
+                    )
                     .clickable(onClick = onOpenDualAiChat)
+                    .padding(horizontal = 6.dp)
                     .testTag("vehicle_nav_open_ai"),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "Open AI Chat",
-                        tint = if (ecColors.isDark) CyanHighlight else RoyalBlue,
+                        contentDescription = "Open eVehicle AI",
+                        tint = if (isVehicleAiSelected) Color.White else if (ecColors.isDark) CyanHighlight else RoyalBlue,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "AI",
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (ecColors.isDark) CyanHighlight else RoyalBlue
+                        color = if (isVehicleAiSelected) Color.White else if (ecColors.isDark) CyanHighlight else RoyalBlue
                     )
                 }
             }
@@ -837,7 +858,7 @@ fun VehicleInfoBottomBar(
                 modifier = Modifier
                     .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
                     .height(52.dp)
-                    .width(52.dp)
+                    .widthIn(min = 56.dp)
                     .pressSpringScale(0.92f)
                     .clip(RoundedCornerShape(13.dp))
                     .background(
@@ -846,6 +867,7 @@ fun VehicleInfoBottomBar(
                         )
                     )
                     .clickable(onClick = onSwitchToECourts)
+                    .padding(horizontal = 6.dp)
                     .testTag("nav_switch_to_ecourts"),
                 contentAlignment = Alignment.Center
             ) {
@@ -861,6 +883,7 @@ fun VehicleInfoBottomBar(
                         text = "eCourts",
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White
@@ -924,8 +947,8 @@ fun ECourtsNavigationRail(
             NavigationRailItem(
                 selected = isVehicleWorkspace,
                 onClick = onToggleWorkspace,
-                icon = { Icon(Icons.Filled.DirectionsCar, contentDescription = "Vehicle Info") },
-                label = { Text("Vehicle") }
+                icon = { Icon(Icons.Filled.DirectionsCar, contentDescription = "eVehicle") },
+                label = { Text("eVehicle") }
             )
         }
     }
@@ -2548,7 +2571,9 @@ fun AddReminderDialog(
                             )
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
@@ -2559,8 +2584,8 @@ fun AddReminderDialog(
                                     )
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.NotificationsActive,
@@ -2573,21 +2598,25 @@ fun AddReminderDialog(
                                     text = "Test Alarm Sound",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = RoyalBlue
+                                    color = RoyalBlue,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             if (!exactAllowed) {
                                 OutlinedButton(
                                     onClick = { ReminderAlarmScheduler.openExactAlarmSettings(context) },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(34.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
                                 ) {
                                     Text(
                                         text = "Enable Exact Alarm",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = DeepJudicialNavy
+                                        color = DeepJudicialNavy,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }

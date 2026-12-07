@@ -88,7 +88,14 @@ class AppScriptJsRuntime(private val appContext: Context) {
                         })
                     }
 
-                    val invocation = "window.__ecourtsRunScript(${JSONObject.quote(payload.toString())});"
+                    val invocation = """
+                        (function() {
+                            if (typeof window.__ecourtsRunScript !== 'function') {
+                                $BOOTSTRAP_JS
+                            }
+                            return window.__ecourtsRunScript(${JSONObject.quote(payload.toString())});
+                        })();
+                    """.trimIndent()
                     val rawReturned = evaluateJsSuspend(webView, invocation)
                     parseEnvelope(rawReturned, scriptId)
                 }
@@ -129,7 +136,6 @@ class AppScriptJsRuntime(private val appContext: Context) {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = false
-                databaseEnabled = false
                 allowFileAccess = false
                 allowContentAccess = false
                 blockNetworkLoads = true

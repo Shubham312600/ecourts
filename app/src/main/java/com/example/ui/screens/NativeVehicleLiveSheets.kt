@@ -1,0 +1,1745 @@
+package com.example.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Signpost
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.ActiveVehicleToolModal
+import com.example.data.GarageVehicle
+import com.example.data.LiveChallanRecord
+import com.example.data.LiveDlRecord
+import com.example.data.LivePuccRecord
+import com.example.data.LiveVahanRcRecord
+import com.example.data.NativeVehicleServiceTab
+import com.example.data.VehicleLiveFetchState
+import com.example.data.VehicleReferenceCatalog
+import com.example.data.formatIndianPlate
+import com.example.data.normalizeIndianPlate
+import com.example.ui.components.ClearCaptchaDisplaySection
+import com.example.ui.theme.LocalECourtsColors
+import kotlin.math.roundToInt
+
+private val VIRTUAL_COURT_STATES = listOf(
+    "Haryana", "Delhi", "Uttar Pradesh", "Maharashtra", "Karnataka",
+    "Rajasthan", "Gujarat", "Tamil Nadu", "Punjab", "West Bengal",
+    "Kerala", "Madhya Pradesh", "Bihar", "Chandigarh", "Assam", "Odisha", "Telangana"
+)
+
+private data class FastagBankInfo(
+    val bankName: String,
+    val upiHandle: String,
+    val helpline: String,
+    val missedCall: String
+)
+
+private val FASTAG_BANK_DIRECTORY = listOf(
+    FastagBankInfo("ICICI Bank", "icici", "1800-210-0104", "8010928888"),
+    FastagBankInfo("HDFC Bank", "hdfcbank", "1800-120-1243", "7208053999"),
+    FastagBankInfo("State Bank of India (SBI)", "sbi", "1800-11-0018", "7208820019"),
+    FastagBankInfo("Axis Bank", "axisbank", "1800-419-8585", "1800-419-8585"),
+    FastagBankInfo("IDFC FIRST Bank", "idfcfirst", "1800-266-9970", "1800-266-9970"),
+    FastagBankInfo("Kotak Mahindra Bank", "kotak", "1800-266-6666", "1800-266-6666"),
+    FastagBankInfo("Airtel Payments Bank", "airtel", "400 / 88006-88006", "8800688006"),
+    FastagBankInfo("IndusInd Bank", "indus", "1860-267-7777", "1860-267-7777"),
+    FastagBankInfo("Bajaj Pay FASTag", "bajaj", "1800-209-4500", "1800-209-4500")
+)
+
+private fun copyAnyTextToClipboard(context: Context, label: String, text: String): Boolean {
+    if (text.isBlank()) return false
+    return runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        true
+    }.getOrDefault(false)
+}
+
+/**
+ * 100% Native In-App eVehicle Live Control Center.
+ * Fetches live official Parivahan e-Challan, Vahan RC, PUCC, Virtual Traffic Court, and Sarathi DL
+ * data completely in-app via the invisible headless EVehicleLiveBridge — zero visible WebViews!
+ */
+@Composable
+fun NativeVehicleLiveCenterDialog(
+    state: VehicleLiveFetchState,
+    garageVehicles: List<GarageVehicle>,
+    onDismiss: () -> Unit,
+    onSelectService: (NativeVehicleServiceTab) -> Unit,
+    onUpdatePlate: (String) -> Unit,
+    onUpdateChallanSearchMode: (String) -> Unit,
+    onUpdateChallanNumber: (String) -> Unit,
+    onUpdateDlNumber: (String) -> Unit,
+    onUpdateDlDob: (String) -> Unit,
+    onUpdateLast5Chassis: (String) -> Unit,
+    onUpdateVirtualCourtState: (String) -> Unit,
+    onUpdateCaptchaInput: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmitLookup: () -> Unit,
+    onAddManualChallan: (String, LiveChallanRecord) -> Unit,
+    onMarkChallanSettled: (String, String) -> Unit,
+    onSyncLiveDataToGarage: (String) -> Unit,
+    onSaveFastagForVehicle: (String, String, String) -> Unit,
+    onSaveManualDl: (LiveDlRecord) -> Unit,
+    onSchedulePuccReminder: (String, String) -> Unit,
+    onOpenTool: (ActiveVehicleToolModal) -> Unit,
+    onAskAi: (String) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val context = LocalContext.current
+    val normalizedPlate = normalizeIndianPlate(state.registrationNumber)
+    val decoded = remember(normalizedPlate) { VehicleReferenceCatalog.decodeIndianPlate(normalizedPlate) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = ecColors.canvasBackground,
+            border = BorderStroke(1.dp, ecColors.cardBorder),
+            shadowElevation = 14.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                .fillMaxHeight(0.93f)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.horizontalGradient(listOf(VehicleDeepBlue, VehicleRoyalBlue, Color(0xFF0E7490))))
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "eVehicle Live Control Center",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "100% Native In-App Fetch • Zero WebView • AI Connected",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFDBEAFE)
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
+                }
+
+                // 6 Native Service Tabs
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ecColors.cardSurface)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    NativeVehicleServiceTab.entries.forEach { tab ->
+                        FilterChip(
+                            selected = state.activeService == tab,
+                            onClick = { onSelectService(tab) },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    fontWeight = if (state.activeService == tab) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        )
+                    }
+                }
+                HorizontalDivider(color = ecColors.cardBorder)
+
+                // Body
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Quick-Pick My Garage Vehicle Chips (for plate-based tabs)
+                    if (garageVehicles.isNotEmpty() && state.activeService != NativeVehicleServiceTab.DRIVING_LICENCE) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            garageVehicles.forEach { v ->
+                                val plate = normalizeIndianPlate(v.registrationNumber)
+                                val selected = plate.equals(normalizedPlate, ignoreCase = true)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onUpdatePlate(plate) },
+                                    label = {
+                                        Text(
+                                            "${formatIndianPlate(plate)} · ${v.brandModel.take(14)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    when (state.activeService) {
+                        NativeVehicleServiceTab.ECHALLAN -> EChallanNativeSection(
+                            state = state,
+                            normalizedPlate = normalizedPlate,
+                            decoded = decoded,
+                            onUpdatePlate = onUpdatePlate,
+                            onUpdateSearchMode = onUpdateChallanSearchMode,
+                            onUpdateChallanNumber = onUpdateChallanNumber,
+                            onUpdateDlNumber = onUpdateDlNumber,
+                            onUpdateLast5Chassis = onUpdateLast5Chassis,
+                            onUpdateCaptchaInput = onUpdateCaptchaInput,
+                            onRefreshCaptcha = onRefreshCaptcha,
+                            onSubmitLookup = onSubmitLookup,
+                            onAddManualChallan = onAddManualChallan,
+                            onMarkChallanSettled = onMarkChallanSettled,
+                            onSyncLiveDataToGarage = onSyncLiveDataToGarage,
+                            onAskAi = { prompt ->
+                                onDismiss()
+                                onAskAi(prompt)
+                            },
+                            onShowMessage = onShowMessage,
+                            context = context
+                        )
+
+                        NativeVehicleServiceTab.VAHAN_RC -> VahanRcNativeSection(
+                            state = state,
+                            normalizedPlate = normalizedPlate,
+                            decoded = decoded,
+                            onUpdatePlate = onUpdatePlate,
+                            onUpdateCaptchaInput = onUpdateCaptchaInput,
+                            onRefreshCaptcha = onRefreshCaptcha,
+                            onSubmitLookup = onSubmitLookup,
+                            onSwitchToChallan = { onSelectService(NativeVehicleServiceTab.ECHALLAN) },
+                            onSwitchToPucc = { onSelectService(NativeVehicleServiceTab.PUCC) },
+                            onSyncLiveDataToGarage = onSyncLiveDataToGarage,
+                            onAskAi = { prompt ->
+                                onDismiss()
+                                onAskAi(prompt)
+                            }
+                        )
+
+                        NativeVehicleServiceTab.PUCC -> PuccNativeSection(
+                            state = state,
+                            normalizedPlate = normalizedPlate,
+                            decoded = decoded,
+                            onUpdatePlate = onUpdatePlate,
+                            onUpdateLast5Chassis = onUpdateLast5Chassis,
+                            onUpdateCaptchaInput = onUpdateCaptchaInput,
+                            onRefreshCaptcha = onRefreshCaptcha,
+                            onSubmitLookup = onSubmitLookup,
+                            onSyncLiveDataToGarage = onSyncLiveDataToGarage,
+                            onSchedulePuccReminder = onSchedulePuccReminder,
+                            onAskAi = { prompt ->
+                                onDismiss()
+                                onAskAi(prompt)
+                            }
+                        )
+
+                        NativeVehicleServiceTab.VIRTUAL_COURT -> VirtualCourtNativeSection(
+                            state = state,
+                            normalizedPlate = normalizedPlate,
+                            onUpdatePlate = onUpdatePlate,
+                            onUpdateChallanNumber = onUpdateChallanNumber,
+                            onUpdateState = onUpdateVirtualCourtState,
+                            onUpdateCaptchaInput = onUpdateCaptchaInput,
+                            onRefreshCaptcha = onRefreshCaptcha,
+                            onSubmitLookup = onSubmitLookup,
+                            onMarkChallanSettled = onMarkChallanSettled,
+                            onSyncLiveDataToGarage = onSyncLiveDataToGarage,
+                            onAskAi = { prompt ->
+                                onDismiss()
+                                onAskAi(prompt)
+                            },
+                            onShowMessage = onShowMessage,
+                            context = context
+                        )
+
+                        NativeVehicleServiceTab.FASTAG -> FastagNativeSection(
+                            garageVehicles = garageVehicles,
+                            activePlate = normalizedPlate,
+                            onSaveFastag = onSaveFastagForVehicle,
+                            onAskAi = { prompt ->
+                                onDismiss()
+                                onAskAi(prompt)
+                            },
+                            onShowMessage = onShowMessage,
+                            context = context
+                        )
+
+                        NativeVehicleServiceTab.DRIVING_LICENCE -> SarathiDlNativeSection(
+                            state = state,
+                            onUpdateDlNumber = onUpdateDlNumber,
+                            onUpdateDlDob = onUpdateDlDob,
+                            onUpdateCaptchaInput = onUpdateCaptchaInput,
+                            onRefreshCaptcha = onRefreshCaptcha,
+                            onSubmitLookup = onSubmitLookup,
+                            onSaveManualDl = onSaveManualDl,
+                            onOpenDrivingExam = {
+                                onDismiss()
+                                onOpenTool(ActiveVehicleToolModal.DRIVING_EXAM)
+                            },
+                            onOpenRoadSigns = {
+                                onDismiss()
+                                onOpenTool(ActiveVehicleToolModal.ROAD_SIGNS)
+                            },
+                            onAskAi = { prompt ->
+                                onDismiss()
+                                onAskAi(prompt)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EChallanNativeSection(
+    state: VehicleLiveFetchState,
+    normalizedPlate: String,
+    decoded: com.example.data.DecodedIndianPlate,
+    onUpdatePlate: (String) -> Unit,
+    onUpdateSearchMode: (String) -> Unit,
+    onUpdateChallanNumber: (String) -> Unit,
+    onUpdateDlNumber: (String) -> Unit,
+    onUpdateLast5Chassis: (String) -> Unit,
+    onUpdateCaptchaInput: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmitLookup: () -> Unit,
+    onAddManualChallan: (String, LiveChallanRecord) -> Unit,
+    onMarkChallanSettled: (String, String) -> Unit,
+    onSyncLiveDataToGarage: (String) -> Unit,
+    onAskAi: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
+    context: Context
+) {
+    val ecColors = LocalECourtsColors.current
+    var showManualAdd by remember { mutableStateOf(false) }
+    var manualChallanNo by remember { mutableStateOf("") }
+    var manualOffence by remember { mutableStateOf("") }
+    var manualAmount by remember { mutableStateOf("") }
+    var manualDate by remember { mutableStateOf("") }
+
+    val plateChallans = remember(state.fetchedChallansByPlate, normalizedPlate) {
+        if (normalizedPlate.isNotBlank()) {
+            state.fetchedChallansByPlate[normalizedPlate].orEmpty()
+        } else {
+            state.fetchedChallansByPlate.values.flatten()
+        }
+    }
+    val pendingList = plateChallans.filter { it.isPending }
+    val totalPendingFine = pendingList.sumOf { it.fineAmountInr }
+
+    // Search Mode Switcher
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        listOf("VEHICLE" to "Vehicle RC No.", "CHALLAN" to "Challan No.", "DL" to "DL No.").forEach { (mode, label) ->
+            FilterChip(
+                selected = state.challanSearchMode == mode,
+                onClick = { onUpdateSearchMode(mode) },
+                label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
+            )
+        }
+    }
+
+    // Input Card
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            when (state.challanSearchMode) {
+                "VEHICLE" -> {
+                    OutlinedTextField(
+                        value = state.registrationNumber,
+                        onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
+                        label = { Text("Vehicle RC / Number Plate (e.g. HR30AB1234)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        supportingText = {
+                            if (normalizedPlate.isNotBlank()) {
+                                Text(
+                                    text = if (decoded.isValid) "${decoded.rtoCode} · ${decoded.rtoOfficeName}" else decoded.validationNote,
+                                    color = if (decoded.isValid) VehicleActiveGreen else VehicleWarningAmber
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = state.last5ChassisOrEngine,
+                        onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(8)) },
+                        label = { Text("Last 5 Digits of Chassis / Engine No. (on RC)") },
+                        placeholder = { Text("e.g. 48291 — saved per vehicle") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                "CHALLAN" -> {
+                    OutlinedTextField(
+                        value = state.challanNumberInput,
+                        onValueChange = onUpdateChallanNumber,
+                        label = { Text("Official Challan Number") },
+                        placeholder = { Text("e.g. HR1234562401010001") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                else -> {
+                    OutlinedTextField(
+                        value = state.dlNumberInput,
+                        onValueChange = onUpdateDlNumber,
+                        label = { Text("Driving Licence Number") },
+                        placeholder = { Text("e.g. HR3020180012345") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Native Cleaned CAPTCHA (auto line removal + zoom!)
+            ClearCaptchaDisplaySection(
+                captchaBitmap = state.captchaBitmap,
+                isLoading = state.isCaptchaLoading,
+                loadingMessage = "Connecting to Parivahan e-Challan…",
+                emptyMessage = "Tap refresh to load Parivahan e-Challan CAPTCHA",
+                onRefreshCaptcha = onRefreshCaptcha,
+                refreshEnabled = !state.isSubmitting
+            )
+
+            OutlinedTextField(
+                value = state.captchaInput,
+                onValueChange = onUpdateCaptchaInput,
+                label = { Text("Enter CAPTCHA shown above") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+
+            Button(
+                onClick = onSubmitLookup,
+                enabled = !state.isSubmitting && !state.isCaptchaLoading && state.captchaInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                if (state.isSubmitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fetching Live Challans…", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else {
+                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Fetch Live Traffic e-Challans", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+
+    // Summary & Results
+    ChallanResultsBlock(
+        plateLabel = if (normalizedPlate.isNotBlank()) formatIndianPlate(normalizedPlate) else "All Vehicles",
+        challans = plateChallans,
+        pendingCount = pendingList.size,
+        totalPendingFine = totalPendingFine,
+        onSyncToGarage = if (normalizedPlate.isNotBlank()) ({ onSyncLiveDataToGarage(normalizedPlate) }) else null,
+        onMarkSettled = { challanNo ->
+            if (normalizedPlate.isNotBlank()) onMarkChallanSettled(normalizedPlate, challanNo)
+        },
+        onAskAi = onAskAi,
+        onShowMessage = onShowMessage,
+        context = context
+    )
+
+    // Manual Challan Entry (offline/OTP fallback so user always has 100% control)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { showManualAdd = !showManualAdd },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "+ Record Challan Notice Manually (AI Synced)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = VehicleRoyalBlue
+                )
+                Icon(Icons.Filled.Add, contentDescription = null, tint = VehicleRoyalBlue, modifier = Modifier.size(18.dp))
+            }
+            if (showManualAdd) {
+                OutlinedTextField(
+                    value = manualChallanNo,
+                    onValueChange = { manualChallanNo = it.uppercase() },
+                    label = { Text("Challan Number") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = manualOffence,
+                    onValueChange = { manualOffence = it },
+                    label = { Text("Offence (e.g. Over Speeding Sec 183)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = manualAmount,
+                        onValueChange = { manualAmount = it.filter { c -> c.isDigit() } },
+                        label = { Text("Fine (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = manualDate,
+                        onValueChange = { manualDate = it },
+                        label = { Text("Date (YYYY-MM-DD)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Button(
+                    onClick = {
+                        val targetPlate = normalizedPlate.ifBlank { "UNKNOWN" }
+                        if (manualChallanNo.isBlank() && manualOffence.isBlank()) {
+                            onShowMessage("Enter a Challan Number or Offence description.")
+                            return@Button
+                        }
+                        onAddManualChallan(
+                            targetPlate,
+                            LiveChallanRecord(
+                                challanNumber = manualChallanNo.ifBlank { "CH-${System.currentTimeMillis() % 100000}" },
+                                vehicleNumber = targetPlate,
+                                challanDate = manualDate.ifBlank { java.time.LocalDate.now().toString() },
+                                offence = manualOffence.ifBlank { "Traffic Violation" },
+                                fineAmountInr = manualAmount.toIntOrNull() ?: 0,
+                                status = "Pending",
+                                isPending = true,
+                                sourcePortal = "Recorded in eVehicle"
+                            )
+                        )
+                        manualChallanNo = ""
+                        manualOffence = ""
+                        manualAmount = ""
+                        manualDate = ""
+                        showManualAdd = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Challan to eVehicle & AI Memory", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChallanResultsBlock(
+    plateLabel: String,
+    challans: List<LiveChallanRecord>,
+    pendingCount: Int,
+    totalPendingFine: Int,
+    onSyncToGarage: (() -> Unit)?,
+    onMarkSettled: (String) -> Unit,
+    onAskAi: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
+    context: Context
+) {
+    val ecColors = LocalECourtsColors.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.2.dp, if (pendingCount > 0) VehicleDangerRed.copy(alpha = 0.4f) else VehicleActiveGreen.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Challan Summary • $plateLabel", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+                    Text(
+                        text = if (pendingCount > 0) "$pendingCount pending challan(s) • Total ${formatInr(totalPendingFine)}" else if (challans.isNotEmpty()) "All ${challans.size} recorded challan(s) settled!" else "No fetched challans cached yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (pendingCount > 0) VehicleDangerRed else VehicleActiveGreen
+                    )
+                }
+                if (onSyncToGarage != null && challans.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = onSyncToGarage,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Sync Garage", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (challans.isNotEmpty()) {
+                challans.forEach { c ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ecColors.surfaceVariant,
+                        border = BorderStroke(1.dp, if (c.isPending) VehicleDangerRed.copy(alpha = 0.3f) else VehicleActiveGreen.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = c.challanNumber.ifBlank { "Challan" },
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ecColors.primaryText
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = (if (c.isPending) VehicleDangerRed else VehicleActiveGreen).copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "${c.status} · ${if (c.fineAmountInr > 0) formatInr(c.fineAmountInr) else "Fee TBA"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (c.isPending) VehicleDangerRed else VehicleActiveGreen,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = buildString {
+                                    append(c.offence)
+                                    if (c.section.isNotBlank()) append(" (${c.section})")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ecColors.primaryText
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    c.challanDate.takeIf { it.isNotBlank() },
+                                    c.place.takeIf { it.isNotBlank() },
+                                    c.stateOrRto.takeIf { it.isNotBlank() },
+                                    c.sourcePortal.takeIf { it.isNotBlank() }
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ecColors.secondaryText
+                            )
+                            if (c.violatorName.isNotBlank() || c.courtName.isNotBlank()) {
+                                Text(
+                                    text = listOfNotNull(
+                                        c.violatorName.takeIf { it.isNotBlank() }?.let { "Violator: $it" },
+                                        c.courtName.takeIf { it.isNotBlank() }?.let { "Court: $it" }
+                                    ).joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ecColors.secondaryText
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (copyAnyTextToClipboard(context, "Challan No", c.challanNumber)) {
+                                            onShowMessage("Copied Challan No. ${c.challanNumber}")
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Copy No.", style = MaterialTheme.typography.labelSmall)
+                                }
+                                if (c.isPending) {
+                                    OutlinedButton(
+                                        onClick = { onMarkSettled(c.challanNumber) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Mark Paid", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        onAskAi(
+                                            "Analyze traffic challan ${c.challanNumber} for vehicle ${c.vehicleNumber} " +
+                                                "(Offence: ${c.offence}, Fine: ₹${c.fineAmountInr}, Date: ${c.challanDate}, Status: ${c.status}). " +
+                                                "Explain MV Act penalty rules, whether I can settle in Lok Adalat or contest in Virtual Traffic Court, and draft a formal representation if needed."
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1.2f)
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Ask AI", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VahanRcNativeSection(
+    state: VehicleLiveFetchState,
+    normalizedPlate: String,
+    decoded: com.example.data.DecodedIndianPlate,
+    onUpdatePlate: (String) -> Unit,
+    onUpdateCaptchaInput: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmitLookup: () -> Unit,
+    onSwitchToChallan: () -> Unit,
+    onSwitchToPucc: () -> Unit,
+    onSyncLiveDataToGarage: (String) -> Unit,
+    onAskAi: (String) -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val liveRc = state.fetchedRcByPlate[normalizedPlate]
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = state.registrationNumber,
+                onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
+                label = { Text("Enter Vehicle Registration Number") },
+                placeholder = { Text("e.g. HR30AB1234 or 24BH1234AA") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (decoded.isValid) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (ecColors.isDark) Color(0xFF10244D) else Color(0xFFEFF6FF),
+                    border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${decoded.formattedPlate} · ${decoded.rtoCode}",
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = VehicleRoyalBlue
+                        )
+                        Text("RTO Office: ${decoded.rtoOfficeName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
+                        Text("Region: ${decoded.cityOrDistrict} · ${decoded.stateName}", style = MaterialTheme.typography.labelSmall, color = ecColors.secondaryText)
+                    }
+                }
+            }
+
+            ClearCaptchaDisplaySection(
+                captchaBitmap = state.captchaBitmap,
+                isLoading = state.isCaptchaLoading,
+                loadingMessage = "Connecting to MoRTH Vahan RC…",
+                emptyMessage = "Tap refresh to check live Vahan RC CAPTCHA",
+                onRefreshCaptcha = onRefreshCaptcha,
+                refreshEnabled = !state.isSubmitting
+            )
+
+            if (state.captchaBitmap != null) {
+                OutlinedTextField(
+                    value = state.captchaInput,
+                    onValueChange = onUpdateCaptchaInput,
+                    label = { Text("Enter Vahan CAPTCHA") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+
+            Button(
+                onClick = onSubmitLookup,
+                enabled = !state.isSubmitting && !state.isCaptchaLoading && normalizedPlate.length >= 6 && state.captchaInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                if (state.isSubmitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fetching Live Vahan RC…", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Fetch Live Vahan RC Details", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onSwitchToChallan, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Check e-Challan", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(onClick = onSwitchToPucc, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Check PUCC", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    if (liveRc != null) {
+        NativeDigitalRcCard(
+            rc = liveRc,
+            onSyncToGarage = { onSyncLiveDataToGarage(liveRc.registrationNumber) },
+            onAskAi = {
+                onAskAi("Review the fetched Vahan RC details for ${liveRc.registrationNumber} (Owner: ${liveRc.ownerName}, Model: ${liveRc.makerModel}, Insurance: ${liveRc.insuranceValidUpto}, PUCC: ${liveRc.puccValidUpto}, Fitness: ${liveRc.fitnessValidUpto}) and tell me any upcoming compliance actions.")
+            }
+        )
+    }
+}
+
+@Composable
+private fun NativeDigitalRcCard(
+    rc: LiveVahanRcRecord,
+    onSyncToGarage: () -> Unit,
+    onAskAi: () -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.5.dp, VehicleRoyalBlue.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("LIVE DIGITAL RC DOSSIER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold, color = VehicleRoyalBlue)
+                    Text(formatIndianPlate(rc.registrationNumber), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = ecColors.primaryText)
+                }
+                Surface(shape = RoundedCornerShape(8.dp), color = VehicleActiveGreen.copy(alpha = 0.14f)) {
+                    Text(rc.rcStatus.ifBlank { "ACTIVE" }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = VehicleActiveGreen, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                }
+            }
+            HorizontalDivider(color = ecColors.cardBorder)
+            if (rc.ownerName.isNotBlank()) LiveKvRow("Owner Name", rc.ownerName)
+            if (rc.makerModel.isNotBlank()) LiveKvRow("Maker / Model", rc.makerModel)
+            if (rc.vehicleClass.isNotBlank()) LiveKvRow("Vehicle Class", rc.vehicleClass)
+            if (rc.fuelType.isNotBlank()) LiveKvRow("Fuel / Norms", listOf(rc.fuelType, rc.emissionNorms).filter { it.isNotBlank() }.joinToString(" · "))
+            if (rc.rtoOffice.isNotBlank()) LiveKvRow("Registering RTO", rc.rtoOffice)
+            if (rc.registrationDate.isNotBlank()) LiveKvRow("Regn. Date", rc.registrationDate)
+            if (rc.fitnessValidUpto.isNotBlank()) LiveKvRow("Fitness / RC Valid", rc.fitnessValidUpto)
+            if (rc.mvTaxValidUpto.isNotBlank()) LiveKvRow("MV Tax Valid", rc.mvTaxValidUpto)
+            if (rc.insuranceCompany.isNotBlank()) LiveKvRow("Insurer", rc.insuranceCompany)
+            if (rc.insuranceValidUpto.isNotBlank()) LiveKvRow("Insurance Valid", rc.insuranceValidUpto)
+            if (rc.puccValidUpto.isNotBlank()) LiveKvRow("PUCC Valid", rc.puccValidUpto)
+            if (rc.financer.isNotBlank()) LiveKvRow("Financer / Hypoth.", rc.financer)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Button(
+                    onClick = onSyncToGarage,
+                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Sync to Garage", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(onClick = onAskAi, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VehicleRoyalBlue, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Ask AI", fontWeight = FontWeight.Bold, color = VehicleRoyalBlue, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PuccNativeSection(
+    state: VehicleLiveFetchState,
+    normalizedPlate: String,
+    decoded: com.example.data.DecodedIndianPlate,
+    onUpdatePlate: (String) -> Unit,
+    onUpdateLast5Chassis: (String) -> Unit,
+    onUpdateCaptchaInput: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmitLookup: () -> Unit,
+    onSyncLiveDataToGarage: (String) -> Unit,
+    onSchedulePuccReminder: (String, String) -> Unit,
+    onAskAi: (String) -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val livePucc = state.fetchedPuccByPlate[normalizedPlate]
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = state.registrationNumber,
+                onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
+                label = { Text("Registration Number (e.g. HR30AB1234)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                supportingText = {
+                    if (decoded.isValid) Text("${decoded.rtoCode} · ${decoded.rtoOfficeName}", color = VehicleActiveGreen)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.last5ChassisOrEngine,
+                onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(8)) },
+                label = { Text("Last 5 Characters of Chassis Number*") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                modifier = Modifier.fillMaxWidth()
+            )
+            ClearCaptchaDisplaySection(
+                captchaBitmap = state.captchaBitmap,
+                isLoading = state.isCaptchaLoading,
+                loadingMessage = "Loading MoRTH PUCC CAPTCHA…",
+                emptyMessage = "Tap refresh to load Parivahan PUCC CAPTCHA",
+                onRefreshCaptcha = onRefreshCaptcha,
+                refreshEnabled = !state.isSubmitting
+            )
+            OutlinedTextField(
+                value = state.captchaInput,
+                onValueChange = onUpdateCaptchaInput,
+                label = { Text("Enter PUCC CAPTCHA") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+            Button(
+                onClick = onSubmitLookup,
+                enabled = !state.isSubmitting && !state.isCaptchaLoading && normalizedPlate.length >= 6 && state.last5ChassisOrEngine.length >= 5 && state.captchaInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = VehicleActiveGreen, contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                if (state.isSubmitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fetching Live PUCC…", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Fetch Live PUCC Certificate", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    if (livePucc != null) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = ecColors.cardSurface,
+            border = BorderStroke(1.5.dp, VehicleActiveGreen.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("LIVE PUCC CERTIFICATE", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold, color = VehicleActiveGreen)
+                    Surface(shape = RoundedCornerShape(8.dp), color = VehicleActiveGreen.copy(alpha = 0.14f)) {
+                        Text(livePucc.status, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = VehicleActiveGreen, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                    }
+                }
+                if (livePucc.certificateNumber.isNotBlank()) LiveKvRow("Certificate No.", livePucc.certificateNumber, mono = true)
+                if (livePucc.testDate.isNotBlank()) LiveKvRow("Test Date", livePucc.testDate)
+                if (livePucc.validUpto.isNotBlank()) LiveKvRow("Valid Upto", livePucc.validUpto)
+                if (livePucc.centreName.isNotBlank()) LiveKvRow("Testing Centre", livePucc.centreName)
+                if (livePucc.emissionNorms.isNotBlank()) LiveKvRow("Norms", livePucc.emissionNorms)
+                if (livePucc.readingsSummary.isNotBlank()) LiveKvRow("Readings", livePucc.readingsSummary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { onSyncLiveDataToGarage(livePucc.registrationNumber) },
+                        colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Sync Garage", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (livePucc.validUpto.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { onSchedulePuccReminder(livePucc.registrationNumber, livePucc.validUpto) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Alarm", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onAskAi("Explain PUCC rules and my fetched certificate ${livePucc.certificateNumber} (valid till ${livePucc.validUpto}) for vehicle ${livePucc.registrationNumber}.")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Ask AI", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirtualCourtNativeSection(
+    state: VehicleLiveFetchState,
+    normalizedPlate: String,
+    onUpdatePlate: (String) -> Unit,
+    onUpdateChallanNumber: (String) -> Unit,
+    onUpdateState: (String) -> Unit,
+    onUpdateCaptchaInput: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmitLookup: () -> Unit,
+    onMarkChallanSettled: (String, String) -> Unit,
+    onSyncLiveDataToGarage: (String) -> Unit,
+    onAskAi: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
+    context: Context
+) {
+    val ecColors = LocalECourtsColors.current
+    val vcChallans = remember(state.fetchedChallansByPlate, normalizedPlate) {
+        val list = if (normalizedPlate.isNotBlank()) state.fetchedChallansByPlate[normalizedPlate].orEmpty() else state.fetchedChallansByPlate.values.flatten()
+        list.filter { it.sourcePortal.contains("Virtual", ignoreCase = true) || it.courtName.isNotBlank() }
+    }
+
+    Text("Select State Traffic Department", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        VIRTUAL_COURT_STATES.forEach { st ->
+            FilterChip(
+                selected = state.virtualCourtState.equals(st, ignoreCase = true),
+                onClick = { onUpdateState(st) },
+                label = { Text(st, style = MaterialTheme.typography.labelSmall) }
+            )
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = state.registrationNumber,
+                onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
+                label = { Text("Vehicle Number (e.g. HR30AB1234)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.challanNumberInput,
+                onValueChange = onUpdateChallanNumber,
+                label = { Text("Or Challan Number (Optional)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                modifier = Modifier.fillMaxWidth()
+            )
+            ClearCaptchaDisplaySection(
+                captchaBitmap = state.captchaBitmap,
+                isLoading = state.isCaptchaLoading,
+                loadingMessage = "Connecting to ${state.virtualCourtState} Virtual Traffic Court…",
+                emptyMessage = "Tap refresh to load Virtual Traffic Court CAPTCHA",
+                onRefreshCaptcha = onRefreshCaptcha,
+                refreshEnabled = !state.isSubmitting
+            )
+            OutlinedTextField(
+                value = state.captchaInput,
+                onValueChange = onUpdateCaptchaInput,
+                label = { Text("Enter Virtual Court CAPTCHA") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+            Button(
+                onClick = onSubmitLookup,
+                enabled = !state.isSubmitting && !state.isCaptchaLoading && (normalizedPlate.length >= 6 || state.challanNumberInput.isNotBlank()) && state.captchaInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED), contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                if (state.isSubmitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Checking Virtual Court…", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Fetch Virtual Traffic Court Challans", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    ChallanResultsBlock(
+        plateLabel = "${state.virtualCourtState} Virtual Court",
+        challans = vcChallans,
+        pendingCount = vcChallans.count { it.isPending },
+        totalPendingFine = vcChallans.filter { it.isPending }.sumOf { it.fineAmountInr },
+        onSyncToGarage = if (normalizedPlate.isNotBlank()) ({ onSyncLiveDataToGarage(normalizedPlate) }) else null,
+        onMarkSettled = { challanNo -> if (normalizedPlate.isNotBlank()) onMarkChallanSettled(normalizedPlate, challanNo) },
+        onAskAi = onAskAi,
+        onShowMessage = onShowMessage,
+        context = context
+    )
+}
+
+@Composable
+private fun FastagNativeSection(
+    garageVehicles: List<GarageVehicle>,
+    activePlate: String,
+    onSaveFastag: (String, String, String) -> Unit,
+    onAskAi: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
+    context: Context
+) {
+    val ecColors = LocalECourtsColors.current
+    var selectedBank by remember { mutableStateOf(FASTAG_BANK_DIRECTORY.first()) }
+    var balanceNoteInput by remember { mutableStateOf("") }
+    val targetPlate = activePlate.ifBlank { garageVehicles.firstOrNull()?.registrationNumber.orEmpty() }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.2.dp, Color(0xFF0284C7).copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.CreditCard, contentDescription = null, tint = Color(0xFF0284C7))
+                Column {
+                    Text("Native FASTag Control & UPI Recharge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+                    Text("NHAI / IHMCL Toll-Free Dispute Helpline: 1033", style = MaterialTheme.typography.labelSmall, color = VehicleActiveGreen, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Text("Select Your FASTag Issuer Bank", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = ecColors.secondaryText)
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FASTAG_BANK_DIRECTORY.forEach { bank ->
+                    FilterChip(
+                        selected = selectedBank.bankName == bank.bankName,
+                        onClick = { selectedBank = bank },
+                        label = { Text(bank.bankName.substringBefore(" ("), style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
+            val upiId = if (targetPlate.isNotBlank()) "netc.${targetPlate.lowercase()}@${selectedBank.upiHandle}" else "netc.<vehicleno>@${selectedBank.upiHandle}"
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ecColors.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Official NETC UPI Recharge ID", style = MaterialTheme.typography.labelSmall, color = ecColors.secondaryText)
+                        Text(upiId, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold, color = VehicleRoyalBlue)
+                        Text("Helpline: ${selectedBank.helpline} · Missed Call: ${selectedBank.missedCall}", style = MaterialTheme.typography.labelSmall, color = ecColors.secondaryText)
+                    }
+                    IconButton(
+                        onClick = {
+                            if (copyAnyTextToClipboard(context, "FASTag UPI ID", upiId)) {
+                                onShowMessage("Copied FASTag UPI ID: $upiId")
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UPI ID", tint = VehicleRoyalBlue)
+                    }
+                }
+            }
+
+            if (targetPlate.isNotBlank()) {
+                OutlinedTextField(
+                    value = balanceNoteInput,
+                    onValueChange = { balanceNoteInput = it },
+                    label = { Text("Balance / Tag Status Note for ${formatIndianPlate(targetPlate)}") },
+                    placeholder = { Text("e.g. Active • ₹650 balance • KYV Done") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        onSaveFastag(targetPlate, selectedBank.bankName, balanceNoteInput.ifBlank { "Active • ${selectedBank.bankName}" })
+                        balanceNoteInput = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save FASTag Bank & Status to My Garage", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    onAskAi("Draft a formal NHAI / ${selectedBank.bankName} FASTag double-toll-deduction / blacklist removal complaint for vehicle ${targetPlate.ifBlank { "[Vehicle No]" }} with exact helpline & escalation steps.")
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VehicleRoyalBlue, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Ask eVehicle AI: Draft Toll / Blacklist Dispute", fontWeight = FontWeight.Bold, color = VehicleRoyalBlue)
+            }
+        }
+    }
+
+    if (garageVehicles.isNotEmpty()) {
+        Text("Your Garage FASTag Vault", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+        garageVehicles.forEach { v ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = ecColors.cardSurface,
+                border = BorderStroke(1.dp, ecColors.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${v.brandModel} (${formatIndianPlate(v.registrationNumber)})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+                        Text("Issuer: ${v.fastagBank ?: "Not linked yet"}", style = MaterialTheme.typography.labelSmall, color = ecColors.secondaryText)
+                        v.fastagBalanceNote?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = VehicleActiveGreen, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Icon(Icons.Filled.CreditCard, contentDescription = null, tint = Color(0xFF0284C7))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SarathiDlNativeSection(
+    state: VehicleLiveFetchState,
+    onUpdateDlNumber: (String) -> Unit,
+    onUpdateDlDob: (String) -> Unit,
+    onUpdateCaptchaInput: (String) -> Unit,
+    onRefreshCaptcha: () -> Unit,
+    onSubmitLookup: () -> Unit,
+    onSaveManualDl: (LiveDlRecord) -> Unit,
+    onOpenDrivingExam: () -> Unit,
+    onOpenRoadSigns: () -> Unit,
+    onAskAi: (String) -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    var showManualDl by remember { mutableStateOf(false) }
+    var manualHolder by remember { mutableStateOf("") }
+    var manualValidUpto by remember { mutableStateOf("") }
+    var manualClasses by remember { mutableStateOf("MCWG, LMV") }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Live Sarathi Driving Licence Lookup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+            OutlinedTextField(
+                value = state.dlNumberInput,
+                onValueChange = { onUpdateDlNumber(it.uppercase().take(20)) },
+                label = { Text("Driving Licence Number (e.g. HR3020180012345)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.dlDobInput,
+                onValueChange = { onUpdateDlDob(it.take(12)) },
+                label = { Text("Date of Birth (DD-MM-YYYY)") },
+                placeholder = { Text("e.g. 15-08-1998") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            ClearCaptchaDisplaySection(
+                captchaBitmap = state.captchaBitmap,
+                isLoading = state.isCaptchaLoading,
+                loadingMessage = "Connecting to MoRTH Sarathi DL…",
+                emptyMessage = "Tap refresh to load Sarathi DL CAPTCHA",
+                onRefreshCaptcha = onRefreshCaptcha,
+                refreshEnabled = !state.isSubmitting
+            )
+            OutlinedTextField(
+                value = state.captchaInput,
+                onValueChange = onUpdateCaptchaInput,
+                label = { Text("Enter Sarathi CAPTCHA") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+            Button(
+                onClick = onSubmitLookup,
+                enabled = !state.isSubmitting && !state.isCaptchaLoading && state.dlNumberInput.length >= 8 && state.dlDobInput.length >= 8 && state.captchaInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                if (state.isSubmitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fetching Live DL Status…", fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Filled.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Fetch Live Driving Licence Details", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onOpenDrivingExam, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Quiz, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("LL Mock Test", style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(onClick = onOpenRoadSigns, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Signpost, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Road Signs", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+
+    if (state.savedDlRecords.isNotEmpty()) {
+        Text("Saved Driving Licence Vault", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+        state.savedDlRecords.forEach { dl ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ecColors.cardSurface,
+                border = BorderStroke(1.2.dp, VehicleRoyalBlue.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(dl.dlNumber, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = VehicleRoyalBlue)
+                        Surface(shape = RoundedCornerShape(8.dp), color = VehicleActiveGreen.copy(alpha = 0.14f)) {
+                            Text(dl.status.ifBlank { "ACTIVE" }, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = VehicleActiveGreen, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                    }
+                    if (dl.holderName.isNotBlank()) LiveKvRow("Holder Name", dl.holderName)
+                    if (dl.vehicleClasses.isNotBlank()) LiveKvRow("Vehicle Classes", dl.vehicleClasses)
+                    if (dl.nonTransportValidUpto.isNotBlank()) LiveKvRow("Valid Upto (NT)", dl.nonTransportValidUpto)
+                    if (dl.rtoOffice.isNotBlank()) LiveKvRow("Issuing RTO", dl.rtoOffice)
+                    TextButton(
+                        onClick = { onAskAi("Explain Driving Licence renewal rules, Form 1A medical certificate requirements, and grace period for my DL ${dl.dlNumber} (valid till ${dl.nonTransportValidUpto}).") }
+                    ) {
+                        Text("Ask eVehicle AI about DL Renewal →", fontWeight = FontWeight.Bold, color = VehicleRoyalBlue)
+                    }
+                }
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(1.dp, ecColors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { showManualDl = !showManualDl },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("+ Save Driving Licence in Vault Manually", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = VehicleRoyalBlue)
+                Icon(Icons.Filled.Add, contentDescription = null, tint = VehicleRoyalBlue, modifier = Modifier.size(18.dp))
+            }
+            if (showManualDl) {
+                OutlinedTextField(value = manualHolder, onValueChange = { manualHolder = it }, label = { Text("Holder Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = manualClasses, onValueChange = { manualClasses = it }, label = { Text("Classes (e.g. MCWG, LMV)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = manualValidUpto, onValueChange = { manualValidUpto = it }, label = { Text("Valid Upto (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(
+                    onClick = {
+                        if (state.dlNumberInput.isBlank()) return@Button
+                        onSaveManualDl(
+                            LiveDlRecord(
+                                dlNumber = state.dlNumberInput.trim().uppercase(),
+                                holderName = manualHolder.trim(),
+                                dobInput = state.dlDobInput.trim(),
+                                nonTransportValidUpto = manualValidUpto.trim(),
+                                vehicleClasses = manualClasses.trim().ifBlank { "MCWG, LMV" },
+                                status = "ACTIVE"
+                            )
+                        )
+                        showManualDl = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Driving Licence", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusAndErrorBanners(
+    statusMessage: String?,
+    errorMessage: String?,
+    portalNote: String?
+) {
+    if (!statusMessage.isNullOrBlank()) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = VehicleActiveGreen.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, VehicleActiveGreen.copy(alpha = 0.3f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(18.dp))
+                Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = VehicleActiveGreen, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    if (!errorMessage.isNullOrBlank()) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = VehicleDangerRed.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, VehicleDangerRed.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = VehicleDangerRed, modifier = Modifier.size(18.dp))
+                Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = VehicleDangerRed, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+    if (!portalNote.isNullOrBlank()) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = VehicleWarningAmber.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, VehicleWarningAmber.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = portalNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = VehicleWarningAmber,
+                modifier = Modifier.padding(10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveKvRow(label: String, value: String, mono: Boolean = false) {
+    val ecColors = LocalECourtsColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = ecColors.secondaryText)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+            fontWeight = FontWeight.SemiBold,
+            color = ecColors.primaryText,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private data class CityFuelRate(val city: String, val petrol: Double, val diesel: Double, val cng: Double)
+
+private val INDIA_CITY_FUEL_RATES = listOf(
+    CityFuelRate("New Delhi", 94.77, 87.67, 75.09),
+    CityFuelRate("Palwal", 95.88, 88.72, 81.90),
+    CityFuelRate("Faridabad", 95.50, 88.35, 81.62),
+    CityFuelRate("Gurugram", 95.19, 88.05, 81.62),
+    CityFuelRate("Noida", 94.87, 88.01, 84.70),
+    CityFuelRate("Ghaziabad", 94.65, 87.75, 84.70),
+    CityFuelRate("Mumbai", 103.44, 89.97, 75.00),
+    CityFuelRate("Pune", 104.08, 90.61, 87.50),
+    CityFuelRate("Bengaluru", 102.86, 88.94, 85.00),
+    CityFuelRate("Hyderabad", 107.41, 95.65, 92.00),
+    CityFuelRate("Chennai", 100.80, 92.39, 91.50),
+    CityFuelRate("Kolkata", 104.95, 91.76, 87.00),
+    CityFuelRate("Jaipur", 104.88, 90.36, 91.40),
+    CityFuelRate("Chandigarh", 94.24, 82.40, 89.00),
+    CityFuelRate("Lucknow", 94.65, 87.76, 94.00),
+    CityFuelRate("Ahmedabad", 94.44, 90.11, 78.26),
+    CityFuelRate("Indore", 106.50, 91.89, 92.40),
+    CityFuelRate("Patna", 105.18, 92.04, 89.00)
+)
+
+/**
+ * 100% Native Fuel Prices & Trip Cost Calculator Dialog (zero WebView).
+ */
+@Composable
+fun NativeFuelPricesDialog(
+    selectedCity: String,
+    onDismiss: () -> Unit,
+    onSelectCity: (String) -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    val rate = remember(selectedCity) {
+        INDIA_CITY_FUEL_RATES.firstOrNull { it.city.equals(selectedCity, ignoreCase = true) }
+            ?: INDIA_CITY_FUEL_RATES.first()
+    }
+    var fuelChoice by remember { mutableStateOf("Petrol") }
+    var distanceKm by remember { mutableFloatStateOf(120f) }
+    var mileageKmpl by remember { mutableFloatStateOf(18f) }
+
+    val unitPrice = when (fuelChoice) {
+        "Diesel" -> rate.diesel
+        "CNG" -> rate.cng
+        else -> rate.petrol
+    }
+    val litresNeeded = (distanceKm / mileageKmpl.coerceAtLeast(1f))
+    val oneWayCost = (litresNeeded * unitPrice).roundToInt()
+    val costPerKm = (unitPrice / mileageKmpl.coerceAtLeast(1f))
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = ecColors.cardSurface,
+            border = BorderStroke(1.dp, ecColors.cardBorder),
+            modifier = Modifier.fillMaxWidth(0.94f)
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.LocalGasStation, contentDescription = null, tint = VehicleRoyalBlue)
+                        Text("Fuel Rates & Trip Calculator", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = ecColors.primaryText)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = ecColors.secondaryText)
+                    }
+                }
+
+                // City Switcher Chips
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    INDIA_CITY_FUEL_RATES.forEach { c ->
+                        FilterChip(
+                            selected = c.city.equals(rate.city, ignoreCase = true),
+                            onClick = { onSelectCity(c.city) },
+                            label = { Text(c.city, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                // 3-Column Fuel Price Cards
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        Triple("Petrol", "₹${String.format(java.util.Locale.US, "%.2f", rate.petrol)}/L", Color(0xFFDC2626)),
+                        Triple("Diesel", "₹${String.format(java.util.Locale.US, "%.2f", rate.diesel)}/L", Color(0xFF2563EB)),
+                        Triple("CNG", "₹${String.format(java.util.Locale.US, "%.2f", rate.cng)}/kg", Color(0xFF15803D))
+                    ).forEach { (label, price, accent) ->
+                        val active = fuelChoice == label
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) accent.copy(alpha = 0.14f) else ecColors.surfaceVariant,
+                            border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) accent else ecColors.cardBorder),
+                            modifier = Modifier.weight(1f).clickable { fuelChoice = label }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = price,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ecColors.primaryText,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Trip Calculator
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Trip Distance: ${distanceKm.roundToInt()} km", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
+                    Slider(value = distanceKm, onValueChange = { distanceKm = it }, valueRange = 10f..1500f)
+
+                    Text("Vehicle Mileage: ${mileageKmpl.roundToInt()} km/L (or km/kg)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
+                    Slider(value = mileageKmpl, onValueChange = { mileageKmpl = it }, valueRange = 6f..75f)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = VehicleRoyalBlue.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LiveKvRow("Fuel Needed ($fuelChoice)", "${String.format(java.util.Locale.US, "%.1f", litresNeeded)} ${if (fuelChoice == "CNG") "kg" else "L"}")
+                        LiveKvRow("One-Way Fuel Cost", formatInr(oneWayCost))
+                        LiveKvRow("Round-Trip Fuel Cost", formatInr(oneWayCost * 2))
+                        LiveKvRow("Running Cost / km", "₹${String.format(java.util.Locale.US, "%.2f", costPerKm)}/km")
+                    }
+                }
+            }
+        }
+    }
+}

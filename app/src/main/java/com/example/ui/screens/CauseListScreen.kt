@@ -603,7 +603,7 @@ fun CauseListScreen(
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "Smart Auto-Switch ON • Auto-matches Civil/Criminal Court Complex & Judge",
+                                text = "Smart Auto-Switch ON • Matches Civil/Criminal Judge",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

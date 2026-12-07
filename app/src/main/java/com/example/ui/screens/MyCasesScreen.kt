@@ -1553,7 +1553,7 @@ private fun MyCasesListContent(
                     map["Undated Cases"] = it.toMutableList()
                 }
                 filtered.filter { !it.nextHearingDate.isNullOrBlank() }
-                    .groupBy { it.nextHearingDate!! }
+                    .groupBy { it.nextHearingDate.orEmpty() }
                     .toSortedMap()
                     .forEach { (dateIso, list) ->
                         val label = runCatching {

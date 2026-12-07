@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -116,12 +117,25 @@ fun LiveGovtPortalScreen(
         }
     }
 
+    fun isSafeHttpUrl(raw: String?): Boolean {
+        val scheme = runCatching { Uri.parse(raw.orEmpty()).scheme?.lowercase() }.getOrNull()
+        return scheme == "http" || scheme == "https"
+    }
+
     fun triggerPdfDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
         if (url.startsWith("blob:", ignoreCase = true)) {
-            onShowMessage("Opening PDF in external browser for blob download…")
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+            if (isSafeHttpUrl(currentUrl)) {
+                onShowMessage("Opening PDF in external browser for blob download…")
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+                }
+            } else {
+                onShowMessage("Cannot download from unsupported URL.")
             }
+            return
+        }
+        if (!isSafeHttpUrl(url)) {
+            onShowMessage("Blocked unsupported download link.")
             return
         }
         scope.launch {
@@ -266,10 +280,14 @@ fun LiveGovtPortalScreen(
                     }
                     IconButton(
                         onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
-                            }.onFailure {
-                                onShowMessage("Could not launch external browser.")
+                            if (isSafeHttpUrl(currentUrl)) {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+                                }.onFailure {
+                                    onShowMessage("Could not launch external browser.")
+                                }
+                            } else {
+                                onShowMessage("Unsupported portal URL.")
                             }
                         },
                         modifier = Modifier
@@ -371,7 +389,7 @@ fun LiveGovtPortalScreen(
                                     onShowMessage("Copied \"$hint\" for pasting into eCourts portal.")
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier.heightIn(min = 36.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
@@ -379,7 +397,7 @@ fun LiveGovtPortalScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy", style = MaterialTheme.typography.labelSmall)
+                                Text("Copy", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -451,11 +469,11 @@ fun LiveGovtPortalScreen(
                                 containerColor = ecColors.cyanAccent,
                                 contentColor = ecColors.onCyanAccent
                             ),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.heightIn(min = 36.dp)
                         ) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                         IconButton(
                             onClick = {
@@ -525,6 +543,9 @@ fun LiveGovtPortalScreen(
 
                             override fun shouldOverrideUrlLoading(view: WebView?, req: WebResourceRequest?): Boolean {
                                 val target = req?.url?.toString() ?: return false
+                                if (!isSafeHttpUrl(target)) {
+                                    return true
+                                }
                                 if (target.lowercase().contains(".pdf") || target.lowercase().contains("display_pdf")) {
                                     triggerPdfDownload(target, settings.userAgentString, null, "application/pdf")
                                     return true

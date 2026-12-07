@@ -110,6 +110,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     private var webView: WebView? = null
     private var loadedRoute: ECourtsPortalRoute? = null
     private var pageReady: Boolean = false
+    @Volatile
     private var pageLoadContinuation: CancellableContinuation<Unit>? = null
 
     private inner class JsBridge {
@@ -3363,7 +3364,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val wv = WebView(appContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.databaseEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.loadsImagesAutomatically = true
             settings.blockNetworkImage = false
             settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -3374,6 +3376,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             addJavascriptInterface(JsBridge(), "ECourtsAndroidBridge")
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                    return scheme != "http" && scheme != "https"
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) {

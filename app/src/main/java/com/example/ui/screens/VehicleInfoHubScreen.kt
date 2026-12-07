@@ -103,7 +103,11 @@ import com.example.data.ComplianceHealth
 import com.example.data.DecodedIndianPlate
 import com.example.data.GarageSubTab
 import com.example.data.GarageVehicle
+import com.example.data.LiveChallanRecord
+import com.example.data.LiveDlRecord
+import com.example.data.NativeVehicleServiceTab
 import com.example.data.VehicleDocumentEntry
+import com.example.data.VehicleLiveFetchState
 import com.example.data.VehiclePortalKind
 import com.example.data.VehicleReferenceCatalog
 import com.example.data.VehicleTab
@@ -140,7 +144,27 @@ fun VehicleInfoHubScreen(
     onOpenAiChat: (String?) -> Unit,
     onOpenReminders: () -> Unit,
     onSignOut: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState(),
+    onDismissVehicleLiveCenter: () -> Unit = {},
+    onSelectNativeVehicleService: (NativeVehicleServiceTab) -> Unit = {},
+    onUpdateLivePlate: (String) -> Unit = {},
+    onUpdateLiveChallanSearchMode: (String) -> Unit = {},
+    onUpdateLiveChallanNumber: (String) -> Unit = {},
+    onUpdateLiveDlNumber: (String) -> Unit = {},
+    onUpdateLiveDlDob: (String) -> Unit = {},
+    onUpdateLiveLast5Chassis: (String) -> Unit = {},
+    onUpdateLiveVirtualCourtState: (String) -> Unit = {},
+    onUpdateLiveCaptchaInput: (String) -> Unit = {},
+    onRefreshLiveVehicleCaptcha: () -> Unit = {},
+    onSubmitLiveVehicleLookup: () -> Unit = {},
+    onAddManualChallan: (String, LiveChallanRecord) -> Unit = { _, _ -> },
+    onMarkChallanSettled: (String, String) -> Unit = { _, _ -> },
+    onSyncLiveDataToGarage: (String) -> Unit = {},
+    onSaveFastagForVehicle: (String, String, String) -> Unit = { _, _, _ -> },
+    onSaveManualDl: (LiveDlRecord) -> Unit = {},
+    onSchedulePuccReminderByPlate: (String, String) -> Unit = { _, _ -> },
+    vehicleAiContent: @Composable () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     var lookupPlateResult by remember { mutableStateOf<DecodedIndianPlate?>(null) }
@@ -150,6 +174,7 @@ fun VehicleInfoHubScreen(
 
     BackHandler {
         when {
+            vehicleLiveState.isSheetOpen -> onDismissVehicleLiveCenter()
             showAddEditDialog -> showAddEditDialog = false
             lookupPlateResult != null -> lookupPlateResult = null
             activeToolModal != null -> onOpenToolModal(null)
@@ -163,14 +188,16 @@ fun VehicleInfoHubScreen(
             .fillMaxSize()
             .background(ecColors.canvasBackground)
     ) {
-        // Mobility Top Bar
-        VehicleTopBar(
-            selectedCity = selectedCity,
-            garageCount = garageVehicles.size,
-            onClickCity = { onOpenToolModal(ActiveVehicleToolModal.CITY_PICKER) },
-            onClickGarage = { onSelectTab(VehicleTab.MY_GARAGE) },
-            onClickProfile = { onOpenToolModal(ActiveVehicleToolModal.PROFILE) }
-        )
+        // Mobility Top Bar (hidden when inside full-featured eVehicle AI chat so eVehicle AI owns the top header)
+        if (activeTab != VehicleTab.AI) {
+            VehicleTopBar(
+                selectedCity = selectedCity,
+                garageCount = garageVehicles.size,
+                onClickCity = { onOpenToolModal(ActiveVehicleToolModal.CITY_PICKER) },
+                onClickGarage = { onSelectTab(VehicleTab.MY_GARAGE) },
+                onClickProfile = { onOpenToolModal(ActiveVehicleToolModal.PROFILE) }
+            )
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(
@@ -212,6 +239,7 @@ fun VehicleInfoHubScreen(
                         vehicles = garageVehicles,
                         selectedVehicleId = selectedGarageVehicleId,
                         activeSubTab = activeGarageSubTab,
+                        fetchedChallansByPlate = vehicleLiveState.fetchedChallansByPlate,
                         onSelectVehicle = onSelectGarageVehicle,
                         onSelectSubTab = onSelectGarageSubTab,
                         onAddVehicleClick = {
@@ -237,6 +265,8 @@ fun VehicleInfoHubScreen(
                         onOpenPortal = { kind -> onOpenPortal(kind, null) },
                         onOpenTab = onSelectTab
                     )
+
+                    VehicleTab.AI -> vehicleAiContent()
                 }
             }
         }
@@ -250,6 +280,9 @@ fun VehicleInfoHubScreen(
         VehicleLookupResultDialog(
             decoded = decoded,
             existingVehicle = match,
+            liveChallans = vehicleLiveState.fetchedChallansByPlate[decoded.normalizedPlate].orEmpty(),
+            liveRc = vehicleLiveState.fetchedRcByPlate[decoded.normalizedPlate],
+            livePucc = vehicleLiveState.fetchedPuccByPlate[decoded.normalizedPlate],
             onDismiss = { lookupPlateResult = null },
             onOpenPortal = { kind, plate ->
                 lookupPlateResult = null
@@ -261,6 +294,34 @@ fun VehicleInfoHubScreen(
                 prefillPlateForAdd = plate
                 showAddEditDialog = true
             },
+            onAskAi = { prompt -> onOpenAiChat(prompt) },
+            onShowMessage = onShowMessage
+        )
+    }
+
+    if (vehicleLiveState.isSheetOpen) {
+        NativeVehicleLiveCenterDialog(
+            state = vehicleLiveState,
+            garageVehicles = garageVehicles,
+            onDismiss = onDismissVehicleLiveCenter,
+            onSelectService = onSelectNativeVehicleService,
+            onUpdatePlate = onUpdateLivePlate,
+            onUpdateChallanSearchMode = onUpdateLiveChallanSearchMode,
+            onUpdateChallanNumber = onUpdateLiveChallanNumber,
+            onUpdateDlNumber = onUpdateLiveDlNumber,
+            onUpdateDlDob = onUpdateLiveDlDob,
+            onUpdateLast5Chassis = onUpdateLiveLast5Chassis,
+            onUpdateVirtualCourtState = onUpdateLiveVirtualCourtState,
+            onUpdateCaptchaInput = onUpdateLiveCaptchaInput,
+            onRefreshCaptcha = onRefreshLiveVehicleCaptcha,
+            onSubmitLookup = onSubmitLiveVehicleLookup,
+            onAddManualChallan = onAddManualChallan,
+            onMarkChallanSettled = onMarkChallanSettled,
+            onSyncLiveDataToGarage = onSyncLiveDataToGarage,
+            onSaveFastagForVehicle = onSaveFastagForVehicle,
+            onSaveManualDl = onSaveManualDl,
+            onSchedulePuccReminder = onSchedulePuccReminderByPlate,
+            onOpenTool = { modal -> onOpenToolModal(modal) },
             onAskAi = { prompt -> onOpenAiChat(prompt) },
             onShowMessage = onShowMessage
         )
@@ -288,6 +349,11 @@ fun VehicleInfoHubScreen(
         )
         ActiveVehicleToolModal.RTO_DIRECTORY -> RtoDirectoryDialog(onDismiss = { onOpenToolModal(null) })
         ActiveVehicleToolModal.RESALE_ESTIMATOR -> ResaleEstimatorDialog(onDismiss = { onOpenToolModal(null) })
+        ActiveVehicleToolModal.FUEL_PRICES -> NativeFuelPricesDialog(
+            selectedCity = selectedCity,
+            onDismiss = { onOpenToolModal(null) },
+            onSelectCity = { city -> onSelectCity(city) }
+        )
         ActiveVehicleToolModal.CITY_PICKER -> VehicleCityPickerDialog(
             currentCity = selectedCity,
             onDismiss = { onOpenToolModal(null) },
@@ -355,7 +421,7 @@ private fun VehicleTopBar(
                 }
                 Column {
                     Text(
-                        text = "Vehicle Info",
+                        text = "eVehicle",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White
@@ -431,9 +497,9 @@ private fun VehicleHomeTabContent(
 
     val banners = remember {
         listOf(
-            Triple("Check Live RC & Fitness", "Decode any Indian RTO plate & open official Vahan RC status instantly.", VehiclePortalKind.VAHAN_RC),
-            Triple("Traffic e-Challan & Virtual Court", "Verify pending traffic fines on Parivahan or contest via eCourts Virtual Court.", VehiclePortalKind.ECHALLAN),
-            Triple("Never Miss Insurance or PUCC", "Track all family cars & two-wheelers in My Garage with automatic expiry alarms.", VehiclePortalKind.PUCC)
+            Triple("Fetch Live Traffic e-Challans", "Check pending challans, fines & Virtual Court status right inside eVehicle — zero WebView.", VehiclePortalKind.ECHALLAN),
+            Triple("Live RC Details & RTO Decode", "Fetch official Vahan RC dossier, fitness & insurance validity natively in-app.", VehiclePortalKind.VAHAN_RC),
+            Triple("Live PUCC & Expiry Alarms", "Fetch official PUCC status natively and keep every Garage vehicle compliant.", VehiclePortalKind.PUCC)
         )
     }
     val pagerState = rememberPagerState(pageCount = { banners.size })
@@ -483,7 +549,7 @@ private fun VehicleHomeTabContent(
                                 color = Color.White.copy(alpha = 0.2f)
                             ) {
                                 Text(
-                                    text = "Open Official Portal →",
+                                    text = "Fetch Live In-App →",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
@@ -698,8 +764,8 @@ private fun VehicleHomeTabContent(
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Dual-Domain AI Assistant", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
-                    Text("Ask about RC, traffic challans, My Garage & eCourts cases simultaneously in one chat.", style = MaterialTheme.typography.bodySmall, color = ecColors.secondaryText)
+                    Text("eVehicle AI Assistant", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+                    Text("Ask eVehicle AI to fetch live challans, RC details, PUCC & My Garage alerts directly in chat.", style = MaterialTheme.typography.bodySmall, color = ecColors.secondaryText)
                 }
             }
         }
@@ -870,6 +936,7 @@ private fun VehicleMyGarageTabContent(
     vehicles: List<GarageVehicle>,
     selectedVehicleId: String?,
     activeSubTab: GarageSubTab,
+    fetchedChallansByPlate: Map<String, List<LiveChallanRecord>> = emptyMap(),
     onSelectVehicle: (String) -> Unit,
     onSelectSubTab: (GarageSubTab) -> Unit,
     onAddVehicleClick: () -> Unit,
@@ -1065,19 +1132,26 @@ private fun VehicleMyGarageTabContent(
                         else onEditVehicleClick(selectedVehicle)
                     }
                 )
+                val livePlateChallans = fetchedChallansByPlate[normalizeIndianPlate(selectedVehicle.registrationNumber)].orEmpty()
+                val livePending = livePlateChallans.filter { it.isPending }
+                val liveFine = livePending.sumOf { it.fineAmountInr }
+                val effectivePendingCount = maxOf(selectedVehicle.pendingChallanCount, livePending.size)
                 GarageAlertRow(
                     title = "Traffic e-Challan",
-                    badge = selectedVehicle.challanStatus.label,
-                    badgeColor = when (selectedVehicle.challanStatus) {
-                        ChallanStatus.SETTLED -> VehicleActiveGreen
-                        ChallanStatus.PENDING -> VehicleDangerRed
-                        ChallanStatus.UNCHECKED -> VehicleWarningAmber
+                    badge = if (effectivePendingCount > 0) "$effectivePendingCount Pending" else selectedVehicle.challanStatus.label,
+                    badgeColor = when {
+                        effectivePendingCount > 0 || selectedVehicle.challanStatus == ChallanStatus.PENDING -> VehicleDangerRed
+                        selectedVehicle.challanStatus == ChallanStatus.SETTLED -> VehicleActiveGreen
+                        else -> VehicleWarningAmber
                     },
-                    detail = if (selectedVehicle.pendingChallanCount > 0) "${selectedVehicle.pendingChallanCount} pending challan(s) recorded" else "Verify live on official Parivahan eChallan",
-                    actionLabel = "Check Live",
+                    detail = when {
+                        livePending.isNotEmpty() -> "${livePending.size} pending challan(s) • Total Fine ${formatInr(liveFine)} (live fetched)"
+                        selectedVehicle.pendingChallanCount > 0 -> "${selectedVehicle.pendingChallanCount} pending challan(s) recorded"
+                        livePlateChallans.isNotEmpty() -> "All ${livePlateChallans.size} checked challan(s) settled"
+                        else -> "Fetch live pending challans directly inside eVehicle"
+                    },
+                    actionLabel = "Fetch Live",
                     onAction = {
-                        copyPlateToClipboard(context, selectedVehicle.registrationNumber)
-                        onShowMessage("Copied ${selectedVehicle.registrationNumber} for eChallan lookup")
                         onOpenPortal(VehiclePortalKind.ECHALLAN, selectedVehicle.registrationNumber)
                     }
                 )
@@ -1086,14 +1160,11 @@ private fun VehicleMyGarageTabContent(
                     badge = pucc.health.label,
                     badgeColor = complianceColor(pucc.health),
                     detail = pucc.summary,
-                    actionLabel = if (!selectedVehicle.puccValidUpto.isNullOrBlank()) "Set Reminder" else "Verify PUCC",
+                    actionLabel = if (!selectedVehicle.puccValidUpto.isNullOrBlank()) "Set Reminder" else "Fetch Live",
                     onAction = {
                         val dt = selectedVehicle.puccValidUpto
                         if (!dt.isNullOrBlank()) onScheduleReminder(selectedVehicle, "PUCC Renewal", dt)
-                        else {
-                            copyPlateToClipboard(context, selectedVehicle.registrationNumber)
-                            onOpenPortal(VehiclePortalKind.PUCC, selectedVehicle.registrationNumber)
-                        }
+                        else onOpenPortal(VehiclePortalKind.PUCC, selectedVehicle.registrationNumber)
                     }
                 )
             }
@@ -1117,15 +1188,13 @@ private fun VehicleMyGarageTabContent(
                         Spacer(Modifier.height(6.dp))
                         Button(
                             onClick = {
-                                copyPlateToClipboard(context, selectedVehicle.registrationNumber)
-                                onShowMessage("Copied ${selectedVehicle.registrationNumber} for Vahan RC")
                                 onOpenPortal(VehiclePortalKind.VAHAN_RC, selectedVehicle.registrationNumber)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
-                            Text("Verify Live on Parivahan Vahan RC", fontWeight = FontWeight.Bold)
+                            Text("Fetch Live Vahan RC Details In-App", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1177,13 +1246,12 @@ private fun VehicleMyGarageTabContent(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                             OutlinedButton(
                                 onClick = {
-                                    copyPlateToClipboard(context, selectedVehicle.registrationNumber)
                                     onOpenPortal(VehiclePortalKind.PUCC, selectedVehicle.registrationNumber)
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Check Parivahan")
+                                Text("Fetch Live PUCC")
                             }
                             if (!selectedVehicle.puccValidUpto.isNullOrBlank()) {
                                 Button(
@@ -1308,8 +1376,8 @@ private fun VehicleServicesTabContent(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 ExclusiveBlueServiceCard(
                     icon = Icons.Filled.School,
-                    title = "Sarathi DL Portal",
-                    subtitle = "Apply LL / Renew Driving Licence",
+                    title = "Sarathi DL Vault",
+                    subtitle = "Live DL Status & Validity In-App",
                     onClick = { onOpenPortal(VehiclePortalKind.SARATHI_DL) },
                     modifier = Modifier.weight(1f)
                 )
@@ -1326,24 +1394,25 @@ private fun VehicleServicesTabContent(
         Text("Other Services", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
         FeatureTileGrid(
             items = listOf(
+                FeatureTileSpec("Fuel & Trip Cost", Icons.Filled.Calculate, Color(0xFFDC2626)) { onOpenTool(ActiveVehicleToolModal.FUEL_PRICES) },
                 FeatureTileSpec("Resale Value", Icons.Filled.Calculate, Color(0xFF0D9488)) { onOpenTool(ActiveVehicleToolModal.RESALE_ESTIMATOR) },
                 FeatureTileSpec("RTO Offices", Icons.Filled.LocationOn, Color(0xFFD97706)) { onOpenTool(ActiveVehicleToolModal.RTO_DIRECTORY) },
                 FeatureTileSpec("Virtual Court", Icons.Filled.Gavel, Color(0xFF7C3AED)) { onOpenPortal(VehiclePortalKind.VIRTUAL_COURT) }
             ),
-            columns = 3
+            columns = 4
         )
 
         Text("Cars", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
         FeatureTileGrid(
             items = listOf(
                 FeatureTileSpec("Car Insurance", Icons.Filled.Shield, Color(0xFF2563EB)) { onOpenTab(VehicleTab.INSURANCE) },
-                FeatureTileSpec("Pay Challan", Icons.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
+                FeatureTileSpec("e-Challan", Icons.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
                 FeatureTileSpec("Resale Price", Icons.Filled.Calculate, Color(0xFF0D9488)) { onOpenTool(ActiveVehicleToolModal.RESALE_ESTIMATOR) },
-                FeatureTileSpec("FASTag", Icons.Filled.CreditCard, Color(0xFF0284C7)) { onOpenPortal(VehiclePortalKind.FASTAG_NHAI) },
+                FeatureTileSpec("FASTag Hub", Icons.Filled.CreditCard, Color(0xFF0284C7)) { onOpenPortal(VehiclePortalKind.FASTAG_NHAI) },
                 FeatureTileSpec("Vahan RC", Icons.Filled.DirectionsCar, Color(0xFF1D4ED8)) { onOpenPortal(VehiclePortalKind.VAHAN_RC) },
                 FeatureTileSpec("PUCC Status", Icons.Filled.VerifiedUser, Color(0xFF15803D)) { onOpenPortal(VehiclePortalKind.PUCC) },
                 FeatureTileSpec("My Garage", Icons.Filled.Build, Color(0xFF7C3AED)) { onOpenTab(VehicleTab.MY_GARAGE) },
-                FeatureTileSpec("Parivahan", Icons.AutoMirrored.Filled.OpenInNew, Color(0xFF475569)) { onOpenPortal(VehiclePortalKind.PARIVAHAN_HOME) }
+                FeatureTileSpec("Fuel Rates", Icons.Filled.FactCheck, Color(0xFFEA580C)) { onOpenTool(ActiveVehicleToolModal.FUEL_PRICES) }
             ),
             columns = 4
         )

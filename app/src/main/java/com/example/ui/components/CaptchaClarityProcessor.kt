@@ -38,8 +38,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -1069,11 +1072,19 @@ fun ClearCaptchaDisplaySection(
     }
     var showMagnifier by remember { mutableStateOf(false) }
 
-    val displayBitmap = remember(captchaBitmap, cleanMode) {
-        if (captchaBitmap == null) {
+    val displayBitmap by produceState<Bitmap?>(
+        initialValue = captchaBitmap,
+        key1 = captchaBitmap,
+        key2 = cleanMode
+    ) {
+        value = if (captchaBitmap == null) {
             null
+        } else if (cleanMode == CaptchaCleanMode.ORIGINAL) {
+            captchaBitmap
         } else {
-            CaptchaClarityProcessor.enhanceBitmap(captchaBitmap, cleanMode)
+            withContext(Dispatchers.Default) {
+                CaptchaClarityProcessor.enhanceBitmap(captchaBitmap, cleanMode)
+            }
         }
     }
 
@@ -1110,6 +1121,7 @@ fun ClearCaptchaDisplaySection(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
+                    val currentBitmap = displayBitmap
                     when {
                         isLoading -> {
                             Row(
@@ -1132,9 +1144,9 @@ fun ClearCaptchaDisplaySection(
                             }
                         }
 
-                        displayBitmap != null -> {
+                        currentBitmap != null -> {
                             Image(
-                                bitmap = displayBitmap.asImageBitmap(),
+                                bitmap = currentBitmap.asImageBitmap(),
                                 contentDescription = "Live eCourts CAPTCHA (${cleanMode.label})",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
@@ -1305,9 +1317,15 @@ private fun CaptchaMagnifierDialog(
     onDismiss: () -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    val cleanedBitmap = remember(rawBitmap, selectedMode) {
+    val cleanedBitmap by produceState<Bitmap>(
+        initialValue = rawBitmap,
+        key1 = rawBitmap,
+        key2 = selectedMode
+    ) {
         val effective = if (selectedMode == CaptchaCleanMode.ORIGINAL) CaptchaCleanMode.CLEAN else selectedMode
-        CaptchaClarityProcessor.enhanceBitmap(rawBitmap, effective)
+        value = withContext(Dispatchers.Default) {
+            CaptchaClarityProcessor.enhanceBitmap(rawBitmap, effective)
+        }
     }
 
     AlertDialog(

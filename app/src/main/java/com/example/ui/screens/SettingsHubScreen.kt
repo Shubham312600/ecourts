@@ -1681,20 +1681,22 @@ private fun SettingsSectionDetailBody(
                             OutlinedButton(
                                 onClick = { onOpenDrawerDestination(DrawerDestination.IMPORT) },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("Import JSON", fontWeight = FontWeight.Bold)
+                                Text("Import JSON", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = { onOpenDrawerDestination(DrawerDestination.EXPORT) },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("Export JSON", fontWeight = FontWeight.Bold)
+                                Text("Export JSON", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1868,20 +1870,22 @@ private fun SettingsSectionDetailBody(
                             OutlinedButton(
                                 onClick = { onOpenDrawerDestination(DrawerDestination.AI_MEMORY) },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Filled.Psychology, contentDescription = null, tint = BurnishedGold, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("Memory ($memoriesCount)", fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Memory ($memoriesCount)", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = { onOpenDrawerDestination(DrawerDestination.APP_SCRIPTS) },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Filled.Extension, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("Scripts ($activeScriptsCount/$totalScriptsCount)", fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Scripts ($activeScriptsCount/$totalScriptsCount)", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         HorizontalDivider(color = ecColors.cardBorderSoft)

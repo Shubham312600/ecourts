@@ -46,6 +46,7 @@ class CasesRepository(
         val path = "users/$uid/cases"
         emitAll(
             db.collection("users").document(uid).collection("cases")
+                .limit(200)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -108,6 +109,7 @@ class CasesRepository(
         val path = "users/$uid/holidays"
         emitAll(
             db.collection("users").document(uid).collection("holidays")
+                .limit(200)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -168,7 +170,9 @@ class CasesRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
+            val payload = buildMap<String, Any> {
+                rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
+            }
             docRef.set(payload).await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -282,7 +286,9 @@ class CasesRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
+                val payload = buildMap<String, Any> {
+                    rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
+                }
                 docRef.set(payload).await()
             }
             Result.success(Unit)
@@ -329,7 +335,9 @@ class CasesRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
+                val payload = buildMap<String, Any> {
+                    rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
+                }
                 docRef.set(payload).await()
             }
             Result.success(Unit)
@@ -449,9 +457,14 @@ class CasesRepository(
     // --- Best-Effort Cloud Sync for Calendar Reminders & AI Chat History ---
     // (Paired with LocalUserDataStore so offline/un-deployed rules never block the user.)
 
+    private fun sanitizeFirestoreDocId(rawId: String): String =
+        rawId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(128).ifBlank {
+            java.util.UUID.randomUUID().toString().replace("-", "").take(24)
+        }
+
     suspend fun fetchRemindersFromCloud(userId: String): Result<List<CalendarReminder>> = runCatching {
         val uid = requireUserId(userId)
-        val snap = db.collection("users").document(uid).collection("reminders").get().await()
+        val snap = db.collection("users").document(uid).collection("reminders").limit(200).get().await()
         snap.documents.mapNotNull { doc ->
             val title = doc.getString("title")?.trim().orEmpty()
             val dateIso = doc.getString("dateIso")?.trim().orEmpty()
@@ -473,11 +486,14 @@ class CasesRepository(
 
     suspend fun upsertReminderInCloud(userId: String, reminder: CalendarReminder): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        val docRef = db.collection("users").document(uid).collection("reminders").document(reminder.id)
+        val cleanId = sanitizeFirestoreDocId(reminder.id)
+        val normalizedDate = parseFlexibleIndianDateToIso(reminder.dateIso)
+            ?: java.time.LocalDate.now().toString()
+        val docRef = db.collection("users").document(uid).collection("reminders").document(cleanId)
         val payload = mutableMapOf<String, Any>(
             "userId" to uid,
-            "title" to reminder.title.trim().take(200),
-            "dateIso" to reminder.dateIso.trim(),
+            "title" to reminder.title.trim().take(200).ifBlank { "Reminder" },
+            "dateIso" to normalizedDate,
             "timeText" to normalizeReminderTime24h(reminder.timeText),
             "isCompleted" to reminder.isCompleted,
             "createdAtMillis" to reminder.createdAtMillis,
@@ -491,15 +507,38 @@ class CasesRepository(
 
     suspend fun deleteReminderInCloud(userId: String, reminderId: String): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        db.collection("users").document(uid).collection("reminders").document(reminderId).delete().await()
+        val cleanId = sanitizeFirestoreDocId(reminderId)
+        db.collection("users").document(uid).collection("reminders").document(cleanId).delete().await()
         Unit
     }
 
-    suspend fun fetchChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> = runCatching {
+    suspend fun fetchChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> =
+        fetchChatSessionsFromCollection(userId, "chatSessions", "Previous AI Chat")
+
+    suspend fun upsertChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> =
+        upsertChatSessionInCollection(userId, "chatSessions", session, "AI Chat")
+
+    suspend fun deleteChatSessionInCloud(userId: String, sessionId: String): Result<Unit> =
+        deleteChatSessionInCollection(userId, "chatSessions", sessionId)
+
+    suspend fun fetchVehicleChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> =
+        fetchChatSessionsFromCollection(userId, "vehicleChatSessions", "Previous eVehicle AI Chat")
+
+    suspend fun upsertVehicleChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> =
+        upsertChatSessionInCollection(userId, "vehicleChatSessions", session, "eVehicle AI Chat")
+
+    suspend fun deleteVehicleChatSessionInCloud(userId: String, sessionId: String): Result<Unit> =
+        deleteChatSessionInCollection(userId, "vehicleChatSessions", sessionId)
+
+    private suspend fun fetchChatSessionsFromCollection(
+        userId: String,
+        collectionName: String,
+        defaultTitle: String
+    ): Result<List<AiChatSession>> = runCatching {
         val uid = requireUserId(userId)
-        val snap = db.collection("users").document(uid).collection("chatSessions").get().await()
+        val snap = db.collection("users").document(uid).collection(collectionName).limit(100).get().await()
         snap.documents.mapNotNull { doc ->
-            val title = doc.getString("title")?.trim().orEmpty().ifBlank { "Previous AI Chat" }
+            val title = doc.getString("title")?.trim().orEmpty().ifBlank { defaultTitle }
             val preview = doc.getString("preview").orEmpty()
             val messagesJson = doc.getString("messagesJson").orEmpty()
             val createdAt = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
@@ -517,13 +556,19 @@ class CasesRepository(
         }.sortedByDescending { it.updatedAtMillis }
     }
 
-    suspend fun upsertChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> = runCatching {
+    private suspend fun upsertChatSessionInCollection(
+        userId: String,
+        collectionName: String,
+        session: AiChatSession,
+        defaultTitle: String
+    ): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        val docRef = db.collection("users").document(uid).collection("chatSessions").document(session.id)
-        val serialized = serializeMessagesJson(session.messages).take(195_000)
+        val cleanId = sanitizeFirestoreDocId(session.id)
+        val docRef = db.collection("users").document(uid).collection(collectionName).document(cleanId)
+        val serialized = serializeMessagesJson(session.messages, maxChars = 190_000)
         val payload = mapOf<String, Any>(
             "userId" to uid,
-            "title" to session.title.trim().take(160).ifBlank { "AI Chat" },
+            "title" to session.title.trim().take(160).ifBlank { defaultTitle },
             "preview" to session.preview.trim().take(240),
             "messagesJson" to serialized,
             "createdAtMillis" to session.createdAtMillis,
@@ -533,26 +578,38 @@ class CasesRepository(
         Unit
     }
 
-    suspend fun deleteChatSessionInCloud(userId: String, sessionId: String): Result<Unit> = runCatching {
+    private suspend fun deleteChatSessionInCollection(
+        userId: String,
+        collectionName: String,
+        sessionId: String
+    ): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        db.collection("users").document(uid).collection("chatSessions").document(sessionId).delete().await()
+        val cleanId = sanitizeFirestoreDocId(sessionId)
+        db.collection("users").document(uid).collection(collectionName).document(cleanId).delete().await()
         Unit
     }
 
-    private fun serializeMessagesJson(messages: List<AiChatMessage>): String {
-        val arr = JSONArray()
-        messages.takeLast(60).forEach { msg ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", msg.id)
-                    put("isUser", msg.isUser)
-                    put("text", msg.text.take(6_000))
-                    put("isError", msg.isError)
-                    put("timestampMillis", msg.timestampMillis)
-                }
-            )
+    private fun serializeMessagesJson(messages: List<AiChatMessage>, maxChars: Int = 190_000): String {
+        var window = messages.takeLast(60)
+        while (window.isNotEmpty()) {
+            val arr = JSONArray()
+            window.forEach { msg ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", msg.id)
+                        put("isUser", msg.isUser)
+                        put("text", msg.text.take(6_000))
+                        put("isError", msg.isError)
+                        put("timestampMillis", msg.timestampMillis)
+                    }
+                )
+            }
+            val encoded = arr.toString()
+            if (encoded.length <= maxChars) return encoded
+            // Drop oldest messages cleanly so JSON always remains 100% valid
+            window = if (window.size > 4) window.drop(2) else window.drop(1)
         }
-        return arr.toString()
+        return "[]"
     }
 
     private fun parseSerializedMessagesJson(raw: String, fallbackTime: Long): List<AiChatMessage> {
@@ -642,9 +699,8 @@ class CasesRepository(
             require(normReg.length in 4..16 && Regex("^[A-Z0-9]{4,16}$").matches(normReg)) {
                 "Registration number must be 4-16 alphanumeric characters."
             }
-            val isoRegex = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
             fun cleanIso(raw: String?): String? =
-                raw?.trim()?.takeIf { isoRegex.matches(it) }
+                parseFlexibleIndianDateToIso(raw)
 
             val payload = mutableMapOf<String, Any>(
                 "userId" to uid,

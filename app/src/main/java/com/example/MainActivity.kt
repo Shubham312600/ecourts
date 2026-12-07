@@ -92,6 +92,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.alarm.ReminderAlarmService
 import com.example.alarm.ReminderAlarmState
 import com.example.auth.signOutUser
+import com.example.data.AiAgentDomain
 import com.example.data.AppCustomizationEngine
 import com.example.data.AppTab
 import com.example.data.AppWorkspaceMode
@@ -329,6 +330,15 @@ private fun AuthenticatedECourtsApp(
         }
     }
 
+    // Dedicated Zero-Permission SAF Document Picker for independent eVehicle AI Chat
+    val vehicleAiAttachmentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addVehicleAiAttachmentsFromUris(context, uris)
+        }
+    }
+
     // Zero-Permission SAF Folder Picker for Instant Case Vault Fallback
     val caseVaultFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -442,15 +452,24 @@ private fun AuthenticatedECourtsApp(
                 val isOverlayScreen = uiState.activeCaseHistory != null || uiState.activeLivePortal != null
                 val activeDrawerDest = uiState.activeDrawerDestination
                 var isAiChatFullScreen by rememberSaveable { mutableStateOf(false) }
+                var isVehicleAiFullScreen by rememberSaveable { mutableStateOf(false) }
                 var aiVoiceTriggerNonce by remember { mutableStateOf(0L) }
                 val visibleTabs = remember(uiState.appConfig.hiddenTabs) {
                     AppCustomizationEngine.visibleTabs(uiState.appConfig)
                 }
+                val isVehicleWorkspace = uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO &&
+                    !isOverlayScreen &&
+                    activeDrawerDest == null
                 val effectiveAiFullScreen = isAiChatFullScreen &&
                     uiState.appConfig.showAiFullScreenButton &&
+                    !isVehicleWorkspace &&
                     uiState.activeTab == AppTab.AI &&
                     activeDrawerDest == null &&
                     !isOverlayScreen
+                val effectiveVehicleAiFullScreen = isVehicleAiFullScreen &&
+                    uiState.appConfig.showAiFullScreenButton &&
+                    isVehicleWorkspace &&
+                    uiState.activeVehicleTab == VehicleTab.AI
 
                 LaunchedEffect(pendingWidgetDeepLink?.nonce, casesState is UiState.Success) {
                     val req = pendingWidgetDeepLink ?: return@LaunchedEffect
@@ -468,16 +487,19 @@ private fun AuthenticatedECourtsApp(
                     )
                 }
 
-                LaunchedEffect(uiState.activeTab, activeDrawerDest, isOverlayScreen) {
-                    if (uiState.activeTab != AppTab.AI || activeDrawerDest != null || isOverlayScreen) {
+                LaunchedEffect(uiState.activeTab, activeDrawerDest, isOverlayScreen, isVehicleWorkspace) {
+                    if (uiState.activeTab != AppTab.AI || activeDrawerDest != null || isOverlayScreen || isVehicleWorkspace) {
                         isAiChatFullScreen = false
                     }
                 }
 
-                val isVehicleWorkspace = uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO &&
-                    !isOverlayScreen &&
-                    activeDrawerDest == null
-                val showChromeNav = !isOverlayScreen && !effectiveAiFullScreen
+                LaunchedEffect(uiState.activeVehicleTab, isVehicleWorkspace) {
+                    if (!isVehicleWorkspace || uiState.activeVehicleTab != VehicleTab.AI) {
+                        isVehicleAiFullScreen = false
+                    }
+                }
+
+                val showChromeNav = !isOverlayScreen && !effectiveAiFullScreen && !effectiveVehicleAiFullScreen
                 val showCourtTierSelector = activeDrawerDest == null &&
                     !isOverlayScreen &&
                     !isVehicleWorkspace &&
@@ -801,7 +823,175 @@ private fun AuthenticatedECourtsApp(
                                             viewModel.selectMyCasesSubView(MyCasesSubView.CALENDAR)
                                         },
                                         onSignOut = performSignOut,
-                                        onShowMessage = viewModel::showMessage
+                                        onShowMessage = viewModel::showMessage,
+                                        vehicleLiveState = uiState.vehicleLiveState,
+                                        onDismissVehicleLiveCenter = viewModel::dismissNativeVehicleLiveCenter,
+                                        onSelectNativeVehicleService = viewModel::selectNativeVehicleService,
+                                        onUpdateLivePlate = viewModel::updateLiveVehiclePlate,
+                                        onUpdateLiveChallanSearchMode = viewModel::updateLiveChallanSearchMode,
+                                        onUpdateLiveChallanNumber = viewModel::updateLiveChallanNumber,
+                                        onUpdateLiveDlNumber = viewModel::updateLiveDlNumber,
+                                        onUpdateLiveDlDob = viewModel::updateLiveDlDob,
+                                        onUpdateLiveLast5Chassis = viewModel::updateLiveLast5Chassis,
+                                        onUpdateLiveVirtualCourtState = viewModel::updateLiveVirtualCourtState,
+                                        onUpdateLiveCaptchaInput = viewModel::updateLiveCaptchaInput,
+                                        onRefreshLiveVehicleCaptcha = { viewModel.refreshLiveVehicleCaptcha(true) },
+                                        onSubmitLiveVehicleLookup = viewModel::submitLiveVehicleLookup,
+                                        onAddManualChallan = viewModel::addManualChallan,
+                                        onMarkChallanSettled = viewModel::markChallanSettled,
+                                        onSyncLiveDataToGarage = viewModel::syncLiveDataToGarage,
+                                        onSaveFastagForVehicle = viewModel::saveFastagForVehicle,
+                                        onSaveManualDl = viewModel::saveManualDl,
+                                        onSchedulePuccReminderByPlate = viewModel::schedulePuccReminderByPlate,
+                                        vehicleAiContent = {
+                                            AiAssistantScreen(
+                                                courtTier = uiState.courtTier,
+                                                currentState = uiState.selectedState,
+                                                currentDistrict = uiState.selectedDistrict,
+                                                currentComplex = uiState.selectedComplex,
+                                                states = emptyList(),
+                                                districts = emptyList(),
+                                                complexes = emptyList(),
+                                                caseTypes = emptyList(),
+                                                policeStations = emptyList(),
+                                                acts = emptyList(),
+                                                isLoadingStates = false,
+                                                isLoadingDistricts = false,
+                                                isLoadingComplexes = false,
+                                                isLoadingComplexMetadata = false,
+                                                savedCases = emptyList(),
+                                                messages = uiState.vehicleChatMessages,
+                                                isBusy = uiState.isVehicleAiBusy,
+                                                voiceAutoSend = preferences.voiceAutoSend,
+                                                lastAiErrorRaw = uiState.lastVehicleAiErrorRaw,
+                                                activeAiEngineLabel = uiState.activeVehicleAiEngineLabel,
+                                                hasPersonalGeminiApiKey = uiState.hasPersonalGeminiApiKey,
+                                                maskedPersonalGeminiApiKey = uiState.maskedPersonalGeminiApiKey,
+                                                isTestingAiConnection = uiState.isTestingAiConnection,
+                                                aiConnectionTestResult = uiState.aiConnectionTestResult,
+                                                sessionDiagnostics = uiState.sessionDiagnostics,
+                                                pendingLookup = null,
+                                                captchaBitmap = null,
+                                                aiCaptchaInput = "",
+                                                isLoadingCaptcha = false,
+                                                driveState = uiState.driveState,
+                                                pendingAttachments = uiState.pendingVehicleAiAttachments,
+                                                isLoadingAttachments = uiState.isLoadingVehicleAttachments,
+                                                onSelectState = {},
+                                                onSelectDistrict = {},
+                                                onSelectComplex = {},
+                                                onConfirmLookupCourt = {},
+                                                onEditLookupCourt = {},
+                                                onUpdateLookupQuery = {},
+                                                onUpdateLookupYear = {},
+                                                onUpdateLookupUnderSection = {},
+                                                onUpdateLookupCaveatee = {},
+                                                onUpdateLookupStatusFilter = {},
+                                                onUpdateLookupCaseType = {},
+                                                onUpdateLookupPoliceStation = {},
+                                                onUpdateLookupAct = {},
+                                                onRetryLookupDropdownSync = {},
+                                                onAiCaptchaInputChange = {},
+                                                onRefreshAiCaptcha = {},
+                                                onSubmitAiLookupCaptcha = {},
+                                                onCancelAiLookup = {},
+                                                onOpenCaseDetailsFromAiResult = {},
+                                                onExplainOrderFromAiResult = {},
+                                                onViewOrderInApp = { _, _ -> },
+                                                onDownloadOrderToDevice = { _, _ -> },
+                                                onSaveOrderCardToDrive = { _, _ -> },
+                                                onExplainOlderOrder = { _, _ -> },
+                                                onOpenCaseHistoryByCnr = {},
+                                                onPickAttachments = {
+                                                    vehicleAiAttachmentPickerLauncher.launch(
+                                                        arrayOf(
+                                                            "application/pdf",
+                                                            "image/*",
+                                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                                            "application/vnd.ms-excel",
+                                                            "text/csv",
+                                                            "text/comma-separated-values",
+                                                            "text/plain",
+                                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                                        )
+                                                    )
+                                                },
+                                                onRemoveAttachment = viewModel::removeVehicleAiAttachment,
+                                                onConnectGoogleDrive = { viewModel.connectGoogleDrive(context, userEmail) },
+                                                onSavePendingToCaseVault = { jobKey ->
+                                                    viewModel.executePendingArchiveToLocalVault(context, jobKey)
+                                                },
+                                                onRetryPendingDriveUpload = { jobKey ->
+                                                    viewModel.retryPendingArchiveToGoogleDrive(context, jobKey)
+                                                },
+                                                onSendPrompt = { prompt -> viewModel.sendVehicleAiPrompt(prompt, context) },
+                                                onNavigateToTab = { tab ->
+                                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                                    viewModel.selectTab(tab)
+                                                },
+                                                onTestAiConnection = viewModel::testAiConnection,
+                                                onOpenAiSettings = {
+                                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                                    viewModel.openAiSettings()
+                                                },
+                                                onVoiceError = viewModel::showMessage,
+                                                chatSessions = uiState.vehicleChatSessions,
+                                                activeChatSessionId = uiState.activeVehicleChatSessionId,
+                                                onOpenChatSession = viewModel::openVehicleChatSession,
+                                                onStartNewChat = viewModel::startNewVehicleAiChat,
+                                                onDeleteChatSession = viewModel::deleteVehicleChatSession,
+                                                onAskAiAboutChatSession = { session ->
+                                                    viewModel.askVehicleAiAboutChatSession(session, context)
+                                                },
+                                                onUpdateChatMessageText = viewModel::updateVehicleAiChatMessageText,
+                                                appConfig = uiState.appConfig,
+                                                aiMemoriesCount = uiState.vehicleAiMemories.count { it.isActive },
+                                                quickActionScripts = uiState.appScripts,
+                                                onOpenAiMemory = {},
+                                                onOpenAppScripts = {
+                                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                                    viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                                                },
+                                                onRunAppScript = { scriptId ->
+                                                    viewModel.runAppScriptById(scriptId, context)
+                                                },
+                                                isFullScreen = effectiveVehicleAiFullScreen,
+                                                onToggleFullScreen = { enabled ->
+                                                    isVehicleAiFullScreen = enabled
+                                                },
+                                                onToggleVoiceAutoSend = { enabled ->
+                                                    viewModel.saveUserPreferences(preferences.copy(voiceAutoSend = enabled))
+                                                },
+                                                onOpenVehiclePortal = viewModel::openVehiclePortal,
+                                                onSaveVehicleFromAiCard = viewModel::saveVehicleFromAiCard,
+                                                onOpenMyGarage = {
+                                                    viewModel.selectVehicleTab(VehicleTab.MY_GARAGE)
+                                                },
+                                                agentDomain = AiAgentDomain.EVEHICLE,
+                                                vehicleCity = uiState.vehicleCity,
+                                                garageVehiclesCount = uiState.garageVehicles.size,
+                                                vehicleMemories = uiState.vehicleAiMemories,
+                                                onSaveVehicleMemory = { id, title, content, category, pinned ->
+                                                    viewModel.addOrUpdateVehicleAiMemory(
+                                                        title = title,
+                                                        content = content,
+                                                        category = category,
+                                                        isPinned = pinned,
+                                                        source = "USER",
+                                                        existingId = id
+                                                    )
+                                                },
+                                                onDeleteVehicleMemory = viewModel::deleteVehicleAiMemory,
+                                                onToggleVehicleMemoryPin = viewModel::toggleVehicleAiMemoryPin,
+                                                onToggleVehicleMemoryActive = viewModel::toggleVehicleAiMemoryActive,
+                                                onClearAllVehicleMemories = viewModel::clearAllVehicleAiMemories,
+                                                vehicleLiveState = uiState.vehicleLiveState,
+                                                onUpdateVehicleLiveLast5Chassis = viewModel::updateLiveLast5Chassis,
+                                                onUpdateVehicleLiveCaptchaInput = viewModel::updateLiveCaptchaInput,
+                                                onRefreshVehicleLiveCaptcha = { viewModel.refreshLiveVehicleCaptcha(true) },
+                                                onSubmitVehicleLiveLookup = viewModel::submitLiveVehicleLookup
+                                            )
+                                        }
                                     )
                                 }
 
@@ -949,7 +1139,12 @@ private fun AuthenticatedECourtsApp(
                                             onOpenMyGarage = {
                                                 viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO)
                                                 viewModel.selectVehicleTab(VehicleTab.MY_GARAGE)
-                                            }
+                                            },
+                                            vehicleLiveState = uiState.vehicleLiveState,
+                                            onUpdateVehicleLiveLast5Chassis = viewModel::updateLiveLast5Chassis,
+                                            onUpdateVehicleLiveCaptchaInput = viewModel::updateLiveCaptchaInput,
+                                            onRefreshVehicleLiveCaptcha = { viewModel.refreshLiveVehicleCaptcha(true) },
+                                            onSubmitVehicleLiveLookup = viewModel::submitLiveVehicleLookup
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(

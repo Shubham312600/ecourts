@@ -266,7 +266,7 @@ fun InlineLegalDocumentPreviewCard(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1.25f)
-                        .height(38.dp)
+                        .heightIn(min = 38.dp)
                         .pressSpringScale(0.95f)
                         .testTag("inline_doc_edit_button")
                 ) {
@@ -280,7 +280,9 @@ fun InlineLegalDocumentPreviewCard(
                         text = "Preview & Edit",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -308,7 +310,7 @@ fun InlineLegalDocumentPreviewCard(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(0.9f)
-                        .height(38.dp)
+                        .heightIn(min = 38.dp)
                         .pressSpringScale(0.95f)
                         .testTag("inline_doc_download_docx_button")
                 ) {
@@ -327,7 +329,9 @@ fun InlineLegalDocumentPreviewCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (ecColors.isDark) CyanHighlight else RoyalBlue,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -356,7 +360,7 @@ fun InlineLegalDocumentPreviewCard(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(0.85f)
-                        .height(38.dp)
+                        .heightIn(min = 38.dp)
                         .pressSpringScale(0.95f)
                         .testTag("inline_doc_download_pdf_button")
                 ) {
@@ -375,7 +379,9 @@ fun InlineLegalDocumentPreviewCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (ecColors.isDark) Color(0xFFFF8A80) else CrimsonDocket,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -424,10 +430,10 @@ fun InlineLegalDocumentPreviewCard(
                                     )
                                     if (!opened) onNotify("No app found to open this file directly. Use Share instead.")
                                 },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.height(28.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 34.dp)
                             ) {
-                                Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                             TextButton(
                                 onClick = {
@@ -438,10 +444,10 @@ fun InlineLegalDocumentPreviewCard(
                                         exported.fileName
                                     )
                                 },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.height(28.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 34.dp)
                             ) {
-                                Text("Share", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text("Share", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -873,12 +879,12 @@ fun LegalDocumentStudioDialog(
                                         )
                                         if (!ok) onNotify("No viewer app installed for this file type. Tap Share to open or send.")
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.height(32.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
                                 ) {
                                     Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(3.dp))
-                                    Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                                 Button(
                                     onClick = {
@@ -889,13 +895,13 @@ fun LegalDocumentStudioDialog(
                                             exported.fileName
                                         )
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue, contentColor = PureWhite),
-                                    modifier = Modifier.height(32.dp)
+                                    modifier = Modifier.heightIn(min = 36.dp)
                                 ) {
                                     Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(3.dp))
-                                    Text("Share", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    Text("Share", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
