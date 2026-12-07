@@ -263,7 +263,7 @@ object AppLauncherManager {
             if (!seenPackages.add(pkg)) continue
 
             val label = runCatching {
-                info.loadLabel(pm)?.toString()?.trim().orEmpty()
+                info.loadLabel(pm).toString().trim()
             }.getOrDefault("").ifBlank { pkg }
 
             val iconBmp = runCatching {

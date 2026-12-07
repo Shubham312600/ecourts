@@ -1524,28 +1524,31 @@ private fun MyCasesListContent(
         }
     }
 
-    val grouped: Map<String, List<SavedCase>> = remember(filtered, groupBy) {
+    val grouped: Map<String, List<SavedCase>> = remember<Map<String, List<SavedCase>>>(filtered, groupBy) {
         when (groupBy) {
             MyCasesGroupBy.DATE_WISE -> {
-                val map = linkedMapOf<String, MutableList<SavedCase>>()
+                val map = linkedMapOf<String, List<SavedCase>>()
                 filtered.filter { it.nextHearingDate.isNullOrBlank() }.takeIf { it.isNotEmpty() }?.let {
-                    map["Undated Cases"] = it.toMutableList()
+                    map["Undated Cases"] = it
                 }
-                filtered.filter { !it.nextHearingDate.isNullOrBlank() }
-                    .groupBy { it.nextHearingDate!! }
+                filtered.mapNotNull { item ->
+                    val dateIso = item.nextHearingDate?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    dateIso to item
+                }
+                    .groupBy({ it.first }, { it.second })
                     .toSortedMap()
                     .forEach { (dateIso, list) ->
                         val label = runCatching {
                             LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE)
                                 .format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
                         }.getOrDefault(dateIso)
-                        map[label] = list.toMutableList()
+                        map[label] = list
                     }
-                map
+                map.toMap()
             }
 
             MyCasesGroupBy.DISTRICT_WISE -> {
-                filtered.groupBy { "${it.district}, ${it.state}" }.toSortedMap()
+                filtered.groupBy { "${it.district}, ${it.state}" }.toSortedMap().toMap()
             }
         }
     }

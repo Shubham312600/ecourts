@@ -389,8 +389,8 @@ fun AiAssistantScreen(
             isTtsReady = false
             isTtsSpeaking = false
             runCatching {
-                engineRef?.stop()
-                engineRef?.shutdown()
+                engineRef.stop()
+                engineRef.shutdown()
             }
             ttsEngine = null
         }

@@ -125,6 +125,20 @@ object DirectGeminiModelResolver {
         lastActiveModel = PRIMARY_MODEL
     }
 
+    fun clearCache(apiKey: String?) {
+        val trimmedKey = apiKey?.trim().orEmpty()
+        if (trimmedKey.isBlank()) {
+            clearCache()
+        } else {
+            cache.remove(trimmedKey.hashCode())
+        }
+    }
+
+    fun invalidateCachedModels(apiKey: String? = null) = clearCache(apiKey)
+
+    fun formatModelLabel(modelName: String?): String =
+        modelName?.let { normalizeModelName(it) }?.ifBlank { lastActiveModel } ?: lastActiveModel
+
     fun normalizeModelName(raw: String): String =
         raw.trim().removePrefix("models/").trim()
 
@@ -155,6 +169,33 @@ object DirectGeminiModelResolver {
             "invalid model" in lower ||
             "is not found for api version" in lower
     }
+
+    fun isModelNotFound(httpCode: Int, errorBody: String): Boolean =
+        isModelNotFoundError(httpCode, errorBody)
+
+    fun isModelNotFound(errorMessage: String?): Boolean =
+        isModelNotFoundError(errorMessage)
+
+    fun isTransientError(httpCode: Int, errorBody: String = ""): Boolean =
+        httpCode == 429 || httpCode == 500 || httpCode == 502 || httpCode == 503 || httpCode == 504 ||
+            isTransientError(errorBody)
+
+    fun isTransientError(errorMessage: String?): Boolean {
+        val lower = errorMessage.orEmpty().lowercase()
+        if (lower.isBlank()) return false
+        return Regex("""\b(?:429|500|502|503|504)\b""").containsMatchIn(lower) ||
+            "overloaded" in lower ||
+            "unavailable" in lower ||
+            "rate limit" in lower ||
+            "too many requests" in lower ||
+            "resource exhausted" in lower ||
+            "resource_exhausted" in lower ||
+            "deadline exceeded" in lower ||
+            "timed out" in lower
+    }
+
+    fun isTransientError(error: Throwable?): Boolean =
+        error is TimeoutCancellationException || isTransientError(error?.message)
 
     /**
      * Resolves an ordered list of working Gemini model names for [apiKey].
@@ -230,6 +271,20 @@ object DirectGeminiModelResolver {
         preferredModels = preferredModels,
         primaryTimeoutMs = perAttemptTimeoutMs,
         fallbackTimeoutMs = perAttemptTimeoutMs,
+        block = block
+    )
+
+    suspend fun <T> executeWithResilientFallback(
+        apiKey: String,
+        preferredModels: List<String>,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        block: suspend (modelName: String) -> T
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
+        apiKey = apiKey,
+        preferredModels = preferredModels,
+        primaryTimeoutMs = primaryTimeoutMs,
+        fallbackTimeoutMs = fallbackTimeoutMs,
         block = block
     )
 

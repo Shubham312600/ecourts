@@ -168,7 +168,9 @@ class CasesRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
+            val payload = buildMap<String, Any> {
+                rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
+            }
             docRef.set(payload).await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -276,7 +278,9 @@ class CasesRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
+                val payload = buildMap<String, Any> {
+                    rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
+                }
                 docRef.set(payload).await()
             }
             Result.success(Unit)
@@ -323,7 +327,9 @@ class CasesRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
+                val payload = buildMap<String, Any> {
+                    rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
+                }
                 docRef.set(payload).await()
             }
             Result.success(Unit)
@@ -480,13 +486,13 @@ class CasesRepository(
         reminder.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(1000)?.let { payload["notes"] = it }
         reminder.completedAtMillis?.let { payload["completedAtMillis"] = it }
         docRef.set(payload).await()
-        Unit
+        return@runCatching
     }
 
     suspend fun deleteReminderInCloud(userId: String, reminderId: String): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
         db.collection("users").document(uid).collection("reminders").document(reminderId).delete().await()
-        Unit
+        return@runCatching
     }
 
     suspend fun fetchChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> = runCatching {
@@ -524,13 +530,13 @@ class CasesRepository(
             "updatedAtMillis" to session.updatedAtMillis
         )
         docRef.set(payload).await()
-        Unit
+        return@runCatching
     }
 
     suspend fun deleteChatSessionInCloud(userId: String, sessionId: String): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
         db.collection("users").document(uid).collection("chatSessions").document(sessionId).delete().await()
-        Unit
+        return@runCatching
     }
 
     private fun serializeMessagesJson(messages: List<AiChatMessage>): String {

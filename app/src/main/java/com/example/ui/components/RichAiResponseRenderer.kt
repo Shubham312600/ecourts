@@ -871,18 +871,22 @@ private fun buildStyledInlineText(
                     append(text.substring(lastIndex, match.range.first))
                 }
             }
+            val boldGroup = match.groups[2]?.value
+            val codeGroup = match.groups[4]?.value
+            val italicGroup = match.groups[6]?.value
+            val citationGroup = match.groups[7]?.value
             when {
-                match.groups[2] != null -> {
+                boldGroup != null -> {
                     withStyle(
                         SpanStyle(
                             fontWeight = FontWeight.Bold,
                             color = boldColor
                         )
                     ) {
-                        append(match.groups[2]!!.value)
+                        append(boldGroup)
                     }
                 }
-                match.groups[4] != null -> {
+                codeGroup != null -> {
                     withStyle(
                         SpanStyle(
                             fontFamily = FontFamily.Monospace,
@@ -891,22 +895,21 @@ private fun buildStyledInlineText(
                             background = codeBg
                         )
                     ) {
-                        append(" ${match.groups[4]!!.value} ")
+                        append(" $codeGroup ")
                     }
                 }
-                match.groups[6] != null -> {
+                italicGroup != null -> {
                     withStyle(
                         SpanStyle(
                             fontStyle = FontStyle.Italic,
                             color = accentGold
                         )
                     ) {
-                        append(match.groups[6]!!.value)
+                        append(italicGroup)
                     }
                 }
-                match.groups[7] != null -> {
-                    val citation = match.groups[7]!!.value
-                    val isCnr = citation.length == 16 && citation.take(4).all { it.isLetter() }
+                citationGroup != null -> {
+                    val isCnr = citationGroup.length == 16 && citationGroup.take(4).all { it.isLetter() }
                     withStyle(
                         SpanStyle(
                             fontWeight = FontWeight.SemiBold,
@@ -915,7 +918,7 @@ private fun buildStyledInlineText(
                             background = if (isCnr) codeBg else Color.Transparent
                         )
                     ) {
-                        append(citation)
+                        append(citationGroup)
                     }
                 }
             }

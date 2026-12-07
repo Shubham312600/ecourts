@@ -38,6 +38,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
+        android:baselineAligned="false"
         android:orientation="horizontal">
 
         <LinearLayout
@@ -63,7 +64,7 @@
                 android:layout_height="wrap_content"
                 android:text="Today's Hearings"
                 android:textColor="#DCEBFF"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -89,7 +90,7 @@
                 android:layout_height="wrap_content"
                 android:text="Pending Alarms"
                 android:textColor="#DCEBFF"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -121,7 +122,7 @@
             android:maxLines="1"
             android:text="Tap to open eCourts AI"
             android:textColor="#B8D4F5"
-            android:textSize="10sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 
     <TextView

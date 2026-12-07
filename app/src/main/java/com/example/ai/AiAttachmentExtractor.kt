@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlin.math.max
@@ -151,7 +152,7 @@ object AiAttachmentExtractor {
     fun formatFileSize(bytes: Long): String = when {
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> "${(bytes / 1024.0).roundToInt()} KB"
-        else -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
     private fun decodeScaledBitmap(bytes: ByteArray, maxDim: Int): Bitmap? {

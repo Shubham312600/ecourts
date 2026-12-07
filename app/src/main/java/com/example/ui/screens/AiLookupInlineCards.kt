@@ -495,7 +495,7 @@ fun InlineAiCaseLookupCard(
                             CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION -> "FIR Number"
                             CaseSearchMode.ADVOCATE -> pending.advocateSearchBy.inputLabel
                             CaseSearchMode.CAVEAT -> "Caveator Name"
-                            else -> pending.mode.title
+                            CaseSearchMode.ACT, CaseSearchMode.CASE_TYPE -> pending.mode.title
                         }
                         val primaryKeyboardType = when (pending.mode) {
                             CaseSearchMode.CASE_NUMBER,

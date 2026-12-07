@@ -787,32 +787,20 @@ class AiCourtController(
                 .put("parts", JSONArray().put(JSONObject().put("text", fullPrompt)))
         )
 
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = legalDrafterSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (shouldAbortDirectGeminiFallback(e.message)) {
-                throw e
-            }
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = legalDrafterSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return DirectGeminiModelResolver.executeWithResilientFallback(
+            apiKey = apiKey,
+            preferredModels = listOf(DIRECT_PRIMARY_MODEL, DIRECT_FALLBACK_MODEL) + DirectGeminiModelResolver.DEFAULT_MODELS,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+        ) { modelName ->
+            callDirectGeminiApi(
+                apiKey = apiKey,
+                modelName = modelName,
+                systemInstructionText = legalDrafterSystemPromptText,
+                contentsArray = contentsArray,
+                jsonResponseSchema = null
+            )
+        }.second
     }
 
     /**
@@ -902,33 +890,20 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", parts)
         )
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS + 10_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = orderExplainerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (shouldAbortDirectGeminiFallback(e.message)) {
-                throw e
-            }
-            Log.w(TAG, "Direct order explainer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
-            withTimeout(FALLBACK_TIMEOUT_MS + 10_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = orderExplainerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return DirectGeminiModelResolver.executeWithResilientFallback(
+            apiKey = apiKey,
+            preferredModels = listOf(DIRECT_PRIMARY_MODEL, DIRECT_FALLBACK_MODEL) + DirectGeminiModelResolver.DEFAULT_MODELS,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS + 10_000L,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS + 10_000L
+        ) { modelName ->
+            callDirectGeminiApi(
+                apiKey = apiKey,
+                modelName = modelName,
+                systemInstructionText = orderExplainerSystemPromptText,
+                contentsArray = contentsArray,
+                jsonResponseSchema = null
+            )
+        }.second
     }
 
     /**
@@ -1034,33 +1009,20 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", parts)
         )
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS + 12_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = documentAnalyzerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (shouldAbortDirectGeminiFallback(e.message)) {
-                throw e
-            }
-            Log.w(TAG, "Direct document analyzer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
-            withTimeout(FALLBACK_TIMEOUT_MS + 12_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = documentAnalyzerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return DirectGeminiModelResolver.executeWithResilientFallback(
+            apiKey = apiKey,
+            preferredModels = listOf(DIRECT_PRIMARY_MODEL, DIRECT_FALLBACK_MODEL) + DirectGeminiModelResolver.DEFAULT_MODELS,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS + 12_000L,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS + 12_000L
+        ) { modelName ->
+            callDirectGeminiApi(
+                apiKey = apiKey,
+                modelName = modelName,
+                systemInstructionText = documentAnalyzerSystemPromptText,
+                contentsArray = contentsArray,
+                jsonResponseSchema = null
+            )
+        }.second
     }
 
     /**
@@ -1070,18 +1032,25 @@ class AiCourtController(
     suspend fun testConnection(): Result<String> = runCatching {
         val personalKey = personalApiKeyProvider()?.trim().orEmpty()
         if (personalKey.isNotBlank()) {
-            val reply = callDirectGeminiApi(
+            val (usedModel, reply) = DirectGeminiModelResolver.executeWithResilientFallback(
                 apiKey = personalKey,
-                modelName = DIRECT_PRIMARY_MODEL,
-                systemInstructionText = "Reply briefly with OK.",
-                contentsArray = JSONArray().put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", "Connection check. Reply OK.")))
-                ),
-                jsonResponseSchema = null
-            )
-            "Connected via Personal Gemini API Key ($DIRECT_PRIMARY_MODEL): ${reply.take(60)}"
+                preferredModels = listOf(DIRECT_PRIMARY_MODEL, DIRECT_FALLBACK_MODEL) + DirectGeminiModelResolver.DEFAULT_MODELS,
+                primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+            ) { modelName ->
+                callDirectGeminiApi(
+                    apiKey = personalKey,
+                    modelName = modelName,
+                    systemInstructionText = "Reply briefly with OK.",
+                    contentsArray = JSONArray().put(
+                        JSONObject()
+                            .put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", "Connection check. Reply OK.")))
+                    ),
+                    jsonResponseSchema = null
+                )
+            }
+            "Connected via Personal Gemini API Key ($usedModel): ${reply.take(60)}"
         } else {
             val response = withTimeout(PRIMARY_TIMEOUT_MS) {
                 primarySummarizerModel.generateContent("Reply with OK.")
@@ -1115,33 +1084,20 @@ class AiCourtController(
         )
 
         val schemaJson = buildDirectCommandPlanSchemaJson()
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = plannerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = schemaJson
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (shouldAbortDirectGeminiFallback(e.message)) {
-                throw e
-            }
-            Log.w(TAG, "Direct primary model failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = plannerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = schemaJson
-                )
-            }
-        }
+        return DirectGeminiModelResolver.executeWithResilientFallback(
+            apiKey = apiKey,
+            preferredModels = listOf(DIRECT_PRIMARY_MODEL, DIRECT_FALLBACK_MODEL) + DirectGeminiModelResolver.DEFAULT_MODELS,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+        ) { modelName ->
+            callDirectGeminiApi(
+                apiKey = apiKey,
+                modelName = modelName,
+                systemInstructionText = plannerSystemPromptText,
+                contentsArray = contentsArray,
+                jsonResponseSchema = schemaJson
+            )
+        }.second
     }
 
     private suspend fun summarizeWithPersonalApiKey(apiKey: String, prompt: String): String {
@@ -1150,32 +1106,20 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
         )
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = summarizerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (shouldAbortDirectGeminiFallback(e.message)) {
-                throw e
-            }
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = summarizerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return DirectGeminiModelResolver.executeWithResilientFallback(
+            apiKey = apiKey,
+            preferredModels = listOf(DIRECT_PRIMARY_MODEL, DIRECT_FALLBACK_MODEL) + DirectGeminiModelResolver.DEFAULT_MODELS,
+            primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_TIMEOUT_MS
+        ) { modelName ->
+            callDirectGeminiApi(
+                apiKey = apiKey,
+                modelName = modelName,
+                systemInstructionText = summarizerSystemPromptText,
+                contentsArray = contentsArray,
+                jsonResponseSchema = null
+            )
+        }.second
     }
 
     private suspend fun callDirectGeminiApi(

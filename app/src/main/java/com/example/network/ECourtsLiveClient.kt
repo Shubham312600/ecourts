@@ -1890,6 +1890,7 @@ class ECourtsLiveClient(
 
             val rawStatus = json.opt("status")
             val isFailureStatus = when (rawStatus) {
+                null -> false
                 is Number -> rawStatus.toInt() == 0
                 is Boolean -> !rawStatus
                 is String -> rawStatus.trim().equals("0", true) || rawStatus.trim().equals("false", true)

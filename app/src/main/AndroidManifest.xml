@@ -100,7 +100,7 @@
         <receiver
             android:name=".widget.TodayDocketWidgetProvider"
             android:exported="true"
-            android:label="eCourts AI • Today\'s Docket">
+            android:label="eCourts AI • Today's Docket">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

@@ -6000,7 +6000,7 @@ class ECourtsViewModel(
                         "\\b(google\\s+drive|to\\s+drive|in\\s+drive|into\\s+drive|save\\s+to\\s+drive|upload\\s+to\\s+drive)\\b",
                         RegexOption.IGNORE_CASE
                     ).containsMatchIn(prompt)
-                    if (wantsDriveSave && context != null) {
+                    if (wantsDriveSave) {
                         val activeRecord = _uiState.value.activeCaseHistory
                             ?: lastActiveCaseKey?.let { findCachedHistory(it) }
                         val targetFolder = activeRecord?.let { resolveCleanCaseTitle(it) }
@@ -6085,7 +6085,7 @@ class ECourtsViewModel(
                         prompt.contains("check", ignoreCase = true)
                     )
 
-                if (wantsCnrLookup && cnrInPrompt != null) {
+                if (wantsCnrLookup) {
                     val directCall = AiToolCall(
                         functionName = "lookupCaseAndOrderInChat",
                         searchMode = CaseSearchMode.CNR_NUMBER.name,
@@ -6132,7 +6132,7 @@ class ECourtsViewModel(
                         prompt.contains("get", ignoreCase = true) ||
                         prompt.contains("show", ignoreCase = true))
 
-                if (isBareOrLookupCaseNumber && compositeDirectMatch != null) {
+                if (isBareOrLookupCaseNumber) {
                     val directCaseCall = AiToolCall(
                         functionName = "lookupCaseAndOrderInChat",
                         searchMode = CaseSearchMode.CASE_NUMBER.name,

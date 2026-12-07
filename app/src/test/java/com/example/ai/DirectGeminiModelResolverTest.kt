@@ -148,6 +148,13 @@ class DirectGeminiModelResolverTest {
         assertEquals("f", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", 5_000L, 6_000L) { "f" }.second)
         assertEquals("g", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", listOf("gemini-2.5-flash")) { "g" }.second)
         assertEquals("h", DirectGeminiModelResolver.executeWithResilientFallback(listOf("gemini-2.5-flash")) { "h" }.second)
+        assertEquals("i", DirectGeminiModelResolver.executeWithResilientFallback("", listOf("gemini-2.5-flash"), 5_000L, 6_000L) { "i" }.second)
+        assertTrue(DirectGeminiModelResolver.isModelNotFound(404, ""))
+        assertTrue(DirectGeminiModelResolver.isTransientError(503))
+        assertTrue(DirectGeminiModelResolver.isTransientError("HTTP 429 Too Many Requests"))
+        assertEquals("gemini-2.5-flash", DirectGeminiModelResolver.formatModelLabel("models/gemini-2.5-flash"))
+        DirectGeminiModelResolver.clearCache("fake-key")
+        DirectGeminiModelResolver.invalidateCachedModels()
         DirectGeminiModelResolver.clearCache()
     }
 }

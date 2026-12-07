@@ -50,13 +50,13 @@ class MlKitOcrProcessor : OcrProcessor {
         val mappedBlocks = visionText.textBlocks.map { block ->
             val mappedLines = block.lines.map { line ->
                 val lineConf = line.confidence
-                if (lineConf != null && lineConf in 0f..1f) {
+                if (lineConf in 0f..1f) {
                     confidenceSamples.add(lineConf)
                 }
                 val mappedElements = if (includeElementDetails) {
                     line.elements.map { el ->
                         val elConf = el.confidence
-                        if (elConf != null && elConf in 0f..1f) {
+                        if (elConf in 0f..1f) {
                             confidenceSamples.add(elConf)
                         }
                         OcrElement(
