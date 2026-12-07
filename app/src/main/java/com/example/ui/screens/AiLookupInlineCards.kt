@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.AiCaseSearchResultsCard
 import com.example.data.AiLookupStep
 import com.example.data.AiPendingCaseLookup
@@ -754,14 +755,25 @@ fun InlineAiCaseLookupCard(
                         emptyMessage = "Tap refresh to load CAPTCHA",
                         onRefreshCaptcha = onRefreshCaptcha,
                         refreshEnabled = !isLoadingCaptcha && !pending.isSubmitting && !isSyncingOrRecovering,
-                        boxHeight = 64.dp,
+                        boxHeight = 74.dp,
                         testTagPrefix = "ai_lookup_captcha"
                     )
 
                     OutlinedTextField(
                         value = captchaInput,
                         onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
-                        placeholder = { Text("Type CAPTCHA characters shown above") },
+                        placeholder = {
+                            Text(
+                                text = "Type CAPTCHA shown above",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.5.sp
+                        ),
                         singleLine = true,
                         enabled = !pending.isSubmitting && !isSyncingOrRecovering,
                         trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {

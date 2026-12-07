@@ -5730,7 +5730,8 @@ class ECourtsViewModel(
                         "\\b(google\\s+drive|to\\s+drive|in\\s+drive|into\\s+drive|save\\s+to\\s+drive|upload\\s+to\\s+drive)\\b",
                         RegexOption.IGNORE_CASE
                     ).containsMatchIn(prompt)
-                    if (wantsDriveSave && context != null) {
+                    if (wantsDriveSave) {
+                        val safeDriveContext = context ?: return@launch
                         val activeRecord = _uiState.value.activeCaseHistory
                             ?: lastActiveCaseKey?.let { findCachedHistory(it) }
                         val targetFolder = activeRecord?.let { resolveCleanCaseTitle(it) }
@@ -5756,7 +5757,7 @@ class ECourtsViewModel(
                             )
                         )
                         runWithDriveToken(
-                            context = context,
+                            context = safeDriveContext,
                             actionLabel = "Save uploaded files to Google Drive",
                             onError = { err, is403 ->
                                 handleDriveArchiveFailure(
@@ -5815,11 +5816,12 @@ class ECourtsViewModel(
                         prompt.contains("check", ignoreCase = true)
                     )
 
-                if (wantsCnrLookup && cnrInPrompt != null) {
+                if (wantsCnrLookup) {
+                    val safeCnr = cnrInPrompt ?: return@launch
                     val directCall = AiToolCall(
                         functionName = "lookupCaseAndOrderInChat",
                         searchMode = CaseSearchMode.CNR_NUMBER.name,
-                        cnrNumber = cnrInPrompt,
+                        cnrNumber = safeCnr,
                         query = prompt,
                         wantsOrder = true,
                         courtTier = if (prompt.contains("high court", ignoreCase = true)) {
@@ -5862,13 +5864,14 @@ class ECourtsViewModel(
                         prompt.contains("get", ignoreCase = true) ||
                         prompt.contains("show", ignoreCase = true))
 
-                if (isBareOrLookupCaseNumber && compositeDirectMatch != null) {
+                if (isBareOrLookupCaseNumber) {
+                    val safeComposite = compositeDirectMatch ?: return@launch
                     val directCaseCall = AiToolCall(
                         functionName = "lookupCaseAndOrderInChat",
                         searchMode = CaseSearchMode.CASE_NUMBER.name,
-                        caseType = compositeDirectMatch.groupValues[1].uppercase(),
-                        caseNumber = compositeDirectMatch.groupValues[2],
-                        year = compositeDirectMatch.groupValues[3],
+                        caseType = safeComposite.groupValues[1].uppercase(),
+                        caseNumber = safeComposite.groupValues[2],
+                        year = safeComposite.groupValues[3],
                         query = prompt,
                         wantsOrder = true,
                         courtTier = if (prompt.contains("high court", ignoreCase = true)) {
@@ -8112,6 +8115,12 @@ class ECourtsViewModel(
                             val parsedChallan = ChallanStatus.entries.firstOrNull {
                                 it.name.equals(call.challanStatus, ignoreCase = true)
                             } ?: existing?.challanStatus ?: ChallanStatus.UNCHECKED
+                            val normalizedInsExpiry = call.insuranceExpiryDate?.trim()?.takeIf { it.isNotBlank() }
+                                ?.let { parseFlexibleIsoDate(it) }
+                                ?: existing?.insuranceExpiryDate
+                            val normalizedPuccExpiry = call.puccValidUpto?.trim()?.takeIf { it.isNotBlank() }
+                                ?.let { parseFlexibleIsoDate(it) }
+                                ?: existing?.puccValidUpto
                             val updatedVehicle = (existing ?: GarageVehicle(
                                 userId = currentUserId,
                                 registrationNumber = cleanPlate,
@@ -8120,11 +8129,13 @@ class ECourtsViewModel(
                             )).copy(
                                 registrationNumber = cleanPlate,
                                 vehicleType = parsedType,
-                                brandModel = call.brandModel?.trim()?.takeIf { it.isNotBlank() } ?: existing?.brandModel.orEmpty(),
+                                brandModel = call.brandModel?.trim()?.takeIf { it.isNotBlank() }
+                                    ?: existing?.brandModel?.takeIf { it.isNotBlank() }
+                                    ?: decoded.formattedPlate,
                                 rtoCode = decoded.rtoCode,
                                 rtoOfficeName = decoded.rtoOfficeName,
-                                insuranceExpiryDate = call.insuranceExpiryDate?.trim()?.takeIf { it.isNotBlank() } ?: existing?.insuranceExpiryDate,
-                                puccValidUpto = call.puccValidUpto?.trim()?.takeIf { it.isNotBlank() } ?: existing?.puccValidUpto,
+                                insuranceExpiryDate = normalizedInsExpiry,
+                                puccValidUpto = normalizedPuccExpiry,
                                 challanStatus = parsedChallan,
                                 notes = call.notes?.trim()?.takeIf { it.isNotBlank() } ?: existing?.notes
                             )
@@ -10395,6 +10406,9 @@ class ECourtsViewModel(
             id = existingByPlate?.id ?: vehicle.id.ifBlank { UUID.randomUUID().toString() },
             userId = currentUserId,
             registrationNumber = cleanPlate,
+            brandModel = vehicle.brandModel.trim()
+                .ifBlank { existingByPlate?.brandModel?.trim().orEmpty() }
+                .ifBlank { decoded.formattedPlate },
             rtoCode = vehicle.rtoCode?.takeIf { it.isNotBlank() } ?: decoded.rtoCode,
             rtoOfficeName = vehicle.rtoOfficeName?.takeIf { it.isNotBlank() } ?: decoded.rtoOfficeName,
             createdAtMillis = existingByPlate?.createdAtMillis ?: vehicle.createdAtMillis,

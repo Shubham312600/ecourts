@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -146,6 +147,16 @@ fun VehicleInfoHubScreen(
     var showAddEditDialog by remember { mutableStateOf(false) }
     var editingVehicle by remember { mutableStateOf<GarageVehicle?>(null) }
     var prefillPlateForAdd by remember { mutableStateOf("") }
+
+    BackHandler {
+        when {
+            showAddEditDialog -> showAddEditDialog = false
+            lookupPlateResult != null -> lookupPlateResult = null
+            activeToolModal != null -> onOpenToolModal(null)
+            activeTab != VehicleTab.HOME -> onSelectTab(VehicleTab.HOME)
+            else -> onSwitchToECourts()
+        }
+    }
 
     Column(
         modifier = Modifier

@@ -116,6 +116,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -783,8 +784,9 @@ fun VehicleInfoBottomBar(
                         Text(
                             text = if (tab == VehicleTab.MY_GARAGE) "Garage" else tab.label,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = tint
                         )
@@ -802,11 +804,11 @@ fun VehicleInfoBottomBar(
             // Compact Dual-Domain AI button
             Box(
                 modifier = Modifier
-                    .padding(start = 4.dp, end = 3.dp, top = 8.dp, bottom = 8.dp)
+                    .padding(start = 3.dp, end = 3.dp, top = 8.dp, bottom = 8.dp)
                     .height(52.dp)
-                    .width(44.dp)
+                    .width(40.dp)
                     .pressSpringScale(0.92f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(13.dp))
                     .background(ecColors.bottomBarActivePill)
                     .clickable(onClick = onOpenDualAiChat)
                     .testTag("vehicle_nav_open_ai"),
@@ -817,11 +819,13 @@ fun VehicleInfoBottomBar(
                         imageVector = Icons.Filled.AutoAwesome,
                         contentDescription = "Open AI Chat",
                         tint = if (ecColors.isDark) CyanHighlight else RoyalBlue,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "AI",
-                        fontSize = 10.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (ecColors.isDark) CyanHighlight else RoyalBlue
                     )
@@ -831,11 +835,11 @@ fun VehicleInfoBottomBar(
             // One-tap return toggle to eCourts workspace
             Box(
                 modifier = Modifier
-                    .padding(end = 5.dp, top = 8.dp, bottom = 8.dp)
+                    .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
                     .height(52.dp)
-                    .width(56.dp)
+                    .width(52.dp)
                     .pressSpringScale(0.92f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(13.dp))
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(DeepJudicialNavy, RoyalBlue)
@@ -850,13 +854,14 @@ fun VehicleInfoBottomBar(
                         imageVector = Icons.Filled.Balance,
                         contentDescription = "Switch to eCourts",
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "eCourts",
                         maxLines = 1,
-                        fontSize = 10.sp,
+                        softWrap = false,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White
                     )
@@ -1637,14 +1642,25 @@ fun LiveCaptchaCard(
                 emptyMessage = "Tap refresh to load CAPTCHA",
                 onRefreshCaptcha = onRefreshCaptcha,
                 refreshEnabled = !isLoadingCaptcha,
-                boxHeight = 64.dp,
+                boxHeight = 76.dp,
                 testTagPrefix = testTagPrefix
             )
 
             OutlinedTextField(
                 value = captchaInput,
                 onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
-                placeholder = { Text("Enter the CAPTCHA characters shown above") },
+                placeholder = {
+                    Text(
+                        text = "Type CAPTCHA shown above",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                textStyle = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.5.sp
+                ),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Edit,
@@ -1653,6 +1669,22 @@ fun LiveCaptchaCard(
                         modifier = Modifier.size(18.dp)
                     )
                 },
+                trailingIcon = if (captchaInput.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { onCaptchaInputChange("") },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("${testTagPrefix}_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear CAPTCHA",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else null,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,

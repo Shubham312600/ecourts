@@ -673,8 +673,15 @@ class CasesRepository(
             vehicle.fastagBalanceNote?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { payload["fastagBalanceNote"] = it }
             vehicle.odometerKm?.coerceIn(0, 9_999_999)?.let { payload["odometerKm"] = it }
             vehicle.notes?.trim()?.takeIf { it.isNotBlank() }?.take(2000)?.let { payload["notes"] = it }
-            val docsJson = serializeVehicleDocuments(vehicle.documentEntries)
-            if (docsJson.isNotBlank()) payload["documentEntriesJson"] = docsJson
+            var docsToSerialize = vehicle.documentEntries
+            var docsJson = serializeVehicleDocuments(docsToSerialize)
+            while (docsJson.length > 15_800 && docsToSerialize.size > 1) {
+                docsToSerialize = docsToSerialize.dropLast(1)
+                docsJson = serializeVehicleDocuments(docsToSerialize)
+            }
+            if (docsJson.isNotBlank() && docsJson.length <= 16_000) {
+                payload["documentEntriesJson"] = docsJson
+            }
 
             db.collection("users").document(uid).collection("vehicles").document(cleanId)
                 .set(payload)
@@ -689,10 +696,12 @@ class CasesRepository(
     }
 
     suspend fun deleteGarageVehicleInCloud(userId: String, vehicleId: String): Result<Unit> {
-        val docPath = "users/$userId/vehicles/$vehicleId"
+        val cleanId = vehicleId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(64)
+        if (cleanId.isBlank()) return Result.success(Unit)
+        val docPath = "users/$userId/vehicles/$cleanId"
         return try {
             val uid = requireUserId(userId)
-            db.collection("users").document(uid).collection("vehicles").document(vehicleId)
+            db.collection("users").document(uid).collection("vehicles").document(cleanId)
                 .delete()
                 .await()
             Result.success(Unit)

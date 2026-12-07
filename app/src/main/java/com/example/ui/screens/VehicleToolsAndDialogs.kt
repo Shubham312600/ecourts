@@ -121,7 +121,7 @@ fun copyPlateToClipboard(context: Context, plate: String): Boolean {
 }
 
 fun formatInr(amount: Int): String {
-    val formatter = NumberFormat.getNumberInstance(Locale("en", "IN"))
+    val formatter = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"))
     return "₹${formatter.format(amount)}"
 }
 
@@ -581,9 +581,9 @@ fun AddEditVehicleDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    if (!errorMsg.isNullOrBlank()) {
+                    errorMsg?.takeIf { it.isNotBlank() }?.let { msg ->
                         Text(
-                            text = errorMsg!!,
+                            text = msg,
                             color = VehicleDangerRed,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold
