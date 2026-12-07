@@ -829,7 +829,10 @@ class ECourtsLiveClient(
                 )
                 val raw = submitHighCourtPayload(
                     params = params,
-                    preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
+                    preferWebView = shouldUseWebViewForCaptchaSubmit(
+                        lastCaptchaFromWebView = session.lastCaptchaFromWebView,
+                        hasWebViewBridge = webViewBridge != null
+                    ),
                     requireLiveSession = session.lastCaptchaFromWebView
                 )
                 val html = unwrapAjaxResponseOrThrow(raw, "case_data", "con", "data_list", "html")
@@ -1108,7 +1111,10 @@ class ECourtsLiveClient(
                     submitDistrictPayload(
                         endpoint = endpoint,
                         params = payload,
-                        preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
+                        preferWebView = shouldUseWebViewForCaptchaSubmit(
+                            lastCaptchaFromWebView = session.lastCaptchaFromWebView,
+                            hasWebViewBridge = webViewBridge != null
+                        ),
                         route = targetRoute,
                         requireLiveSession = session.lastCaptchaFromWebView
                     )
@@ -1197,7 +1203,10 @@ class ECourtsLiveClient(
                 }
                 val raw = submitHighCourtPayload(
                     params = hcParams,
-                    preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
+                    preferWebView = shouldUseWebViewForCaptchaSubmit(
+                        lastCaptchaFromWebView = session.lastCaptchaFromWebView,
+                        hasWebViewBridge = webViewBridge != null
+                    ),
                     requireLiveSession = session.lastCaptchaFromWebView
                 )
                 val html = unwrapAjaxResponseOrThrow(raw, "case_data", "con", "data_list", "html")
@@ -1935,6 +1944,11 @@ class ECourtsLiveClient(
             checkPlainTextPortalError(dataHtml)
             return dataHtml to freshToken
         }
+
+        internal fun shouldUseWebViewForCaptchaSubmit(
+            lastCaptchaFromWebView: Boolean,
+            hasWebViewBridge: Boolean
+        ): Boolean = lastCaptchaFromWebView && hasWebViewBridge
 
         internal fun sanitizeCaptchaInput(raw: String): String =
             raw.replace(Regex("\\s+"), "")

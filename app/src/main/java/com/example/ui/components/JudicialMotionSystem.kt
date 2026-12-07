@@ -259,12 +259,13 @@ fun Modifier.animatedJudicialBorderGlow(
 
     this.drawWithContent {
         drawContent()
+        if (size.width <= 2f || size.height <= 2f) return@drawWithContent
         val strokePx = strokeWidth.toPx()
         val halfStroke = strokePx / 2f
         val radiusPx = (cornerRadius.toPx() - halfStroke).coerceAtLeast(0f)
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
-        val span = maxOf(size.width, size.height) * 0.65f
+        val span = (maxOf(size.width, size.height) * 0.65f).coerceAtLeast(1f)
         val dx = cos(phaseRad) * span
         val dy = sin(phaseRad) * span
         val colors = listOf(
@@ -378,12 +379,14 @@ fun JudicialAiThinkingVisualizer(
             Canvas(modifier = Modifier.size(44.dp)) {
                 val w = size.width
                 val h = size.height
+                if (w <= 2f || h <= 2f) return@Canvas
                 val cx = w * 0.5f
                 val cy = h * 0.5f
                 val rx = w * 0.44f
                 val ry = h * 0.22f
 
                 // Outer ambient halo
+                val outerHaloR = (w * 0.50f * corePulse).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -392,9 +395,9 @@ fun JudicialAiThinkingVisualizer(
                             Color.Transparent
                         ),
                         center = Offset(cx, cy),
-                        radius = w * 0.50f * corePulse
+                        radius = outerHaloR
                     ),
-                    radius = w * 0.50f * corePulse,
+                    radius = outerHaloR,
                     center = Offset(cx, cy)
                 )
 
@@ -437,13 +440,14 @@ fun JudicialAiThinkingVisualizer(
                 }
 
                 // Pulsing Judicial Core
+                val coreGradientR = (7.5.dp.toPx() * corePulse).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(PureWhite, CyanHighlight, RoyalBlue),
                         center = Offset(cx, cy),
-                        radius = 7.5.dp.toPx() * corePulse
+                        radius = coreGradientR
                     ),
-                    radius = 6.5.dp.toPx() * corePulse,
+                    radius = (6.5.dp.toPx() * corePulse).coerceAtLeast(1f),
                     center = Offset(cx, cy)
                 )
             }
@@ -513,6 +517,7 @@ fun JudicialAiThinkingVisualizer(
                 .height(18.dp)
         ) {
             val w = size.width
+            if (w <= 2f || size.height <= 1f) return@Canvas
             val midY = size.height * 0.5f
             val wave1 = Path()
             val wave2 = Path()
@@ -631,9 +636,10 @@ fun AnimatedAiRespondingHeader(
                     .clip(RoundedCornerShape(2.dp))
             ) {
                 val w = size.width
+                if (w <= 2f || size.height <= 0.5f) return@Canvas
                 val trackColor = if (ecColors.isDark) Color(0xFF1A3363) else Color(0xFFDCEBFF)
                 drawRect(color = trackColor)
-                val barW = w * 0.42f
+                val barW = (w * 0.42f).coerceAtLeast(1f)
                 val left = (w + barW) * sweep - barW
                 drawRect(
                     brush = Brush.horizontalGradient(
@@ -678,6 +684,7 @@ fun AnimatedNeuralSendLoader(
     )
 
     Canvas(modifier = modifier.size(size)) {
+        if (this.size.width <= 2f || this.size.height <= 2f) return@Canvas
         val strokeOuter = 2.2.dp.toPx()
         val strokeInner = 1.8.dp.toPx()
         drawArc(
@@ -688,13 +695,15 @@ fun AnimatedNeuralSendLoader(
             style = Stroke(width = strokeOuter, cap = StrokeCap.Round)
         )
         val inset = 4.5.dp.toPx()
+        val innerW = (this.size.width - inset * 2f).coerceAtLeast(1f)
+        val innerH = (this.size.height - inset * 2f).coerceAtLeast(1f)
         drawArc(
             color = GoldAccentRich,
             startAngle = angle2,
             sweepAngle = 150f,
             useCenter = false,
             topLeft = Offset(inset, inset),
-            size = Size(this.size.width - inset * 2f, this.size.height - inset * 2f),
+            size = Size(innerW, innerH),
             style = Stroke(width = strokeInner, cap = StrokeCap.Round)
         )
         drawCircle(

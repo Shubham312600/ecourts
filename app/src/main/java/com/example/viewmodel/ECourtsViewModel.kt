@@ -4158,11 +4158,11 @@ class ECourtsViewModel(
             Regex("(?:order\\s*#?\\s*|#)(\\d+)", RegexOption.IGNORE_CASE)
                 .find(hint)?.groupValues?.getOrNull(1)?.toIntOrNull()
         }
-        val targetOrder = if (requestedNum != null) {
-            orders.firstOrNull { it.orderNumber == requestedNum } ?: orders.maxByOrNull { it.orderNumber }!!
+        val targetOrder = (if (requestedNum != null) {
+            orders.firstOrNull { it.orderNumber == requestedNum } ?: orders.maxByOrNull { it.orderNumber }
         } else {
-            orders.maxByOrNull { it.orderNumber } ?: orders.last()
-        }
+            orders.maxByOrNull { it.orderNumber } ?: orders.lastOrNull()
+        }) ?: return
 
         downloadAndExplainOrderInChat(
             context = context,

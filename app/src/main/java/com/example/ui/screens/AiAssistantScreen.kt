@@ -1859,9 +1859,14 @@ private fun ChatBubbleItem(
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         // Flowing blue bottom wave accent inside Welcome card
-                        Canvas(modifier = Modifier.matchParentSize()) {
+                        Canvas(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clipToBounds()
+                        ) {
                             val w = size.width
                             val h = size.height
+                            if (w <= 2f || h <= 2f) return@Canvas
                             val lightWave = Path().apply {
                                 moveTo(0f, h * 0.72f)
                                 cubicTo(w * 0.28f, h * 0.96f, w * 0.72f, h * 0.92f, w, h * 0.68f)

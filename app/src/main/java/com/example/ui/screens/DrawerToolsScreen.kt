@@ -90,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -187,16 +188,22 @@ fun ECourtsDrawerSheet(
                         )
                     )
             ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
+                Canvas(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clipToBounds()
+                ) {
                     val w = size.width
                     val h = size.height
+                    if (w <= 2f || h <= 2f) return@Canvas
+                    val glowRadius = (w * 0.48f).coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(ElectricBlue.copy(alpha = 0.34f), Color.Transparent),
                             center = Offset(w * 0.78f, h * 0.56f),
-                            radius = w * 0.48f
+                            radius = glowRadius
                         ),
-                        radius = w * 0.48f,
+                        radius = glowRadius,
                         center = Offset(w * 0.78f, h * 0.56f)
                     )
                     drawCourtDomeArchitecture(
@@ -361,9 +368,14 @@ fun ECourtsDrawerSheet(
                     .fillMaxWidth()
                     .height(104.dp)
             ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
+                Canvas(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clipToBounds()
+                ) {
                     val w = size.width
                     val h = size.height
+                    if (w <= 2f || h <= 2f) return@Canvas
                     // Colonnade dome silhouette above wave
                     drawCourtDomeArchitecture(
                         originX = w * 0.14f,

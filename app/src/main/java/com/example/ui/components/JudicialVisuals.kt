@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -99,6 +100,7 @@ fun JudicialGoldenCrest(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
+        if (w <= 1f || h <= 1f) return@Canvas
         val cx = w * 0.5f
 
         val goldVertical = Brush.verticalGradient(
@@ -109,13 +111,14 @@ fun JudicialGoldenCrest(
         )
 
         // Breathing golden halo glow behind crest
+        val haloRadius = (w * 0.56f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(GoldAccentRich.copy(alpha = glowAlpha), Color.Transparent),
                 center = Offset(cx, h * 0.44f),
-                radius = w * 0.56f
+                radius = haloRadius
             ),
-            radius = w * 0.56f,
+            radius = haloRadius,
             center = Offset(cx, h * 0.44f)
         )
 
@@ -437,9 +440,14 @@ fun JudicialWatermarkBackdrop(
         label = "bottom_wave_drift"
     )
 
-    Canvas(modifier = modifier.fillMaxSize()) {
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+    ) {
         val w = size.width
         val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
 
         if (showChakra) {
             val chakraRadius = (w * 0.25f).coerceAtMost(h * 0.24f)
@@ -912,10 +920,15 @@ fun JudicialGradientButton(
         contentAlignment = Alignment.Center
     ) {
         if (enabled && !isLoading) {
-            Canvas(modifier = Modifier.matchParentSize()) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clipToBounds()
+            ) {
                 val w = size.width
                 val h = size.height
-                val bandW = w * 0.26f
+                if (w <= 2f || h <= 2f) return@Canvas
+                val bandW = (w * 0.26f).coerceAtLeast(1f)
                 val left = w * sheenOffset - bandW
                 drawRect(
                     brush = Brush.linearGradient(
@@ -1025,9 +1038,14 @@ fun JudicialSubScreenWaveHeader(
             .height(64.dp)
     ) {
         // Soft curved sky-blue wave background
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+        ) {
             val w = size.width
             val h = size.height
+            if (w <= 2f || h <= 2f) return@Canvas
             val wavePath = Path().apply {
                 moveTo(0f, 0f)
                 lineTo(w, 0f)

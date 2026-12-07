@@ -417,8 +417,9 @@ class ExtensionWorkflowEngine(
                                         activeImageHandle ?: host.resolveAuthorizedImage(sourceArg)
                                     } ?: throw IllegalStateException("No authorized image found for local OCR ($sourceArg).")
                                     ImageProcessingEngine.validateAuthorizedSource(handle.sourceId)
-                                    val bmpToUse = if (sourceArg.equals("PREPROCESSED", ignoreCase = true) && preprocessedBitmap != null) {
-                                        preprocessedBitmap!!
+                                    val cachedPreprocessed = preprocessedBitmap
+                                    val bmpToUse = if (sourceArg.equals("PREPROCESSED", ignoreCase = true) && cachedPreprocessed != null) {
+                                        cachedPreprocessed
                                     } else {
                                         handle.bitmap
                                     }
@@ -776,32 +777,32 @@ class ExtensionWorkflowEngine(
         } catch (ce: CancellationException) {
             wasCancelled = true
             allOk = false
-            topLevelError = ce.message ?: "Workflow cancelled"
-            outcomes.add(topLevelError!!)
+            val cancelMsg = ce.message ?: "Workflow cancelled"
+            topLevelError = cancelMsg
+            outcomes.add(cancelMsg)
             stepRecords.add(
                 ActionStepExecutionRecord(
                     stepIndex = stepRecords.size + 1,
                     actionType = "WORKFLOW",
                     status = "CANCELLED",
-                    outputSummary = topLevelError!!,
+                    outputSummary = cancelMsg,
                     durationMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L),
-                    errorDetail = topLevelError
+                    errorDetail = cancelMsg
                 )
             )
-            // Re-throw structured cancellation only if outer job was cancelled
-            if (!coroutineContext.let { true }) throw ce
         } catch (err: Throwable) {
             allOk = false
-            topLevelError = err.localizedMessage ?: err.javaClass.simpleName
-            outcomes.add("Timeout/Error: $topLevelError")
+            val errMsg = err.localizedMessage ?: err.javaClass.simpleName
+            topLevelError = errMsg
+            outcomes.add("Timeout/Error: $errMsg")
             stepRecords.add(
                 ActionStepExecutionRecord(
                     stepIndex = stepRecords.size + 1,
                     actionType = "WORKFLOW",
                     status = "FAILED",
-                    outputSummary = topLevelError!!,
+                    outputSummary = errMsg,
                     durationMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L),
-                    errorDetail = topLevelError
+                    errorDetail = errMsg
                 )
             )
         }

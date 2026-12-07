@@ -17,6 +17,14 @@ class ECourtsCaptchaAndHeroTest {
     }
 
     @Test
+    fun shouldUseWebViewForCaptchaSubmit_requiresBothWebViewCaptchaAndBridge() {
+        assertTrue(ECourtsLiveClient.shouldUseWebViewForCaptchaSubmit(lastCaptchaFromWebView = true, hasWebViewBridge = true))
+        assertFalse(ECourtsLiveClient.shouldUseWebViewForCaptchaSubmit(lastCaptchaFromWebView = false, hasWebViewBridge = true))
+        assertFalse(ECourtsLiveClient.shouldUseWebViewForCaptchaSubmit(lastCaptchaFromWebView = true, hasWebViewBridge = false))
+        assertFalse(ECourtsLiveClient.shouldUseWebViewForCaptchaSubmit(lastCaptchaFromWebView = false, hasWebViewBridge = false))
+    }
+
+    @Test
     fun validateCaptchaRouteBinding_allowsMatchingOrNullRoute() {
         ECourtsLiveClient.validateCaptchaRouteBinding(
             lastCaptchaRoute = ECourtsPortalRoute.DISTRICT_CNR_HOME,

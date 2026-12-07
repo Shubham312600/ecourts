@@ -207,7 +207,8 @@ class OcrEngine(
 
                     try {
                         val candidate = processor.recognizeBitmap(targetBitmap, configuration.includeElementDetails)
-                        if (bestResult == null || candidate.fullText.length > bestResult!!.fullText.length) {
+                        val currentBest = bestResult
+                        if (currentBest == null || candidate.fullText.length > currentBest.fullText.length) {
                             bestResult = candidate
                         }
                         if (candidate.fullText.isNotBlank() && (candidate.averageConfidence == null || candidate.averageConfidence >= 0.72f)) {

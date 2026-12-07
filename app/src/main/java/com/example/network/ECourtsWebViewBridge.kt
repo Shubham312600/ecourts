@@ -1481,14 +1481,58 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
+                var origAlert = window.alert;
+                function restoreAlert() {
+                    try { window.alert = origAlert; } catch (ignore) {}
+                }
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    restoreAlert();
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
+                }
+                function clearStaleValidationModals() {
+                    var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el) {
+                            try {
+                                el.style.display = 'none';
+                                el.classList.remove('show');
+                                var body = el.querySelector('.modal-body') || el;
+                                if (body) body.textContent = '';
+                            } catch (ignore) {}
+                        }
+                    }
+                }
+                function readVisibleValidationModal() {
+                    var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el && el.offsetParent !== null) {
+                            var txt = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
+                            if (txt.length > 3 && txt.length < 240) return txt;
+                        }
+                    }
+                    return '';
+                }
+                function readRenderedCauseListDom() {
+                    var ids = ['res_cause_list', 'showList', 'dispTable', 'cause_list_data', 'caseHistoryDiv'];
+                    for (var ri = 0; ri < ids.length; ri++) {
+                        var rEl = document.getElementById(ids[ri]);
+                        if (rEl) {
+                            var rHtml = rEl.innerHTML || '';
+                            var rLower = rHtml.toLowerCase();
+                            if (rHtml.length > 80 && (rLower.indexOf('<tr') !== -1 || rLower.indexOf('viewhistory') !== -1 || rLower.indexOf('record not found') !== -1)) {
+                                return rHtml;
+                            }
+                        }
+                    }
+                    return '';
                 }
                 function ensureOpt(sel, val, label) {
                     if (!sel || !val) return;
@@ -1547,6 +1591,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 }
 
                 try {
+                    clearStaleValidationModals();
+
                     var stateSel = document.getElementById('sess_state_code');
                     var distSel = document.getElementById('sess_dist_code');
                     var compSel = document.getElementById('court_complex_code');
@@ -1563,12 +1609,58 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
                     var canInvokeNative = (typeof submit_causelist === 'function') || (typeof submitCauseList === 'function');
                     if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
-                        var fallbackTimer = setTimeout(function() {
-                            if (!done) fallbackFetch();
-                        }, 3500);
+                        var prevTotalReq = (window.__ecourtsTotalRequests || 0);
+                        var fallbackTriggered = false;
+                        function handleCauseListTimeout() {
+                            if (done || fallbackTriggered) return;
+                            var modalMsg = readVisibleValidationModal();
+                            if (modalMsg) {
+                                finish({ ok: true, rawText: '', alertMessage: modalMsg, viaNative: true });
+                                return;
+                            }
+                            var nowReq = (window.__ecourtsTotalRequests || 0);
+                            if (nowReq > prevTotalReq) {
+                                // Native Cause List request is already in flight — NEVER double-submit with a spent CAPTCHA!
+                                fallbackTriggered = true;
+                                setTimeout(function() {
+                                    if (done) return;
+                                    var lateModal = readVisibleValidationModal();
+                                    if (lateModal) {
+                                        finish({ ok: true, rawText: '', alertMessage: lateModal, viaNative: true });
+                                        return;
+                                    }
+                                    var domHtml = readRenderedCauseListDom();
+                                    if (domHtml) {
+                                        finish({ ok: true, rawText: domHtml, viaNative: true });
+                                    } else {
+                                        finish({ ok: false, error: 'eCourts Cause List server took too long to respond. Please refresh CAPTCHA and try again.' });
+                                    }
+                                }, 9000);
+                                return;
+                            }
+                            fallbackTriggered = true;
+                            fallbackFetch();
+                        }
 
+                        var fallbackTimer = setTimeout(handleCauseListTimeout, 3600);
+                        window.alert = function(msg) {
+                            clearTimeout(fallbackTimer);
+                            var cleaned = String(msg || '').trim();
+                            if (cleaned) {
+                                setTimeout(function() {
+                                    if (!done) {
+                                        finish({ ok: true, rawText: '', alertMessage: cleaned, viaNative: true });
+                                    }
+                                }, 90);
+                            } else {
+                                handleCauseListTimeout();
+                            }
+                        };
+
+                        window.__ecourtsCaptureQueue = [];
                         window.__ecourtsCaptureQueue.push({
-                            matchSubstr: 'submitCauseList',
+                            matchAny: ['submitCauseList', 'cause_list/submit'],
+                            excludeSubstr: ['securimage', 'captcha', 'fill'],
                             resolve: function(res) {
                                 clearTimeout(fallbackTimer);
                                 finish({ ok: true, rawText: res.text || '', viaNative: true });
@@ -1602,7 +1694,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         WebViewRawPayload(
             rawText = obj.optString("rawText"),
             meta = extractMetaFromJson(route, obj),
-            viaNativeHandler = obj.optBoolean("viaNative", false)
+            viaNativeHandler = obj.optBoolean("viaNative", false),
+            alertMessage = obj.optString("alertMessage").takeIf { it.isNotBlank() }
         )
     }
 
@@ -2310,10 +2403,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         seen[baseUrl] = true;
                         out.push(baseUrl);
                     }
-                    var imgs = findActiveCaptchaImages();
-                    for (var i = 0; i < imgs.length; i++) {
-                        var rawSrc = imgs[i].getAttribute('src') || imgs[i].src || '';
-                        if (!rawSrc || rawSrc.indexOf('data:') === 0) continue;
+                    function collectFromImg(imgEl) {
+                        var rawSrc = imgEl.getAttribute('src') || imgEl.src || '';
+                        if (!rawSrc || rawSrc.indexOf('data:') === 0) return;
                         if (rawSrc.toLowerCase().indexOf('securimage') !== -1 || rawSrc.toLowerCase().indexOf('captcha') !== -1) {
                             try {
                                 var resolved = new URL(rawSrc, window.location.href);
@@ -2328,6 +2420,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 pushUnique(cleanBase);
                             } catch (ignore) {}
                         }
+                    }
+                    var imgs = findActiveCaptchaImages();
+                    // Prioritize visible CAPTCHA images (active tab) before hidden inactive-tab images
+                    for (var i = 0; i < imgs.length; i++) {
+                        if (imgs[i].offsetParent !== null) collectFromImg(imgs[i]);
+                    }
+                    for (var k = 0; k < imgs.length; k++) {
+                        if (imgs[k].offsetParent === null) collectFromImg(imgs[k]);
                     }
                     for (var j = 0; j < fallbackCandidates.length; j++) {
                         pushUnique(fallbackCandidates[j]);
@@ -2385,13 +2485,26 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 cache: 'no-store'
                             }).then(function(resp) {
                                 if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                                var ct = (resp.headers && resp.headers.get('content-type') || '').toLowerCase();
+                                if (ct && ct.indexOf('text/html') !== -1) {
+                                    throw new Error('Server returned HTML instead of CAPTCHA image');
+                                }
+                                if (ct && ct.indexOf('image/') === -1 && ct.indexOf('octet-stream') === -1) {
+                                    throw new Error('Unexpected CAPTCHA content-type: ' + ct);
+                                }
                                 return resp.blob();
                             }).then(function(blob) {
                                 if (!blob || blob.size < 150) throw new Error('Empty image payload');
+                                var bType = (blob.type || '').toLowerCase();
+                                if (bType && bType.indexOf('text/') === 0) {
+                                    throw new Error('Non-image CAPTCHA blob: ' + bType);
+                                }
                                 var reader = new FileReader();
                                 reader.onloadend = function() {
                                     var dataUrl = reader.result || '';
-                                    if (typeof dataUrl === 'string' && dataUrl.indexOf('base64,') !== -1) {
+                                    if (typeof dataUrl === 'string' &&
+                                        dataUrl.indexOf('base64,') !== -1 &&
+                                        (dataUrl.indexOf('data:image/') === 0 || dataUrl.indexOf('data:application/octet-stream') === 0)) {
                                         syncDomCaptchaImgs(dataUrl);
                                         var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                                         ECourtsAndroidBridge.onResult(reqId, JSON.stringify({

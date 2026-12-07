@@ -54,6 +54,18 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+internal fun shouldAbortDirectGeminiFallback(errorMessage: String?): Boolean {
+    val msg = errorMessage.orEmpty().lowercase()
+    if (msg.isBlank()) return false
+    return "api key" in msg ||
+        "api_key" in msg ||
+        "invalid_api_key" in msg ||
+        "unauthenticated" in msg ||
+        "permission denied" in msg ||
+        "permission_denied" in msg ||
+        Regex("""\b(401|403)\b""").containsMatchIn(msg)
+}
+
 data class AiToolCall(
     val functionName: String,
     val courtTier: String? = null,
@@ -1119,8 +1131,7 @@ class AiCourtController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+            if (shouldAbortDirectGeminiFallback(e.message)) {
                 throw e
             }
             Log.w(TAG, "Direct primary model failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
@@ -1155,6 +1166,9 @@ class AiCourtController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (shouldAbortDirectGeminiFallback(e.message)) {
+                throw e
+            }
             withTimeout(FALLBACK_TIMEOUT_MS) {
                 callDirectGeminiApi(
                     apiKey = apiKey,

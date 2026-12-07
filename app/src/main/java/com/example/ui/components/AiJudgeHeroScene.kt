@@ -1498,8 +1498,9 @@ private fun DrawScope.drawGoldenScalesOfJustice(
     }
 
     // Vertical golden staff & decorative base
+    val staffEndY = (gripCenter.y + 18f * scale).coerceAtLeast(pillarTop.y + 1f)
     drawLine(
-        brush = Brush.verticalGradient(listOf(goldBright, goldRich), startY = pillarTop.y, endY = gripCenter.y + 18f * scale),
+        brush = Brush.verticalGradient(listOf(goldBright, goldRich), startY = pillarTop.y, endY = staffEndY),
         start = pillarTop,
         end = Offset(gripCenter.x, gripCenter.y + 18f * scale),
         strokeWidth = 4.2f * scale,
@@ -1540,7 +1541,11 @@ private fun DrawScope.drawGoldenScalesOfJustice(
         }
         drawPath(
             path = panPath,
-            brush = Brush.verticalGradient(listOf(goldBright, goldRich), startY = panY, endY = panY + 12f * scale)
+            brush = Brush.verticalGradient(
+                listOf(goldBright, goldRich),
+                startY = panY,
+                endY = (panY + 12f * scale).coerceAtLeast(panY + 1f)
+            )
         )
     }
 }

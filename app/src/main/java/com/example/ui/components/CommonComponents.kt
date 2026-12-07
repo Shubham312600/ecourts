@@ -97,6 +97,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -183,17 +184,23 @@ fun ECourtsTopBar(
             )
     ) {
         // Architectural Supreme Court dome & flowing cyan wave backdrop
-        Canvas(modifier = Modifier.matchParentSize()) {
+        Canvas(
+            modifier = Modifier
+                .matchParentSize()
+                .clipToBounds()
+        ) {
             val w = size.width
             val h = size.height
+            if (w <= 2f || h <= 2f) return@Canvas
+            val glowRadius = (w * 0.42f).coerceAtLeast(1f)
             // Subtle radiant royal-blue sky glow on top-right behind dome
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(ElectricBlue.copy(alpha = 0.30f), Color.Transparent),
                     center = Offset(w * 0.80f, h * 0.56f),
-                    radius = w * 0.42f
+                    radius = glowRadius
                 ),
-                radius = w * 0.42f,
+                radius = glowRadius,
                 center = Offset(w * 0.80f, h * 0.56f)
             )
             if (showBrandBanner) {
