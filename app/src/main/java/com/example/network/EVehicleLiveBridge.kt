@@ -20,6 +20,7 @@ import com.example.data.LiveDlRecord
 import com.example.data.LivePuccRecord
 import com.example.data.LiveVahanRcRecord
 import com.example.data.NativeVehicleServiceTab
+import com.example.data.isValidLiveChallanRecord
 import com.example.data.normalizeIndianPlate
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
@@ -525,7 +526,36 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         var bodyText = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ').trim();
                         var lower = bodyText.toLowerCase();
 
-                        // 1. Check for tables with challan rows
+                        // 1. Check for tables with genuine challan rows (skip hidden/datepicker calendars)
+                        function isCalendarOrHiddenTable(tbl, hdrs) {
+                            if (!tbl) return true;
+                            try {
+                                var cs = window.getComputedStyle(tbl);
+                                if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) return true;
+                            } catch (e) {}
+                            if (tbl.offsetParent === null && tbl.offsetWidth === 0 && tbl.offsetHeight === 0) return true;
+                            var cur = tbl;
+                            for (var depth = 0; depth < 6 && cur; depth++) {
+                                var meta = ((cur.className || '') + ' ' + (cur.id || '')).toLowerCase();
+                                if (/datepicker|calendar|datetime|ui-datepicker|flatpickr|pikaday|month|year-picker/.test(meta)) return true;
+                                cur = cur.parentElement;
+                            }
+                            var weekdayHits = 0;
+                            for (var i = 0; i < hdrs.length; i++) {
+                                if (/^(su|mo|tu|we|th|fr|sa|sun|mon|tue|wed|thu|fri|sat)$/.test(hdrs[i])) weekdayHits++;
+                            }
+                            return weekdayHits >= 4;
+                        }
+                        function looksLikeCalendarRow(cells) {
+                            var nonEmpty = 0, dayNums = 0;
+                            for (var i = 0; i < cells.length; i++) {
+                                var v = (cells[i] || '').trim();
+                                if (!v) continue;
+                                nonEmpty++;
+                                if (/^\d{1,2}$/.test(v) && parseInt(v, 10) >= 1 && parseInt(v, 10) <= 31) dayNums++;
+                            }
+                            return nonEmpty >= 4 && dayNums >= Math.ceil(nonEmpty * 0.7);
+                        }
                         var rowsOut = [];
                         var tables = document.querySelectorAll('table');
                         for (var ti = 0; ti < tables.length; ti++) {
@@ -534,6 +564,9 @@ class EVehicleLiveBridge(private val appContext: Context) {
                             for (var hi = 0; hi < ths.length; hi++) {
                                 headers.push((ths[hi].innerText || '').trim().toLowerCase());
                             }
+                            if (isCalendarOrHiddenTable(tables[ti], headers)) continue;
+                            var headerBlob = headers.join(' ');
+                            var hasChallanHeader = /challan|violator|accused|amount|fine|offence|offense|status|rc|dl|cnr|case|court|receipt|payment/.test(headerBlob);
                             var trs = tables[ti].querySelectorAll('tbody tr');
                             if (trs.length === 0) trs = tables[ti].querySelectorAll('tr');
                             for (var ri = 0; ri < trs.length; ri++) {
@@ -543,8 +576,12 @@ class EVehicleLiveBridge(private val appContext: Context) {
                                 for (var ci = 0; ci < tds.length; ci++) {
                                     cells.push((tds[ci].innerText || '').replace(/\s+/g, ' ').trim());
                                 }
-                                var joined = cells.join(' ').toLowerCase();
-                                if (joined.indexOf('no record') !== -1 || joined.indexOf('not found') !== -1) continue;
+                                if (looksLikeCalendarRow(cells)) continue;
+                                var joined = cells.join(' ');
+                                var joinedLower = joined.toLowerCase();
+                                if (joinedLower.indexOf('no record') !== -1 || joinedLower.indexOf('not found') !== -1) continue;
+                                var hasChallanToken = /[A-Z]{2}[A-Z0-9]{4,}\d{3,}/i.test(joined) || /\d{2,4}[-/]\d{2}[-/]\d{2,4}/.test(joined) || /pending|dispos|paid|court|challan/i.test(joined);
+                                if (!hasChallanHeader && !hasChallanToken) continue;
                                 rowsOut.push({ headers: headers, cells: cells });
                             }
                         }
@@ -1242,15 +1279,37 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         var rowsOut = [];
                         var tables = document.querySelectorAll('table');
                         for (var ti = 0; ti < tables.length; ti++) {
+                            var tbl = tables[ti];
+                            try {
+                                var cs = window.getComputedStyle(tbl);
+                                if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) continue;
+                            } catch (e) {}
+                            if (tbl.offsetParent === null && tbl.offsetWidth === 0 && tbl.offsetHeight === 0) continue;
                             var headers = [];
-                            var ths = tables[ti].querySelectorAll('thead th, tr:first-child th');
+                            var ths = tbl.querySelectorAll('thead th, tr:first-child th');
                             for (var hi = 0; hi < ths.length; hi++) headers.push((ths[hi].innerText || '').trim().toLowerCase());
-                            var trs = tables[ti].querySelectorAll('tbody tr');
+                            var weekdayHits = 0;
+                            for (var wi = 0; wi < headers.length; wi++) {
+                                if (/^(su|mo|tu|we|th|fr|sa|sun|mon|tue|wed|thu|fri|sat)$/.test(headers[wi])) weekdayHits++;
+                            }
+                            if (weekdayHits >= 4) continue;
+                            var trs = tbl.querySelectorAll('tbody tr');
                             for (var ri = 0; ri < trs.length; ri++) {
                                 var tds = trs[ri].querySelectorAll('td');
                                 if (tds.length < 3) continue;
                                 var cells = [];
-                                for (var ci = 0; ci < tds.length; ci++) cells.push((tds[ci].innerText || '').replace(/\s+/g, ' ').trim());
+                                var nonEmpty = 0, dayNums = 0;
+                                for (var ci = 0; ci < tds.length; ci++) {
+                                    var v = (tds[ci].innerText || '').replace(/\s+/g, ' ').trim();
+                                    cells.push(v);
+                                    if (v) {
+                                        nonEmpty++;
+                                        if (/^\d{1,2}$/.test(v) && parseInt(v, 10) >= 1 && parseInt(v, 10) <= 31) dayNums++;
+                                    }
+                                }
+                                if (nonEmpty >= 4 && dayNums >= Math.ceil(nonEmpty * 0.7)) continue;
+                                var joinedLower = cells.join(' ').toLowerCase();
+                                if (joinedLower.indexOf('no record') !== -1 || joinedLower.indexOf('not found') !== -1) continue;
                                 rowsOut.push({ headers: headers, cells: cells });
                             }
                         }
@@ -1491,24 +1550,46 @@ class EVehicleLiveBridge(private val appContext: Context) {
         sourcePortal: String
     ): List<LiveChallanRecord> {
         if (rowsArr == null) return emptyList()
+        val weekdayTokens = setOf("su", "mo", "tu", "we", "th", "fr", "sa", "sun", "mon", "tue", "wed", "thu", "fri", "sat")
         return buildList {
             for (i in 0 until rowsArr.length()) {
                 val rowObj = rowsArr.optJSONObject(i) ?: continue
                 val headersArr = rowObj.optJSONArray("headers") ?: JSONArray()
                 val cellsArr = rowObj.optJSONArray("cells") ?: JSONArray()
-                val headers = (0 until headersArr.length()).map { headersArr.optString(it).lowercase() }
+                val headers = (0 until headersArr.length()).map { headersArr.optString(it).trim().lowercase() }
                 val cells = (0 until cellsArr.length()).map { cellsArr.optString(it).trim() }
                 if (cells.isEmpty()) continue
+
+                // Reject calendar/datepicker tables & rows (e.g. Su Mo Tu We Th Fr Sa / 1..31 grids)
+                if (headers.count { it in weekdayTokens } >= 4) continue
+                val nonEmptyCells = cells.filter { it.isNotBlank() }
+                val dayNumCount = nonEmptyCells.count { c ->
+                    val n = c.toIntOrNull()
+                    n != null && n in 1..31 && c.length <= 2
+                }
+                if (nonEmptyCells.size >= 4 && dayNumCount >= (nonEmptyCells.size * 0.7).toInt()) continue
 
                 fun cellMatching(vararg keys: String): String {
                     val idx = headers.indexOfFirst { h -> keys.any { h.contains(it) } }
                     return if (idx in cells.indices) cells[idx] else ""
                 }
 
-                val challanNo = cellMatching("challan no", "challan number", "cnr", "case no")
-                    .ifBlank { cells.firstOrNull { Regex("[A-Z]{2}[0-9]{6,}").containsMatchIn(it) } ?: cells.getOrElse(2) { "CH-${i + 1}" } }
+                val explicitChallanNo = cellMatching("challan no", "challan number", "cnr", "case no")
+                val patternChallanNo = cells.firstOrNull {
+                    Regex("^[A-Z]{2}[A-Z0-9\\-/]{5,}$", RegexOption.IGNORE_CASE).matches(it) ||
+                        Regex("[A-Z]{2}[0-9]{6,}", RegexOption.IGNORE_CASE).containsMatchIn(it) ||
+                        Regex("^\\d{8,}$").matches(it)
+                }.orEmpty()
+                val challanNo = explicitChallanNo.ifBlank { patternChallanNo }
+                if (challanNo.isBlank()) continue
+
                 val violator = cellMatching("violator", "accused", "party", "name", "owner")
-                    .ifBlank { cells.getOrElse(0) { "" } }
+                    .ifBlank {
+                        cells.firstOrNull { c ->
+                            c != challanNo && c.length >= 3 && c.any { it.isLetter() } &&
+                                !Regex("\\d{2,4}[-/]\\d{2}[-/]\\d{2,4}").containsMatchIn(c)
+                        }.orEmpty()
+                    }
                 val vehicleOrDl = cellMatching("dl/rc", "vehicle", "rc no", "reg")
                     .ifBlank { fallbackPlate }
                 val date = cellMatching("date", "time")
@@ -1519,7 +1600,12 @@ class EVehicleLiveBridge(private val appContext: Context) {
                     .ifBlank { "Traffic Violation ($sourcePortal)" }
                 val section = cellMatching("section", "act")
                 val amountRaw = cellMatching("amount", "fine", "fee", "rs")
-                    .ifBlank { cells.firstOrNull { Regex("^(?:₹|Rs\\.?\\s*)?\\d{2,6}(?:\\.\\d{1,2})?$").matches(it.replace(",", "")) }.orEmpty() }
+                    .ifBlank {
+                        cells.firstOrNull {
+                            it != challanNo &&
+                                Regex("^(?:₹|Rs\\.?\\s*)?\\d{2,6}(?:\\.\\d{1,2})?$").matches(it.replace(",", ""))
+                        }.orEmpty()
+                    }
                 val fineAmount = Regex("\\d+").find(amountRaw.replace(",", ""))?.value?.toIntOrNull() ?: 0
                 val statusRaw = cellMatching("status", "payment", "dispos")
                     .ifBlank { if (sourcePortal.contains("Virtual", true)) "Sent to Virtual Court" else "Pending" }
@@ -1527,24 +1613,25 @@ class EVehicleLiveBridge(private val appContext: Context) {
                 val isPending = !(lowerStatus.contains("dispos") || lowerStatus.contains("paid") || lowerStatus.contains("settled") || lowerStatus.contains("closed"))
                 val courtName = cellMatching("court")
 
-                add(
-                    LiveChallanRecord(
-                        challanNumber = challanNo,
-                        vehicleNumber = normalizeIndianPlate(vehicleOrDl).ifBlank { fallbackPlate },
-                        violatorName = violator,
-                        challanDate = date,
-                        offence = offence,
-                        section = section,
-                        place = place,
-                        stateOrRto = stateOrRto,
-                        fineAmountInr = fineAmount,
-                        status = statusRaw.ifBlank { if (isPending) "Pending" else "Disposed" },
-                        isPending = isPending,
-                        courtName = courtName,
-                        sourcePortal = sourcePortal,
-                        fetchedAtMillis = System.currentTimeMillis()
-                    )
+                val record = LiveChallanRecord(
+                    challanNumber = challanNo,
+                    vehicleNumber = normalizeIndianPlate(vehicleOrDl).ifBlank { fallbackPlate },
+                    violatorName = violator,
+                    challanDate = date,
+                    offence = offence,
+                    section = section,
+                    place = place,
+                    stateOrRto = stateOrRto,
+                    fineAmountInr = fineAmount,
+                    status = statusRaw.ifBlank { if (isPending) "Pending" else "Disposed" },
+                    isPending = isPending,
+                    courtName = courtName,
+                    sourcePortal = sourcePortal,
+                    fetchedAtMillis = System.currentTimeMillis()
                 )
+                if (isValidLiveChallanRecord(record)) {
+                    add(record)
+                }
             }
         }
     }

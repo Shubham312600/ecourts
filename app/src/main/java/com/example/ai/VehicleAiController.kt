@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -32,16 +33,28 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 
 private const val VEHICLE_AI_TAG = "VehicleAiController"
-private const val VEHICLE_PRIMARY_TIMEOUT_MS = 25_000L
-private const val VEHICLE_FALLBACK_TIMEOUT_MS = 35_000L
+private const val VEHICLE_PRIMARY_TIMEOUT_MS = 22_000L
+private const val VEHICLE_FALLBACK_TIMEOUT_MS = 32_000L
 private const val VEHICLE_DIRECT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val VEHICLE_DIRECT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
-private const val VEHICLE_DIRECT_FALLBACK_MODEL = "gemini-3.8-flash"
-private const val VEHICLE_FIREBASE_PRIMARY_MODEL = "gemini-3.5-flash-lite"
-private const val VEHICLE_FIREBASE_FALLBACK_MODEL = "gemini-4-hydrogen"
+private const val VEHICLE_DIRECT_PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val VEHICLE_FIREBASE_PRIMARY_MODEL = "gemini-4-hydrogen"
 
-private val VEHICLE_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val VEHICLE_NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val VEHICLE_DIRECT_MODEL_WATERFALL = listOf(
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite"
+)
+
+private val VEHICLE_FIREBASE_MODEL_WATERFALL: List<Pair<String, ThinkingLevel?>> = listOf(
+    "gemini-4-hydrogen" to ThinkingLevel.LOW,
+    "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL,
+    "gemini-2.5-flash" to null,
+    "gemini-2.5-flash-lite" to null
+)
+
+private val VEHICLE_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
+private val VEHICLE_NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
 private val VEHICLE_TRANSIENT_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -65,12 +78,18 @@ class VehicleAiController(
     private val personalApiKeyProvider: () -> String? = { null }
 ) {
 
+    @Volatile
+    private var lastWorkingDirectModel: String? = null
+
+    @Volatile
+    private var lastWorkingFirebaseModel: String? = null
+
     fun activeEngineLabel(): String {
         val key = personalApiKeyProvider()?.trim().orEmpty()
         return if (key.isNotBlank()) {
-            "Personal Gemini API Key ($VEHICLE_DIRECT_PRIMARY_MODEL)"
+            "Personal Gemini API Key (${lastWorkingDirectModel ?: VEHICLE_DIRECT_PRIMARY_MODEL})"
         } else {
-            "Firebase AI Logic ($VEHICLE_FIREBASE_PRIMARY_MODEL)"
+            "Firebase AI Logic (${lastWorkingFirebaseModel ?: VEHICLE_FIREBASE_PRIMARY_MODEL})"
         }
     }
 
@@ -109,7 +128,7 @@ class VehicleAiController(
 
         Available functions you can call in `toolCalls` (chain multiple in order when requested):
         1. lookupVehicleInfo(registrationNumber, vehiclePortalType?): Decode any Indian registration plate (standard e.g. HR30AB1234 or BH-series e.g. 24BH1234AA), inspect ALL cached live challans, pending fines, RC details, PUCC, and My Garage status, AND trigger a live in-app native fetch with inline cleaned CAPTCHA right inside this chat bubble! `vehiclePortalType`: ECHALLAN, VAHAN_RC, PUCC, VIRTUAL_COURT, SARATHI_DL, FASTAG. Always call this whenever the user mentions a vehicle registration/RC number or asks to check challans, pending fines, RC details, PUCC, or Virtual Court status!
-        2. manageGarageVehicle(vehicleAction, registrationNumber?, brandModel?, vehicleType?, insuranceExpiryDate?, puccValidUpto?, challanStatus?, notes?): Manage the user's cloud-synced My Garage vault! `vehicleAction`: LIST, ADD, UPDATE, DELETE, CHECK_ALERTS. Always call this when the user asks to view/list their vehicles, check expiring insurance/PUCC alerts, or save/update/remove a car/bike/scooter/commercial vehicle.
+        2. manageGarageVehicle(vehicleAction, registrationNumber?, brandModel?, vehicleType?, insuranceExpiryDate?, puccValidUpto?, challanStatus?, query?, notes?): Manage the user's cloud-synced My Garage vault AND cached challans! `vehicleAction`: LIST, ADD, UPDATE, DELETE, CHECK_ALERTS, CLEAR_CHALLANS. Always call this when the user asks to view/list their vehicles, check expiring insurance/PUCC alerts, save/update/remove a vehicle, OR remove/clear specific or invalid challan entries (pass `vehicleAction="CLEAR_CHALLANS"`, optional `registrationNumber`, and comma-separated challan numbers in `query`, e.g. `"1,8,15,22,29"`).
         3. openVehicleSection(vehicleTab?, vehicleTool?): Navigate inside the eVehicle workspace (`vehicleTab`: HOME, INSURANCE, MY_GARAGE, SERVICES) or launch a built-in native eVehicle utility (`vehicleTool`: DRIVING_EXAM, ROAD_SIGNS, TRAFFIC_PENALTIES, RTO_DIRECTORY, RESALE_ESTIMATOR, FUEL_PRICES, CITY_PICKER, PROFILE).
         4. addReminder(title, date, time?, notes?): Create a vehicle expiry, insurance renewal, PUCC, service, or custom calendar reminder (date ISO YYYY-MM-DD).
         5. listReminders(date?, endDate?, query?, completedFilter?): List reminders.
@@ -228,8 +247,8 @@ class VehicleAiController(
                 description = "Official MoRTH/Parivahan portal type."
             ),
             "vehicleAction" to Schema.enumeration(
-                values = listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS"),
-                description = "My Garage vault action."
+                values = listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS", "CLEAR_CHALLANS"),
+                description = "My Garage vault or cached challans action."
             ),
             "brandModel" to Schema.string(description = "Vehicle make and model e.g. Maruti Swift ZXi or TVS Sport."),
             "vehicleType" to Schema.enumeration(
@@ -279,127 +298,137 @@ class VehicleAiController(
     private val summarizerInstruction: Content = content { text(vehicleSummarizerSystemPromptText) }
     private val analyzerInstruction: Content = content { text(vehicleDocumentAnalyzerSystemPromptText) }
 
-    private fun plannerConfig(level: ThinkingLevel) = generationConfig {
+    private fun plannerConfig(level: ThinkingLevel?) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = vehicleCommandPlanSchema
         maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+        if (level != null) {
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
         }
     }
 
-    private val primaryPlannerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_PRIMARY_MODEL,
-            generationConfig = plannerConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = plannerInstruction
-        )
+    private val plannerModels: List<Pair<String, GenerativeModel>> by lazy {
+        VEHICLE_FIREBASE_MODEL_WATERFALL.map { (name, level) ->
+            name to Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = plannerConfig(level),
+                systemInstruction = plannerInstruction
+            )
+        }
     }
 
-    private val fallbackPlannerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_FALLBACK_MODEL,
-            generationConfig = plannerConfig(ThinkingLevel.LOW),
-            systemInstruction = plannerInstruction
-        )
+    private val summarizerModels: List<Pair<String, GenerativeModel>> by lazy {
+        VEHICLE_FIREBASE_MODEL_WATERFALL.map { (name, level) ->
+            name to Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = generationConfig {
+                    if (level != null) {
+                        thinkingConfig = thinkingConfig { thinkingLevel = level }
+                    }
+                },
+                systemInstruction = summarizerInstruction
+            )
+        }
     }
 
-    private val primarySummarizerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_PRIMARY_MODEL,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-            },
-            systemInstruction = summarizerInstruction
-        )
+    private val drafterModels: List<Pair<String, GenerativeModel>> by lazy {
+        VEHICLE_FIREBASE_MODEL_WATERFALL.map { (name, level) ->
+            name to Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = generationConfig {
+                    maxOutputTokens = 8192
+                    if (level != null) {
+                        thinkingConfig = thinkingConfig { thinkingLevel = level }
+                    }
+                },
+                systemInstruction = drafterInstruction
+            )
+        }
     }
 
-    private val fallbackSummarizerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_FALLBACK_MODEL,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
-            },
-            systemInstruction = summarizerInstruction
-        )
+    private val analyzerModels: List<Pair<String, GenerativeModel>> by lazy {
+        VEHICLE_FIREBASE_MODEL_WATERFALL.map { (name, level) ->
+            name to Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = generationConfig {
+                    maxOutputTokens = 4096
+                    if (level != null) {
+                        thinkingConfig = thinkingConfig { thinkingLevel = level }
+                    }
+                },
+                systemInstruction = analyzerInstruction
+            )
+        }
     }
 
-    private val primaryDrafterModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_PRIMARY_MODEL,
-            generationConfig = generationConfig {
-                maxOutputTokens = 8192
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-            },
-            systemInstruction = drafterInstruction
-        )
-    }
-
-    private val fallbackDrafterModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_FALLBACK_MODEL,
-            generationConfig = generationConfig {
-                maxOutputTokens = 8192
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
-            },
-            systemInstruction = drafterInstruction
-        )
-    }
-
-    private val primaryAnalyzerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_PRIMARY_MODEL,
-            generationConfig = generationConfig {
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-            },
-            systemInstruction = analyzerInstruction
-        )
-    }
-
-    private val fallbackAnalyzerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = VEHICLE_FIREBASE_FALLBACK_MODEL,
-            generationConfig = generationConfig {
-                maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
-            },
-            systemInstruction = analyzerInstruction
-        )
+    private fun isDirectAuthFailure(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return "api_key_invalid" in msg ||
+            "api key not valid" in msg ||
+            "api key expired" in msg ||
+            "permission_denied" in msg ||
+            "http 401" in msg ||
+            "http 403" in msg
     }
 
     private fun isTransientFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || "appcheck" in message || "too many attempts" in message ||
-                VEHICLE_NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
-            ) {
-                return false
-            }
+        val message = e.message.orEmpty().lowercase()
+        if ("app check" in message || "appcheck" in message || "too many attempts" in message ||
+            VEHICLE_NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
+        ) {
+            return false
+        }
+        if (e is ServerException || e is IOException) {
             return VEHICLE_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                "not found" in message ||
+                "404" in message ||
+                "not supported" in message ||
                 VEHICLE_TRANSIENT_ERROR_PHRASES.any { it in message }
         }
-        return false
+        return VEHICLE_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+            VEHICLE_TRANSIENT_ERROR_PHRASES.any { it in message }
+    }
+
+    private fun orderedFirebaseModels(
+        models: List<Pair<String, GenerativeModel>>
+    ): List<Pair<String, GenerativeModel>> {
+        val sticky = lastWorkingFirebaseModel ?: return models
+        return models.filter { it.first == sticky } + models.filterNot { it.first == sticky }
+    }
+
+    private fun orderedDirectModels(): List<String> {
+        val sticky = lastWorkingDirectModel ?: return VEHICLE_DIRECT_MODEL_WATERFALL
+        return listOf(sticky) + VEHICLE_DIRECT_MODEL_WATERFALL.filterNot { it == sticky }
     }
 
     private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        fallback: GenerativeModel,
+        models: List<Pair<String, GenerativeModel>>,
         block: suspend (GenerativeModel) -> T
     ): T {
-        try {
-            return withTimeout(VEHICLE_PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(VEHICLE_AI_TAG, "Primary eVehicle model timed out; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(VEHICLE_AI_TAG, "Primary eVehicle model transient failure; falling back", e)
+        val ordered = orderedFirebaseModels(models)
+        var lastError: Exception? = null
+        ordered.forEachIndexed { idx, (name, model) ->
+            val timeoutMs = if (idx == 0) VEHICLE_PRIMARY_TIMEOUT_MS else VEHICLE_FALLBACK_TIMEOUT_MS
+            try {
+                val res = withTimeout(timeoutMs) { block(model) }
+                lastWorkingFirebaseModel = name
+                return res
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(VEHICLE_AI_TAG, "Firebase eVehicle model $name timed out; trying next fallback", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientFailure(e)) throw e
+                lastError = e
+                Log.w(VEHICLE_AI_TAG, "Firebase eVehicle model $name hit transient/model error (${e.message}); trying next fallback")
+            }
         }
-        return withTimeout(VEHICLE_FALLBACK_TIMEOUT_MS) { block(fallback) }
+        throw lastError ?: IOException("eVehicle AI models are temporarily busy. Please try again in a moment.")
     }
 
     suspend fun planVehicleActions(
@@ -419,7 +448,7 @@ class VehicleAiController(
         val rawJson = if (personalKey.isNotBlank()) {
             planWithPersonalApiKey(personalKey, fullPrompt, recentHistory)
         } else {
-            runWithFallback(primaryPlannerModel, fallbackPlannerModel) { model ->
+            runWithFallback(plannerModels) { model ->
                 val chat = model.startChat(history = recentHistory)
                 val buffer = StringBuilder()
                 chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -463,7 +492,7 @@ class VehicleAiController(
             return text
         }
 
-        return runWithFallback(primaryDrafterModel, fallbackDrafterModel) { model ->
+        return runWithFallback(drafterModels) { model ->
             val chat = model.startChat(history = recentHistory)
             val accumulated = StringBuilder()
             chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -507,7 +536,7 @@ class VehicleAiController(
             return text
         }
 
-        return runWithFallback(primarySummarizerModel, fallbackSummarizerModel) { model ->
+        return runWithFallback(summarizerModels) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
@@ -591,7 +620,7 @@ class VehicleAiController(
             text(finalPromptText)
         }
 
-        return runWithFallback(primaryAnalyzerModel, fallbackAnalyzerModel) { model ->
+        return runWithFallback(analyzerModels) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(multimodalContent).collect { chunk ->
                 val delta = chunk.text
@@ -624,34 +653,70 @@ class VehicleAiController(
         contentsArray: JSONArray,
         jsonResponseSchema: JSONObject?
     ): String {
-        return try {
-            withTimeout(VEHICLE_PRIMARY_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = VEHICLE_DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = systemInstructionText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = jsonResponseSchema
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+        val models = orderedDirectModels()
+        var lastError: Exception? = null
+        var sawOverload = false
+
+        models.forEachIndexed { idx, modelName ->
+            val timeoutMs = if (idx == 0) VEHICLE_PRIMARY_TIMEOUT_MS else VEHICLE_FALLBACK_TIMEOUT_MS
+            try {
+                val result = withTimeout(timeoutMs) {
+                    callDirectGeminiApi(
+                        apiKey = apiKey,
+                        modelName = modelName,
+                        systemInstructionText = systemInstructionText,
+                        contentsArray = contentsArray,
+                        jsonResponseSchema = jsonResponseSchema
+                    )
+                }
+                lastWorkingDirectModel = modelName
+                return result
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                sawOverload = true
+                Log.w(VEHICLE_AI_TAG, "Direct eVehicle model $modelName timed out; trying next fallback")
+            } catch (e: CancellationException) {
                 throw e
-            }
-            Log.w(VEHICLE_AI_TAG, "Direct eVehicle primary model failed (${e.message}); trying $VEHICLE_DIRECT_FALLBACK_MODEL")
-            withTimeout(VEHICLE_FALLBACK_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = VEHICLE_DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = systemInstructionText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = jsonResponseSchema
-                )
+            } catch (e: Exception) {
+                if (isDirectAuthFailure(e)) throw e
+                lastError = e
+                val msg = e.message.orEmpty().lowercase()
+                if (VEHICLE_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+                    VEHICLE_TRANSIENT_ERROR_PHRASES.any { it in msg }
+                ) {
+                    sawOverload = true
+                }
+                Log.w(VEHICLE_AI_TAG, "Direct eVehicle model $modelName failed (${e.message}); trying next fallback")
             }
         }
+
+        if (sawOverload) {
+            delay(1_200L)
+            for (retryModel in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")) {
+                try {
+                    val result = withTimeout(VEHICLE_FALLBACK_TIMEOUT_MS) {
+                        callDirectGeminiApi(
+                            apiKey = apiKey,
+                            modelName = retryModel,
+                            systemInstructionText = systemInstructionText,
+                            contentsArray = contentsArray,
+                            jsonResponseSchema = jsonResponseSchema
+                        )
+                    }
+                    lastWorkingDirectModel = retryModel
+                    return result
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isDirectAuthFailure(e)) throw e
+                    lastError = e
+                    Log.w(VEHICLE_AI_TAG, "Retry on $retryModel also failed (${e.message})")
+                }
+            }
+        }
+
+        throw lastError ?: IOException("eVehicle Gemini models are temporarily experiencing high demand. Please retry in a few seconds.")
     }
 
     private fun buildDirectContentsArray(recentHistory: List<Content>, userText: String): JSONArray {
@@ -682,31 +747,35 @@ class VehicleAiController(
         contentsArray: JSONArray,
         jsonResponseSchema: JSONObject?
     ): String = withContext(Dispatchers.IO) {
-        val endpoint = "$VEHICLE_DIRECT_GEMINI_BASE/$modelName:generateContent?key=${apiKey.trim()}"
+        val endpoint = "$VEHICLE_DIRECT_GEMINI_BASE/$modelName:generateContent"
+        val genConfig = JSONObject().put("maxOutputTokens", 8192)
+        if (jsonResponseSchema != null) {
+            genConfig.put("responseMimeType", "application/json")
+            genConfig.put("responseSchema", jsonResponseSchema)
+        }
+        val body = JSONObject()
+            .put(
+                "systemInstruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstructionText)))
+            )
+            .put("contents", contentsArray)
+            .put("generationConfig", genConfig)
+
+        val payloadBytes = body.toString().toByteArray(StandardCharsets.UTF_8)
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 30_000
+            readTimeout = 28_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("x-goog-api-key", apiKey.trim())
+            setRequestProperty("Content-Length", payloadBytes.size.toString())
         }
 
         try {
-            val genConfig = JSONObject().put("maxOutputTokens", 8192)
-            if (jsonResponseSchema != null) {
-                genConfig.put("responseMimeType", "application/json")
-                genConfig.put("responseSchema", jsonResponseSchema)
-            }
-            val body = JSONObject()
-                .put(
-                    "systemInstruction",
-                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstructionText)))
-                )
-                .put("contents", contentsArray)
-                .put("generationConfig", genConfig)
-
             connection.outputStream.use { os ->
-                os.write(body.toString().toByteArray(StandardCharsets.UTF_8))
+                os.write(payloadBytes)
+                os.flush()
             }
 
             val code = connection.responseCode
@@ -717,7 +786,7 @@ class VehicleAiController(
                 val apiErr = runCatching {
                     JSONObject(rawResponse).optJSONObject("error")?.optString("message").orEmpty()
                 }.getOrDefault("")
-                throw IOException("Gemini API HTTP $code: ${apiErr.ifBlank { rawResponse.take(260) }}")
+                throw IOException("Gemini API HTTP $code ($modelName): ${apiErr.ifBlank { rawResponse.take(220) }}")
             }
 
             val root = JSONObject(rawResponse)
@@ -773,7 +842,7 @@ class VehicleAiController(
             put("actionParam2", stringSchema("Secondary action parameter."))
             put("registrationNumber", stringSchema("Indian vehicle plate e.g. HR30AB1234 or 24BH1234AA."))
             put("vehiclePortalType", enumSchema(listOf("VAHAN_RC", "ECHALLAN", "PUCC", "SARATHI_DL", "VIRTUAL_COURT", "FASTAG"), "Official MoRTH portal type."))
-            put("vehicleAction", enumSchema(listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS"), "My Garage action."))
+            put("vehicleAction", enumSchema(listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS", "CLEAR_CHALLANS"), "My Garage or cached challans action."))
             put("brandModel", stringSchema("Vehicle make and model."))
             put("vehicleType", enumSchema(listOf("CAR", "BIKE", "SCOOTER", "COMMERCIAL"), "Vehicle category."))
             put("insuranceExpiryDate", stringSchema("Insurance expiry ISO date YYYY-MM-DD."))

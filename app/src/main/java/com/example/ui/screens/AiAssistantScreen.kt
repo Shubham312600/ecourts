@@ -2120,13 +2120,17 @@ fun AiAssistantScreen(
                         onValueChange = { inputText = it },
                         enabled = !isBusy,
                         placeholder = {
+                            val isVehicleAgent = agentDomain == AiAgentDomain.EVEHICLE
                             Text(
-                                text = if (isBusy) {
-                                    "AI is thinking…"
-                                } else if (pendingAttachments.isNotEmpty()) {
-                                    "Ask AI about attached file(s)…"
-                                } else {
-                                    stringResource(R.string.ai_placeholder)
+                                text = when {
+                                    isBusy -> if (isVehicleAgent) "eVehicle AI is thinking…" else "AI is thinking…"
+                                    pendingAttachments.isNotEmpty() -> if (isVehicleAgent) {
+                                        "Ask eVehicle AI about attached file(s)…"
+                                    } else {
+                                        "Ask AI about attached file(s)…"
+                                    }
+                                    isVehicleAgent -> "Ask eVehicle AI about RC, challans, PUCC…"
+                                    else -> stringResource(R.string.ai_placeholder)
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

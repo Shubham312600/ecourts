@@ -865,28 +865,31 @@ class LocalUserDataStore(context: Context) {
                     val list = buildList {
                         for (i in 0 until arr.length()) {
                             val o = arr.optJSONObject(i) ?: continue
-                            add(
-                                LiveChallanRecord(
-                                    id = o.optString("id").ifBlank { "${plate}_$i" },
-                                    challanNumber = o.optString("challanNumber"),
-                                    vehicleNumber = o.optString("vehicleNumber", plate),
-                                    violatorName = o.optString("violatorName"),
-                                    challanDate = o.optString("challanDate"),
-                                    offence = o.optString("offence"),
-                                    section = o.optString("section"),
-                                    place = o.optString("place"),
-                                    stateOrRto = o.optString("stateOrRto"),
-                                    fineAmountInr = o.optInt("fineAmountInr", 0),
-                                    status = o.optString("status", "Pending"),
-                                    isPending = o.optBoolean("isPending", true),
-                                    courtName = o.optString("courtName"),
-                                    sourcePortal = o.optString("sourcePortal", "Parivahan e-Challan"),
-                                    fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
-                                )
+                            val record = LiveChallanRecord(
+                                id = o.optString("id").ifBlank { "${plate}_$i" },
+                                challanNumber = o.optString("challanNumber"),
+                                vehicleNumber = o.optString("vehicleNumber", plate),
+                                violatorName = o.optString("violatorName"),
+                                challanDate = o.optString("challanDate"),
+                                offence = o.optString("offence"),
+                                section = o.optString("section"),
+                                place = o.optString("place"),
+                                stateOrRto = o.optString("stateOrRto"),
+                                fineAmountInr = o.optInt("fineAmountInr", 0),
+                                status = o.optString("status", "Pending"),
+                                isPending = o.optBoolean("isPending", true),
+                                courtName = o.optString("courtName"),
+                                sourcePortal = o.optString("sourcePortal", "Parivahan e-Challan"),
+                                fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
                             )
+                            if (isValidLiveChallanRecord(record)) {
+                                add(record)
+                            }
                         }
                     }
-                    challansByPlate[plate] = list
+                    if (list.isNotEmpty()) {
+                        challansByPlate[plate] = list
+                    }
                 }
             }
 

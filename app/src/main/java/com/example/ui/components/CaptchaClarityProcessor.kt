@@ -138,7 +138,7 @@ object CaptchaClarityProcessor {
             val baseOut = Bitmap.createBitmap(cleaned.width, cleaned.height, Bitmap.Config.ARGB_8888)
             baseOut.setPixels(cleaned.pixels, 0, cleaned.width, 0, 0, cleaned.width, cleaned.height)
 
-            // Smooth 2x-3x upscale with crisp S-curve contrast so formatted characters are razor-sharp
+            // Smooth 2x-3x upscale with crisp contrast curve so formatted characters are razor-sharp
             val targetScale = when {
                 cleaned.height < 78 -> 3
                 cleaned.height < 135 -> 2
@@ -151,7 +151,7 @@ object CaptchaClarityProcessor {
                 val upH = cleaned.height * targetScale
                 val scaled = Bitmap.createScaledBitmap(baseOut, upW, upH, true)
                 baseOut.recycle()
-                applyCrispContrastCurve(scaled)
+                applyCrispContrastCurve(scaled, strong = mode == CaptchaCleanMode.STRONG)
                 scaled
             }
         }.getOrElse { source }
@@ -170,11 +170,8 @@ object CaptchaClarityProcessor {
 
         val strong = mode == CaptchaCleanMode.STRONG
 
-        // Stage 1: Alpha-composited luminance & RGB color distance relative to border background
+        // Stage 1: Alpha-composited luminance relative to border background
         val lum = IntArray(total)
-        val rr = IntArray(total)
-        val gg = IntArray(total)
-        val bb = IntArray(total)
         for (i in 0 until total) {
             val c = srcPixels[i]
             val a = (c ushr 24) and 0xFF
@@ -184,9 +181,6 @@ object CaptchaClarityProcessor {
             val r = if (a >= 250) r0 else ((r0 * a + 255 * (255 - a)) / 255)
             val g = if (a >= 250) g0 else ((g0 * a + 255 * (255 - a)) / 255)
             val b = if (a >= 250) b0 else ((b0 * a + 255 * (255 - a)) / 255)
-            rr[i] = r
-            gg[i] = g
-            bb[i] = b
             lum[i] = (r * 77 + g * 150 + b * 29) ushr 8
         }
 
@@ -229,7 +223,7 @@ object CaptchaClarityProcessor {
                 break
             }
         }
-        val threshold = max(22, (p90Dark * if (strong) 0.36f else 0.28f).toInt())
+        val threshold = max(18, (p90Dark * if (strong) 0.25f else 0.22f).toInt())
 
         val initialMask = BooleanArray(total) { dark[it] >= threshold }
         val initialInkCount = initialMask.count { it }
@@ -238,90 +232,110 @@ object CaptchaClarityProcessor {
         }
 
         val heightScale = (height / 64f).coerceIn(0.82f, 2.4f)
-        val speckleMinArea = max(
-            if (strong) 18 else 12,
-            ((width * height) / if (strong) 760 else 1080)
-        )
-
-        // Estimate the dominant character height (75th percentile of active column vertical spans)
         val charH = estimateCharacterHeight(initialMask, width, height)
 
-        // Stage 2: Suppress lighter secondary-ink crossing lines (common when portal draws grey/colored arcs over dark text)
-        val afterToneFilter = suppressLighterCrossingInk(
+        // Stage 2: Detect whether this CAPTCHA actually contains crossing waves/lines or noise.
+        // Clean no-line CAPTCHAs (e.g. `9krrp8`) MUST NOT undergo destructive wave-bridge stripping
+        // so letter overhangs like the top hook of `r`, `f`, `t`, `7`, `c` stay 100% crisp and intact.
+        val hasCrossingLines = detectCrossingLines(
             mask = initialMask,
-            dark = dark,
-            width = width,
-            height = height,
-            p90Dark = p90Dark,
-            maxWaveThick = max(4, ((if (strong) 5.0f else 4.2f) * heightScale).toInt())
-        )
-
-        // Stage 3: Wave-bridge, stray outer tail (~ / --), and sinusoidal crossing-ribbon removal
-        val afterWaveStrip = stripWavyCrossingLinesAndTails(
-            mask = afterToneFilter,
             width = width,
             height = height,
             charH = charH,
-            heightScale = heightScale,
-            strongMode = strong
+            heightScale = heightScale
         )
 
-        // Stage 4: Connected-component cleanup of severed fragments, speckles & stray dashes
-        // (preserving i/j tittles directly above vertical letter stems)
-        val afterComponents = pruneNoiseComponents(
-            mask = afterWaveStrip,
-            width = width,
-            height = height,
-            charH = charH,
-            minSpeckleArea = speckleMinArea,
-            maxLineAvgThickness = (if (strong) 3.4f else 2.8f) * heightScale,
-            preserveDotsAboveText = true
-        )
+        val finalMask: BooleanArray = if (!hasCrossingLines) {
+            // Lossless glyph preservation: only remove tiny isolated background dust dots (1-5px)
+            val dustMaxArea = max(4, min(9, (width * height) / 3200))
+            val dustCleaned = pruneTinyDustOnly(
+                mask = initialMask,
+                width = width,
+                height = height,
+                maxDustArea = dustMaxArea
+            )
+            if (dustCleaned.count { it } >= (initialInkCount * 0.70f).toInt()) dustCleaned else initialMask
+        } else {
+            val speckleMinArea = max(
+                if (strong) 16 else 10,
+                ((width * height) / if (strong) 820 else 1250)
+            )
 
-        // Stage 5: Fine 1-2px residual hair/arc cleanup around remaining glyph silhouettes
-        val afterFineStrip = stripThinCrossingHairs(
-            mask = afterComponents,
-            width = width,
-            height = height,
-            strongMode = strong
-        )
+            // Stage 2b: Suppress noticeably lighter grey/tinted secondary crossing lines
+            val afterToneFilter = suppressLighterCrossingInk(
+                mask = initialMask,
+                dark = dark,
+                width = width,
+                height = height,
+                p90Dark = p90Dark,
+                maxWaveThick = max(4, ((if (strong) 4.8f else 3.8f) * heightScale).toInt())
+            )
 
-        val postCleaned = pruneNoiseComponents(
-            mask = afterFineStrip,
-            width = width,
-            height = height,
-            charH = charH,
-            minSpeckleArea = max(9, (speckleMinArea * 0.78f).toInt()),
-            maxLineAvgThickness = (if (strong) 2.7f else 2.3f) * heightScale,
-            preserveDotsAboveText = true
-        )
+            // Stage 3: Overhang-safe wave-bridge & wide outer-tail removal
+            val (afterWaveStrip, erasedByWave) = stripWavyCrossingLinesAndTails(
+                mask = afterToneFilter,
+                width = width,
+                height = height,
+                charH = charH,
+                heightScale = heightScale,
+                strongMode = strong
+            )
 
-        // Safety guard: never erase an ultra-thin CAPTCHA font
-        val postInkCount = postCleaned.count { it }
-        val finalMask = when {
-            postInkCount >= (initialInkCount * 0.22f).toInt() && postInkCount >= 24 -> postCleaned
-            else -> {
-                val waveInk = afterComponents.count { it }
-                when {
-                    waveInk >= (initialInkCount * 0.25f).toInt() && waveInk >= 24 -> afterComponents
-                    else -> {
-                        val basic = pruneNoiseComponents(
+            // Stage 4: Connected-component cleanup of severed crossing dashes & speckles
+            val afterComponents = pruneNoiseComponents(
+                mask = afterWaveStrip,
+                width = width,
+                height = height,
+                charH = charH,
+                minSpeckleArea = speckleMinArea,
+                maxLineAvgThickness = (if (strong) 3.2f else 2.5f) * heightScale,
+                preserveDotsAboveText = true
+            )
+
+            // Stage 5: In Strong mode, trim lingering thin crossing wisps ONLY adjacent to
+            // previously erased wave junctions so untouched letter strokes never erode.
+            val afterFineStrip = if (strong) {
+                trimResidualWaveSpurs(
+                    mask = afterComponents,
+                    erasedWaveMask = erasedByWave,
+                    width = width,
+                    height = height
+                )
+            } else {
+                afterComponents
+            }
+
+            val postCleaned = pruneNoiseComponents(
+                mask = afterFineStrip,
+                width = width,
+                height = height,
+                charH = charH,
+                minSpeckleArea = max(7, (speckleMinArea * 0.72f).toInt()),
+                maxLineAvgThickness = (if (strong) 2.6f else 2.1f) * heightScale,
+                preserveDotsAboveText = true
+            )
+
+            // Safety guard: never erase an ultra-thin CAPTCHA font
+            val postInkCount = postCleaned.count { it }
+            when {
+                postInkCount >= (initialInkCount * 0.24f).toInt() && postInkCount >= 24 -> postCleaned
+                else -> {
+                    val waveInk = afterComponents.count { it }
+                    when {
+                        waveInk >= (initialInkCount * 0.28f).toInt() && waveInk >= 24 -> afterComponents
+                        else -> pruneTinyDustOnly(
                             mask = initialMask,
                             width = width,
                             height = height,
-                            charH = charH,
-                            minSpeckleArea = max(8, speckleMinArea / 2),
-                            maxLineAvgThickness = 2.0f * heightScale,
-                            preserveDotsAboveText = true
+                            maxDustArea = max(5, speckleMinArea / 2)
                         )
-                        if (basic.count { it } >= 20) basic else initialMask
                     }
                 }
             }
         }
 
-        // Stage 6: Proper formatted layout — auto-crop, detect clean inter-character valleys,
-        // add crisp breathing space between characters, and render onto a neat high-contrast reading strip
+        // Stage 6: Crisp formatted layout — auto-crop, separate clean inter-character segments,
+        // apply distinct breathing space & contrast for Clean vs Strong modes
         return renderFormattedCaptcha(
             finalMask = finalMask,
             dark = dark,
@@ -330,8 +344,219 @@ object CaptchaClarityProcessor {
             threshold = threshold,
             p90Dark = p90Dark,
             initialInkCount = initialInkCount,
-            charH = charH
+            charH = charH,
+            strongMode = strong,
+            hadCrossingLines = hasCrossingLines
         )
+    }
+
+    /**
+     * Distinguishes CAPTCHAs that actually contain crossing waves/lines/dashes (e.g. `~69ia79--`)
+     * from clean, line-free CAPTCHAs (e.g. `9krrp8`).
+     */
+    private fun detectCrossingLines(
+        mask: BooleanArray,
+        width: Int,
+        height: Int,
+        charH: Int,
+        heightScale: Float
+    ): Boolean {
+        val total = width * height
+        val visited = BooleanArray(total)
+        val queue = IntArray(total)
+
+        val maxWaveThick = max(4, (4.3f * heightScale).toInt())
+        val mergedBlobMinW = max(28, (charH * 1.75f).toInt())
+        val standaloneLineMinW = max(12, (charH * 0.55f).toInt())
+
+        for (start in 0 until total) {
+            if (!mask[start] || visited[start]) continue
+            var qHead = 0
+            var qTail = 0
+            var cSize = 0
+            queue[qTail++] = start
+            visited[start] = true
+
+            var minX = start % width
+            var maxX = minX
+            var minY = start / width
+            var maxY = minY
+
+            while (qHead < qTail) {
+                val cur = queue[qHead++]
+                cSize++
+                val cx = cur % width
+                val cy = cur / width
+                if (cx < minX) minX = cx
+                if (cx > maxX) maxX = cx
+                if (cy < minY) minY = cy
+                if (cy > maxY) maxY = cy
+
+                val y0 = max(0, cy - 1)
+                val y1 = min(height - 1, cy + 1)
+                val x0 = max(0, cx - 1)
+                val x1 = min(width - 1, cx + 1)
+                for (ny in y0..y1) {
+                    val nRow = ny * width
+                    for (nx in x0..x1) {
+                        val nIdx = nRow + nx
+                        if (mask[nIdx] && !visited[nIdx]) {
+                            visited[nIdx] = true
+                            queue[qTail++] = nIdx
+                        }
+                    }
+                }
+            }
+
+            val bw = maxX - minX + 1
+            val bh = maxY - minY + 1
+            val avgVertThick = cSize.toFloat() / max(1, bw).toFloat()
+
+            // Signal 1: Multiple characters fused together into one wide super-blob by a crossing wave
+            if (bw >= mergedBlobMinW && bh >= max(12, (charH * 0.50f).toInt())) {
+                return true
+            }
+            // Signal 2: Standalone wide thin crossing line/dash/squiggle (e.g. `--` or `~`)
+            if (bw >= standaloneLineMinW &&
+                avgVertThick <= maxWaveThick + 0.4f &&
+                bh <= max(10, (charH * 0.42f).toInt())
+            ) {
+                return true
+            }
+        }
+
+        // Signal 3: Check for wide outer tails or true two-sided thin bridges between tall character columns
+        val colSpan = IntArray(width)
+        for (x in 0 until width) {
+            var mn = height
+            var mx = -1
+            for (y in 0 until height) {
+                if (mask[y * width + x]) {
+                    if (y < mn) mn = y
+                    if (y > mx) mx = y
+                }
+            }
+            if (mx >= mn) colSpan[x] = mx - mn + 1
+        }
+        val maxBridgeSpan = min(max(maxWaveThick + 1, (charH * 0.30f).toInt()), maxWaveThick + 3)
+        val tallCharMinSpan = max(maxBridgeSpan + 4, (charH * 0.54f).toInt())
+
+        var leftTall = width
+        var rightTall = -1
+        for (x in 0 until width) {
+            if (colSpan[x] >= tallCharMinSpan) {
+                if (x < leftTall) leftTall = x
+                if (x > rightTall) rightTall = x
+            }
+        }
+        if (rightTall >= leftTall) {
+            val minTailW = max(8, (charH * 0.36f).toInt())
+            var leftTailCols = 0
+            for (x in 0 until max(0, leftTall - 2)) {
+                if (colSpan[x] in 1..maxBridgeSpan + 2) leftTailCols++
+            }
+            var rightTailCols = 0
+            for (x in min(width, rightTall + 3) until width) {
+                if (colSpan[x] in 1..maxBridgeSpan + 2) rightTailCols++
+            }
+            if (leftTailCols >= minTailW || rightTailCols >= minTailW) {
+                return true
+            }
+
+            // Count true two-sided thin bridges connecting two tall glyphs with NO gap on either side
+            var trueBridgeCount = 0
+            var x = leftTall
+            while (x <= rightTall) {
+                if (colSpan[x] in 1..maxBridgeSpan) {
+                    val runStart = x
+                    while (x <= rightTall && colSpan[x] in 1..maxBridgeSpan) x++
+                    val runEnd = x - 1
+                    val runLen = runEnd - runStart + 1
+                    val leftIsTall = runStart > 0 && colSpan[runStart - 1] >= tallCharMinSpan
+                    val rightIsTall = runEnd + 1 < width && colSpan[runEnd + 1] >= tallCharMinSpan
+                    if (leftIsTall && rightIsTall && runLen >= 2) {
+                        trueBridgeCount++
+                    }
+                } else {
+                    x++
+                }
+            }
+            if (trueBridgeCount >= 2) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /**
+     * Ultra-safe dust remover for clean no-line CAPTCHAs: drops only tiny disconnected 1..maxDustArea
+     * speckles while preserving every character stroke and every i/j dot above a stem.
+     */
+    private fun pruneTinyDustOnly(
+        mask: BooleanArray,
+        width: Int,
+        height: Int,
+        maxDustArea: Int
+    ): BooleanArray {
+        val total = width * height
+        val visited = BooleanArray(total)
+        val out = mask.copyOf()
+        val queue = IntArray(total)
+        val compPixels = IntArray(total)
+
+        for (start in 0 until total) {
+            if (!mask[start] || visited[start]) continue
+            var qHead = 0
+            var qTail = 0
+            var cSize = 0
+            queue[qTail++] = start
+            visited[start] = true
+
+            var minX = start % width
+            var maxX = minX
+            var minY = start / width
+            var maxY = minY
+
+            while (qHead < qTail) {
+                val cur = queue[qHead++]
+                compPixels[cSize++] = cur
+                val cx = cur % width
+                val cy = cur / width
+                if (cx < minX) minX = cx
+                if (cx > maxX) maxX = cx
+                if (cy < minY) minY = cy
+                if (cy > maxY) maxY = cy
+
+                val y0 = max(0, cy - 1)
+                val y1 = min(height - 1, cy + 1)
+                val x0 = max(0, cx - 1)
+                val x1 = min(width - 1, cx + 1)
+                for (ny in y0..y1) {
+                    val nRow = ny * width
+                    for (nx in x0..x1) {
+                        val nIdx = nRow + nx
+                        if (mask[nIdx] && !visited[nIdx]) {
+                            visited[nIdx] = true
+                            queue[qTail++] = nIdx
+                        }
+                    }
+                }
+            }
+
+            if (cSize <= maxDustArea) {
+                val bw = maxX - minX + 1
+                val bh = maxY - minY + 1
+                val isTittle = bw <= 9 && bh <= 9 &&
+                    hasVerticalStemDirectlyBelow(mask, width, height, minX, maxX, maxY)
+                if (!isTittle) {
+                    for (i in 0 until cSize) {
+                        out[compPixels[i]] = false
+                    }
+                }
+            }
+        }
+        return out
     }
 
     private fun estimateCharacterHeight(mask: BooleanArray, width: Int, height: Int): Int {
@@ -368,9 +593,9 @@ object CaptchaClarityProcessor {
         p90Dark: Int,
         maxWaveThick: Int
     ): BooleanArray {
-        if (p90Dark < 130) return mask
+        if (p90Dark < 135) return mask
         val out = mask.copyOf()
-        val secondaryCeiling = (p90Dark * 0.56f).toInt()
+        val secondaryCeiling = (p90Dark * 0.54f).toInt()
         for (y in 0 until height) {
             val row = y * width
             for (x in 0 until width) {
@@ -384,21 +609,20 @@ object CaptchaClarityProcessor {
                 }
             }
         }
-        // Only keep tone filtering if it didn't collapse low-contrast text
         val kept = out.count { it }
         val orig = mask.count { it }
-        return if (kept >= (orig * 0.40f).toInt()) out else mask
+        return if (kept >= (orig * 0.42f).toInt()) out else mask
     }
 
     /**
-     * Targets thick 2-5px horizontal / sinusoidal crossing waves (like Securimage's `~69ia79--`)
-     * without breaking real character strokes:
-     * 1. Detects pure wave-bridge columns & stray outer tails where vertical column span is tiny
-     *    relative to `charH`.
-     * 2. Traces horizontal/gently-sloped thin-vertical-run (`vRun <= maxWaveThick`) ribbons that
-     *    attach directly to those wave bridges or stretch wider than a single character — erasing
-     *    the wave right up to each character's vertical stem while leaving stems (`vRun > maxWaveThick`)
-     *    100% solid and unbroken!
+     * Targets horizontal / sinusoidal crossing waves (like Securimage's `~69ia79--`)
+     * WITHOUT chopping off real character overhangs (`r`, `f`, `t`, `7`, `c`, `L`):
+     * 1. Inter-character wave bridges MUST connect tall character ink on BOTH left AND right
+     *    (NEVER a one-sided cantilever touching an empty white gap!).
+     * 2. Outer wave tails (`~` or `--`) must extend continuously at least `minOuterTailW` pixels
+     *    outside the outermost tall character columns.
+     * 3. Flood-tracing stops immediately at vertical character stems (`vRun > maxWaveThick`) and
+     *    strictly protects top/bottom glyph caps (`relY < 0.22` or `relY > 0.80`).
      */
     private fun stripWavyCrossingLinesAndTails(
         mask: BooleanArray,
@@ -407,47 +631,40 @@ object CaptchaClarityProcessor {
         charH: Int,
         heightScale: Float,
         strongMode: Boolean
-    ): BooleanArray {
+    ): Pair<BooleanArray, BooleanArray> {
         val total = width * height
         val out = mask.copyOf()
 
         val maxWaveThick = if (strongMode) {
-            max(5, (5.2f * heightScale).toInt())
+            max(4, (4.8f * heightScale).toInt())
         } else {
-            max(4, (4.3f * heightScale).toInt())
+            max(3, (3.8f * heightScale).toInt())
         }
         val maxBridgeSpan = min(
-            max(maxWaveThick + 2, (charH * if (strongMode) 0.40f else 0.34f).toInt()),
-            maxWaveThick + 5
+            max(maxWaveThick + 1, (charH * if (strongMode) 0.36f else 0.30f).toInt()),
+            maxWaveThick + 4
         )
         val tallCharMinSpan = max(maxBridgeSpan + 3, (charH * 0.52f).toInt())
 
-        // Per-column vertical span & bounding Y
         val colSpan = IntArray(width)
         val colMinY = IntArray(width) { height }
         val colMaxY = IntArray(width) { -1 }
-        val colInkCount = IntArray(width)
         for (x in 0 until width) {
             var mn = height
             var mx = -1
-            var cnt = 0
             for (y in 0 until height) {
                 if (mask[y * width + x]) {
                     if (y < mn) mn = y
                     if (y > mx) mx = y
-                    cnt++
                 }
             }
             if (mx >= mn) {
                 colSpan[x] = mx - mn + 1
                 colMinY[x] = mn
                 colMaxY[x] = mx
-                colInkCount[x] = cnt
             }
         }
 
-        // Find the outermost genuine tall character columns (leftCharBound .. rightCharBound)
-        // Everything outside these bounds that never reaches tallCharMinSpan is a stray tail (~ or --)!
         var leftCharBound = width
         var rightCharBound = -1
         for (x in 0 until width) {
@@ -456,33 +673,52 @@ object CaptchaClarityProcessor {
                 if (x > rightCharBound) rightCharBound = x
             }
         }
-        // Allow 3px shoulder around real tall columns for thin curved letter edges (like left curve of 6/c)
-        val safeLeft = max(0, leftCharBound - 3)
-        val safeRight = min(width - 1, rightCharBound + 3)
+        val shoulder = max(4, (charH * 0.14f).toInt())
+        val safeLeft = max(0, leftCharBound - shoulder)
+        val safeRight = min(width - 1, rightCharBound + shoulder)
 
-        // Identify pure wave-bridge columns (between characters) & outer tail columns
         val isWaveCol = BooleanArray(width)
         if (rightCharBound >= leftCharBound) {
-            // 1) Outer tails strictly outside the tall character band
-            for (x in 0 until width) {
-                if (colSpan[x] > 0 && (x < safeLeft || x > safeRight) && colSpan[x] <= maxBridgeSpan + 2) {
-                    isWaveCol[x] = true
-                }
+            // 1) Long outer tails strictly outside the tall character band + shoulder
+            val minOuterTailW = max(7, (charH * 0.28f).toInt())
+            var lx = 0
+            while (lx < safeLeft) {
+                if (colSpan[lx] in 1..maxBridgeSpan + 2) {
+                    val s = lx
+                    while (lx < safeLeft && colSpan[lx] in 1..maxBridgeSpan + 2) lx++
+                    if (lx - s >= minOuterTailW) {
+                        for (cx in s until lx) isWaveCol[cx] = true
+                    }
+                } else lx++
             }
-            // 2) Contiguous low-span inter-character bridges inside the character band
+            var rx = safeRight + 1
+            while (rx < width) {
+                if (colSpan[rx] in 1..maxBridgeSpan + 2) {
+                    val s = rx
+                    while (rx < width && colSpan[rx] in 1..maxBridgeSpan + 2) rx++
+                    if (rx - s >= minOuterTailW) {
+                        for (cx in s until rx) isWaveCol[cx] = true
+                    }
+                } else rx++
+            }
+
+            // 2) TRUE two-sided inter-character bridges ONLY (must be bounded by non-empty taller ink on BOTH sides!)
+            //    This NEVER marks one-sided overhangs like `r`, `f`, `t`, `7`, `c` next to white gaps!
             var x = safeLeft
             while (x <= safeRight) {
                 if (colSpan[x] in 1..maxBridgeSpan) {
                     val runStart = x
                     while (x <= safeRight && colSpan[x] in 1..maxBridgeSpan) x++
                     val runEnd = x - 1
-                    val runLen = runEnd - runStart + 1
-                    // Either >= 2 cols wide OR touches an empty column on one side (clean bridge break)
-                    val touchesGap = (runStart > 0 && colSpan[runStart - 1] == 0) ||
-                        (runEnd + 1 < width && colSpan[runEnd + 1] == 0)
-                    if (runLen >= 2 || touchesGap) {
-                        for (cx in runStart..runEnd) {
-                            isWaveCol[cx] = true
+                    val leftConnected = runStart > 0 && colSpan[runStart - 1] > maxBridgeSpan
+                    val rightConnected = runEnd + 1 < width && colSpan[runEnd + 1] > maxBridgeSpan
+                    if (leftConnected && rightConnected) {
+                        // Also check that the bridge sits in the mid-band or clearly connects two distinct stems
+                        val bridgeSpanMax = (runStart..runEnd).maxOf { colSpan[it] }
+                        if (bridgeSpanMax <= maxWaveThick + 2) {
+                            for (cx in runStart..runEnd) {
+                                isWaveCol[cx] = true
+                            }
                         }
                     }
                 } else {
@@ -491,7 +727,6 @@ object CaptchaClarityProcessor {
             }
         }
 
-        // Precompute vertical run length for every foreground pixel
         val vRuns = IntArray(total)
         for (y in 0 until height) {
             val row = y * width
@@ -503,15 +738,10 @@ object CaptchaClarityProcessor {
             }
         }
 
-        // Mark thin-vertical-run candidate pixels (`vRun <= maxWaveThick`)
         val isThinVert = BooleanArray(total) { idx ->
             mask[idx] && vRuns[idx] in 1..maxWaveThick
         }
 
-        // Seed wave pixels:
-        //  (A) All foreground pixels in pure wave/tail columns (with vRun <= maxWaveThick + 1)
-        //  (B) Any isolated thin vertical run sitting in open vertical space (gap >= 4px above AND below,
-        //      and not a compact i/j tittle above a vertical stem)
         val isWaveSeed = BooleanArray(total)
         for (x in 0 until width) {
             if (isWaveCol[x]) {
@@ -524,10 +754,6 @@ object CaptchaClarityProcessor {
             }
         }
 
-        // Flood-trace thin-vertical-run ribbons connected horizontally/diagonally to wave seeds!
-        // Because vertical character stems have `vRun > maxWaveThick`, the flood stops IMMEDIATELY
-        // at every character stem wall, cleanly removing the wavy crossing line right up to the letter
-        // without punching holes in any letter!
         val waveToErase = isWaveSeed.copyOf()
         val queue = IntArray(total)
         var qHead = 0
@@ -538,10 +764,8 @@ object CaptchaClarityProcessor {
             }
         }
 
-        // Track horizontal reach from the nearest wave seed so we don't accidentally walk
-        // through a genuine horizontal glyph bar far from a crossing bridge
         val distFromSeed = IntArray(total) { if (isWaveSeed[it]) 0 else Int.MAX_VALUE }
-        val maxPenetration = if (strongMode) max(14, (charH * 0.72f).toInt()) else max(10, (charH * 0.55f).toInt())
+        val maxPenetration = if (strongMode) max(12, (charH * 0.65f).toInt()) else max(8, (charH * 0.45f).toInt())
 
         while (qHead < qTail) {
             val cur = queue[qHead++]
@@ -550,7 +774,6 @@ object CaptchaClarityProcessor {
             val cx = cur % width
             val cy = cur / width
 
-            // Only step horizontally or gently diagonally (±1px in Y) along the wave path
             val y0 = max(0, cy - 1)
             val y1 = min(height - 1, cy + 1)
             val x0 = max(0, cx - 1)
@@ -561,14 +784,12 @@ object CaptchaClarityProcessor {
                     val nIdx = ny * width + nx
                     if (!isThinVert[nIdx] || waveToErase[nIdx]) continue
 
-                    // Protect top/bottom glyph caps (like the top bar of '7' or base of '2')
-                    // unless the pixel is still in an inter-character/outer wave column or clearly mid-height
                     val colH = colSpan[nx]
                     val inTallCol = colH >= tallCharMinSpan
                     if (inTallCol) {
                         val relY = (ny - colMinY[nx]).toFloat() / max(1, colH).toFloat()
-                        val atExtremeCap = relY < 0.14f || relY > 0.86f
-                        if (atExtremeCap && curDist > 3) continue
+                        val atGlyphCap = relY < 0.22f || relY > 0.80f
+                        if (atGlyphCap && curDist > 2) continue
                     }
 
                     waveToErase[nIdx] = true
@@ -578,11 +799,10 @@ object CaptchaClarityProcessor {
             }
         }
 
-        // Second pass: catch long standalone thin-vertical-run horizontal crossing bars
-        // that traverse open cavities across multiple characters without hitting an outer tail
+        // Second pass: catch long standalone horizontal crossing ribbons spanning wider than a character
         val visitedBand = BooleanArray(total)
         val bandPixels = IntArray(total)
-        val longWaveMinW = max(16, (charH * if (strongMode) 0.92f else 1.10f).toInt())
+        val longWaveMinW = max(18, (charH * if (strongMode) 0.98f else 1.20f).toInt())
 
         for (start in 0 until total) {
             if (!isThinVert[start] || waveToErase[start] || visitedBand[start]) continue
@@ -628,7 +848,7 @@ object CaptchaClarityProcessor {
             val bw = bMaxX - bMinX + 1
             val bh = bMaxY - bMinY + 1
             val avgVRun = thinSum.toFloat() / max(1, bSize).toFloat()
-            if (bw >= longWaveMinW && avgVRun <= maxWaveThick - 0.3f && bh <= max(10, (charH * 0.50f).toInt())) {
+            if (bw >= longWaveMinW && avgVRun <= maxWaveThick - 0.35f && bh <= max(10, (charH * 0.45f).toInt())) {
                 for (i in 0 until bSize) {
                     waveToErase[bandPixels[i]] = true
                 }
@@ -640,7 +860,7 @@ object CaptchaClarityProcessor {
                 out[i] = false
             }
         }
-        return out
+        return out to waveToErase
     }
 
     private fun pruneNoiseComponents(
@@ -709,16 +929,16 @@ object CaptchaClarityProcessor {
                 cSize >= 4 &&
                 hasVerticalStemDirectlyBelow(mask, width, height, minX, maxX, maxY)
 
-            // Standalone crossing line, severed dash (-), or squiggle (~)
-            val isStandaloneHorizontalLine = bw >= max(10, width / 12) &&
+            // Standalone crossing line, severed flat dash (-), or squiggle (~)
+            val isStandaloneHorizontalLine = bw >= max(11, width / 11) &&
                 avgVertThickness <= maxLineAvgThickness &&
-                (bboxFill < 0.42f || bh <= max(7, (charH * 0.30f).toInt()))
-            val isSeveredFlatStub = bh <= max(7, (charH * 0.28f).toInt()) &&
-                bw >= bh &&
+                (bboxFill < 0.42f || bh <= max(6, (charH * 0.28f).toInt()))
+            val isSeveredFlatStub = bh <= max(6, (charH * 0.24f).toInt()) &&
+                bw >= (bh * 1.35f).toInt() &&
                 !isTittleOfIorJ
             val isStandaloneVerticalLine = bh >= max(16, height / 3) &&
-                avgHorizThickness <= (maxLineAvgThickness * 0.72f) &&
-                bboxFill < 0.24f
+                avgHorizThickness <= (maxLineAvgThickness * 0.70f) &&
+                bboxFill < 0.22f
 
             val shouldDrop = ((isTinyDot || isSeveredFlatStub) && !isTittleOfIorJ) ||
                 isStandaloneHorizontalLine ||
@@ -756,89 +976,55 @@ object CaptchaClarityProcessor {
     }
 
     /**
-     * Gentle secondary pass that trims lingering 1-2px hairline wisps protruding off glyph edges
-     * while preserving full smooth letter curves and 2px crossbars inside character cores.
+     * Strong-mode-only surgical pass: trims 1-2px residual hair spurs ONLY within 3px of
+     * pixels already identified as crossing-wave junctions, leaving untouched glyph strokes intact.
      */
-    private fun stripThinCrossingHairs(
+    private fun trimResidualWaveSpurs(
         mask: BooleanArray,
+        erasedWaveMask: BooleanArray,
         width: Int,
-        height: Int,
-        strongMode: Boolean
+        height: Int
     ): BooleanArray {
-        val total = width * height
-        val core = BooleanArray(total)
-        val thickness = IntArray(total)
-        val density5 = IntArray(total)
-
+        val out = mask.copyOf()
         for (y in 0 until height) {
             val row = y * width
             for (x in 0 until width) {
                 val idx = row + x
                 if (!mask[idx]) continue
 
-                val hRun = measureRun(mask, width, height, x, y, 1, 0, 10)
-                val vRun = measureRun(mask, width, height, x, y, 0, 1, 10)
-                val d1Run = measureRun(mask, width, height, x, y, 1, 1, 10)
-                val d2Run = measureRun(mask, width, height, x, y, 1, -1, 10)
-                val minThick = minOf(hRun, vRun, d1Run, d2Run)
-                thickness[idx] = minThick
-
-                var n3 = 0
-                var n5 = 0
-                val y0 = max(0, y - 2)
-                val y1 = min(height - 1, y + 2)
-                val x0 = max(0, x - 2)
-                val x1 = min(width - 1, x + 2)
-                for (ny in y0..y1) {
+                var nearErasedWave = false
+                val wy0 = max(0, y - 3)
+                val wy1 = min(height - 1, y + 3)
+                val wx0 = max(0, x - 3)
+                val wx1 = min(width - 1, x + 3)
+                waveLoop@ for (ny in wy0..wy1) {
                     val nRow = ny * width
-                    val dy = abs(ny - y)
-                    for (nx in x0..x1) {
-                        if (mask[nRow + nx]) {
-                            n5++
-                            if (dy <= 1 && abs(nx - x) <= 1) n3++
+                    for (nx in wx0..wx1) {
+                        if (erasedWaveMask[nRow + nx]) {
+                            nearErasedWave = true
+                            break@waveLoop
                         }
                     }
                 }
-                density5[idx] = n5
+                if (!nearErasedWave) continue
 
-                val isCore = if (strongMode) {
-                    (minThick >= 3 && n5 >= 11) || (minThick >= 2 && n3 >= 7 && n5 >= 14)
-                } else {
-                    minThick >= 3 || (minThick >= 2 && n3 >= 6 && n5 >= 11)
-                }
-                if (isCore) {
-                    core[idx] = true
-                }
-            }
-        }
-
-        val out = core.copyOf()
-        val maxRecoverDist = if (strongMode) 1 else 2
-        val minRecoverN5 = if (strongMode) 10 else 8
-
-        for (y in 0 until height) {
-            val row = y * width
-            for (x in 0 until width) {
-                val idx = row + x
-                if (!mask[idx] || core[idx]) continue
-                if (thickness[idx] < 2 || density5[idx] < minRecoverN5) continue
-
-                var nearCore = false
-                val y0 = max(0, y - maxRecoverDist)
-                val y1 = min(height - 1, y + maxRecoverDist)
-                val x0 = max(0, x - maxRecoverDist)
-                val x1 = min(width - 1, x + maxRecoverDist)
-                loop@ for (ny in y0..y1) {
-                    val nRow = ny * width
-                    for (nx in x0..x1) {
-                        if (core[nRow + nx]) {
-                            nearCore = true
-                            break@loop
+                val vRun = measureRun(mask, width, height, x, y, 0, 1, 6)
+                val hRun = measureRun(mask, width, height, x, y, 1, 0, 6)
+                if (vRun <= 2 && hRun <= 4) {
+                    var n5 = 0
+                    val y0 = max(0, y - 2)
+                    val y1 = min(height - 1, y + 2)
+                    val x0 = max(0, x - 2)
+                    val x1 = min(width - 1, x + 2)
+                    for (ny in y0..y1) {
+                        val nRow = ny * width
+                        for (nx in x0..x1) {
+                            if (mask[nRow + nx]) n5++
                         }
                     }
-                }
-                if (nearCore) {
-                    out[idx] = true
+                    if (n5 <= 10) {
+                        out[idx] = false
+                    }
                 }
             }
         }
@@ -846,11 +1032,11 @@ object CaptchaClarityProcessor {
     }
 
     /**
-     * Renders the cleaned glyphs in a proper, cleanly-spaced visual format:
+     * Renders the cleaned glyphs in a crisp, properly formatted strip:
      * - Tightly crops empty margins
-     * - Detects clean inter-character horizontal gaps and inserts subtle breathing space (+4px)
-     *   so tightly packed characters (e.g. `69ia79`) separate clearly for effortless human reading
-     * - Places characters centered above an ultra-faint alignment guide on crisp pure white
+     * - Preserves original smooth anti-aliased edges so characters like `9krrp8` stay razor-sharp
+     * - Clean mode: subtle natural breathing space (+4px) & balanced crisp navy ink
+     * - Strong mode: wider character separation (+8px) & bold high-contrast ink for effortless reading
      */
     private fun renderFormattedCaptcha(
         finalMask: BooleanArray,
@@ -860,7 +1046,9 @@ object CaptchaClarityProcessor {
         threshold: Int,
         p90Dark: Int,
         initialInkCount: Int,
-        charH: Int
+        charH: Int,
+        strongMode: Boolean,
+        hadCrossingLines: Boolean
     ): CleanedCaptchaPixels {
         var minX = width
         var maxX = -1
@@ -905,8 +1093,16 @@ object CaptchaClarityProcessor {
             segments.add(segStart..maxX)
         }
 
-        // Insert a clean +4px breathing gap between distinct character segments (when 2..8 segments found)
-        val extraCharGap = if (segments.size in 2..8) max(3, (charH * 0.16f).toInt().coerceAtMost(6)) else 0
+        // Distinct breathing gap between Clean (+4px) and Strong (+8px) when multiple characters are separated
+        val extraCharGap = if (segments.size in 2..9) {
+            if (strongMode) {
+                max(6, (charH * 0.24f).toInt().coerceAtMost(10))
+            } else {
+                max(3, (charH * 0.13f).toInt().coerceAtMost(5))
+            }
+        } else {
+            0
+        }
         val contentW = if (extraCharGap > 0) {
             segments.sumOf { it.last - it.first + 1 } + (segments.size - 1) * extraCharGap
         } else {
@@ -929,7 +1125,8 @@ object CaptchaClarityProcessor {
             }
         }
 
-        val maxDarkNorm = max(threshold + 20, p90Dark).toFloat()
+        val maxDarkNorm = max(threshold + 18, p90Dark).toFloat()
+        val floorDark = (threshold * if (strongMode) 0.35f else 0.48f)
 
         fun copyColumn(srcX: Int, dstX: Int) {
             for (y in minY..maxY) {
@@ -937,20 +1134,30 @@ object CaptchaClarityProcessor {
                 val dstIdx = dstY * outW + dstX
                 val srcIdx = y * width + srcX
                 if (finalMask[srcIdx]) {
-                    val strength = ((dark[srcIdx] - threshold * 0.42f) / max(1f, maxDarkNorm - threshold * 0.42f))
-                        .coerceIn(0.84f, 1.0f)
-                    outPixels[dstIdx] = blendNavyOnWhite(strength)
+                    val norm = ((dark[srcIdx] - floorDark) / max(1f, maxDarkNorm - floorDark)).coerceIn(0f, 1f)
+                    val inkAlpha = if (strongMode) {
+                        (0.78f + 0.22f * norm).coerceIn(0.78f, 1.0f)
+                    } else if (!hadCrossingLines) {
+                        // Faithful anti-aliased rendering for clean CAPTCHAs (crisp curves, zero bloating)
+                        (0.45f + 0.55f * norm).coerceIn(0.45f, 1.0f)
+                    } else {
+                        (0.72f + 0.28f * norm).coerceIn(0.72f, 1.0f)
+                    }
+                    outPixels[dstIdx] = blendNavyOnWhite(inkAlpha)
                 } else {
                     var adj = 0
                     if (srcX > 0 && finalMask[srcIdx - 1]) adj++
                     if (srcX + 1 < width && finalMask[srcIdx + 1]) adj++
                     if (y > 0 && finalMask[srcIdx - width]) adj++
                     if (y + 1 < height && finalMask[srcIdx + width]) adj++
-                    if (adj >= 2 && dark[srcIdx] >= threshold * 0.45f) {
-                        val edgeAlpha = (0.28f + 0.14f * adj).coerceAtMost(0.72f)
+                    if (adj >= 1 && dark[srcIdx] >= threshold * 0.38f) {
+                        val normEdge = (dark[srcIdx].toFloat() / max(1f, maxDarkNorm)).coerceIn(0f, 1f)
+                        val edgeAlpha = if (strongMode) {
+                            (0.24f + 0.48f * normEdge).coerceAtMost(0.72f)
+                        } else {
+                            (0.14f + 0.42f * normEdge).coerceAtMost(0.55f)
+                        }
                         outPixels[dstIdx] = blendNavyOnWhite(edgeAlpha)
-                    } else if (adj == 1 && dark[srcIdx] >= threshold * 0.68f) {
-                        outPixels[dstIdx] = blendNavyOnWhite(0.24f)
                     }
                 }
             }
@@ -1019,11 +1226,13 @@ object CaptchaClarityProcessor {
         return AndroidColor.argb(255, r, g, b)
     }
 
-    private fun applyCrispContrastCurve(bitmap: Bitmap) {
+    private fun applyCrispContrastCurve(bitmap: Bitmap, strong: Boolean = false) {
         val w = bitmap.width
         val h = bitmap.height
         val px = IntArray(w * h)
         bitmap.getPixels(px, 0, w, 0, 0, w, h)
+        val whiteFloor = if (strong) 226 else 238
+        val inkCeil = if (strong) 132 else 90
         for (i in px.indices) {
             val c = px[i]
             val r = (c ushr 16) and 0xFF
@@ -1031,10 +1240,10 @@ object CaptchaClarityProcessor {
             val b = c and 0xFF
             val lum = (r * 77 + g * 150 + b * 29) ushr 8
             px[i] = when {
-                lum > 234 -> AndroidColor.WHITE
-                lum < 98 -> AndroidColor.rgb(INK_R, INK_G, INK_B)
+                lum > whiteFloor -> AndroidColor.WHITE
+                lum < inkCeil -> AndroidColor.rgb(INK_R, INK_G, INK_B)
                 else -> {
-                    val t = ((234 - lum).toFloat() / (234 - 98).toFloat()).coerceIn(0f, 1f)
+                    val t = ((whiteFloor - lum).toFloat() / (whiteFloor - inkCeil).toFloat()).coerceIn(0f, 1f)
                     val s = t * t * (3f - 2f * t)
                     blendNavyOnWhite(s)
                 }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -32,16 +33,28 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 
 private const val TAG = "AiCourtController"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 22_000L
+private const val FALLBACK_TIMEOUT_MS = 32_000L
 private const val DIRECT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val DIRECT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
-private const val DIRECT_FALLBACK_MODEL = "gemini-3.8-flash"
-private const val FIREBASE_PRIMARY_MODEL = "gemini-3.5-flash-lite"
-private const val FIREBASE_FALLBACK_MODEL = "gemini-4-hydrogen"
+private const val DIRECT_PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val FIREBASE_PRIMARY_MODEL = "gemini-4-hydrogen"
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val DIRECT_MODEL_WATERFALL = listOf(
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite"
+)
+
+private val FIREBASE_MODEL_WATERFALL: List<Pair<String, ThinkingLevel?>> = listOf(
+    "gemini-4-hydrogen" to ThinkingLevel.LOW,
+    "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL,
+    "gemini-2.5-flash" to null,
+    "gemini-2.5-flash-lite" to null
+)
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -138,12 +151,18 @@ class AiCourtController(
     private val personalApiKeyProvider: () -> String? = { null }
 ) {
 
+    @Volatile
+    private var lastWorkingDirectModel: String? = null
+
+    @Volatile
+    private var lastWorkingFirebaseModel: String? = null
+
     fun activeEngineLabel(): String {
         val key = personalApiKeyProvider()?.trim().orEmpty()
         return if (key.isNotBlank()) {
-            "Personal Gemini API Key ($DIRECT_PRIMARY_MODEL)"
+            "Personal Gemini API Key (${lastWorkingDirectModel ?: DIRECT_PRIMARY_MODEL})"
         } else {
-            "Firebase AI Logic ($FIREBASE_PRIMARY_MODEL)"
+            "Firebase AI Logic (${lastWorkingFirebaseModel ?: FIREBASE_PRIMARY_MODEL})"
         }
     }
 
@@ -537,144 +556,245 @@ class AiCourtController(
     private val orderExplainerSystemInstruction: Content = content { text(orderExplainerSystemPromptText) }
     private val documentAnalyzerSystemInstruction: Content = content { text(documentAnalyzerSystemPromptText) }
 
-    private fun plannerConfig(level: ThinkingLevel) = generationConfig {
+    private fun plannerConfig(level: ThinkingLevel?) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = commandPlanSchema
         maxOutputTokens = 8192
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+        if (level != null) {
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
         }
     }
 
-    private val primaryPlannerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FIREBASE_PRIMARY_MODEL,
-            generationConfig = plannerConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = plannerSystemInstruction
-        )
+    private val plannerModels: List<Pair<String, GenerativeModel>> by lazy {
+        FIREBASE_MODEL_WATERFALL.map { (name, level) ->
+            name to Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = plannerConfig(level),
+                systemInstruction = plannerSystemInstruction
+            )
+        }
     }
 
-    private val fallbackPlannerModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FIREBASE_FALLBACK_MODEL,
-            generationConfig = plannerConfig(ThinkingLevel.LOW),
-            systemInstruction = plannerSystemInstruction
-        )
-    }
-
-    private fun createSummarizerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private fun createSummarizerModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
+                if (level != null) {
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 }
             },
             systemInstruction = summarizerSystemInstruction
         )
 
-    private val primarySummarizerModel: GenerativeModel by lazy {
-        createSummarizerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
+    private val summarizerModels: List<Pair<String, GenerativeModel>> by lazy {
+        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createSummarizerModel(name, level) }
     }
 
-    private val fallbackSummarizerModel: GenerativeModel by lazy {
-        createSummarizerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
-    }
-
-    private fun createLegalDrafterModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private fun createLegalDrafterModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = 8192
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
+                if (level != null) {
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 }
             },
             systemInstruction = legalDrafterSystemInstruction
         )
 
-    private val primaryLegalDrafterModel: GenerativeModel by lazy {
-        createLegalDrafterModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
+    private val legalDrafterModels: List<Pair<String, GenerativeModel>> by lazy {
+        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createLegalDrafterModel(name, level) }
     }
 
-    private val fallbackLegalDrafterModel: GenerativeModel by lazy {
-        createLegalDrafterModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
-    }
-
-    private fun createOrderExplainerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private fun createOrderExplainerModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
+                if (level != null) {
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 }
             },
             systemInstruction = orderExplainerSystemInstruction
         )
 
-    private val primaryOrderExplainerModel: GenerativeModel by lazy {
-        createOrderExplainerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
+    private val orderExplainerModels: List<Pair<String, GenerativeModel>> by lazy {
+        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createOrderExplainerModel(name, level) }
     }
 
-    private val fallbackOrderExplainerModel: GenerativeModel by lazy {
-        createOrderExplainerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
-    }
-
-    private fun createDocumentAnalyzerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+    private fun createDocumentAnalyzerModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
+                if (level != null) {
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = level
+                    }
                 }
             },
             systemInstruction = documentAnalyzerSystemInstruction
         )
 
-    private val primaryDocumentAnalyzerModel: GenerativeModel by lazy {
-        createDocumentAnalyzerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
+    private val documentAnalyzerModels: List<Pair<String, GenerativeModel>> by lazy {
+        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createDocumentAnalyzerModel(name, level) }
     }
 
-    private val fallbackDocumentAnalyzerModel: GenerativeModel by lazy {
-        createDocumentAnalyzerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
+    private fun isDirectAuthFailure(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return "api_key_invalid" in msg ||
+            "api key not valid" in msg ||
+            "api key expired" in msg ||
+            "permission_denied" in msg ||
+            "http 401" in msg ||
+            "http 403" in msg
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || "appcheck" in message || "too many attempts" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
+        val message = e.message.orEmpty().lowercase()
+        if ("app check" in message || "appcheck" in message || "too many attempts" in message ||
+            NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
+        ) {
+            return false
+        }
+        if (e is ServerException || e is IOException) {
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                "not found" in message ||
+                "404" in message ||
+                "not supported" in message ||
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
-        return false
+        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+    }
+
+    private fun orderedFirebaseModels(
+        models: List<Pair<String, GenerativeModel>>
+    ): List<Pair<String, GenerativeModel>> {
+        val sticky = lastWorkingFirebaseModel ?: return models
+        val preferred = models.filter { it.first == sticky }
+        val rest = models.filterNot { it.first == sticky }
+        return preferred + rest
+    }
+
+    private fun orderedDirectModels(): List<String> {
+        val sticky = lastWorkingDirectModel ?: return DIRECT_MODEL_WATERFALL
+        return listOf(sticky) + DIRECT_MODEL_WATERFALL.filterNot { it == sticky }
     }
 
     private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        fallback: GenerativeModel,
+        models: List<Pair<String, GenerativeModel>>,
         block: suspend (GenerativeModel) -> T
     ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
+        val ordered = orderedFirebaseModels(models)
+        var lastError: Exception? = null
+        ordered.forEachIndexed { idx, (name, model) ->
+            val timeoutMs = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            try {
+                val res = withTimeout(timeoutMs) { block(model) }
+                lastWorkingFirebaseModel = name
+                return res
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "Firebase model $name timed out; trying next fallback", e)
+            } catch (e: CancellationException) {
                 throw e
+            } catch (e: Exception) {
+                if (!isTransientAiFailure(e)) {
+                    throw e
+                }
+                lastError = e
+                Log.w(TAG, "Firebase model $name hit transient/model error (${e.message}); trying next fallback")
             }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        throw lastError ?: IOException("All Gemini models are temporarily busy. Please try again in a moment.")
+    }
+
+    private suspend fun callDirectWithResilientFallback(
+        apiKey: String,
+        systemInstructionText: String,
+        contentsArray: JSONArray,
+        jsonResponseSchema: JSONObject?,
+        extraTimeoutMs: Long = 0L
+    ): Pair<String, String> {
+        val models = orderedDirectModels()
+        var lastError: Exception? = null
+        var sawOverload = false
+
+        // Pass 1: try every model in the waterfall once (starting with last known healthy model)
+        models.forEachIndexed { idx, modelName ->
+            val timeoutMs = (if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS) + extraTimeoutMs
+            try {
+                val result = withTimeout(timeoutMs) {
+                    callDirectGeminiApi(
+                        apiKey = apiKey,
+                        modelName = modelName,
+                        systemInstructionText = systemInstructionText,
+                        contentsArray = contentsArray,
+                        jsonResponseSchema = jsonResponseSchema
+                    )
+                }
+                lastWorkingDirectModel = modelName
+                return modelName to result
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                sawOverload = true
+                Log.w(TAG, "Direct Gemini model $modelName timed out; rotating fallback")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isDirectAuthFailure(e)) throw e
+                lastError = e
+                val msg = e.message.orEmpty().lowercase()
+                if (TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+                    TRANSIENT_SERVER_ERROR_PHRASES.any { it in msg }
+                ) {
+                    sawOverload = true
+                }
+                Log.w(TAG, "Direct Gemini model $modelName failed (${e.message}); trying next model")
+            }
+        }
+
+        // Pass 2: if models hit transient 503/429 demand spikes, brief backoff then retry fast GA models
+        if (sawOverload) {
+            delay(1_200L)
+            for (retryModel in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")) {
+                try {
+                    val result = withTimeout(FALLBACK_TIMEOUT_MS + extraTimeoutMs) {
+                        callDirectGeminiApi(
+                            apiKey = apiKey,
+                            modelName = retryModel,
+                            systemInstructionText = systemInstructionText,
+                            contentsArray = contentsArray,
+                            jsonResponseSchema = jsonResponseSchema
+                        )
+                    }
+                    lastWorkingDirectModel = retryModel
+                    return retryModel to result
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isDirectAuthFailure(e)) throw e
+                    lastError = e
+                    Log.w(TAG, "Retry on $retryModel also failed (${e.message})")
+                }
+            }
+        }
+
+        throw lastError ?: IOException("Gemini API models are temporarily experiencing high demand. Please retry in a few seconds.")
     }
 
     suspend fun planActions(
@@ -698,7 +818,7 @@ class AiCourtController(
                 recentHistory = recentHistory
             )
         } else {
-            runWithFallback(primaryPlannerModel, fallbackPlannerModel) { model ->
+            runWithFallback(plannerModels) { model ->
                 val chat = model.startChat(history = recentHistory)
                 val buffer = StringBuilder()
                 chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -740,7 +860,7 @@ class AiCourtController(
             return text
         }
 
-        return runWithFallback(primarySummarizerModel, fallbackSummarizerModel) { model ->
+        return runWithFallback(summarizerModels) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
@@ -787,7 +907,7 @@ class AiCourtController(
             return text
         }
 
-        return runWithFallback(primaryLegalDrafterModel, fallbackLegalDrafterModel) { model ->
+        return runWithFallback(legalDrafterModels) { model ->
             val chat = model.startChat(history = recentHistory.takeLast(8))
             val accumulated = StringBuilder()
             chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -824,39 +944,18 @@ class AiCourtController(
                 .put("parts", JSONArray().put(JSONObject().put("text", fullPrompt)))
         )
 
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = legalDrafterSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
-                throw e
-            }
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = legalDrafterSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return callDirectWithResilientFallback(
+            apiKey = apiKey,
+            systemInstructionText = legalDrafterSystemPromptText,
+            contentsArray = contentsArray,
+            jsonResponseSchema = null
+        ).second
     }
 
     /**
      * Explains an official downloaded court order PDF (or rendered order sheet) in simple English
-     * with legal terms explained. Supports both Personal Gemini API Key and Firebase AI Logic on
-     * `gemini-3.5-flash-lite` using multimodal PDF page bitmaps.
+     * with legal terms explained. Supports both Personal Gemini API Key and Firebase AI Logic
+     * with automatic multi-model fallback using multimodal PDF page bitmaps.
      */
     suspend fun explainCourtOrderFromImages(
         pageBitmaps: List<Bitmap>,
@@ -900,7 +999,7 @@ class AiCourtController(
             text(promptText)
         }
 
-        return runWithFallback(primaryOrderExplainerModel, fallbackOrderExplainerModel) { model ->
+        return runWithFallback(orderExplainerModels) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(multimodalContent).collect { chunk ->
                 val delta = chunk.text
@@ -940,34 +1039,13 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", parts)
         )
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS + 10_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = orderExplainerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
-                throw e
-            }
-            Log.w(TAG, "Direct order explainer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
-            withTimeout(FALLBACK_TIMEOUT_MS + 10_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = orderExplainerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return callDirectWithResilientFallback(
+            apiKey = apiKey,
+            systemInstructionText = orderExplainerSystemPromptText,
+            contentsArray = contentsArray,
+            jsonResponseSchema = null,
+            extraTimeoutMs = 10_000L
+        ).second
     }
 
     /**
@@ -1033,7 +1111,7 @@ class AiCourtController(
             text(finalPromptText)
         }
 
-        return runWithFallback(primaryDocumentAnalyzerModel, fallbackDocumentAnalyzerModel) { model ->
+        return runWithFallback(documentAnalyzerModels) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(multimodalContent).collect { chunk ->
                 val delta = chunk.text
@@ -1073,46 +1151,24 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", parts)
         )
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS + 12_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = documentAnalyzerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
-                throw e
-            }
-            Log.w(TAG, "Direct document analyzer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
-            withTimeout(FALLBACK_TIMEOUT_MS + 12_000L) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = documentAnalyzerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return callDirectWithResilientFallback(
+            apiKey = apiKey,
+            systemInstructionText = documentAnalyzerSystemPromptText,
+            contentsArray = contentsArray,
+            jsonResponseSchema = null,
+            extraTimeoutMs = 12_000L
+        ).second
     }
 
     /**
      * On-demand connection check triggered only when the user taps "Test AI Connection"
-     * in Settings or Diagnostics. Never invoked automatically.
+     * in Settings or Diagnostics. Uses the same resilient multi-model waterfall as live chat.
      */
     suspend fun testConnection(): Result<String> = runCatching {
         val personalKey = personalApiKeyProvider()?.trim().orEmpty()
         if (personalKey.isNotBlank()) {
-            val reply = callDirectGeminiApi(
+            val (modelUsed, reply) = callDirectWithResilientFallback(
                 apiKey = personalKey,
-                modelName = DIRECT_PRIMARY_MODEL,
                 systemInstructionText = "Reply briefly with OK.",
                 contentsArray = JSONArray().put(
                     JSONObject()
@@ -1121,13 +1177,13 @@ class AiCourtController(
                 ),
                 jsonResponseSchema = null
             )
-            "Connected via Personal Gemini API Key ($DIRECT_PRIMARY_MODEL): ${reply.take(60)}"
+            "Connected via Personal Gemini API Key ($modelUsed): ${reply.take(60)}"
         } else {
-            val response = withTimeout(PRIMARY_TIMEOUT_MS) {
-                primarySummarizerModel.generateContent("Reply with OK.")
+            val text = runWithFallback(summarizerModels) { model ->
+                val response = model.generateContent("Reply with OK.")
+                response.text.orEmpty().trim().ifBlank { "OK" }
             }
-            val text = response.text.orEmpty().trim().ifBlank { "OK" }
-            "Connected via Firebase AI Logic ($FIREBASE_PRIMARY_MODEL): ${text.take(60)}"
+            "Connected via Firebase AI Logic (${lastWorkingFirebaseModel ?: FIREBASE_PRIMARY_MODEL}): ${text.take(60)}"
         }
     }
 
@@ -1155,34 +1211,12 @@ class AiCourtController(
         )
 
         val schemaJson = buildDirectCommandPlanSchemaJson()
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = plannerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = schemaJson
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
-                throw e
-            }
-            Log.w(TAG, "Direct primary model failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = plannerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = schemaJson
-                )
-            }
-        }
+        return callDirectWithResilientFallback(
+            apiKey = apiKey,
+            systemInstructionText = plannerSystemPromptText,
+            contentsArray = contentsArray,
+            jsonResponseSchema = schemaJson
+        ).second
     }
 
     private suspend fun summarizeWithPersonalApiKey(apiKey: String, prompt: String): String {
@@ -1191,29 +1225,12 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
         )
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_PRIMARY_MODEL,
-                    systemInstructionText = summarizerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                callDirectGeminiApi(
-                    apiKey = apiKey,
-                    modelName = DIRECT_FALLBACK_MODEL,
-                    systemInstructionText = summarizerSystemPromptText,
-                    contentsArray = contentsArray,
-                    jsonResponseSchema = null
-                )
-            }
-        }
+        return callDirectWithResilientFallback(
+            apiKey = apiKey,
+            systemInstructionText = summarizerSystemPromptText,
+            contentsArray = contentsArray,
+            jsonResponseSchema = null
+        ).second
     }
 
     private suspend fun callDirectGeminiApi(
@@ -1242,7 +1259,7 @@ class AiCourtController(
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 18_000
+            connectTimeout = 15_000
             readTimeout = 28_000
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("x-goog-api-key", apiKey)
@@ -1261,7 +1278,7 @@ class AiCourtController(
                 val parsedErr = runCatching {
                     JSONObject(responseText).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty()
-                throw IOException(parsedErr.ifBlank { "Gemini API returned HTTP $code" })
+                throw IOException("Gemini API HTTP $code ($modelName): ${parsedErr.ifBlank { responseText.take(220) }}")
             }
 
             val root = JSONObject(responseText)

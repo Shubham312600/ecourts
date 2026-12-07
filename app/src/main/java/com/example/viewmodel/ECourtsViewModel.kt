@@ -300,7 +300,7 @@ data class AppUiState(
     val lastAiErrorRaw: String? = null,
     val hasPersonalGeminiApiKey: Boolean = false,
     val maskedPersonalGeminiApiKey: String = "Not configured",
-    val activeAiEngineLabel: String = "Firebase AI Logic (gemini-3.5-flash-lite)",
+    val activeAiEngineLabel: String = "Firebase AI Logic (gemini-4-hydrogen)",
     val isTestingAiConnection: Boolean = false,
     val aiConnectionTestResult: String? = null,
     val sessionDiagnostics: ECourtsSessionDiagnostics = ECourtsSessionDiagnostics(),
@@ -356,7 +356,7 @@ data class AppUiState(
     val isLoadingVehicleAttachments: Boolean = false,
     val isVehicleAiBusy: Boolean = false,
     val lastVehicleAiErrorRaw: String? = null,
-    val activeVehicleAiEngineLabel: String = "Firebase AI Logic (gemini-3.5-flash-lite)",
+    val activeVehicleAiEngineLabel: String = "Firebase AI Logic (gemini-4-hydrogen)",
     val vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState()
 )
 
@@ -941,6 +941,8 @@ class ECourtsViewModel(
                     _uiState.update {
                         it.copy(
                             isTestingAiConnection = false,
+                            activeAiEngineLabel = aiController.activeEngineLabel(),
+                            activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel(),
                             aiConnectionTestResult = "OK — $msg",
                             lastAiErrorRaw = null
                         )
@@ -951,6 +953,8 @@ class ECourtsViewModel(
                     _uiState.update {
                         it.copy(
                             isTestingAiConnection = false,
+                            activeAiEngineLabel = aiController.activeEngineLabel(),
+                            activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel(),
                             aiConnectionTestResult = "Failed — $raw",
                             lastAiErrorRaw = raw
                         )
@@ -6198,7 +6202,12 @@ class ECourtsViewModel(
                     isError = true
                 )
             } finally {
-                _uiState.update { it.copy(isAiBusy = false) }
+                _uiState.update {
+                    it.copy(
+                        isAiBusy = false,
+                        activeAiEngineLabel = aiController.activeEngineLabel()
+                    )
+                }
                 persistCurrentChatSession()
             }
         }
@@ -12135,7 +12144,12 @@ class ECourtsViewModel(
                     isError = true
                 )
             } finally {
-                _uiState.update { it.copy(isVehicleAiBusy = false) }
+                _uiState.update {
+                    it.copy(
+                        isVehicleAiBusy = false,
+                        activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel()
+                    )
+                }
                 persistCurrentVehicleChatSession()
             }
         }
@@ -12354,6 +12368,95 @@ class ECourtsViewModel(
                             deleteGarageVehicle(match.id)
                             ExecutedAction(call.functionName, "Removed from Garage", formatIndianPlate(match.registrationNumber)) to
                                 "Removed **`${formatIndianPlate(match.registrationNumber)}`** from **My Garage**."
+                        }
+                    }
+
+                    "CLEAR_CHALLANS" -> {
+                        val rawPlate = normalizeIndianPlate(call.registrationNumber.orEmpty())
+                        val requestedTokens = (call.query.orEmpty() + " " + userPrompt)
+                            .split(Regex("[,\\s;]+"))
+                            .map { it.trim().trim('#') }
+                            .filter { it.isNotBlank() }
+                        val explicitIds = call.query.orEmpty()
+                            .split(Regex("[,\\s;]+"))
+                            .map { it.trim().trim('#').lowercase() }
+                            .filter { it.isNotBlank() && it !in setOf("all", "clear", "remove", "delete", "challan", "challans", "invalid", "fake", "from", "this", "these", "those") }
+                            .toSet()
+                        val clearAll = explicitIds.isEmpty() || requestedTokens.any { it.equals("all", true) }
+
+                        val currentMap = _uiState.value.vehicleLiveState.fetchedChallansByPlate
+                        val targetPlates = when {
+                            rawPlate.isNotBlank() && currentMap.containsKey(rawPlate) -> listOf(rawPlate)
+                            rawPlate.isNotBlank() -> currentMap.keys.filter { it.equals(rawPlate, true) }
+                            else -> currentMap.keys.toList()
+                        }
+
+                        var removedCount = 0
+                        val updatedMap = currentMap.toMutableMap()
+                        val affectedPlates = mutableListOf<String>()
+                        targetPlates.forEach { plate ->
+                            val existingList = updatedMap[plate].orEmpty()
+                            val remaining = if (clearAll) {
+                                emptyList()
+                            } else {
+                                existingList.filterNot { ch ->
+                                    val normalizedCh = ch.challanNumber.trim().lowercase()
+                                    normalizedCh in explicitIds ||
+                                        explicitIds.any { token ->
+                                            normalizedCh == token || (token.length >= 4 && normalizedCh.contains(token))
+                                        }
+                                }
+                            }
+                            val diff = existingList.size - remaining.size
+                            if (diff > 0) {
+                                removedCount += diff
+                                affectedPlates += plate
+                                if (remaining.isEmpty()) {
+                                    updatedMap.remove(plate)
+                                } else {
+                                    updatedMap[plate] = remaining
+                                }
+                            }
+                        }
+
+                        if (removedCount > 0) {
+                            _uiState.update { st ->
+                                val updatedGarage = st.garageVehicles.map { gv ->
+                                    val p = normalizeIndianPlate(gv.registrationNumber)
+                                    if (p in affectedPlates) {
+                                        val rem = updatedMap[p].orEmpty()
+                                        val pendingCount = rem.count { it.isPending }
+                                        gv.copy(
+                                            challanStatus = when {
+                                                pendingCount > 0 -> ChallanStatus.PENDING
+                                                rem.isNotEmpty() -> ChallanStatus.SETTLED
+                                                else -> ChallanStatus.UNCHECKED
+                                            }
+                                        )
+                                    } else {
+                                        gv
+                                    }
+                                }
+                                st.copy(
+                                    garageVehicles = updatedGarage,
+                                    vehicleLiveState = st.vehicleLiveState.copy(
+                                        fetchedChallansByPlate = updatedMap
+                                    )
+                                )
+                            }
+                            persistVehicleLiveCacheLocked()
+                            val plateSummary = affectedPlates.joinToString(", ") { "`${formatIndianPlate(it)}`" }
+                            ExecutedAction(
+                                toolName = call.functionName,
+                                label = "Removed $removedCount Challan(s)",
+                                detail = affectedPlates.joinToString(", ") { formatIndianPlate(it) }
+                            ) to "Removed **$removedCount** cached challan entry/entries for $plateSummary and synced your eVehicle cache."
+                        } else {
+                            ExecutedAction(
+                                toolName = call.functionName,
+                                label = "No Matching Challans",
+                                detail = "Cache already clean"
+                            ) to "No matching cached challan entries were found to remove — your eVehicle challan list is already clean."
                         }
                     }
 

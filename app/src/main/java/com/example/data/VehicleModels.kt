@@ -191,6 +191,32 @@ data class LiveChallanRecord(
     val fetchedAtMillis: Long = System.currentTimeMillis()
 )
 
+/**
+ * Guards against non-challan HTML tables (such as Parivahan's hidden 7-column calendar datepicker
+ * where days 1, 8, 15, 22, 29 were previously scraped as fake challan numbers and ₹10–₹29 fines).
+ */
+fun isValidLiveChallanRecord(record: LiveChallanRecord): Boolean {
+    val ch = record.challanNumber.trim()
+    if (ch.isBlank()) return false
+    val compactCh = ch.replace(Regex("[\\s\\-_/#]"), "")
+    val hasDate = record.challanDate.trim().isNotBlank()
+    val violator = record.violatorName.trim()
+    val violatorIsJustNumber = violator.isBlank() || violator.matches(Regex("^\\d{1,2}$"))
+    val isTinyDayNumber = compactCh.matches(Regex("^\\d{1,2}$"))
+    val isWeekday = compactCh.lowercase() in setOf(
+        "su", "mo", "tu", "we", "th", "fr", "sa",
+        "sun", "mon", "tue", "wed", "thu", "fri", "sat"
+    )
+    if (isWeekday) return false
+    // Reject 1-2 digit numeric "challan numbers" (calendar days like 1, 8, 15, 22, 29)
+    if (isTinyDayNumber && (!hasDate || violatorIsJustNumber)) return false
+    // Also reject any purely 1-2 digit challan number whose fine is also a calendar day (<= 31)
+    if (isTinyDayNumber && record.fineAmountInr in 0..31) return false
+    // Genuine Parivahan / Virtual Court challan/CNR IDs have >= 4 alphanumeric characters
+    if (compactCh.length < 4 && !hasDate) return false
+    return true
+}
+
 data class LiveVahanRcRecord(
     val registrationNumber: String = "",
     val ownerName: String = "",
