@@ -93,6 +93,7 @@ import com.example.data.VehicleLiveFetchState
 import com.example.data.VehicleReferenceCatalog
 import com.example.data.formatIndianPlate
 import com.example.data.normalizeIndianPlate
+import com.example.ui.components.CaptchaPasteSideButton
 import com.example.ui.components.ClearCaptchaDisplaySection
 import com.example.ui.theme.LocalECourtsColors
 import kotlin.math.roundToInt
@@ -507,13 +508,24 @@ private fun EChallanNativeSection(
                 refreshEnabled = !state.isSubmitting
             )
 
-            OutlinedTextField(
-                value = state.captchaInput,
-                onValueChange = onUpdateCaptchaInput,
-                label = { Text("Enter CAPTCHA shown above") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = state.captchaInput,
+                    onValueChange = onUpdateCaptchaInput,
+                    label = { Text("Enter CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                CaptchaPasteSideButton(
+                    onPasteText = onUpdateCaptchaInput,
+                    enabled = !state.isSubmitting,
+                    testTagName = "echallan_captcha_paste_button"
+                )
+            }
 
             StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
 
@@ -870,13 +882,24 @@ private fun VahanRcNativeSection(
             )
 
             if (state.captchaBitmap != null) {
-                OutlinedTextField(
-                    value = state.captchaInput,
-                    onValueChange = onUpdateCaptchaInput,
-                    label = { Text("Enter Vahan CAPTCHA") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = state.captchaInput,
+                        onValueChange = onUpdateCaptchaInput,
+                        label = { Text("Enter Vahan CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CaptchaPasteSideButton(
+                        onPasteText = onUpdateCaptchaInput,
+                        enabled = !state.isSubmitting,
+                        testTagName = "vahan_captcha_paste_button"
+                    )
+                }
             }
 
             StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
@@ -1038,13 +1061,24 @@ private fun PuccNativeSection(
                 onRefreshCaptcha = onRefreshCaptcha,
                 refreshEnabled = !state.isSubmitting
             )
-            OutlinedTextField(
-                value = state.captchaInput,
-                onValueChange = onUpdateCaptchaInput,
-                label = { Text("Enter PUCC CAPTCHA") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = state.captchaInput,
+                    onValueChange = onUpdateCaptchaInput,
+                    label = { Text("Enter PUCC CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                CaptchaPasteSideButton(
+                    onPasteText = onUpdateCaptchaInput,
+                    enabled = !state.isSubmitting,
+                    testTagName = "pucc_captcha_paste_button"
+                )
+            }
             StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
             Button(
                 onClick = onSubmitLookup,
@@ -1188,13 +1222,24 @@ private fun VirtualCourtNativeSection(
                 onRefreshCaptcha = onRefreshCaptcha,
                 refreshEnabled = !state.isSubmitting
             )
-            OutlinedTextField(
-                value = state.captchaInput,
-                onValueChange = onUpdateCaptchaInput,
-                label = { Text("Enter Virtual Court CAPTCHA") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = state.captchaInput,
+                    onValueChange = onUpdateCaptchaInput,
+                    label = { Text("Enter Virtual Court CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                CaptchaPasteSideButton(
+                    onPasteText = onUpdateCaptchaInput,
+                    enabled = !state.isSubmitting,
+                    testTagName = "vcourt_captcha_paste_button"
+                )
+            }
             StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
             Button(
                 onClick = onSubmitLookup,
@@ -1410,13 +1455,24 @@ private fun SarathiDlNativeSection(
                 onRefreshCaptcha = onRefreshCaptcha,
                 refreshEnabled = !state.isSubmitting
             )
-            OutlinedTextField(
-                value = state.captchaInput,
-                onValueChange = onUpdateCaptchaInput,
-                label = { Text("Enter Sarathi CAPTCHA") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = state.captchaInput,
+                    onValueChange = onUpdateCaptchaInput,
+                    label = { Text("Enter Sarathi CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                CaptchaPasteSideButton(
+                    onPasteText = onUpdateCaptchaInput,
+                    enabled = !state.isSubmitting,
+                    testTagName = "sarathi_captcha_paste_button"
+                )
+            }
             StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
             Button(
                 onClick = onSubmitLookup,

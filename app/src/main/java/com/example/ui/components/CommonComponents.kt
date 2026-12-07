@@ -2,7 +2,10 @@ package com.example.ui.components
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Logout
@@ -1625,6 +1629,82 @@ fun ECourtsGoResetRow(
 }
 
 @Composable
+fun CaptchaPasteSideButton(
+    onPasteText: (String) -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    testTagName: String = "captcha_paste_button"
+) {
+    val context = LocalContext.current
+    val ecColors = LocalECourtsColors.current
+    Surface(
+        onClick = {
+            if (!enabled) return@Surface
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = clipboard?.primaryClip
+            val pasted = clip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(context)
+                ?.toString()
+                ?.trim()
+                ?.replace(Regex("[\\r\\n]+"), "")
+                .orEmpty()
+            if (pasted.isNotEmpty()) {
+                onPasteText(pasted)
+            } else {
+                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+            }
+        },
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) {
+            RoyalBlue.copy(alpha = if (ecColors.isDark) 0.24f else 0.12f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) RoyalBlue.copy(alpha = 0.45f) else ecColors.cardBorder
+        ),
+        modifier = modifier
+            .height(54.dp)
+            .widthIn(min = 64.dp)
+            .testTag(testTagName)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ContentPaste,
+                contentDescription = "Paste copied text",
+                tint = if (enabled) {
+                    if (ecColors.isDark) CyanHighlight else RoyalBlue
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Paste",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                color = if (enabled) {
+                    if (ecColors.isDark) CyanHighlight else RoyalBlue
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                }
+            )
+        }
+    }
+}
+
+@Composable
 fun LiveCaptchaCard(
     captchaBitmap: Bitmap?,
     captchaInput: String,
@@ -1669,63 +1749,75 @@ fun LiveCaptchaCard(
                 testTagPrefix = testTagPrefix
             )
 
-            OutlinedTextField(
-                value = captchaInput,
-                onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
-                placeholder = {
-                    Text(
-                        text = "Type CAPTCHA shown above",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                textStyle = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.5.sp
-                ),
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = null,
-                        tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = if (captchaInput.isNotEmpty()) {
-                    {
-                        IconButton(
-                            onClick = { onCaptchaInputChange("") },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("${testTagPrefix}_clear_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear CAPTCHA",
-                                modifier = Modifier.size(18.dp)
-                            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = captchaInput,
+                    onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
+                    placeholder = {
+                        Text(
+                            text = "Type CAPTCHA",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp
+                    ),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                            tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (captchaInput.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { onCaptchaInputChange("") },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("${testTagPrefix}_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear CAPTCHA",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
-                } else null,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Ascii,
-                    imeAction = ImeAction.Done
-                ),
-                shape = RoundedCornerShape(12.dp),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = RoyalBlue,
-                    unfocusedBorderColor = ecColors.cardBorder
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("${testTagPrefix}_input")
-            )
+                    } else null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Done
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = RoyalBlue,
+                        unfocusedBorderColor = ecColors.cardBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${testTagPrefix}_input")
+                )
+
+                CaptchaPasteSideButton(
+                    onPasteText = { pasted -> onCaptchaInputChange(pasted) },
+                    enabled = !isLoadingCaptcha,
+                    testTagName = "${testTagPrefix}_paste_button"
+                )
+            }
         }
     }
 }

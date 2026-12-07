@@ -36,21 +36,12 @@ private const val VEHICLE_AI_TAG = "VehicleAiController"
 private const val VEHICLE_PRIMARY_TIMEOUT_MS = 22_000L
 private const val VEHICLE_FALLBACK_TIMEOUT_MS = 32_000L
 private const val VEHICLE_DIRECT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val VEHICLE_DIRECT_PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val VEHICLE_FIREBASE_PRIMARY_MODEL = "gemini-4-hydrogen"
-
-private val VEHICLE_DIRECT_MODEL_WATERFALL = listOf(
-    "gemini-4-hydrogen",
-    "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite"
-)
 
 private val VEHICLE_FIREBASE_MODEL_WATERFALL: List<Pair<String, ThinkingLevel?>> = listOf(
     "gemini-4-hydrogen" to ThinkingLevel.LOW,
-    "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL,
-    "gemini-2.5-flash" to null,
-    "gemini-2.5-flash-lite" to null
+    "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
+    "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL
 )
 
 private val VEHICLE_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
@@ -79,15 +70,12 @@ class VehicleAiController(
 ) {
 
     @Volatile
-    private var lastWorkingDirectModel: String? = null
-
-    @Volatile
     private var lastWorkingFirebaseModel: String? = null
 
     fun activeEngineLabel(): String {
         val key = personalApiKeyProvider()?.trim().orEmpty()
         return if (key.isNotBlank()) {
-            "Personal Gemini API Key (${lastWorkingDirectModel ?: VEHICLE_DIRECT_PRIMARY_MODEL})"
+            "Personal Gemini API Key (${DirectGeminiModelResolver.activeModelLabel()})"
         } else {
             "Firebase AI Logic (${lastWorkingFirebaseModel ?: VEHICLE_FIREBASE_PRIMARY_MODEL})"
         }
@@ -399,17 +387,13 @@ class VehicleAiController(
         return models.filter { it.first == sticky } + models.filterNot { it.first == sticky }
     }
 
-    private fun orderedDirectModels(): List<String> {
-        val sticky = lastWorkingDirectModel ?: return VEHICLE_DIRECT_MODEL_WATERFALL
-        return listOf(sticky) + VEHICLE_DIRECT_MODEL_WATERFALL.filterNot { it == sticky }
-    }
-
     private suspend fun <T> runWithFallback(
         models: List<Pair<String, GenerativeModel>>,
         block: suspend (GenerativeModel) -> T
     ): T {
         val ordered = orderedFirebaseModels(models)
         var lastError: Exception? = null
+        var sawTransient = false
         ordered.forEachIndexed { idx, (name, model) ->
             val timeoutMs = if (idx == 0) VEHICLE_PRIMARY_TIMEOUT_MS else VEHICLE_FALLBACK_TIMEOUT_MS
             try {
@@ -419,13 +403,30 @@ class VehicleAiController(
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
+                sawTransient = true
                 Log.w(VEHICLE_AI_TAG, "Firebase eVehicle model $name timed out; trying next fallback", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (!isTransientFailure(e)) throw e
                 lastError = e
+                sawTransient = true
                 Log.w(VEHICLE_AI_TAG, "Firebase eVehicle model $name hit transient/model error (${e.message}); trying next fallback")
+            }
+        }
+        if (sawTransient) {
+            delay(1_200L)
+            for ((name, model) in ordered) {
+                try {
+                    val res = withTimeout(VEHICLE_FALLBACK_TIMEOUT_MS) { block(model) }
+                    lastWorkingFirebaseModel = name
+                    return res
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(VEHICLE_AI_TAG, "Firebase eVehicle backoff retry on $name failed (${e.message})")
+                }
             }
         }
         throw lastError ?: IOException("eVehicle AI models are temporarily busy. Please try again in a moment.")
@@ -652,72 +653,19 @@ class VehicleAiController(
         systemInstructionText: String,
         contentsArray: JSONArray,
         jsonResponseSchema: JSONObject?
-    ): String {
-        val models = orderedDirectModels()
-        var lastError: Exception? = null
-        var sawOverload = false
-
-        models.forEachIndexed { idx, modelName ->
-            val timeoutMs = if (idx == 0) VEHICLE_PRIMARY_TIMEOUT_MS else VEHICLE_FALLBACK_TIMEOUT_MS
-            try {
-                val result = withTimeout(timeoutMs) {
-                    callDirectGeminiApi(
-                        apiKey = apiKey,
-                        modelName = modelName,
-                        systemInstructionText = systemInstructionText,
-                        contentsArray = contentsArray,
-                        jsonResponseSchema = jsonResponseSchema
-                    )
-                }
-                lastWorkingDirectModel = modelName
-                return result
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                sawOverload = true
-                Log.w(VEHICLE_AI_TAG, "Direct eVehicle model $modelName timed out; trying next fallback")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isDirectAuthFailure(e)) throw e
-                lastError = e
-                val msg = e.message.orEmpty().lowercase()
-                if (VEHICLE_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
-                    VEHICLE_TRANSIENT_ERROR_PHRASES.any { it in msg }
-                ) {
-                    sawOverload = true
-                }
-                Log.w(VEHICLE_AI_TAG, "Direct eVehicle model $modelName failed (${e.message}); trying next fallback")
-            }
-        }
-
-        if (sawOverload) {
-            delay(1_200L)
-            for (retryModel in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")) {
-                try {
-                    val result = withTimeout(VEHICLE_FALLBACK_TIMEOUT_MS) {
-                        callDirectGeminiApi(
-                            apiKey = apiKey,
-                            modelName = retryModel,
-                            systemInstructionText = systemInstructionText,
-                            contentsArray = contentsArray,
-                            jsonResponseSchema = jsonResponseSchema
-                        )
-                    }
-                    lastWorkingDirectModel = retryModel
-                    return result
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (isDirectAuthFailure(e)) throw e
-                    lastError = e
-                    Log.w(VEHICLE_AI_TAG, "Retry on $retryModel also failed (${e.message})")
-                }
-            }
-        }
-
-        throw lastError ?: IOException("eVehicle Gemini models are temporarily experiencing high demand. Please retry in a few seconds.")
-    }
+    ): String = DirectGeminiModelResolver.executeWithResilientFallback(
+        apiKey = apiKey,
+        primaryTimeoutMs = VEHICLE_PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs = VEHICLE_FALLBACK_TIMEOUT_MS
+    ) { modelName ->
+        callDirectGeminiApi(
+            apiKey = apiKey,
+            modelName = modelName,
+            systemInstructionText = systemInstructionText,
+            contentsArray = contentsArray,
+            jsonResponseSchema = jsonResponseSchema
+        )
+    }.second
 
     private fun buildDirectContentsArray(recentHistory: List<Content>, userText: String): JSONArray {
         val arr = JSONArray()

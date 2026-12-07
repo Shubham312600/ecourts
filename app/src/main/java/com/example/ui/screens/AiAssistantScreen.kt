@@ -201,6 +201,7 @@ import com.example.ui.components.AnimatedAiJudgeCommandStrip
 import com.example.ui.components.AnimatedAiRespondingHeader
 import com.example.ui.components.AnimatedNeuralSendLoader
 import com.example.ui.components.AppLauncherSelectionDialog
+import com.example.ui.components.CaptchaPasteSideButton
 import com.example.ui.components.ClearCaptchaDisplaySection
 import com.example.ui.components.InlineLegalDocumentPreviewCard
 import com.example.ui.components.InstalledLaunchableApp
@@ -3088,13 +3089,24 @@ private fun InlineVehicleActionCard(
                         )
 
                         if (vehicleLiveState.captchaBitmap != null) {
-                            OutlinedTextField(
-                                value = vehicleLiveState.captchaInput,
-                                onValueChange = onUpdateVehicleLiveCaptchaInput,
-                                label = { Text("Enter CAPTCHA shown above") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = vehicleLiveState.captchaInput,
+                                    onValueChange = onUpdateVehicleLiveCaptchaInput,
+                                    label = { Text("Enter CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CaptchaPasteSideButton(
+                                    onPasteText = onUpdateVehicleLiveCaptchaInput,
+                                    enabled = !vehicleLiveState.isSubmitting,
+                                    testTagName = "evehicle_ai_captcha_paste_button"
+                                )
+                            }
                         }
 
                         vehicleLiveState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->

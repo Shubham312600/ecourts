@@ -36,22 +36,244 @@ private const val TAG = "AiCourtController"
 private const val PRIMARY_TIMEOUT_MS = 22_000L
 private const val FALLBACK_TIMEOUT_MS = 32_000L
 private const val DIRECT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val DIRECT_PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val DIRECT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
 private const val FIREBASE_PRIMARY_MODEL = "gemini-4-hydrogen"
 
-private val DIRECT_MODEL_WATERFALL = listOf(
+internal val DEFAULT_DIRECT_MODEL_WATERFALL = listOf(
+    "gemini-3.5-flash-lite",
     "gemini-4-hydrogen",
+    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite-preview",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite"
+    "gemini-3-flash-preview"
 )
 
 private val FIREBASE_MODEL_WATERFALL: List<Pair<String, ThinkingLevel?>> = listOf(
     "gemini-4-hydrogen" to ThinkingLevel.LOW,
-    "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL,
-    "gemini-2.5-flash" to null,
-    "gemini-2.5-flash-lite" to null
+    "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
+    "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL
 )
+
+/**
+ * Shared live model resolver for Personal Gemini API Keys (used by both eCourts AI & eVehicle AI).
+ * Queries `GET /v1beta/models` on-demand if a candidate returns 404, caches the exact active
+ * `generateContent` Gemini models available to the user's key, remembers the last healthy model,
+ * skips 404 models permanently for that key, and retries only genuine live models on 503/429 spikes.
+ */
+internal object DirectGeminiModelResolver {
+    @Volatile
+    private var cachedKeyHash: Int = 0
+
+    @Volatile
+    private var discoveredModels: List<String> = emptyList()
+
+    @Volatile
+    private var lastWorkingModel: String? = null
+
+    private val notFoundModels = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun ensureKeyContext(apiKey: String) {
+        val h = apiKey.trim().hashCode()
+        if (h != cachedKeyHash) {
+            cachedKeyHash = h
+            discoveredModels = emptyList()
+            lastWorkingModel = null
+            notFoundModels.clear()
+        }
+    }
+
+    fun activeModelLabel(): String = lastWorkingModel ?: DIRECT_PRIMARY_MODEL
+
+    fun isModelNotFoundError(err: Throwable): Boolean {
+        val msg = err.message.orEmpty().lowercase()
+        return "http 404" in msg ||
+            "not_found" in msg ||
+            "is not found" in msg ||
+            "no longer available" in msg ||
+            "not supported for generatecontent" in msg
+    }
+
+    fun isAuthFailure(err: Throwable): Boolean {
+        val msg = err.message.orEmpty().lowercase()
+        return "api_key_invalid" in msg ||
+            "api key not valid" in msg ||
+            "api key expired" in msg ||
+            "permission_denied" in msg ||
+            "http 401" in msg ||
+            "http 403" in msg
+    }
+
+    fun isOverloadOrTransient(err: Throwable): Boolean {
+        if (err is TimeoutCancellationException) return true
+        val msg = err.message.orEmpty().lowercase()
+        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { it in msg }
+    }
+
+    private fun scoreModelForChat(id: String): Int {
+        val lower = id.lowercase()
+        return when {
+            lower == "gemini-4-hydrogen" -> 110
+            lower == "gemini-3.5-flash" -> 105
+            lower == "gemini-3.5-flash-lite" -> 100
+            lower == "gemini-3.8-flash" -> 98
+            lower.startsWith("gemini-3.5-flash") -> 95
+            lower.startsWith("gemini-3.1-flash-lite") -> 90
+            lower.startsWith("gemini-3-flash") -> 88
+            lower.contains("flash-lite") -> 82
+            lower.contains("flash") -> 78
+            lower == "gemini-4-neon" -> 68
+            lower.contains("pro") -> 60
+            else -> 40
+        }
+    }
+
+    private suspend fun discoverLiveModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
+        val endpoint = "$DIRECT_GEMINI_BASE?pageSize=100"
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 10_000
+            setRequestProperty("x-goog-api-key", apiKey.trim())
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext emptyList()
+            val body = conn.inputStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val modelsArr = JSONObject(body).optJSONArray("models") ?: return@withContext emptyList()
+            val excludedFragments = listOf(
+                "embedding", "imagen", "veo", "tts", "audio", "live", "transcribe",
+                "lyria", "robotics", "aqa", "computer-use", "deep-research", "decision",
+                "-image", "gemma-", "gemini-1.0", "gemini-1.5", "gemini-2.0", "gemini-2.5",
+                "thinking-exp", "learnlm"
+            )
+            val candidates = mutableListOf<String>()
+            for (i in 0 until modelsArr.length()) {
+                val obj = modelsArr.optJSONObject(i) ?: continue
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                var supportsGenerate = false
+                for (m in 0 until methods.length()) {
+                    if (methods.optString(m) == "generateContent") {
+                        supportsGenerate = true
+                        break
+                    }
+                }
+                if (!supportsGenerate) continue
+                val id = obj.optString("name").removePrefix("models/").trim()
+                val lower = id.lowercase()
+                if (!lower.startsWith("gemini-")) continue
+                if (lower == "gemini-pro") continue
+                if (excludedFragments.any { it in lower }) continue
+                candidates += id
+            }
+            candidates.distinct().sortedByDescending { scoreModelForChat(it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Dynamic Gemini model discovery skipped: ${e.message}")
+            emptyList()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun executeWithResilientFallback(
+        apiKey: String,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        extraTimeoutMs: Long = 0L,
+        callModel: suspend (modelName: String) -> String
+    ): Pair<String, String> {
+        ensureKeyContext(apiKey)
+
+        val tried = LinkedHashSet<String>()
+        val overloadCandidates = LinkedHashSet<String>()
+        var lastOverloadError: Exception? = null
+        var lastError: Exception? = null
+        var didDiscoverThisCall = false
+
+        suspend fun tryBatch(models: List<String>, isPrimaryBatch: Boolean): Pair<String, String>? {
+            for ((idx, modelName) in models.withIndex()) {
+                if (!tried.add(modelName)) continue
+                if (modelName in notFoundModels) continue
+                val timeoutMs = (if (isPrimaryBatch && idx == 0) primaryTimeoutMs else fallbackTimeoutMs) + extraTimeoutMs
+                try {
+                    val result = withTimeout(timeoutMs) { callModel(modelName) }
+                    lastWorkingModel = modelName
+                    return modelName to result
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastOverloadError = e
+                    lastError = e
+                    overloadCandidates.add(modelName)
+                    Log.w(TAG, "Direct Gemini model $modelName timed out; rotating fallback")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isAuthFailure(e)) throw e
+                    lastError = e
+                    if (isModelNotFoundError(e)) {
+                        notFoundModels.add(modelName)
+                        if (lastWorkingModel == modelName) lastWorkingModel = null
+                        Log.w(TAG, "Direct Gemini model $modelName unavailable (404); skipping for this key")
+                    } else if (isOverloadOrTransient(e)) {
+                        lastOverloadError = e
+                        overloadCandidates.add(modelName)
+                        Log.w(TAG, "Direct Gemini model $modelName overloaded (${e.message}); trying next live model")
+                    } else {
+                        Log.w(TAG, "Direct Gemini model $modelName failed (${e.message}); trying next model")
+                    }
+                }
+            }
+            return null
+        }
+
+        // Pass 1: sticky healthy model -> previously discovered live models -> default waterfall
+        val initialBatch = buildList {
+            lastWorkingModel?.let { add(it) }
+            addAll(discoveredModels)
+            addAll(DEFAULT_DIRECT_MODEL_WATERFALL)
+        }.distinct().filterNot { it in notFoundModels }
+
+        tryBatch(initialBatch, isPrimaryBatch = true)?.let { return it }
+
+        // Pass 2: if we haven't dynamically discovered live models for this key yet, query /v1beta/models
+        if (discoveredModels.isEmpty() && !didDiscoverThisCall) {
+            didDiscoverThisCall = true
+            val live = discoverLiveModels(apiKey)
+            if (live.isNotEmpty()) {
+                discoveredModels = live
+                Log.i(TAG, "Discovered live Gemini models for personal key: ${live.take(8).joinToString()}")
+                val newlyDiscovered = live.filterNot { it in tried || it in notFoundModels }
+                tryBatch(newlyDiscovered, isPrimaryBatch = false)?.let { return it }
+            }
+        }
+
+        // Pass 3: exponential backoff retries ONLY against models that actually exist (503/429/timeout)
+        if (overloadCandidates.isNotEmpty()) {
+            val retryDelays = listOf(1_200L, 2_400L)
+            for (waitMs in retryDelays) {
+                delay(waitMs)
+                for (retryModel in overloadCandidates.take(4)) {
+                    try {
+                        val result = withTimeout(fallbackTimeoutMs + extraTimeoutMs) { callModel(retryModel) }
+                        lastWorkingModel = retryModel
+                        return retryModel to result
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (isAuthFailure(e)) throw e
+                        if (isOverloadOrTransient(e)) lastOverloadError = e
+                        lastError = e
+                        Log.w(TAG, "Backoff retry on $retryModel failed (${e.message})")
+                    }
+                }
+            }
+        }
+
+        throw lastOverloadError
+            ?: lastError
+            ?: IOException("Gemini AI models are temporarily experiencing high demand. Please retry in a few seconds.")
+    }
+}
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
@@ -152,15 +374,12 @@ class AiCourtController(
 ) {
 
     @Volatile
-    private var lastWorkingDirectModel: String? = null
-
-    @Volatile
     private var lastWorkingFirebaseModel: String? = null
 
     fun activeEngineLabel(): String {
         val key = personalApiKeyProvider()?.trim().orEmpty()
         return if (key.isNotBlank()) {
-            "Personal Gemini API Key (${lastWorkingDirectModel ?: DIRECT_PRIMARY_MODEL})"
+            "Personal Gemini API Key (${DirectGeminiModelResolver.activeModelLabel()})"
         } else {
             "Firebase AI Logic (${lastWorkingFirebaseModel ?: FIREBASE_PRIMARY_MODEL})"
         }
@@ -688,17 +907,13 @@ class AiCourtController(
         return preferred + rest
     }
 
-    private fun orderedDirectModels(): List<String> {
-        val sticky = lastWorkingDirectModel ?: return DIRECT_MODEL_WATERFALL
-        return listOf(sticky) + DIRECT_MODEL_WATERFALL.filterNot { it == sticky }
-    }
-
     private suspend fun <T> runWithFallback(
         models: List<Pair<String, GenerativeModel>>,
         block: suspend (GenerativeModel) -> T
     ): T {
         val ordered = orderedFirebaseModels(models)
         var lastError: Exception? = null
+        var sawTransient = false
         ordered.forEachIndexed { idx, (name, model) ->
             val timeoutMs = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
             try {
@@ -708,6 +923,7 @@ class AiCourtController(
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
+                sawTransient = true
                 Log.w(TAG, "Firebase model $name timed out; trying next fallback", e)
             } catch (e: CancellationException) {
                 throw e
@@ -716,7 +932,23 @@ class AiCourtController(
                     throw e
                 }
                 lastError = e
+                sawTransient = true
                 Log.w(TAG, "Firebase model $name hit transient/model error (${e.message}); trying next fallback")
+            }
+        }
+        if (sawTransient) {
+            delay(1_200L)
+            for ((name, model) in ordered) {
+                try {
+                    val res = withTimeout(FALLBACK_TIMEOUT_MS) { block(model) }
+                    lastWorkingFirebaseModel = name
+                    return res
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.w(TAG, "Firebase backoff retry on $name failed (${e.message})")
+                }
             }
         }
         throw lastError ?: IOException("All Gemini models are temporarily busy. Please try again in a moment.")
@@ -728,73 +960,19 @@ class AiCourtController(
         contentsArray: JSONArray,
         jsonResponseSchema: JSONObject?,
         extraTimeoutMs: Long = 0L
-    ): Pair<String, String> {
-        val models = orderedDirectModels()
-        var lastError: Exception? = null
-        var sawOverload = false
-
-        // Pass 1: try every model in the waterfall once (starting with last known healthy model)
-        models.forEachIndexed { idx, modelName ->
-            val timeoutMs = (if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS) + extraTimeoutMs
-            try {
-                val result = withTimeout(timeoutMs) {
-                    callDirectGeminiApi(
-                        apiKey = apiKey,
-                        modelName = modelName,
-                        systemInstructionText = systemInstructionText,
-                        contentsArray = contentsArray,
-                        jsonResponseSchema = jsonResponseSchema
-                    )
-                }
-                lastWorkingDirectModel = modelName
-                return modelName to result
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                sawOverload = true
-                Log.w(TAG, "Direct Gemini model $modelName timed out; rotating fallback")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isDirectAuthFailure(e)) throw e
-                lastError = e
-                val msg = e.message.orEmpty().lowercase()
-                if (TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
-                    TRANSIENT_SERVER_ERROR_PHRASES.any { it in msg }
-                ) {
-                    sawOverload = true
-                }
-                Log.w(TAG, "Direct Gemini model $modelName failed (${e.message}); trying next model")
-            }
-        }
-
-        // Pass 2: if models hit transient 503/429 demand spikes, brief backoff then retry fast GA models
-        if (sawOverload) {
-            delay(1_200L)
-            for (retryModel in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")) {
-                try {
-                    val result = withTimeout(FALLBACK_TIMEOUT_MS + extraTimeoutMs) {
-                        callDirectGeminiApi(
-                            apiKey = apiKey,
-                            modelName = retryModel,
-                            systemInstructionText = systemInstructionText,
-                            contentsArray = contentsArray,
-                            jsonResponseSchema = jsonResponseSchema
-                        )
-                    }
-                    lastWorkingDirectModel = retryModel
-                    return retryModel to result
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (isDirectAuthFailure(e)) throw e
-                    lastError = e
-                    Log.w(TAG, "Retry on $retryModel also failed (${e.message})")
-                }
-            }
-        }
-
-        throw lastError ?: IOException("Gemini API models are temporarily experiencing high demand. Please retry in a few seconds.")
+    ): Pair<String, String> = DirectGeminiModelResolver.executeWithResilientFallback(
+        apiKey = apiKey,
+        primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+        fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+        extraTimeoutMs = extraTimeoutMs
+    ) { modelName ->
+        callDirectGeminiApi(
+            apiKey = apiKey,
+            modelName = modelName,
+            systemInstructionText = systemInstructionText,
+            contentsArray = contentsArray,
+            jsonResponseSchema = jsonResponseSchema
+        )
     }
 
     suspend fun planActions(

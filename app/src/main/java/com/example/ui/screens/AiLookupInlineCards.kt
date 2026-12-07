@@ -80,6 +80,7 @@ import com.example.data.CaseStatus
 import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
+import com.example.ui.components.CaptchaPasteSideButton
 import com.example.ui.components.ClearCaptchaDisplaySection
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
@@ -759,58 +760,70 @@ fun InlineAiCaseLookupCard(
                         testTagPrefix = "ai_lookup_captcha"
                     )
 
-                    OutlinedTextField(
-                        value = captchaInput,
-                        onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
-                        placeholder = {
-                            Text(
-                                text = "Type CAPTCHA shown above",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        textStyle = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.5.sp
-                        ),
-                        singleLine = true,
-                        enabled = !pending.isSubmitting && !isSyncingOrRecovering,
-                        trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {
-                            {
-                                IconButton(
-                                    onClick = { onCaptchaInputChange("") },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("ai_clear_captcha_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear CAPTCHA",
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = captchaInput,
+                            onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
+                            placeholder = {
+                                Text(
+                                    text = "Type CAPTCHA",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.sp
+                            ),
+                            singleLine = true,
+                            enabled = !pending.isSubmitting && !isSyncingOrRecovering,
+                            trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {
+                                {
+                                    IconButton(
+                                        onClick = { onCaptchaInputChange("") },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("ai_clear_captcha_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear CAPTCHA",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                            }
-                        } else null,
-                        shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.None,
-                            autoCorrectEnabled = false,
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {
-                                    onSubmit()
+                            } else null,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.None,
+                                autoCorrectEnabled = false,
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {
+                                        onSubmit()
+                                    }
                                 }
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(captchaFocusRequester)
-                            .testTag("ai_inline_captcha_input")
-                    )
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(captchaFocusRequester)
+                                .testTag("ai_inline_captcha_input")
+                        )
+
+                        CaptchaPasteSideButton(
+                            onPasteText = { pasted -> onCaptchaInputChange(pasted) },
+                            enabled = !pending.isSubmitting && !isSyncingOrRecovering,
+                            testTagName = "ai_inline_captcha_paste_button"
+                        )
+                    }
 
                     if (!pending.errorMessage.isNullOrBlank()) {
                         Surface(
