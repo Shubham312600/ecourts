@@ -127,7 +127,8 @@ data class AiToolCall(
     val triggerEvent: String? = null,
     val actionType: String? = null,
     val actionParam1: String? = null,
-    val actionParam2: String? = null
+    val actionParam2: String? = null,
+    val registrationNumber: String? = null
 )
 
 data class AiCommandPlan(
@@ -1398,7 +1399,8 @@ class AiCourtController(
                         triggerEvent = obj.optString("triggerEvent").takeIf { it.isNotBlank() },
                         actionType = obj.optString("actionType").takeIf { it.isNotBlank() },
                         actionParam1 = obj.optString("actionParam1").takeIf { it.isNotBlank() },
-                        actionParam2 = obj.optString("actionParam2").takeIf { it.isNotBlank() }
+                        actionParam2 = obj.optString("actionParam2").takeIf { it.isNotBlank() },
+                        registrationNumber = obj.optString("registrationNumber").takeIf { it.isNotBlank() }
                     )
                 )
             }

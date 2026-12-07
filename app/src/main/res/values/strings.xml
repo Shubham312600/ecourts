@@ -3,6 +3,10 @@
     <string name="app_name">eCourts</string>
     <string name="app_version_label">eCourts AI v3.0.0 • Major Release</string>
     <string name="widget_description">Today\'s Hearings &amp; Upcoming Reminder Alarms from eCourts AI</string>
+    <string name="widget_ai_command_desc">Quick AI Command &amp; Voice Launcher for eCourts AI</string>
+    <string name="widget_pinned_case_desc">Pinned Case Status, Next Hearing &amp; Alerts Widget</string>
+    <string name="widget_reminders_desc">Interactive Court Reminders &amp; Daily Checklist Widget</string>
+    <string name="widget_scripts_dock_desc">One-Tap App Scripts &amp; Quick Automation Dock Widget</string>
     <string name="tier_district_court">DISTRICT COURT</string>
     <string name="tier_high_court">HIGH COURT</string>
     <string name="tab_ai">AI Assistant</string>

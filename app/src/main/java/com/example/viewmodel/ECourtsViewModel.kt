@@ -113,6 +113,7 @@ import com.example.data.SavedCase
 import com.example.data.UiState
 import com.example.data.UserPreferences
 import com.example.data.WidgetDocketSnapshot
+import com.example.data.WidgetQuickScriptItem
 import com.example.data.formatReminderTime12h
 import com.example.data.normalizeReminderTime24h
 import com.example.data.parseCaseStatus
@@ -8611,6 +8612,9 @@ class ECourtsViewModel(
         val today = LocalDate.now()
         val todayIso = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
 
+        val currentState = _uiState.value
+        val extrasById = currentState.caseExtrasById
+
         val upcomingTargets = cases.mapNotNull { c ->
             val dateIso = c.nextHearingDate?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val parsed = runCatching { LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
@@ -8621,10 +8625,40 @@ class ECourtsViewModel(
                 caseNumber = c.caseNumber,
                 title = c.title,
                 nextHearingDateIso = dateIso,
-                courtHall = c.courtComplex ?: c.district,
-                stage = c.stage.orEmpty()
+                courtHall = c.courtHall?.takeIf { it.isNotBlank() } ?: c.courtComplex ?: c.district,
+                stage = c.stage.orEmpty(),
+                cnrNumber = c.cnrNumber.orEmpty(),
+                status = c.status,
+                hasUnreadChangeAlert = extrasById[c.id]?.hasUnreadChangeAlert == true
             )
         }.sortedBy { it.nextHearingDateIso }
+
+        val savedCasesSummary = cases.take(120).map { c ->
+            CachedHearingAlarmTarget(
+                caseId = c.id,
+                caseNumber = c.caseNumber,
+                title = c.title,
+                nextHearingDateIso = c.nextHearingDate?.trim().orEmpty(),
+                courtHall = c.courtHall?.takeIf { it.isNotBlank() } ?: c.courtComplex ?: c.district,
+                stage = c.stage.orEmpty(),
+                cnrNumber = c.cnrNumber.orEmpty(),
+                status = c.status,
+                hasUnreadChangeAlert = extrasById[c.id]?.hasUnreadChangeAlert == true
+            )
+        }
+
+        val quickScripts = currentState.appScripts
+            .filter { it.enabled }
+            .take(12)
+            .map { script ->
+                WidgetQuickScriptItem(
+                    id = script.id,
+                    name = script.name,
+                    iconTag = script.iconTag,
+                    isBuiltInFallback = false,
+                    fallbackAction = ""
+                )
+            }
 
         val scheduledCount = ReminderAlarmScheduler.syncAutoHearingAlarms(ctx, upcomingTargets, config)
 
@@ -8648,7 +8682,9 @@ class ECourtsViewModel(
             nextReminderTimeLabel = nextReminder?.let {
                 if (it.dateIso == todayIso) it.formattedTime12h else "${it.dateIso} ${it.formattedTime12h}"
             }.orEmpty(),
-            upcomingHearings = upcomingTargets.take(30)
+            upcomingHearings = upcomingTargets.take(30),
+            savedCasesSummary = savedCasesSummary,
+            quickScripts = quickScripts
         )
 
         viewModelScope.launch(Dispatchers.IO) {

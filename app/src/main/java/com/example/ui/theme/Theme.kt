@@ -39,6 +39,10 @@ data class ECourtsExtendedColors(
     val amberAlertBorder: Color,
     val bottomBarSurface: Color,
     val bottomBarActivePill: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val cardSurface: Color,
+    val surfaceVariant: Color,
     val isDark: Boolean
 )
 
@@ -46,7 +50,7 @@ val LocalECourtsColors = staticCompositionLocalOf {
     LightExtendedColors
 }
 
-private val LightExtendedColors = ECourtsExtendedColors(
+internal val LightExtendedColors = ECourtsExtendedColors(
     cyanAccent = CyanHighlight,
     onCyanAccent = DeepJudicialNavy,
     cyanBannerContainer = RoyalBlue,
@@ -70,10 +74,14 @@ private val LightExtendedColors = ECourtsExtendedColors(
     amberAlertBorder = AmberAlertBorder,
     bottomBarSurface = PureWhite,
     bottomBarActivePill = Color(0xFFE3F2FF),
+    primaryText = PrimaryInk,
+    secondaryText = SecondaryInk,
+    cardSurface = PureWhite,
+    surfaceVariant = SlateSurfaceVariant,
     isDark = false
 )
 
-private val DarkExtendedColors = ECourtsExtendedColors(
+internal val DarkExtendedColors = ECourtsExtendedColors(
     cyanAccent = ECourtsCyanDarkTheme,
     onCyanAccent = OnECourtsCyanDark,
     cyanBannerContainer = Color(0xFF0A47A6),
@@ -97,6 +105,10 @@ private val DarkExtendedColors = ECourtsExtendedColors(
     amberAlertBorder = Color(0xFF6B5320),
     bottomBarSurface = Color(0xFF0A1836),
     bottomBarActivePill = Color(0xFF142E5E),
+    primaryText = SoftIceText,
+    secondaryText = MutedSteelText,
+    cardSurface = DeepSlateSurface,
+    surfaceVariant = DeepSlateContainer,
     isDark = true
 )
 
