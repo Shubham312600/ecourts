@@ -800,8 +800,7 @@ class AiCourtController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+            if (shouldAbortDirectGeminiFallback(e.message)) {
                 throw e
             }
             withTimeout(FALLBACK_TIMEOUT_MS) {
@@ -916,8 +915,7 @@ class AiCourtController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+            if (shouldAbortDirectGeminiFallback(e.message)) {
                 throw e
             }
             Log.w(TAG, "Direct order explainer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
@@ -1049,8 +1047,7 @@ class AiCourtController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+            if (shouldAbortDirectGeminiFallback(e.message)) {
                 throw e
             }
             Log.w(TAG, "Direct document analyzer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")

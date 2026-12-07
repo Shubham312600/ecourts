@@ -1,8 +1,14 @@
 package com.example.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
@@ -14,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Discovers `generateContent`-capable Gemini models available for the user's personal API key
  * via `GET https://generativelanguage.googleapis.com/v1beta/models`, caches results per key hash,
- * and falls back gracefully to ordered default Gemini model candidates if discovery is unavailable.
+ * executes calls with resilient multi-model fallback, and tracks the active working model label.
  */
 object DirectGeminiModelResolver {
 
@@ -33,6 +39,7 @@ object DirectGeminiModelResolver {
     private const val CACHE_TTL_MS = 10 * 60 * 1000L
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 12_000
+    private const val DEFAULT_ATTEMPT_TIMEOUT_MS = 28_000L
 
     private data class CachedEntry(
         val models: List<String>,
@@ -83,6 +90,36 @@ object DirectGeminiModelResolver {
         }
     }
 
+    fun recordWorkingModel(apiKey: String?, modelName: String) {
+        val normalized = normalizeModelName(modelName)
+        if (normalized.isBlank()) return
+        lastActiveModel = normalized
+        val trimmedKey = apiKey?.trim().orEmpty()
+        if (trimmedKey.isNotBlank()) {
+            val cacheKey = trimmedKey.hashCode()
+            val existing = cache[cacheKey]?.models.orEmpty()
+            val promoted = LinkedHashSet<String>().apply {
+                add(normalized)
+                addAll(existing)
+            }.toList()
+            cache[cacheKey] = CachedEntry(models = promoted, timestampMs = System.currentTimeMillis())
+        }
+    }
+
+    fun invalidateModel(apiKey: String?, modelName: String) {
+        val normalized = normalizeModelName(modelName)
+        val trimmedKey = apiKey?.trim().orEmpty()
+        if (trimmedKey.isBlank() || normalized.isBlank()) return
+        val cacheKey = trimmedKey.hashCode()
+        val existing = cache[cacheKey] ?: return
+        val filtered = existing.models.filterNot { it.equals(normalized, ignoreCase = true) }
+        if (filtered.isEmpty()) {
+            cache.remove(cacheKey)
+        } else {
+            cache[cacheKey] = existing.copy(models = filtered)
+        }
+    }
+
     fun clearCache() {
         cache.clear()
         lastActiveModel = PRIMARY_MODEL
@@ -101,12 +138,22 @@ object DirectGeminiModelResolver {
         return merged.toList()
     }
 
+    fun isAuthError(errorMessage: String?): Boolean =
+        shouldAbortDirectGeminiFallback(errorMessage)
+
     fun isModelNotFoundError(httpCode: Int, errorBody: String): Boolean {
         if (httpCode == 404) return true
-        val lower = errorBody.lowercase()
-        return ("not found" in lower && "model" in lower) ||
+        return isModelNotFoundError(errorBody)
+    }
+
+    fun isModelNotFoundError(errorMessage: String?): Boolean {
+        val lower = errorMessage.orEmpty().lowercase()
+        if (lower.isBlank()) return false
+        return Regex("""\b404\b""").containsMatchIn(lower) ||
+            ("not found" in lower && "model" in lower) ||
             "not supported for generatecontent" in lower ||
-            "invalid model" in lower
+            "invalid model" in lower ||
+            "is not found for api version" in lower
     }
 
     /**
@@ -165,6 +212,179 @@ object DirectGeminiModelResolver {
         apiKey: String,
         preferredModels: List<String> = DEFAULT_MODELS
     ): String = resolvePrimaryModel(apiKey = apiKey, preferredModels = preferredModels)
+
+    /**
+     * Executes [block] across candidate Gemini models with resilient fallback.
+     * Aborts immediately on auth/API-key errors (401/403), invalidates 404/unsupported models
+     * (discovering live models once if needed), and falls back across models on timeouts or
+     * transient 429/503/504 errors.
+     */
+    suspend fun <T> executeWithResilientFallback(
+        apiKey: String,
+        preferredModels: List<String> = DEFAULT_MODELS,
+        perAttemptTimeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
+        block: suspend (modelName: String) -> T
+    ): T = executeWithResilientFallbackInternal(
+        apiKey = apiKey,
+        preferredModels = preferredModels,
+        primaryTimeoutMs = perAttemptTimeoutMs,
+        fallbackTimeoutMs = perAttemptTimeoutMs,
+        block = block
+    )
+
+    suspend fun <T> executeWithResilientFallback(
+        apiKey: String,
+        timeoutMs: Long,
+        block: suspend (modelName: String) -> T
+    ): T = executeWithResilientFallbackInternal(
+        apiKey = apiKey,
+        preferredModels = DEFAULT_MODELS,
+        primaryTimeoutMs = timeoutMs,
+        fallbackTimeoutMs = timeoutMs,
+        block = block
+    )
+
+    suspend fun <T> executeWithResilientFallback(
+        apiKey: String,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        block: suspend (modelName: String) -> T
+    ): T = executeWithResilientFallbackInternal(
+        apiKey = apiKey,
+        preferredModels = DEFAULT_MODELS,
+        primaryTimeoutMs = primaryTimeoutMs,
+        fallbackTimeoutMs = fallbackTimeoutMs,
+        block = block
+    )
+
+    suspend fun <T> executeWithResilientFallback(
+        apiKey: String,
+        tag: String,
+        timeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
+        block: suspend (modelName: String) -> T
+    ): T = executeWithResilientFallbackInternal(
+        apiKey = apiKey,
+        preferredModels = DEFAULT_MODELS,
+        primaryTimeoutMs = timeoutMs,
+        fallbackTimeoutMs = timeoutMs,
+        block = block
+    )
+
+    suspend fun <T> executeWithResilientFallback(
+        apiKey: String,
+        tag: String,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        block: suspend (modelName: String) -> T
+    ): T = executeWithResilientFallbackInternal(
+        apiKey = apiKey,
+        preferredModels = DEFAULT_MODELS,
+        primaryTimeoutMs = primaryTimeoutMs,
+        fallbackTimeoutMs = fallbackTimeoutMs,
+        block = block
+    )
+
+    suspend fun <T> executeWithResilientFallback(
+        apiKey: String,
+        tag: String,
+        preferredModels: List<String>,
+        timeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
+        block: suspend (modelName: String) -> T
+    ): T = executeWithResilientFallbackInternal(
+        apiKey = apiKey,
+        preferredModels = preferredModels,
+        primaryTimeoutMs = timeoutMs,
+        fallbackTimeoutMs = timeoutMs,
+        block = block
+    )
+
+    suspend fun <T> executeWithResilientFallback(
+        models: List<String>,
+        timeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
+        block: suspend (modelName: String) -> T
+    ): T = executeWithResilientFallbackInternal(
+        apiKey = "",
+        preferredModels = models.ifEmpty { DEFAULT_MODELS },
+        primaryTimeoutMs = timeoutMs,
+        fallbackTimeoutMs = timeoutMs,
+        block = block
+    )
+
+    private suspend fun <T> executeWithResilientFallbackInternal(
+        apiKey: String,
+        preferredModels: List<String>,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        block: suspend (modelName: String) -> T
+    ): T {
+        val trimmedKey = apiKey.trim()
+        val initialCandidates = if (trimmedKey.isNotBlank()) {
+            val cached = cache[trimmedKey.hashCode()]?.models
+            if (!cached.isNullOrEmpty()) {
+                rankCandidateModels(cached, preferredModels)
+            } else {
+                candidateModels(preferredModels)
+            }
+        } else {
+            candidateModels(preferredModels)
+        }
+
+        val queue = ArrayDeque<String>()
+        val tried = LinkedHashSet<String>()
+        initialCandidates.forEach { queue.addLast(it) }
+
+        var refreshedFromServer = false
+        var attemptIndex = 0
+        var lastError: Throwable? = null
+
+        while (queue.isNotEmpty()) {
+            val model = normalizeModelName(queue.removeFirst())
+            if (model.isBlank() || !tried.add(model)) continue
+
+            val timeoutForAttempt = (if (attemptIndex == 0) primaryTimeoutMs else fallbackTimeoutMs)
+                .coerceAtLeast(1_000L)
+            attemptIndex++
+
+            try {
+                val result = withTimeout(timeoutForAttempt) {
+                    block(model)
+                }
+                recordWorkingModel(trimmedKey, model)
+                return result
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isAuthError(e.message)) {
+                    throw e
+                }
+                lastError = e
+                if (isModelNotFoundError(e.message)) {
+                    invalidateModel(trimmedKey, model)
+                    if (!refreshedFromServer && trimmedKey.isNotBlank()) {
+                        refreshedFromServer = true
+                        val fresh = runCatching {
+                            resolveModels(
+                                apiKey = trimmedKey,
+                                preferredModels = preferredModels,
+                                forceRefresh = true
+                            )
+                        }.getOrDefault(emptyList())
+                        fresh.forEach { candidate ->
+                            val norm = normalizeModelName(candidate)
+                            if (norm.isNotBlank() && norm !in tried && !queue.contains(norm)) {
+                                queue.addFirst(norm)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        throw lastError ?: IOException("All Gemini direct API model candidates failed.")
+    }
 
     private suspend fun fetchAvailableModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
         val conn = (URL(BASE_URL).openConnection() as HttpURLConnection).apply {

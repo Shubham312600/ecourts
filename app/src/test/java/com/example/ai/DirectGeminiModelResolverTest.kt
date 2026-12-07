@@ -1,9 +1,12 @@
 package com.example.ai
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.IOException
 
 class DirectGeminiModelResolverTest {
 
@@ -92,6 +95,58 @@ class DirectGeminiModelResolverTest {
         DirectGeminiModelResolver.recordActiveModel("models/gemini-2.5-flash-lite")
         assertEquals("gemini-2.5-flash-lite", DirectGeminiModelResolver.activeModelLabel)
         assertEquals("gemini-2.5-flash-lite", DirectGeminiModelResolver.activeModelLabel())
+        DirectGeminiModelResolver.clearCache()
+    }
+
+    @Test
+    fun executeWithResilientFallback_fallsBackAcrossModelsAndRecordsActiveModel() = runBlocking {
+        DirectGeminiModelResolver.clearCache()
+        val attempted = mutableListOf<String>()
+
+        val result = DirectGeminiModelResolver.executeWithResilientFallback(
+            apiKey = "",
+            preferredModels = listOf("gemini-bad-model", "gemini-2.5-flash-lite")
+        ) { model ->
+            attempted.add(model)
+            if (model == "gemini-bad-model") {
+                throw IOException("HTTP 404: Model gemini-bad-model is not found")
+            }
+            "ok:$model"
+        }
+
+        assertEquals("ok:gemini-2.5-flash-lite", result)
+        assertEquals(listOf("gemini-bad-model", "gemini-2.5-flash-lite"), attempted)
+        assertEquals("gemini-2.5-flash-lite", DirectGeminiModelResolver.activeModelLabel)
+        DirectGeminiModelResolver.clearCache()
+    }
+
+    @Test
+    fun executeWithResilientFallback_abortsImmediatelyOnApiKeyError() = runBlocking {
+        DirectGeminiModelResolver.clearCache()
+        var attempts = 0
+        try {
+            DirectGeminiModelResolver.executeWithResilientFallback(apiKey = "") { _ ->
+                attempts++
+                throw IOException("HTTP 401: API key not valid")
+            }
+            fail("Expected auth exception to abort immediately")
+        } catch (e: IOException) {
+            assertEquals(1, attempts)
+            assertTrue(e.message.orEmpty().contains("401"))
+        }
+    }
+
+    @Test
+    fun executeWithResilientFallback_supportsAllOverloadSignatures() = runBlocking {
+        DirectGeminiModelResolver.clearCache()
+        assertEquals("a", DirectGeminiModelResolver.executeWithResilientFallback("") { "a" })
+        assertEquals("b", DirectGeminiModelResolver.executeWithResilientFallback("", 5_000L) { "b" })
+        assertEquals("c", DirectGeminiModelResolver.executeWithResilientFallback("", 5_000L, 6_000L) { "c" })
+        assertEquals("d", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI") { "d" })
+        assertEquals("e", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", 5_000L) { "e" })
+        assertEquals("f", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", 5_000L, 6_000L) { "f" })
+        assertEquals("g", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", listOf("gemini-2.5-flash")) { "g" })
+        assertEquals("h", DirectGeminiModelResolver.executeWithResilientFallback(listOf("gemini-2.5-flash")) { "h" })
         DirectGeminiModelResolver.clearCache()
     }
 }
