@@ -103,7 +103,7 @@ class DirectGeminiModelResolverTest {
         DirectGeminiModelResolver.clearCache()
         val attempted = mutableListOf<String>()
 
-        val result = DirectGeminiModelResolver.executeWithResilientFallback(
+        val pair = DirectGeminiModelResolver.executeWithResilientFallback(
             apiKey = "",
             preferredModels = listOf("gemini-bad-model", "gemini-2.5-flash-lite")
         ) { model ->
@@ -114,7 +114,8 @@ class DirectGeminiModelResolverTest {
             "ok:$model"
         }
 
-        assertEquals("ok:gemini-2.5-flash-lite", result)
+        assertEquals("gemini-2.5-flash-lite", pair.first)
+        assertEquals("ok:gemini-2.5-flash-lite", pair.second)
         assertEquals(listOf("gemini-bad-model", "gemini-2.5-flash-lite"), attempted)
         assertEquals("gemini-2.5-flash-lite", DirectGeminiModelResolver.activeModelLabel)
         DirectGeminiModelResolver.clearCache()
@@ -139,14 +140,14 @@ class DirectGeminiModelResolverTest {
     @Test
     fun executeWithResilientFallback_supportsAllOverloadSignatures() = runBlocking {
         DirectGeminiModelResolver.clearCache()
-        assertEquals("a", DirectGeminiModelResolver.executeWithResilientFallback("") { "a" })
-        assertEquals("b", DirectGeminiModelResolver.executeWithResilientFallback("", 5_000L) { "b" })
-        assertEquals("c", DirectGeminiModelResolver.executeWithResilientFallback("", 5_000L, 6_000L) { "c" })
-        assertEquals("d", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI") { "d" })
-        assertEquals("e", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", 5_000L) { "e" })
-        assertEquals("f", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", 5_000L, 6_000L) { "f" })
-        assertEquals("g", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", listOf("gemini-2.5-flash")) { "g" })
-        assertEquals("h", DirectGeminiModelResolver.executeWithResilientFallback(listOf("gemini-2.5-flash")) { "h" })
+        assertEquals("a", DirectGeminiModelResolver.executeWithResilientFallback("") { "a" }.second)
+        assertEquals("b", DirectGeminiModelResolver.executeWithResilientFallback("", 5_000L) { "b" }.second)
+        assertEquals("c", DirectGeminiModelResolver.executeWithResilientFallback("", 5_000L, 6_000L) { "c" }.second)
+        assertEquals("d", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI") { "d" }.second)
+        assertEquals("e", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", 5_000L) { "e" }.second)
+        assertEquals("f", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", 5_000L, 6_000L) { "f" }.second)
+        assertEquals("g", DirectGeminiModelResolver.executeWithResilientFallback("", "VehicleAI", listOf("gemini-2.5-flash")) { "g" }.second)
+        assertEquals("h", DirectGeminiModelResolver.executeWithResilientFallback(listOf("gemini-2.5-flash")) { "h" }.second)
         DirectGeminiModelResolver.clearCache()
     }
 }

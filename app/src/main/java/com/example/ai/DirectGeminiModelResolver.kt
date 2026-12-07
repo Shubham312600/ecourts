@@ -214,7 +214,8 @@ object DirectGeminiModelResolver {
     ): String = resolvePrimaryModel(apiKey = apiKey, preferredModels = preferredModels)
 
     /**
-     * Executes [block] across candidate Gemini models with resilient fallback.
+     * Executes [block] across candidate Gemini models with resilient fallback, returning
+     * `Pair(winningModelName, result)` so callers can read `.first` (model used) and `.second` (response).
      * Aborts immediately on auth/API-key errors (401/403), invalidates 404/unsupported models
      * (discovering live models once if needed), and falls back across models on timeouts or
      * transient 429/503/504 errors.
@@ -224,7 +225,7 @@ object DirectGeminiModelResolver {
         preferredModels: List<String> = DEFAULT_MODELS,
         perAttemptTimeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
         block: suspend (modelName: String) -> T
-    ): T = executeWithResilientFallbackInternal(
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
         apiKey = apiKey,
         preferredModels = preferredModels,
         primaryTimeoutMs = perAttemptTimeoutMs,
@@ -236,7 +237,7 @@ object DirectGeminiModelResolver {
         apiKey: String,
         timeoutMs: Long,
         block: suspend (modelName: String) -> T
-    ): T = executeWithResilientFallbackInternal(
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
         apiKey = apiKey,
         preferredModels = DEFAULT_MODELS,
         primaryTimeoutMs = timeoutMs,
@@ -249,7 +250,7 @@ object DirectGeminiModelResolver {
         primaryTimeoutMs: Long,
         fallbackTimeoutMs: Long,
         block: suspend (modelName: String) -> T
-    ): T = executeWithResilientFallbackInternal(
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
         apiKey = apiKey,
         preferredModels = DEFAULT_MODELS,
         primaryTimeoutMs = primaryTimeoutMs,
@@ -262,7 +263,7 @@ object DirectGeminiModelResolver {
         tag: String,
         timeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
         block: suspend (modelName: String) -> T
-    ): T = executeWithResilientFallbackInternal(
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
         apiKey = apiKey,
         preferredModels = DEFAULT_MODELS,
         primaryTimeoutMs = timeoutMs,
@@ -276,7 +277,7 @@ object DirectGeminiModelResolver {
         primaryTimeoutMs: Long,
         fallbackTimeoutMs: Long,
         block: suspend (modelName: String) -> T
-    ): T = executeWithResilientFallbackInternal(
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
         apiKey = apiKey,
         preferredModels = DEFAULT_MODELS,
         primaryTimeoutMs = primaryTimeoutMs,
@@ -290,7 +291,7 @@ object DirectGeminiModelResolver {
         preferredModels: List<String>,
         timeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
         block: suspend (modelName: String) -> T
-    ): T = executeWithResilientFallbackInternal(
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
         apiKey = apiKey,
         preferredModels = preferredModels,
         primaryTimeoutMs = timeoutMs,
@@ -302,7 +303,7 @@ object DirectGeminiModelResolver {
         models: List<String>,
         timeoutMs: Long = DEFAULT_ATTEMPT_TIMEOUT_MS,
         block: suspend (modelName: String) -> T
-    ): T = executeWithResilientFallbackInternal(
+    ): Pair<String, T> = executeWithResilientFallbackInternal(
         apiKey = "",
         preferredModels = models.ifEmpty { DEFAULT_MODELS },
         primaryTimeoutMs = timeoutMs,
@@ -316,7 +317,7 @@ object DirectGeminiModelResolver {
         primaryTimeoutMs: Long,
         fallbackTimeoutMs: Long,
         block: suspend (modelName: String) -> T
-    ): T {
+    ): Pair<String, T> {
         val trimmedKey = apiKey.trim()
         val initialCandidates = if (trimmedKey.isNotBlank()) {
             val cached = cache[trimmedKey.hashCode()]?.models
@@ -350,7 +351,7 @@ object DirectGeminiModelResolver {
                     block(model)
                 }
                 recordWorkingModel(trimmedKey, model)
-                return result
+                return model to result
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
