@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -226,6 +227,69 @@ fun rememberAiJudgeStateController(
     return controller
 }
 
+internal data class AiJudgeHeroLayout(
+    val shouldDrawBackdrop: Boolean,
+    val shouldDrawDetailedScene: Boolean,
+    val judgeCenterX: Float,
+    val judgeHeadY: Float,
+    val judgeScale: Float,
+    val auraRadius: Float,
+    val pedimentPeakY: Float,
+    val colTopY: Float,
+    val baseY: Float
+)
+
+/**
+ * Pure geometry solver for [AiJudgeCommandCenterHero] that stays strictly bounded and valid
+ * even when the Android soft keyboard (IME) collapses viewport height to a tiny strip or 0 px.
+ */
+internal fun computeAiJudgeHeroLayout(
+    widthPx: Float,
+    heightPx: Float,
+    isHeroFullMode: Boolean,
+    pulseFactor: Float = 1f
+): AiJudgeHeroLayout {
+    if (!widthPx.isFinite() || !heightPx.isFinite() || widthPx <= 2f || heightPx <= 2f) {
+        return AiJudgeHeroLayout(
+            shouldDrawBackdrop = false,
+            shouldDrawDetailedScene = false,
+            judgeCenterX = 0f,
+            judgeHeadY = 0f,
+            judgeScale = 0.25f,
+            auraRadius = 1f,
+            pedimentPeakY = 0f,
+            colTopY = 2f,
+            baseY = 14f
+        )
+    }
+
+    val safePulse = if (pulseFactor.isFinite()) pulseFactor.coerceIn(0.5f, 1.2f) else 1f
+    val judgeCenterX = if (isHeroFullMode) widthPx * 0.72f else widthPx * 0.78f
+    val judgeHeadY = if (isHeroFullMode) heightPx * 0.37f else heightPx * 0.34f
+    val judgeScale = if (isHeroFullMode) {
+        (minOf(widthPx * 0.56f, heightPx * 0.68f) / 280f).coerceIn(0.24f, 1.38f)
+    } else {
+        (minOf(widthPx * 0.42f, heightPx * 0.48f) / 280f).coerceIn(0.20f, 0.92f)
+    }
+    val auraRadius = (minOf(widthPx * 0.48f, heightPx * 0.72f) * safePulse).coerceAtLeast(1f)
+    val pedimentPeakY = heightPx * 0.25f
+    val colTopY = (heightPx * 0.44f).coerceAtLeast(pedimentPeakY + 2f)
+    val baseY = (heightPx * 0.78f).coerceAtLeast(colTopY + 12f)
+    val shouldDrawDetailed = widthPx >= 120f && heightPx >= 120f
+
+    return AiJudgeHeroLayout(
+        shouldDrawBackdrop = true,
+        shouldDrawDetailedScene = shouldDrawDetailed,
+        judgeCenterX = judgeCenterX,
+        judgeHeadY = judgeHeadY,
+        judgeScale = judgeScale,
+        auraRadius = auraRadius,
+        pedimentPeakY = pedimentPeakY,
+        colTopY = colTopY,
+        baseY = baseY
+    )
+}
+
 /**
  * Full-bleed atmospheric Animated Command Center Hero Canvas matching the reference design:
  * - Deep navy to electric-blue glowing gradient (zero rectangular borders or boxes)
@@ -369,14 +433,26 @@ fun AiJudgeCommandCenterHero(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .clipToBounds()
             .alpha(heroAlpha)
             .clickable(enabled = isHeroFullMode, onClick = onTapJudge)
             .testTag("ai_judge_hero_scene")
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+        ) {
             val w = size.width
             val h = size.height
             val t = clockSec
+            val layout = computeAiJudgeHeroLayout(
+                widthPx = w,
+                heightPx = h,
+                isHeroFullMode = isHeroFullMode,
+                pulseFactor = 0.94f + 0.06f * sin(t * 1.9f)
+            )
+            if (!layout.shouldDrawBackdrop) return@Canvas
 
             // 1. Deep Navy -> Electric Blue Atmospheric Backdrop (seamless edge-to-edge)
             drawRect(
@@ -388,6 +464,11 @@ fun AiJudgeCommandCenterHero(
                 )
             )
 
+            if (!layout.shouldDrawDetailedScene) {
+                // Keep IME-collapsed viewport clean without overflowing or clipped mascot geometry
+                return@Canvas
+            }
+
             // Diagonal futuristic volumetric light beams
             drawLine(
                 brush = Brush.linearGradient(
@@ -397,21 +478,16 @@ fun AiJudgeCommandCenterHero(
                 ),
                 start = Offset(-w * 0.08f, h * 0.02f),
                 end = Offset(w * 0.64f, h * 0.65f),
-                strokeWidth = w * 0.14f
+                strokeWidth = (w * 0.14f).coerceAtLeast(1f)
             )
 
-            // Judge anchor position (right half on hero screen, subtle right-side ambient in chat mode)
-            val judgeCenterX = if (isHeroFullMode) w * 0.72f else w * 0.78f
-            val judgeHeadY = if (isHeroFullMode) h * 0.37f else h * 0.34f
-            val judgeScale = if (isHeroFullMode) {
-                (minOf(w * 0.56f, h * 0.70f) / 280f).coerceIn(0.62f, 1.38f)
-            } else {
-                (minOf(w * 0.42f, h * 0.48f) / 280f).coerceIn(0.45f, 0.92f)
-            }
+            val judgeCenterX = layout.judgeCenterX
+            val judgeHeadY = layout.judgeHeadY
+            val judgeScale = layout.judgeScale
             val sceneDimAlpha = if (isHeroFullMode) 1f else 0.22f
 
             // Radial cyan aura glow behind the Judge
-            val auraRadius = w * 0.48f * (0.94f + 0.06f * sin(t * 1.9f))
+            val auraRadius = layout.auraRadius
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -437,7 +513,7 @@ fun AiJudgeCommandCenterHero(
             // 3. Rotating Concentric Cyan HUD Rings & State Energy FX behind the Judge's head
             drawJudgeOrbitalHudRings(
                 center = Offset(judgeCenterX, judgeHeadY),
-                baseRadius = 92f * judgeScale,
+                baseRadius = (92f * judgeScale).coerceAtLeast(8f),
                 timeSec = t,
                 state = state,
                 isVoiceListening = controller.isVoiceListening,
@@ -562,17 +638,23 @@ fun CompactAiJudgeCompanionBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Mini animated Judge head portrait
-            Canvas(modifier = Modifier.size(34.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clipToBounds()
+            ) {
+                if (size.minDimension <= 2f) return@Canvas
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                val r = size.minDimension * 0.44f
+                val r = (size.minDimension * 0.44f).coerceAtLeast(1f)
+                val glowR = (r * 1.35f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         listOf(accent.copy(alpha = 0.35f), Color.Transparent),
                         center = Offset(cx, cy),
-                        radius = r * 1.35f
+                        radius = glowR
                     ),
-                    radius = r * 1.35f,
+                    radius = glowR,
                     center = Offset(cx, cy)
                 )
                 drawRoundRect(
@@ -690,11 +772,11 @@ private fun DrawScope.drawHeroCourthouseArchitecture(
     alphaScale: Float
 ) {
     val pulse = 0.85f + 0.15f * sin(timeSec * 1.4f)
-    val baseY = h * 0.78f
     val leftX = -w * 0.04f
-    val buildingW = w * 0.62f
-    val colTopY = h * 0.44f
+    val buildingW = (w * 0.62f).coerceAtLeast(16f)
     val pedimentPeakY = h * 0.25f
+    val colTopY = (h * 0.44f).coerceAtLeast(pedimentPeakY + 2f)
+    val baseY = (h * 0.78f).coerceAtLeast(colTopY + 12f)
 
     val marbleLight = Color(0xFFBBE7FF).copy(alpha = 0.44f * alphaScale)
     val marbleMid = Color(0xFF4CA8FF).copy(alpha = 0.34f * alphaScale)
@@ -713,7 +795,7 @@ private fun DrawScope.drawHeroCourthouseArchitecture(
         brush = Brush.verticalGradient(
             colors = listOf(marbleLight, marbleMid),
             startY = pedimentPeakY,
-            endY = colTopY
+            endY = colTopY.coerceAtLeast(pedimentPeakY + 1f)
         )
     )
     drawPath(
@@ -1180,13 +1262,14 @@ private fun DrawScope.drawLayeredAiJudgeMascot(
         val hTop = headCenter.y - hh / 2f
 
         // Glowing cyan top antenna / beacon dome
+        val antennaGlowRadius = (22f * scale).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(eyeColor.copy(alpha = 0.75f * glowIntensity * alphaScale), Color.Transparent),
                 center = Offset(headCenter.x, hTop - 7f * scale),
-                radius = 22f * scale
+                radius = antennaGlowRadius
             ),
-            radius = 22f * scale,
+            radius = antennaGlowRadius,
             center = Offset(headCenter.x, hTop - 7f * scale)
         )
         drawOval(
@@ -1284,14 +1367,15 @@ private fun DrawScope.drawLayeredAiJudgeMascot(
         val rightEyeCenter = Offset(headCenter.x + 21f * scale + gazeX, headCenter.y - 4f * scale + gazeY)
 
         // Eye bloom glow behind eyes
+        val eyeBloomRadius = (20f * scale).coerceAtLeast(1f)
         for (ec in listOf(leftEyeCenter, rightEyeCenter)) {
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(eyeColor.copy(alpha = 0.42f * glowIntensity * alphaScale), Color.Transparent),
                     center = ec,
-                    radius = 20f * scale
+                    radius = eyeBloomRadius
                 ),
-                radius = 20f * scale,
+                radius = eyeBloomRadius,
                 center = ec
             )
         }
@@ -1401,13 +1485,14 @@ private fun DrawScope.drawGoldenScalesOfJustice(
 
     // Celebratory golden halo when action succeeds
     if (isCelebrating) {
+        val haloRadius = (48f * scale).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 listOf(Color(0xFFFFD866).copy(alpha = 0.42f * alphaScale), Color.Transparent),
                 center = pillarTop,
-                radius = 48f * scale
+                radius = haloRadius
             ),
-            radius = 48f * scale,
+            radius = haloRadius,
             center = pillarTop
         )
     }

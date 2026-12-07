@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.example.extensions.ocr.CaptchaBoundsRegistry
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -70,7 +74,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.data.AiCaseSearchResultsCard
 import com.example.data.AiLookupStep
 import com.example.data.AiPendingCaseLookup
@@ -80,8 +83,6 @@ import com.example.data.CaseStatus
 import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
-import com.example.ui.components.CaptchaPasteSideButton
-import com.example.ui.components.ClearCaptchaDisplaySection
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
@@ -742,88 +743,159 @@ fun InlineAiCaseLookupCard(
                         }
                     )
 
-                    // Official Live eCourts CAPTCHA row with Clean View (crossing-line removal) & Zoom Magnifier
-                    ClearCaptchaDisplaySection(
-                        captchaBitmap = captchaBitmap,
-                        isLoading = pending.syncState == AiSessionSyncState.RECOVERING_SESSION ||
-                            isSyncingOrRecovering ||
-                            isLoadingCaptcha,
-                        loadingMessage = if (pending.syncState == AiSessionSyncState.RECOVERING_SESSION) {
-                            "Re-syncing court session…"
-                        } else {
-                            "Syncing court token…"
-                        },
-                        emptyMessage = "Tap refresh to load CAPTCHA",
-                        onRefreshCaptcha = onRefreshCaptcha,
-                        refreshEnabled = !isLoadingCaptcha && !pending.isSubmitting && !isSyncingOrRecovering,
-                        boxHeight = 74.dp,
-                        testTagPrefix = "ai_lookup_captcha"
-                    )
-
+                    // Official Live eCourts CAPTCHA row
+                    DisposableEffect("ai_lookup_captcha_card") {
+                        onDispose {
+                            CaptchaBoundsRegistry.unregister("ai_lookup_captcha_card")
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = captchaInput,
-                            onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
-                            placeholder = {
-                                Text(
-                                    text = "Type CAPTCHA",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            textStyle = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 2.sp
-                            ),
-                            singleLine = true,
-                            enabled = !pending.isSubmitting && !isSyncingOrRecovering,
-                            trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {
-                                {
-                                    IconButton(
-                                        onClick = { onCaptchaInputChange("") },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("ai_clear_captcha_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Clear CAPTCHA",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            } else null,
-                            shape = RoundedCornerShape(12.dp),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.None,
-                                autoCorrectEnabled = false,
-                                keyboardType = KeyboardType.Ascii,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {
-                                        onSubmit()
-                                    }
-                                }
-                            ),
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.2.dp, Color(0xFF94A3B8)),
                             modifier = Modifier
                                 .weight(1f)
-                                .focusRequester(captchaFocusRequester)
-                                .testTag("ai_inline_captcha_input")
-                        )
+                                .height(60.dp)
+                                .onGloballyPositioned { coords ->
+                                    val rect = coords.boundsInWindow()
+                                    CaptchaBoundsRegistry.register(
+                                        key = "ai_lookup_captcha_card",
+                                        left = rect.left,
+                                        top = rect.top,
+                                        right = rect.right,
+                                        bottom = rect.bottom
+                                    )
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    pending.syncState == AiSessionSyncState.RECOVERING_SESSION -> Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = JudicialNavy
+                                        )
+                                        Text(
+                                            text = "Re-syncing court session…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.DarkGray,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
 
-                        CaptchaPasteSideButton(
-                            onPasteText = { pasted -> onCaptchaInputChange(pasted) },
-                            enabled = !pending.isSubmitting && !isSyncingOrRecovering,
-                            testTagName = "ai_inline_captcha_paste_button"
-                        )
+                                    isSyncingOrRecovering || isLoadingCaptcha -> Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = JudicialNavy
+                                        )
+                                        Text(
+                                            text = "Syncing court token…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.DarkGray,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    captchaBitmap != null -> Image(
+                                        bitmap = captchaBitmap.asImageBitmap(),
+                                        contentDescription = "Live eCourts CAPTCHA image",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    )
+
+                                    else -> Text(
+                                        text = "Tap refresh to load CAPTCHA",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.DarkGray
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = onRefreshCaptcha,
+                            enabled = !isLoadingCaptcha && !pending.isSubmitting && !isSyncingOrRecovering,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("ai_refresh_lookup_captcha_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh eCourts CAPTCHA"
+                            )
+                        }
                     }
+
+                    OutlinedTextField(
+                        value = captchaInput,
+                        onValueChange = { raw -> onCaptchaInputChange(raw.filterNot(Char::isWhitespace)) },
+                        placeholder = { Text("Type CAPTCHA characters shown above") },
+                        singleLine = true,
+                        enabled = !pending.isSubmitting && !isSyncingOrRecovering,
+                        trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {
+                            {
+                                IconButton(
+                                    onClick = { onCaptchaInputChange("") },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("ai_clear_captcha_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear CAPTCHA",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else null,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {
+                                    onSubmit()
+                                }
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(captchaFocusRequester)
+                            .testTag("ai_inline_captcha_input")
+                    )
 
                     if (!pending.errorMessage.isNullOrBlank()) {
                         Surface(

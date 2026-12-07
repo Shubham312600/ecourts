@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,8 +92,6 @@ fun TodaysCommandStrip(
     unreadAlertsCount: Int,
     onRequestMorningBrief: () -> Unit,
     onOpenTool: (DrawerDestination) -> Unit,
-    showMorningBriefButton: Boolean = true,
-    showAdvocateToolsRow: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val todayIso = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
@@ -167,33 +164,31 @@ fun TodaysCommandStrip(
                     )
                 }
 
-                if (showMorningBriefButton) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = GoldAccent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onRequestMorningBrief)
-                            .testTag("command_strip_ai_brief_button")
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = GoldAccent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onRequestMorningBrief)
+                        .testTag("command_strip_ai_brief_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = DeepJudicialNavy,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "AI Brief",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = DeepJudicialNavy
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = DeepJudicialNavy,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "AI Brief",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = DeepJudicialNavy
+                        )
                     }
                 }
             }
@@ -227,29 +222,27 @@ fun TodaysCommandStrip(
             }
 
             // 1-Tap Advocate Tools Shortcut Row
-            if (showAdvocateToolsRow) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CommandToolChip(
-                        icon = Icons.Filled.Balance,
-                        label = "IPC ↔ BNS",
-                        onClick = { onOpenTool(DrawerDestination.LAW_CONVERTER) }
-                    )
-                    CommandToolChip(
-                        icon = Icons.Filled.Description,
-                        label = "Draft .docx",
-                        onClick = { onOpenTool(DrawerDestination.LEGAL_DRAFTING) }
-                    )
-                    CommandToolChip(
-                        icon = Icons.Filled.Calculate,
-                        label = "Limitation Calc",
-                        onClick = { onOpenTool(DrawerDestination.LIMITATION_CALCULATOR) }
-                    )
-                }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CommandToolChip(
+                    icon = Icons.Filled.Balance,
+                    label = "IPC ↔ BNS",
+                    onClick = { onOpenTool(DrawerDestination.LAW_CONVERTER) }
+                )
+                CommandToolChip(
+                    icon = Icons.Filled.Description,
+                    label = "Draft .docx",
+                    onClick = { onOpenTool(DrawerDestination.LEGAL_DRAFTING) }
+                )
+                CommandToolChip(
+                    icon = Icons.Filled.Calculate,
+                    label = "Limitation Calc",
+                    onClick = { onOpenTool(DrawerDestination.LIMITATION_CALCULATOR) }
+                )
             }
         }
     }
@@ -412,14 +405,12 @@ fun SmartClipboardCnrBanner(
                     ),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.heightIn(min = 36.dp)
+                    modifier = Modifier.height(36.dp)
                 ) {
                     Text(
                         text = "Search",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        softWrap = false
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
                 IconButton(
@@ -549,7 +540,7 @@ fun CaseListShimmerSkeleton(modifier: Modifier = Modifier) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// MAJOR RELEASE 4.0.0 — "WHAT'S NEW" WELCOME SHEET
+// MAJOR RELEASE 3.0.0 — "WHAT'S NEW" WELCOME SHEET
 // ═══════════════════════════════════════════════════════════════════════════════
 
 @Composable
@@ -559,11 +550,11 @@ fun WhatsNewV2Dialog(
 ) {
     val highlights = remember {
         listOf(
-            "Full-Screen AI Chat Mode + In-Chat Search & Filters" to "Expand AI Chat edge-to-edge with 1 tap to read long legal drafts & court orders comfortably, complete with an in-chat search bar, AI/User/Cases filters, match jumping, and full composer controls (Attach, Voice, Prompt, Quick Actions).",
-            "Animated AI Judge Command Center" to "Interactive layered AI Judge mascot with 8 live event-driven states (Idle, Greeting, Listening, Searching, Thinking, Responding, Success, Error), blinking cyan eyes, rotating neural rings, and swinging scales of justice.",
-            "Custom JavaScript Scripts, Dynamic UI Buttons & Screen Inspector" to "Run sandboxed custom JS inside App Scripts, inject custom action buttons onto any screen, read & select structured screen data (CNRs, cause lists, case history), and configure automatic text/regex/field/timer triggers.",
-            "Complete Gemini Brain + Persistent Adaptive Memory" to "Adaptive advocate memory bank, switchable AI personas, inline legal document studio with DOCX/PDF export, and smart saved-cases-first resolution.",
-            "Stability & Bug-Fix Hardening Pass" to "Improved alarm reliability, WebView/JS lifecycle safety, parser resilience, and zero-overlap layouts across all phone & tablet screens."
+            "Complete Gemini Brain + Persistent Adaptive Memory" to "Unrestricted general & legal intelligence that remembers your advocate profile, preferences, and drafting rules permanently across sessions. Manage or switch AI Personas anytime.",
+            "Chrome-Extension-Style App Scripts Engine" to "Build event-driven scripts (App Launch, Case Saved, Cause List Loaded, Prompt Hooks, or 1-Tap Quick Chips) visually, via JSON, or with 1-click Gemini AI script generation.",
+            "Smart Civil / Criminal Court Auto-Switch" to "Tap CIVIL or CRIMINAL on Cause List and the app automatically switches the Court Complex & Judge accordingly — remembering your last Civil and Criminal court per district.",
+            "Master App Customization & Developer/Debug Mode" to "Dedicated ON/OFF toggle center inside Settings for every AI, court, UI motion, and Developer/Debug feature including a Live Debug Telemetry HUD.",
+            "Smart Saved-Cases-First & Table Layout Fixes" to "Queries like 'next date of suo motto' clean party names automatically and check My Cases first; 2-column AI tables now wrap cleanly with zero edge clipping."
         )
     }
 
@@ -588,13 +579,13 @@ fun WhatsNewV2Dialog(
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "eCourts AI v4.0.0",
+                    text = "eCourts AI v3.0.0",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Full-Screen AI Command Center & Scripts Major Release",
+                    text = "Gemini Brain & Extensions Major Release",
                     style = MaterialTheme.typography.labelLarge,
                     color = GoldAccent,
                     fontWeight = FontWeight.Bold
@@ -643,7 +634,7 @@ fun WhatsNewV2Dialog(
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Explore v4.0", fontWeight = FontWeight.Bold)
+                Text("Explore v3.0", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

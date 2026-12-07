@@ -85,7 +85,6 @@ service cloud.firestore {
              optionalString(data, 'defaultState', 80) &&
              optionalString(data, 'defaultDistrict', 80) &&
              optionalString(data, 'defaultCourtComplex', 160) &&
-             optionalString(data, 'customizationJson', 24000) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -175,8 +174,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'defaultCourtTier', 'defaultState',
                          'defaultDistrict', 'defaultCourtComplex',
-                         'themeMode', 'voiceAutoSend', 'customizationJson',
-                         'createdAt', 'updatedAt'
+                         'themeMode', 'voiceAutoSend', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserPreferences(incoming(), userId);
 
@@ -189,7 +187,7 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'defaultCourtTier', 'defaultState', 'defaultDistrict',
                          'defaultCourtComplex', 'themeMode', 'voiceAutoSend',
-                         'customizationJson', 'updatedAt'
+                         'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(prefId);
@@ -306,130 +304,6 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(sessionId);
-    }
-
-    // User-scoped eVehicle AI Chat History Sessions subcollection (separate from eCourts AI)
-    match /users/{userId}/vehicleChatSessions/{sessionId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(sessionId);
-
-      allow create: if isOwner(userId) &&
-                       isValidId(sessionId) &&
-                       incoming().keys().hasAll([
-                         'userId', 'title', 'preview', 'messagesJson',
-                         'createdAtMillis', 'updatedAtMillis'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'title', 'preview', 'messagesJson',
-                         'createdAtMillis', 'updatedAtMillis'
-                       ]) &&
-                       isValidAiChatSession(incoming(), userId);
-
-      allow update: if isOwner(userId) &&
-                       isValidId(sessionId) &&
-                       isValidAiChatSession(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAtMillis == existing().createdAtMillis &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'title', 'preview', 'messagesJson', 'updatedAtMillis'
-                       ]);
-
-      allow delete: if isOwner(userId) && isValidId(sessionId);
-    }
-
-    function isValidVehicleType(val) {
-      return val is string && val in ['CAR', 'BIKE', 'SCOOTER', 'COMMERCIAL'];
-    }
-
-    function optionalEnum(data, field, allowed) {
-      return !(field in data) || data[field] == null || (data[field] is string && data[field] in allowed);
-    }
-
-    function optionalIsoDate(data, field) {
-      return !(field in data) || data[field] == null || data[field] == '' || isValidIsoDate(data[field]);
-    }
-
-    function optionalIntRange(data, field, minVal, maxVal) {
-      return !(field in data) || data[field] == null || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
-    }
-
-    // Validation helper for GarageVehicle
-    function isValidGarageVehicle(data, userId) {
-      return data.userId is string &&
-             data.userId == userId &&
-             data.userId == request.auth.uid &&
-             data.registrationNumber is string &&
-             data.registrationNumber.size() >= 4 &&
-             data.registrationNumber.size() <= 16 &&
-             data.registrationNumber.matches('^[A-Z0-9]{4,16}$') &&
-             isValidVehicleType(data.vehicleType) &&
-             data.brandModel is string &&
-             data.brandModel.size() >= 1 &&
-             data.brandModel.size() <= 120 &&
-             optionalString(data, 'ownerName', 120) &&
-             optionalString(data, 'fuelType', 40) &&
-             optionalString(data, 'rtoCode', 12) &&
-             optionalString(data, 'rtoOfficeName', 140) &&
-             optionalIsoDate(data, 'registrationDate') &&
-             optionalIsoDate(data, 'fitnessValidUpto') &&
-             optionalIsoDate(data, 'insuranceExpiryDate') &&
-             optionalString(data, 'insuranceProvider', 100) &&
-             optionalEnum(data, 'insurancePolicyType', ['COMPREHENSIVE', 'THIRD_PARTY', 'OWN_DAMAGE']) &&
-             optionalString(data, 'insurancePolicyNumber', 80) &&
-             optionalIsoDate(data, 'puccValidUpto') &&
-             optionalString(data, 'puccCertificateNo', 80) &&
-             optionalEnum(data, 'challanStatus', ['SETTLED', 'PENDING', 'UNCHECKED']) &&
-             optionalIsoDate(data, 'lastChallanCheckedDate') &&
-             optionalIntRange(data, 'pendingChallanCount', 0, 999) &&
-             optionalString(data, 'fastagBank', 80) &&
-             optionalString(data, 'fastagBalanceNote', 120) &&
-             optionalIntRange(data, 'odometerKm', 0, 9999999) &&
-             optionalString(data, 'notes', 2000) &&
-             optionalString(data, 'documentEntriesJson', 16000) &&
-             data.createdAtMillis is int &&
-             data.updatedAtMillis is int;
-    }
-
-    // User-scoped My Garage Vehicles subcollection
-    match /users/{userId}/vehicles/{vehicleId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(vehicleId);
-
-      allow create: if isOwner(userId) &&
-                       isValidId(vehicleId) &&
-                       incoming().keys().hasAll([
-                         'userId', 'registrationNumber', 'vehicleType',
-                         'brandModel', 'createdAtMillis', 'updatedAtMillis'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'registrationNumber', 'vehicleType', 'brandModel',
-                         'ownerName', 'fuelType', 'rtoCode', 'rtoOfficeName',
-                         'registrationDate', 'fitnessValidUpto', 'insuranceExpiryDate',
-                         'insuranceProvider', 'insurancePolicyType', 'insurancePolicyNumber',
-                         'puccValidUpto', 'puccCertificateNo', 'challanStatus',
-                         'lastChallanCheckedDate', 'pendingChallanCount', 'fastagBank',
-                         'fastagBalanceNote', 'odometerKm', 'notes',
-                         'documentEntriesJson', 'createdAtMillis', 'updatedAtMillis'
-                       ]) &&
-                       isValidGarageVehicle(incoming(), userId);
-
-      allow update: if isOwner(userId) &&
-                       isValidId(vehicleId) &&
-                       isValidGarageVehicle(incoming(), userId) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAtMillis == existing().createdAtMillis &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'registrationNumber', 'vehicleType', 'brandModel',
-                         'ownerName', 'fuelType', 'rtoCode', 'rtoOfficeName',
-                         'registrationDate', 'fitnessValidUpto', 'insuranceExpiryDate',
-                         'insuranceProvider', 'insurancePolicyType', 'insurancePolicyNumber',
-                         'puccValidUpto', 'puccCertificateNo', 'challanStatus',
-                         'lastChallanCheckedDate', 'pendingChallanCount', 'fastagBank',
-                         'fastagBalanceNote', 'odometerKm', 'notes',
-                         'documentEntriesJson', 'updatedAtMillis'
-                       ]);
-
-      allow delete: if isOwner(userId) && isValidId(vehicleId);
     }
   }
 }

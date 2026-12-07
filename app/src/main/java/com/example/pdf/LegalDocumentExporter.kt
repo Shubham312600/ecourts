@@ -1,6 +1,5 @@
 package com.example.pdf
 
-import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -198,10 +197,7 @@ object LegalDocumentExporter {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching {
-            val chooser = Intent.createChooser(intent, chooserTitle).apply {
-                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
+            context.startActivity(Intent.createChooser(intent, chooserTitle))
             true
         }.getOrDefault(false)
     }
@@ -214,10 +210,7 @@ object LegalDocumentExporter {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return runCatching {
-            val chooser = Intent.createChooser(intent, "Share $subject").apply {
-                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
+            context.startActivity(Intent.createChooser(intent, "Share $subject"))
             true
         }.getOrDefault(false)
     }
@@ -457,7 +450,6 @@ object LegalDocumentExporter {
         val hasExplicitCourtBanner = blocks.any { it is ExportBlock.CourtBanner }
 
         val document = PdfDocument()
-        try {
         val serifRegular = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
         val serifBold = Typeface.create(Typeface.SERIF, Typeface.BOLD)
 
@@ -739,10 +731,8 @@ object LegalDocumentExporter {
 
         val baos = ByteArrayOutputStream()
         document.writeTo(baos)
+        document.close()
         return baos.toByteArray()
-        } finally {
-            runCatching { document.close() }
-        }
     }
 
     // -------------------------------------------------------------------------
@@ -777,18 +767,13 @@ object LegalDocumentExporter {
             val resolver = context.contentResolver
             val insertedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (insertedUri != null) {
-                try {
-                    resolver.openOutputStream(insertedUri)?.use { out ->
-                        out.write(bytes)
-                        out.flush()
-                    } ?: error("Failed to open output stream for $cleanName")
-                    values.clear()
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    resolver.update(insertedUri, values, null, null)
-                } catch (err: Throwable) {
-                    runCatching { resolver.delete(insertedUri, null, null) }
-                    throw err
+                resolver.openOutputStream(insertedUri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
                 }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(insertedUri, values, null, null)
             } else {
                 displayLocation = "App Drafts/$cleanName"
             }

@@ -25,38 +25,6 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Remove stale orphaned source files
-        run: |
-          python3 - <<'PY'
-          import os, pathlib
-
-          manifest = pathlib.Path("app/source-manifest.txt")
-          root = pathlib.Path("app/src/main/java")
-          if manifest.is_file() and root.is_dir():
-              allowed = {
-                  line.strip().replace("\\", "/")
-                  for line in manifest.read_text(encoding="utf-8").splitlines()
-                  if line.strip() and not line.strip().startswith("#")
-              }
-              removed = []
-              for path in sorted(root.rglob("*")):
-                  if path.is_file() and path.suffix in {".kt", ".java"}:
-                      rel = path.relative_to(root).as_posix()
-                      if rel not in allowed:
-                          path.unlink()
-                          removed.append(rel)
-              for dirpath, _, _ in os.walk(root, topdown=False):
-                  p = pathlib.Path(dirpath)
-                  if p != root and not any(p.iterdir()):
-                      p.rmdir()
-              if removed:
-                  print(f"Pruned {len(removed)} stale orphaned source file(s):")
-                  for r in removed:
-                      print(f"  - {r}")
-              else:
-                  print("No stale orphaned source files found.")
-          PY
-
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -190,7 +158,7 @@ jobs:
         id: release_meta
         run: |
           APP_VERSION=$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
-          APP_VERSION="${APP_VERSION:-4.0.0}"
+          APP_VERSION="${APP_VERSION:-2.0.0}"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           elif [ -n "${{ github.event.inputs.release_tag }}" ]; then
@@ -211,21 +179,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
-          name: "eCourts AI v${{ steps.release_meta.outputs.version }} — Full-Screen AI Command Center & Scripts Edition"
+          name: "eCourts AI v${{ steps.release_meta.outputs.version }} — Major Advocate Edition"
           body: |
             ## eCourts AI v${{ steps.release_meta.outputs.version }} — Major Release
 
-            ### What's New in v4.0.0
-            - **Full-Screen AI Chat Mode with In-Chat Search & Filters**: 1-tap distraction-free Full-Screen Chat mode with compact header, live in-chat search bar, AI/Prompt/Case filters, match jump controls, collapsible quick actions, and full bottom prompt/voice/attachment composer.
-            - **Animated AI Judge Command Center**: Layered Compose Canvas AI Judge mascot with 8 real event-driven states (`IDLE`, `GREETING`, `LISTENING`, `SEARCHING`, `THINKING`, `RESPONDING`, `SUCCESS`, `ERROR`), blinking cyan eyes, rotating neural rings, swinging scales of justice, lifecycle-aware pausing, and reduced-motion support.
-            - **Programmable App Scripts Engine (Custom JS, Dynamic UI Buttons, Live Screen Inspector & Auto Triggers)**: Sandboxed JavaScript execution with zero network/file access, runtime UI button injection onto any screen (`TOP_RIBBON` / `FLOATING_BAR`), structured Screen View Reader & Selector Engine (`activeCase.cnr`, `causeList.entries[*].caseNumber`, `#id`, `@label:`, `regex:`), and custom condition/interval triggers.
-            - **Codebase-Wide Bug & Glitch Audit Fixes**: Hardened stability across alarms, screen watchers, parsers, and UI components.
-
-            ### Also Included from v2.0 – v3.0
-            - **Gemini Brain + Persistent Adaptive Memory & Switchable AI Personas**
-            - **Smart Civil / Criminal Cause List Auto-Switch & Saved-Cases-First Resolution**
-            - **IPC ↔ BNS / CrPC ↔ BNSS / IEA ↔ BSA Law Converter, AI Legal Drafting Studio (`.docx`/`.pdf`), Limitation Calculator, Client Fee Ledger & WhatsApp Updates**
-            - **Auto Audible Hearing Alarms, Post-Hearing Voice Notes, Home Screen Docket Widget, Google Drive & Local Case Vault**
+            ### What's New in 2.0
+            - **Auto Hearing Alarms & Morning Docket Brief**: Automatic evening-before & morning-of audible alarms for saved hearings plus 1-tap AI Today's Court Brief.
+            - **IPC ↔ BNS / CrPC ↔ BNSS / IEA ↔ BSA Law Converter**: Instant offline + AI section mapping and Bare Act quick reference.
+            - **Client Details, Fee Ledger & 1-Tap WhatsApp Updates**: Track client phone, appearance fees, court expenses, balance due, and send formatted WhatsApp hearing updates.
+            - **AI Legal Drafting & Pre-Filled `.docx` Templates**: Generate editable Vakalatnama, Adjournment Application, Legal Notice, Bail Application, and Case Synopsis pre-filled from saved cases.
+            - **Post-Hearing Voice Notes & Case Diary**: Dictate courtroom notes inside any case and structure them into hearing minutes with AI.
+            - **Limitation Period & Filing Deadline Calculator**: Auto-adjusts deadlines for Sundays and your saved Court Holidays (Sec. 4 Limitation Act) with 1-tap deadline alarms.
+            - **Batch Refresh & Change Alerts**: Detect next hearing date changes, stage updates, and new orders across saved cases.
+            - **Android Home Screen Widget**: Live Today's Hearings & Upcoming Alarms widget right on your home screen.
+            - **Major UI & Courtroom Polish**: Today's Command Strip, Visual Judicial Timeline in Case History, Smart Clipboard CNR Detector, Shimmer Skeleton Loaders, Swipe Actions on Reminders & Cases, and Courtroom Low-Glare Reading Mode + Font Size Slider.
 
             ---
             - Download `eCourts-AI-v${{ steps.release_meta.outputs.version }}-release.apk` (or `eCourts-AI-release.apk`) to install directly on your Android device.

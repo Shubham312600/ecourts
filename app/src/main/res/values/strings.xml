@@ -1,12 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">eCourts</string>
-    <string name="app_version_label">eCourts AI v4.0.0 • Major Release</string>
-    <string name="widget_description">Scrollable Today\'s Hearings, Alarms &amp; Courtroom Docket from eCourts AI</string>
-    <string name="widget_ai_command_desc">1-Tap AI Ask, Voice Mic, Full-Screen Chat, CNR Lookup &amp; Morning Brief</string>
-    <string name="widget_reminders_desc">Interactive Pending Reminders &amp; Deadlines Checklist with 1-Tap Check-Off</string>
-    <string name="widget_pinned_case_desc">Pin any Saved Case to track live Hearing Countdown &amp; 1-Tap Client Update</string>
-    <string name="widget_scripts_dock_desc">1-Tap Home Screen Launcher for your App Extension Scripts &amp; Advocate Tools</string>
+    <string name="app_version_label">eCourts AI v3.0.0 • Major Release</string>
+    <string name="widget_description">Today\'s Hearings &amp; Upcoming Reminder Alarms from eCourts AI</string>
     <string name="tier_district_court">DISTRICT COURT</string>
     <string name="tier_high_court">HIGH COURT</string>
     <string name="tab_ai">AI Assistant</string>

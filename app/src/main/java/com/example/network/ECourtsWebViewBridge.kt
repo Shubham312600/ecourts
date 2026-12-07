@@ -15,7 +15,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.example.data.CourtTier
 import com.example.data.ECourtsOption
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -28,12 +27,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "ECourtsWebViewBridge"
-private const val PAGE_LOAD_TIMEOUT_MS = 35_000L
-private const val JS_CALL_TIMEOUT_MS = 30_000L
+private const val PAGE_LOAD_TIMEOUT_MS = 20_000L
+private const val JS_CALL_TIMEOUT_MS = 22_000L
 
 enum class ECourtsPortalRoute(val tier: CourtTier, val url: String, val label: String) {
     DISTRICT_CAUSE_LIST(
@@ -105,21 +105,17 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bridgeMutex = Mutex()
-    private val pendingCallbacks = ConcurrentHashMap<String, CancellableContinuation<String>>()
+    private val pendingCallbacks = ConcurrentHashMap<String, Continuation<String>>()
 
     private var webView: WebView? = null
     private var loadedRoute: ECourtsPortalRoute? = null
     private var pageReady: Boolean = false
-    @Volatile
-    private var pageLoadContinuation: CancellableContinuation<Unit>? = null
+    private var pageLoadContinuation: Continuation<Unit>? = null
 
     private inner class JsBridge {
         @JavascriptInterface
         fun onResult(requestId: String, payloadJson: String) {
-            val cont = pendingCallbacks.remove(requestId)
-            if (cont != null && cont.isActive) {
-                runCatching { cont.resume(payloadJson) }
-            }
+            pendingCallbacks.remove(requestId)?.resume(payloadJson)
         }
     }
 
@@ -380,7 +376,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         statusFlag: String
     ): WebViewRawPayload = bridgeMutex.withLock {
         val route = ECourtsPortalRoute.DISTRICT_CASE_STATUS
-        ensureRouteLoadedLocked(route, forceReload = false)
+        val routeReloaded = ensureRouteLoadedLocked(route, forceReload = false)
+        if (routeReloaded) {
+            throw ECourtsSessionResetException(
+                "eCourts Case Status page reloaded and generated a new CAPTCHA. Please enter the refreshed CAPTCHA and submit again."
+            )
+        }
 
         val safeState = JSONObject.quote(stateCode)
         val safeDist = JSONObject.quote(distCode)
@@ -521,6 +522,32 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     });
                 }
 
+                function clearStaleValidationModals() {
+                    var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el) {
+                            try {
+                                el.style.display = 'none';
+                                el.classList.remove('show');
+                                el.innerHTML = '';
+                            } catch (ignore) {}
+                        }
+                    }
+                }
+
+                function setFieldValue(el, val) {
+                    if (!el) return;
+                    el.value = val;
+                    try {
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                    } catch (ignore) {}
+                    try {
+                        if (window.jQuery) window.jQuery(el).val(val).trigger('input').trigger('change');
+                    } catch (ignore) {}
+                }
+
                 function readVisibleValidationModal() {
                     var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
                     for (var i = 0; i < ids.length; i++) {
@@ -534,6 +561,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 }
 
                 try {
+                    clearStaleValidationModals();
                     var stateSel = document.getElementById('sess_state_code');
                     var distSel = document.getElementById('sess_dist_code');
                     var compSel = document.getElementById('court_complex_code');
@@ -544,9 +572,17 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     var found = findTargetPane();
                     var pane = found.pane || document;
                     var tabEl = found.tabEl;
-                    // Only click the tab if it is NOT already active (avoid mid-submit token/CAPTCHA resets)
-                    if (tabEl && !tabEl.classList.contains('active')) {
-                        try { tabEl.click(); } catch (ignore) {}
+                    // Activate the tab pane visually WITHOUT firing tabEl.click() mid-submit
+                    // (clicking tabs on eCourts v6 can trigger an async CAPTCHA/dropdown reload that invalidates the user's typed CAPTCHA)
+                    if (pane && pane !== document && pane.classList && !pane.classList.contains('active')) {
+                        try {
+                            var allPanes = document.querySelectorAll('.tab-pane');
+                            for (var tp = 0; tp < allPanes.length; tp++) {
+                                allPanes[tp].classList.remove('active', 'show');
+                            }
+                            pane.classList.add('active', 'show');
+                            if (tabEl && tabEl.classList) tabEl.classList.add('active');
+                        } catch (ignore) {}
                     }
 
                     // 1. Populate explicit official DOM inputs & selects inside active pane first, then document
@@ -562,7 +598,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             ensureOpt(el, val);
                             el.value = val;
                         } else {
-                            el.value = val;
+                            setFieldValue(el, val);
                         }
                         populatedCount++;
                     });
@@ -576,13 +612,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         if (inp.type === 'hidden' || inp.type === 'radio' || inp.type === 'checkbox' || inp.type === 'button' || inp.type === 'submit') continue;
                         var sig = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
                         if (sig.indexOf('captcha') !== -1) {
-                            inp.value = capVal;
+                            setFieldValue(inp, capVal);
                             filledCap = true;
                         }
                     }
                     if (!filledCap) {
                         var anyCap = document.querySelector('input[id*="captcha"], input[name*="captcha"]');
-                        if (anyCap) anyCap.value = capVal;
+                        if (anyCap) setFieldValue(anyCap, capVal);
                     }
 
                     // 3. Smart fallback fill for primary query & year inside active pane if exact ID differed
@@ -640,17 +676,16 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         }
                     }
 
-                    // 5. Find the real submit button inside active pane FIRST, then explicit selectors / native functions
+                    // 5. Find explicit submit button/handler FIRST so we never accidentally click a Reset button
                     var chosenBtn = null;
-                    if (pane !== document && pane.querySelector) {
-                        chosenBtn = pane.querySelector('button[onclick*="submit"], input[type="button"][onclick*="submit"], button.btn-primary, button[type="submit"]');
+                    var btnSelectors = $submitBtnsJson;
+                    for (var b = 0; b < btnSelectors.length; b++) {
+                        var candidate = (pane !== document && pane.querySelector && pane.querySelector(btnSelectors[b])) ||
+                            document.querySelector(btnSelectors[b]);
+                        if (candidate) { chosenBtn = candidate; break; }
                     }
-                    if (!chosenBtn) {
-                        var btnSelectors = $submitBtnsJson;
-                        for (var b = 0; b < btnSelectors.length; b++) {
-                            var candidate = document.querySelector(btnSelectors[b]);
-                            if (candidate) { chosenBtn = candidate; break; }
-                        }
+                    if (!chosenBtn && pane !== document && pane.querySelector) {
+                        chosenBtn = pane.querySelector('button[onclick*="submit"], input[type="button"][onclick*="submit"], button[type="submit"]');
                     }
                     var chosenFn = null;
                     var nativeFns = $nativeFnsJson;
@@ -664,6 +699,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     if ((chosenBtn || chosenFn) && Array.isArray(window.__ecourtsCaptureQueue)) {
                         var prevTotalReq = (window.__ecourtsTotalRequests || 0);
                         var fallbackTriggered = false;
+                        function readRenderedResultsDom() {
+                            var resultIds = ['dispTable', 'res_party', 'showList1', 'showList2', 'showList', 'res_case', 'res_filing', 'res_fir', 'res_adv', 'res_act', 'res_casetype', 'res_caveat', 'history_cnr'];
+                            for (var ri = 0; ri < resultIds.length; ri++) {
+                                var rEl = document.getElementById(resultIds[ri]);
+                                if (rEl) {
+                                    var rHtml = rEl.innerHTML || '';
+                                    if (rHtml.length > 80 && (rHtml.toLowerCase().indexOf('viewhistory') !== -1 || rHtml.toLowerCase().indexOf('<tr') !== -1 || rHtml.toLowerCase().indexOf('case details') !== -1)) {
+                                        return rHtml;
+                                    }
+                                }
+                            }
+                            return '';
+                        }
                         function triggerFallbackIfNoNetwork() {
                             if (done || fallbackTriggered) return;
                             var modalMsg = readVisibleValidationModal();
@@ -673,11 +721,23 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             }
                             var nowReq = (window.__ecourtsTotalRequests || 0);
                             if (nowReq > prevTotalReq) {
-                                // A real XHR fired; give it a moment more rather than double-submitting
+                                // A real XHR already left the browser; NEVER double-submit with a spent CAPTCHA!
+                                // Wait longer for slow eCourts servers and inspect DOM/modal if needed.
                                 fallbackTriggered = true;
                                 setTimeout(function() {
-                                    if (!done) fallbackFetch(pane);
-                                }, 1800);
+                                    if (done) return;
+                                    var lateModal = readVisibleValidationModal();
+                                    if (lateModal) {
+                                        finish({ ok: true, rawText: '', alertMessage: lateModal, viaNative: true });
+                                        return;
+                                    }
+                                    var domHtml = readRenderedResultsDom();
+                                    if (domHtml) {
+                                        finish({ ok: true, rawText: domHtml, viaNative: true });
+                                    } else {
+                                        finish({ ok: false, error: 'eCourts server took too long to respond. Please refresh CAPTCHA and try again.' });
+                                    }
+                                }, 9000);
                                 return;
                             }
                             fallbackTriggered = true;
@@ -688,26 +748,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             clearTimeout(fallbackTimer);
                             var cleaned = String(msg || '').trim();
                             if (cleaned) {
-                                finish({ ok: true, rawText: '', alertMessage: cleaned, viaNative: true });
+                                // Defer briefly so xhr.load finishes delivering raw JSON & rotated app_token first
+                                setTimeout(function() {
+                                    if (!done) {
+                                        finish({ ok: true, rawText: '', alertMessage: cleaned, viaNative: true });
+                                    }
+                                }, 90);
                             } else {
                                 triggerFallbackIfNoNetwork();
                             }
                         };
 
-                        function readRenderedResultsDom() {
-                            var resultIds = ['dispTable', 'res_party', 'showList1', 'showList2', 'showList', 'res_case', 'res_filing', 'res_fir', 'res_adv', 'res_act', 'res_casetype', 'res_caveat'];
-                            for (var ri = 0; ri < resultIds.length; ri++) {
-                                var rEl = document.getElementById(resultIds[ri]);
-                                if (rEl) {
-                                    var rHtml = rEl.innerHTML || '';
-                                    if (rHtml.length > 80 && (rHtml.toLowerCase().indexOf('viewhistory') !== -1 || rHtml.toLowerCase().indexOf('<tr') !== -1)) {
-                                        return rHtml;
-                                    }
-                                }
-                            }
-                            return '';
-                        }
-
+                        // Clear stale capture listeners before registering this submission
+                        window.__ecourtsCaptureQueue = [];
                         window.__ecourtsCaptureQueue.push({
                             matchAny: [$safeMatch, 'casestatus/submit', 'submit'],
                             excludeSubstr: ['securimage', 'fill', 'set_data', 'captcha'],
@@ -719,7 +772,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                     lower.indexOf('viewhistory') !== -1 ||
                                     lower.indexOf('invalid') !== -1 ||
                                     lower.indexOf('errormsg') !== -1 ||
-                                    lower.indexOf('case details') !== -1;
+                                    lower.indexOf('case details') !== -1 ||
+                                    lower.indexOf('record not found') !== -1 ||
+                                    lower.indexOf('no record') !== -1;
                                 if (hasRowsOrError) {
                                     finish({ ok: true, rawText: txt, viaNative: true });
                                 } else {
@@ -990,63 +1045,36 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }
 
                     function fallbackFetch() {
-                        function runFetch() {
-                            var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
-                            var params = new URLSearchParams();
-                            params.append('state_code', $safeState);
-                            params.append('ajax_req', 'true');
-                            if (tInfo.token) params.append('app_token', tInfo.token);
-                            fetch('?p=casestatus/fillDistrict', {
-                                method: 'POST',
-                                credentials: 'include',
-                                headers: {
-                                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                    'X-Requested-With': 'XMLHttpRequest'
-                                },
-                                body: params.toString()
-                            }).then(function(r) { return r.text(); }).then(function(txt) {
-                                if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
-                                    var fresh = window.__ecourtsExtractToken(txt);
-                                    if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillDistrict');
-                                }
-                                var domNow = readDistOptions();
-                                if (countValid(domNow) > 0 && (!txt || txt.toLowerCase().indexOf('<option') === -1)) {
-                                    finish({ ok: true, options: domNow });
-                                } else {
-                                    finish({ ok: true, rawText: txt });
-                                }
-                            }).catch(function(err) {
-                                var domNow = readDistOptions();
-                                if (countValid(domNow) > 0) {
-                                    finish({ ok: true, options: domNow });
-                                } else {
-                                    finish({ ok: false, error: 'Fetch failed: ' + String(err) });
-                                }
-                            });
-                        }
-                        if (window.__ecourtsWaitIdle) {
-                            window.__ecourtsWaitIdle(1600, function() {
-                                var domNow = readDistOptions();
-                                if (countValid(domNow) > 0) {
-                                    finish({ ok: true, options: domNow });
-                                } else {
-                                    runFetch();
-                                }
-                            });
-                        } else {
-                            runFetch();
-                        }
+                        var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
+                        var params = new URLSearchParams();
+                        params.append('state_code', $safeState);
+                        params.append('ajax_req', 'true');
+                        if (tInfo.token) params.append('app_token', tInfo.token);
+                        fetch('?p=casestatus/fillDistrict', {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: params.toString()
+                        }).then(function(r) { return r.text(); }).then(function(txt) {
+                            if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
+                                var fresh = window.__ecourtsExtractToken(txt);
+                                if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillDistrict');
+                            }
+                            finish({ ok: true, rawText: txt });
+                        }).catch(function(err) {
+                            finish({ ok: false, error: 'Fetch failed: ' + String(err) });
+                        });
                     }
 
                     if (stateSel && distSel) {
                         distSel.innerHTML = '<option value="0">Select District</option>';
                         stateSel.value = $safeState;
-                        var prevReqCount = window.__ecourtsTotalRequests || 0;
                         try {
                             if (typeof fillDistrict === 'function') {
                                 fillDistrict($safeState);
-                            } else if (window.jQuery) {
-                                window.jQuery(stateSel).val($safeState).trigger('change');
                             } else {
                                 stateSel.dispatchEvent(new Event('change', { bubbles: true }));
                             }
@@ -1061,15 +1089,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             if (countValid(opts) > 0) {
                                 clearInterval(timer);
                                 finish({ ok: true, options: opts });
-                                return;
-                            }
-                            var activeReq = window.__ecourtsActiveRequests || 0;
-                            var maxAttempts = activeReq > 0 ? 60 : 44;
-                            // If nothing fired any XHR after 2s, try change event once
-                            if (attempts === 8 && (window.__ecourtsTotalRequests || 0) === prevReqCount) {
-                                try { stateSel.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
-                            }
-                            if (attempts >= maxAttempts) {
+                            } else if (attempts >= 18) {
                                 clearInterval(timer);
                                 fallbackFetch();
                             }
@@ -1168,18 +1188,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         return c;
                     }
 
-                    function hasValidComplexOptionHtml(txt) {
-                        if (!txt || typeof txt !== 'string') return false;
-                        var matches = txt.match(/<option[^>]*value\s*=\s*['"]?([^'"\s>]+)['"]?[^>]*>/gi) || [];
-                        var valid = 0;
-                        for (var i = 0; i < matches.length; i++) {
-                            var m = matches[i].match(/value\s*=\s*['"]?([^'"\s>]+)['"]?/i);
-                            if (m && m[1] && m[1] !== '0' && m[1] !== '') valid++;
-                        }
-                        return valid > 0;
-                    }
-
-                    function postComplexFetch(allowPrimeDistrict) {
+                    function fallbackFetch() {
                         var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                         var params = new URLSearchParams();
                         params.append('state_code', $safeState);
@@ -1199,61 +1208,10 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 var fresh = window.__ecourtsExtractToken(txt);
                                 if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=casestatus/fillcomplex');
                             }
-                            var domNow = readCompOptions();
-                            if (countValid(domNow) > 0 && !hasValidComplexOptionHtml(txt)) {
-                                finish({ ok: true, options: domNow });
-                                return;
-                            }
-                            if (!hasValidComplexOptionHtml(txt) && allowPrimeDistrict) {
-                                // Re-prime PHP session state_code via fillDistrict, then retry fillcomplex with rotated token
-                                var t2 = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
-                                var dp = new URLSearchParams();
-                                dp.append('state_code', $safeState);
-                                dp.append('ajax_req', 'true');
-                                if (t2.token) dp.append('app_token', t2.token);
-                                fetch('?p=casestatus/fillDistrict', {
-                                    method: 'POST',
-                                    credentials: 'include',
-                                    headers: {
-                                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                                        'X-Requested-With': 'XMLHttpRequest'
-                                    },
-                                    body: dp.toString()
-                                }).then(function(r2) { return r2.text(); }).then(function(dtxt) {
-                                    if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
-                                        var fresh2 = window.__ecourtsExtractToken(dtxt);
-                                        if (fresh2) window.__ecourtsRecordToken(fresh2, 'Fetch-Live', '?p=casestatus/fillDistrict');
-                                    }
-                                    postComplexFetch(false);
-                                }).catch(function() {
-                                    finish({ ok: true, rawText: txt });
-                                });
-                            } else {
-                                finish({ ok: true, rawText: txt });
-                            }
+                            finish({ ok: true, rawText: txt });
                         }).catch(function(err) {
-                            var domNow = readCompOptions();
-                            if (countValid(domNow) > 0) {
-                                finish({ ok: true, options: domNow });
-                            } else {
-                                finish({ ok: false, error: 'Fetch failed: ' + String(err) });
-                            }
+                            finish({ ok: false, error: 'Fetch failed: ' + String(err) });
                         });
-                    }
-
-                    function fallbackFetch() {
-                        if (window.__ecourtsWaitIdle) {
-                            window.__ecourtsWaitIdle(1600, function() {
-                                var domNow = readCompOptions();
-                                if (countValid(domNow) > 0) {
-                                    finish({ ok: true, options: domNow });
-                                } else {
-                                    postComplexFetch(true);
-                                }
-                            });
-                        } else {
-                            postComplexFetch(true);
-                        }
                     }
 
                     if (stateSel && distSel && compSel) {
@@ -1262,14 +1220,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         ensureOpt(distSel, $safeDist);
                         distSel.value = $safeDist;
                         compSel.innerHTML = '<option value="0">Select Court Complex</option>';
-                        var prevReqCount = window.__ecourtsTotalRequests || 0;
                         try {
                             if (typeof fillCourtComplex === 'function') {
                                 fillCourtComplex($safeDist);
-                            } else if (typeof fillcomplex === 'function') {
-                                fillcomplex($safeDist);
-                            } else if (window.jQuery) {
-                                window.jQuery(distSel).val($safeDist).trigger('change');
                             } else {
                                 distSel.dispatchEvent(new Event('change', { bubbles: true }));
                             }
@@ -1284,17 +1237,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             if (countValid(opts) > 0) {
                                 clearInterval(timer);
                                 finish({ ok: true, options: opts });
-                                return;
-                            }
-                            var activeReq = window.__ecourtsActiveRequests || 0;
-                            var maxAttempts = activeReq > 0 ? 60 : 44;
-                            if (attempts === 8 && (window.__ecourtsTotalRequests || 0) === prevReqCount) {
-                                try {
-                                    if (window.jQuery) window.jQuery(distSel).val($safeDist).trigger('change');
-                                    else distSel.dispatchEvent(new Event('change', { bubbles: true }));
-                                } catch (ignore) {}
-                            }
-                            if (attempts >= maxAttempts) {
+                            } else if (attempts >= 18) {
                                 clearInterval(timer);
                                 fallbackFetch();
                             }
@@ -1511,7 +1454,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         captchaCode: String
     ): WebViewRawPayload = bridgeMutex.withLock {
         val route = ECourtsPortalRoute.DISTRICT_CAUSE_LIST
-        ensureRouteLoadedLocked(route, forceReload = false)
+        val routeReloaded = ensureRouteLoadedLocked(route, forceReload = false)
+        if (routeReloaded) {
+            throw ECourtsSessionResetException(
+                "eCourts Cause List page reloaded and generated a new CAPTCHA. Please enter the refreshed CAPTCHA and submit again."
+            )
+        }
         val parts = complexRawCode.split("@")
         val complexOnly = parts.getOrElse(0) { complexRawCode }.trim()
         val estPart = parts.getOrElse(1) { "" }.trim()
@@ -1586,6 +1534,18 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     });
                 }
 
+                function setFieldValue(el, val) {
+                    if (!el) return;
+                    el.value = val;
+                    try {
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                    } catch (ignore) {}
+                    try {
+                        if (window.jQuery) window.jQuery(el).val(val).trigger('input').trigger('change');
+                    } catch (ignore) {}
+                }
+
                 try {
                     var stateSel = document.getElementById('sess_state_code');
                     var distSel = document.getElementById('sess_dist_code');
@@ -1598,8 +1558,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     if (distSel) { ensureOpt(distSel, $safeDist); distSel.value = $safeDist; }
                     if (compSel) { ensureOpt(compSel, $safeRawComplex); compSel.value = $safeRawComplex; }
                     if (courtSel) { ensureOpt(courtSel, $safeCourtCode, $safeCourtLabel); courtSel.value = $safeCourtCode; }
-                    if (dateInput) { dateInput.value = $safeDate; }
-                    if (capInput) { capInput.value = $safeCaptcha; }
+                    if (dateInput) { setFieldValue(dateInput, $safeDate); }
+                    if (capInput) { setFieldValue(capInput, $safeCaptcha); }
 
                     var canInvokeNative = (typeof submit_causelist === 'function') || (typeof submitCauseList === 'function');
                     if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
@@ -1648,15 +1608,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
     /**
      * Submits a 16-character District CNR lookup natively on the official `?p=home/index` route,
-     * intercepting the exact raw XHR response (`searchByCNR` / `search_cnr`), portal modal/alert
-     * errors, and DOM-rendered history containers (`#history_cnr` / `#cnrResults`).
+     * intercepting the exact raw XHR response (`searchByCNR` / `search_cnr`) off the wire.
      */
     suspend fun submitDistrictCnrNative(
         cino: String,
         captchaCode: String
     ): WebViewRawPayload = bridgeMutex.withLock {
         val route = ECourtsPortalRoute.DISTRICT_CNR_HOME
-        ensureRouteLoadedLocked(route, forceReload = false)
+        val routeReloaded = ensureRouteLoadedLocked(route, forceReload = false)
+        if (routeReloaded) {
+            throw ECourtsSessionResetException(
+                "CNR session reloaded on eCourts (?p=home/index). Please enter the refreshed CAPTCHA and submit again."
+            )
+        }
         val safeCino = JSONObject.quote(cino.trim().uppercase())
         val safeCaptcha = JSONObject.quote(captchaCode.trim())
 
@@ -1665,418 +1629,225 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 var reqId = %REQ_ID%;
                 var done = false;
                 var origAlert = window.alert;
-                var captureEntries = [];
-                var fallbackTimer = null;
-                var domPollTimer = null;
-                var fallbackTriggered = false;
-
-                function cleanup() {
-                    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
-                    if (domPollTimer) { clearInterval(domPollTimer); domPollTimer = null; }
+                function restoreAlert() {
                     try { window.alert = origAlert; } catch (ignore) {}
-                    try {
-                        if (Array.isArray(window.__ecourtsCaptureQueue) && captureEntries.length) {
-                            window.__ecourtsCaptureQueue = window.__ecourtsCaptureQueue.filter(function(item) {
-                                return captureEntries.indexOf(item) === -1;
-                            });
-                        }
-                    } catch (ignore) {}
                 }
-
                 function finish(obj) {
                     if (done) return;
                     done = true;
-                    cleanup();
+                    restoreAlert();
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
-
-                function setInputVal(el, val) {
+                function clearStaleValidationModals() {
+                    var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el) {
+                            try {
+                                el.style.display = 'none';
+                                el.classList.remove('show');
+                                var body = el.querySelector('.modal-body') || el;
+                                if (body) body.textContent = '';
+                            } catch (ignore) {}
+                        }
+                    }
+                }
+                function readVisibleValidationModal() {
+                    var ids = ['validateError', 'errMsg', 'error_msg', 'modal_err'];
+                    for (var i = 0; i < ids.length; i++) {
+                        var el = document.getElementById(ids[i]);
+                        if (el && el.offsetParent !== null) {
+                            var txt = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
+                            if (txt.length > 3 && txt.length < 240) return txt;
+                        }
+                    }
+                    return '';
+                }
+                function readRenderedCnrDom() {
+                    var resultIds = ['history_cnr', 'cnr_res', 'res_cnr', 'cnrResults', 'caseHistoryDiv', 'showList'];
+                    for (var ri = 0; ri < resultIds.length; ri++) {
+                        var rEl = document.getElementById(resultIds[ri]);
+                        if (rEl) {
+                            var rHtml = rEl.innerHTML || '';
+                            var rLower = rHtml.toLowerCase();
+                            if (rHtml.length > 100 && (rLower.indexOf('case details') !== -1 || rLower.indexOf('petitioner') !== -1 || rLower.indexOf('<table') !== -1)) {
+                                return rHtml;
+                            }
+                        }
+                    }
+                    return '';
+                }
+                function setInputValue(el, val) {
                     if (!el) return;
                     try {
-                        var proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
-                        if (proto && proto.set) {
-                            proto.set.call(el, val);
-                        } else {
-                            el.value = val;
+                        el.value = val;
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                        if (window.jQuery) {
+                            window.jQuery(el).val(val).trigger('input').trigger('change');
                         }
                     } catch (ignore) {
-                        el.value = val;
-                    }
-                    try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (ignore) {}
-                    try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
-                    try { el.dispatchEvent(new Event('keyup', { bubbles: true })); } catch (ignore) {}
-                    if (window.jQuery) {
-                        try { window.jQuery(el).val(val).trigger('input').trigger('change'); } catch (ignore) {}
+                        try { el.value = val; } catch (ignore2) {}
                     }
                 }
-
-                function isElementActuallyVisible(el) {
-                    if (!el) return false;
-                    var cur = el;
-                    while (cur && cur.nodeType === 1) {
-                        var st = window.getComputedStyle ? window.getComputedStyle(cur) : null;
-                        if (st && (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0)) {
-                            return false;
-                        }
-                        if (cur.classList && cur.classList.contains('modal')) {
-                            var modalOpen = cur.classList.contains('show') || cur.classList.contains('in') || (st && st.display === 'block');
-                            if (!modalOpen) return false;
-                        }
-                        cur = cur.parentElement;
-                    }
-                    return true;
-                }
-
-                function clearPreviousErrorsAndModals() {
-                    try {
-                        var modalIds = ['validateError', 'errorModel', 'alertModal'];
-                        for (var m = 0; m < modalIds.length; m++) {
-                            var mod = document.getElementById(modalIds[m]);
-                            if (!mod) continue;
-                            if (window.jQuery && window.jQuery(mod).modal) {
-                                try { window.jQuery(mod).modal('hide'); } catch (ignore) {}
-                            }
-                            mod.classList.remove('show', 'in');
-                            mod.style.display = 'none';
-                            var body = mod.querySelector('.modal-body');
-                            if (body) body.innerHTML = '';
-                        }
-                        var openModals = document.querySelectorAll('.modal.show, .modal.in');
-                        for (var om = 0; om < openModals.length; om++) {
-                            if (window.jQuery && window.jQuery(openModals[om]).modal) {
-                                try { window.jQuery(openModals[om]).modal('hide'); } catch (ignore) {}
-                            }
-                            openModals[om].classList.remove('show', 'in');
-                            openModals[om].style.display = 'none';
-                            var ob = openModals[om].querySelector('.modal-body');
-                            if (ob) ob.innerHTML = '';
-                        }
-                        var backdrops = document.querySelectorAll('.modal-backdrop');
-                        for (var bd = 0; bd < backdrops.length; bd++) {
-                            if (backdrops[bd].parentNode) backdrops[bd].parentNode.removeChild(backdrops[bd]);
-                        }
-                        var errEls = document.querySelectorAll('#errSpan, #cnr_error, .alert-danger');
-                        for (var ee = 0; ee < errEls.length; ee++) {
-                            errEls[ee].innerHTML = '';
-                        }
-                    } catch (ignore) {}
-                }
-
-                function readModalOrAlertError() {
-                    try {
-                        var selectors = [
-                            '#validateError .modal-body',
-                            '#errorModel .modal-body',
-                            '.modal.show .modal-body',
-                            '.modal.in .modal-body',
-                            '#errSpan',
-                            '#cnr_error',
-                            '.alert-danger'
-                        ];
-                        for (var i = 0; i < selectors.length; i++) {
-                            var el = document.querySelector(selectors[i]);
-                            if (!el || !isElementActuallyVisible(el)) continue;
-                            var txt = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
-                            if (txt && txt.length >= 4 && txt.length <= 260) {
-                                var low = txt.toLowerCase();
-                                if (low.indexOf('captcha') !== -1 ||
-                                    low.indexOf('cnr') !== -1 ||
-                                    low.indexOf('record') !== -1 ||
-                                    low.indexOf('does not exist') !== -1 ||
-                                    low.indexOf('invalid') !== -1 ||
-                                    low.indexOf('valid 16') !== -1 ||
-                                    low.indexOf('not found') !== -1) {
-                                    return txt;
-                                }
-                            }
-                        }
-                    } catch (ignore) {}
-                    return '';
-                }
-
-                function readRenderedCnrHistoryHtml() {
-                    try {
-                        var ids = ['history_cnr', 'cnrResults', 'caseHistoryDiv', 'Cnr_History', 'res_cnr', 'showList'];
-                        for (var i = 0; i < ids.length; i++) {
-                            var el = document.getElementById(ids[i]);
-                            if (el) {
-                                var h = el.innerHTML || '';
-                                if (h.indexOf('Case Details') !== -1 ||
-                                    h.indexOf('Filing Number') !== -1 ||
-                                    h.indexOf('Registration Number') !== -1 ||
-                                    h.indexOf('Petitioner and Advocate') !== -1) {
-                                    return h;
-                                }
-                            }
-                        }
-                    } catch (ignore) {}
-                    return '';
-                }
-
-                function discoverCnrCaptchaInputs(cnrForm) {
-                    var found = [];
-                    var seen = [];
-                    function addIfValid(el) {
-                        if (!el || seen.indexOf(el) !== -1) return;
-                        var t = (el.type || '').toLowerCase();
-                        if (t === 'hidden' || t === 'radio' || t === 'checkbox' || t === 'button' || t === 'submit') return;
-                        seen.push(el);
-                        found.push(el);
-                    }
-                    var scopes = cnrForm ? [cnrForm, document] : [document];
-                    for (var s = 0; s < scopes.length; s++) {
-                        var sc = scopes[s];
-                        if (!sc || !sc.querySelectorAll) continue;
-                        var explicit = sc.querySelectorAll('#fcaptcha_code, input[name="fcaptcha_code"], #captcha_code, input[name="captcha_code"], #cnr_captcha_code');
-                        for (var e = 0; e < explicit.length; e++) addIfValid(explicit[e]);
-                        var allInputs = sc.querySelectorAll('input');
-                        for (var i = 0; i < allInputs.length; i++) {
-                            var inp = allInputs[i];
-                            var sig = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
-                            if (sig.indexOf('captcha') !== -1) addIfValid(inp);
-                        }
-                        if (found.length > 0) break;
-                    }
-                    return found;
-                }
-
-                function buildCnrFormBody(discoveredCapName) {
+                function fallbackFetch() {
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     var sp = new URLSearchParams();
-                    var capParamName = discoveredCapName || 'fcaptcha_code';
-                    try {
-                        var cinoEl = document.getElementById('cino') || document.querySelector('input[name="cino"]');
-                        var form = cinoEl ? cinoEl.closest('form') : null;
-                        if (form) {
-                            var hidden = form.querySelectorAll('input[type="hidden"]');
-                            for (var i = 0; i < hidden.length; i++) {
-                                var nm = hidden[i].name || '';
-                                if (nm && nm !== 'app_token' && nm !== 'cino' && nm !== capParamName && nm !== 'fcaptcha_code' && hidden[i].value) {
-                                    sp.append(nm, hidden[i].value);
-                                }
+                    var cinoEl = document.getElementById('cino') || document.querySelector('input[name="cino"]');
+                    var cnrForm = cinoEl ? cinoEl.closest('form') : null;
+                    if (cnrForm) {
+                        var hiddenInputs = cnrForm.querySelectorAll('input[type="hidden"]');
+                        for (var hi = 0; hi < hiddenInputs.length; hi++) {
+                            var hName = hiddenInputs[hi].name || hiddenInputs[hi].id || '';
+                            var hVal = hiddenInputs[hi].value || '';
+                            if (hName && hVal && hName !== 'app_token' && hName !== 'cino' && hName !== 'fcaptcha_code') {
+                                sp.append(hName, hVal);
                             }
                         }
-                    } catch (ignore) {}
-                    sp.append('cino', $safeCino);
-                    sp.append(capParamName, $safeCaptcha);
-                    if (capParamName !== 'fcaptcha_code') {
-                        sp.append('fcaptcha_code', $safeCaptcha);
                     }
+                    sp.append('cino', $safeCino);
+                    sp.append('fcaptcha_code', $safeCaptcha);
                     sp.append('ajax_req', 'true');
                     if (tInfo.token) sp.append('app_token', tInfo.token);
-                    return sp.toString();
-                }
-
-                function postEndpoint(endpoint, capParamName, onDone) {
-                    fetch(endpoint, {
+                    fetch('?p=cnr_status/searchByCNR', {
                         method: 'POST',
                         credentials: 'include',
                         headers: {
                             'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                             'X-Requested-With': 'XMLHttpRequest'
                         },
-                        body: buildCnrFormBody(capParamName)
-                    }).then(function(r) {
-                        return r.text().then(function(txt) { return { status: r.status, txt: txt }; });
-                    }).then(function(res) {
+                        body: sp.toString()
+                    }).then(function(r) { return r.text(); }).then(function(txt) {
                         if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
-                            var fresh = window.__ecourtsExtractToken(res.txt);
-                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', endpoint);
+                            var fresh = window.__ecourtsExtractToken(txt);
+                            if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=cnr_status/searchByCNR');
                         }
-                        onDone(null, res);
+                        finish({ ok: true, rawText: txt, viaNative: false });
                     }).catch(function(err) {
-                        onDone(err, null);
-                    });
-                }
-
-                function fallbackFetch(capParamName) {
-                    var modalErr = readModalOrAlertError();
-                    if (modalErr) {
-                        finish({ ok: true, rawText: '', viaNative: true, alertMessage: modalErr });
-                        return;
-                    }
-                    var domHtml = readRenderedCnrHistoryHtml();
-                    if (domHtml) {
-                        finish({ ok: true, rawText: domHtml, viaNative: true });
-                        return;
-                    }
-                    postEndpoint('?p=cnr_status/searchByCNR', capParamName, function(err, res) {
-                        if (err) {
-                            postEndpoint('?p=home/search_cnr', capParamName, function(err2, res2) {
-                                if (err2) {
-                                    finish({ ok: false, error: String(err2) });
-                                } else {
-                                    finish({ ok: true, rawText: (res2 && res2.txt) || '', viaNative: false });
-                                }
-                            });
-                            return;
-                        }
-                        var txt = (res && res.txt) || '';
-                        var looksEmptyOr404 = !txt.trim() || (res && res.status >= 400);
-                        if (looksEmptyOr404) {
-                            postEndpoint('?p=home/search_cnr', capParamName, function(err2, res2) {
-                                if (!err2 && res2 && res2.txt && res2.txt.trim()) {
-                                    finish({ ok: true, rawText: res2.txt, viaNative: false });
-                                } else {
-                                    finish({ ok: true, rawText: txt, viaNative: false });
-                                }
-                            });
-                        } else {
-                            finish({ ok: true, rawText: txt, viaNative: false });
-                        }
+                        finish({ ok: false, error: String(err) });
                     });
                 }
 
                 try {
-                    window.alert = function(msg) {
-                        var text = String(msg || '').trim();
-                        if (text) {
-                            finish({ ok: true, rawText: '', viaNative: true, alertMessage: text });
-                        }
-                    };
-
-                    // Dismiss & clear any previous modals, error alerts, and rendered CNR results
-                    clearPreviousErrorsAndModals();
-                    ['history_cnr', 'cnrResults', 'caseHistoryDiv', 'Cnr_History'].forEach(function(id) {
-                        try {
-                            var el = document.getElementById(id);
-                            if (el) el.innerHTML = '';
-                        } catch (ignore) {}
-                    });
-
-                    // Mark current CAPTCHA <img> as consumed so post-submit refresh can tell if portal injected a brand-new div_captcha
-                    try {
-                        var curCapImgs = document.querySelectorAll('#captcha_image, img[src*="securimage"]');
-                        for (var ci = 0; ci < curCapImgs.length; ci++) {
-                            curCapImgs[ci].dataset.ecConsumed = '1';
-                        }
-                    } catch (ignore) {}
+                    clearStaleValidationModals();
 
                     var cinoInput = document.getElementById('cino') || document.querySelector('input[name="cino"]');
                     var cnrForm = cinoInput ? cinoInput.closest('form') : null;
-                    var capInputs = discoverCnrCaptchaInputs(cnrForm);
-                    var primaryCapInput = capInputs.length > 0 ? capInputs[0] : null;
-                    var discoveredCapName = (primaryCapInput && primaryCapInput.name) ? primaryCapInput.name : 'fcaptcha_code';
+                    var capInput = (cnrForm && (cnrForm.querySelector('#fcaptcha_code, input[name="fcaptcha_code"], input[id*="captcha"], input[name*="captcha"]'))) ||
+                        document.getElementById('fcaptcha_code') ||
+                        document.querySelector('input[name="fcaptcha_code"]');
+                    var searchBtn = (cnrForm && cnrForm.querySelector('#searchbtn, button[onclick*="searchByCNR"], button[onclick*="funSearchCNR"]')) ||
+                        document.getElementById('searchbtn');
 
-                    var searchBtn = (cnrForm && (
-                        cnrForm.querySelector('#searchbtn') ||
-                        cnrForm.querySelector('button[onclick*="searchCNR"], button[onclick*="searchByCNR"], input[onclick*="searchCNR"], button[type="submit"]')
-                    )) || document.getElementById('searchbtn') ||
-                        document.querySelector('button[onclick*="searchCNR"], button[onclick*="searchByCNR"], input[onclick*="searchCNR"]');
-
-                    if (cinoInput) setInputVal(cinoInput, $safeCino);
-                    for (var k = 0; k < capInputs.length; k++) {
-                        setInputVal(capInputs[k], $safeCaptcha);
+                    setInputValue(cinoInput, $safeCino);
+                    setInputValue(capInput, $safeCaptcha);
+                    // Populate any other visible captcha text input inside the CNR form so native handlers never read an empty duplicate field
+                    if (cnrForm) {
+                        var formCaps = cnrForm.querySelectorAll('input[id*="captcha"], input[name*="captcha"]');
+                        for (var fc = 0; fc < formCaps.length; fc++) {
+                            var fEl = formCaps[fc];
+                            if (fEl.type !== 'hidden' && fEl.type !== 'button' && fEl.type !== 'submit') {
+                                setInputValue(fEl, $safeCaptcha);
+                            }
+                        }
                     }
 
-                    var canInvokeNative = (cinoInput && primaryCapInput && (
-                        searchBtn ||
-                        typeof searchCNR === 'function' ||
-                        typeof searchByCNR === 'function' ||
-                        typeof funSearchCNR === 'function'
-                    ));
+                    var canInvokeNative = (cinoInput && capInput && (searchBtn || typeof searchByCNR === 'function' || typeof funSearchCNR === 'function'));
                     if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
                         var prevTotalReq = (window.__ecourtsTotalRequests || 0);
-
-                        function handleFallbackTimeout() {
+                        var fallbackTriggered = false;
+                        function handleCnrTimeout() {
                             if (done || fallbackTriggered) return;
-                            var mErr = readModalOrAlertError();
-                            if (mErr) {
-                                finish({ ok: true, rawText: '', viaNative: true, alertMessage: mErr });
-                                return;
-                            }
-                            var dHtml = readRenderedCnrHistoryHtml();
-                            if (dHtml) {
-                                finish({ ok: true, rawText: dHtml, viaNative: true });
+                            var modalMsg = readVisibleValidationModal();
+                            if (modalMsg) {
+                                finish({ ok: true, rawText: '', alertMessage: modalMsg, viaNative: true });
                                 return;
                             }
                             var nowReq = (window.__ecourtsTotalRequests || 0);
                             if (nowReq > prevTotalReq) {
-                                // Native XHR ALREADY fired — NEVER double-POST an already-consumed CAPTCHA; give it extra time!
+                                // Native CNR request is already in flight — do NOT double-submit with a spent CAPTCHA!
                                 fallbackTriggered = true;
-                                fallbackTimer = setTimeout(function() {
+                                setTimeout(function() {
                                     if (done) return;
-                                    var lateErr = readModalOrAlertError();
-                                    if (lateErr) {
-                                        finish({ ok: true, rawText: '', viaNative: true, alertMessage: lateErr });
+                                    var lateModal = readVisibleValidationModal();
+                                    if (lateModal) {
+                                        finish({ ok: true, rawText: '', alertMessage: lateModal, viaNative: true });
                                         return;
                                     }
-                                    var lateHtml = readRenderedCnrHistoryHtml();
-                                    if (lateHtml) {
-                                        finish({ ok: true, rawText: lateHtml, viaNative: true });
-                                        return;
+                                    var domHtml = readRenderedCnrDom();
+                                    if (domHtml) {
+                                        finish({ ok: true, rawText: domHtml, viaNative: true });
+                                    } else {
+                                        finish({ ok: false, error: 'eCourts CNR server took too long to respond. Please refresh CAPTCHA and try again.' });
                                     }
-                                    finish({ ok: false, error: 'eCourts CNR request timed out waiting for server response. Tap Refresh and try again.' });
                                 }, 9000);
                                 return;
                             }
                             fallbackTriggered = true;
-                            fallbackFetch(discoveredCapName);
+                            fallbackFetch();
                         }
-
-                        fallbackTimer = setTimeout(handleFallbackTimeout, 5000);
-
-                        var pollTicks = 0;
-                        domPollTimer = setInterval(function() {
-                            if (done) return;
-                            pollTicks++;
-                            var dHtml = readRenderedCnrHistoryHtml();
-                            if (dHtml) {
-                                finish({ ok: true, rawText: dHtml, viaNative: true });
-                                return;
-                            }
-                            // Only read visible modal errors after XHRs settle (never preempt an in-flight XHR response!)
-                            if (pollTicks >= 3 && (window.__ecourtsActiveRequests || 0) <= 0) {
-                                var mErr = readModalOrAlertError();
-                                if (mErr) {
-                                    finish({ ok: true, rawText: '', viaNative: true, alertMessage: mErr });
-                                    return;
-                                }
-                            }
-                            if (pollTicks > 65) {
-                                clearInterval(domPollTimer);
-                                domPollTimer = null;
-                            }
-                        }, 200);
-
-                        var captureEntry = {
-                            matchAny: ['searchbycnr', 'search_cnr', 'cnr_status', 'home/search'],
-                            excludeSubstr: ['securimage', 'captcha', 'fill', 'set_data'],
-                            resolve: function(res) {
-                                var rawTxt = (res && res.text) || '';
-                                finish({
-                                    ok: true,
-                                    rawText: rawTxt,
-                                    viaNative: true,
-                                    alertMessage: null
-                                });
+                        var fallbackTimer = setTimeout(handleCnrTimeout, 3600);
+                        window.alert = function(msg) {
+                            clearTimeout(fallbackTimer);
+                            var cleaned = String(msg || '').trim();
+                            if (cleaned) {
+                                // Defer 90ms so xhr.load can deliver the raw JSON (with rotated app_token) first when available
+                                setTimeout(function() {
+                                    if (!done) {
+                                        finish({ ok: true, rawText: '', alertMessage: cleaned, viaNative: true });
+                                    }
+                                }, 90);
+                            } else {
+                                handleCnrTimeout();
                             }
                         };
-                        captureEntries.push(captureEntry);
-                        window.__ecourtsCaptureQueue.push(captureEntry);
+
+                        window.__ecourtsCaptureQueue = [];
+                        window.__ecourtsCaptureQueue.push({
+                            matchAny: ['searchByCNR', 'search_cnr', 'cnr_status'],
+                            excludeSubstr: ['securimage', 'captcha'],
+                            resolve: function(res) {
+                                clearTimeout(fallbackTimer);
+                                var txt = res.text || '';
+                                var lower = txt.toLowerCase();
+                                var hasMeaningfulOrErr = lower.indexOf('case details') !== -1 ||
+                                    lower.indexOf('casetype_list') !== -1 ||
+                                    lower.indexOf('case_data') !== -1 ||
+                                    lower.indexOf('errormsg') !== -1 ||
+                                    lower.indexOf('invalid') !== -1 ||
+                                    lower.indexOf('does not exist') !== -1;
+                                if (hasMeaningfulOrErr) {
+                                    finish({ ok: true, rawText: txt, viaNative: true });
+                                } else {
+                                    setTimeout(function() {
+                                        var domHtml = readRenderedCnrDom();
+                                        finish({ ok: true, rawText: domHtml || txt, viaNative: true });
+                                    }, 450);
+                                }
+                            }
+                        });
 
                         try {
                             if (searchBtn) {
                                 searchBtn.click();
-                            } else if (typeof searchCNR === 'function') {
-                                searchCNR();
                             } else if (typeof searchByCNR === 'function') {
                                 searchByCNR();
                             } else {
                                 funSearchCNR();
                             }
                         } catch (invokeErr) {
-                            fallbackFetch(discoveredCapName);
+                            clearTimeout(fallbackTimer);
+                            fallbackFetch();
                         }
                     } else {
-                        fallbackFetch(discoveredCapName);
+                        fallbackFetch();
                     }
                 } catch (e) {
-                    fallbackFetch('fcaptcha_code');
+                    fallbackFetch();
                 }
             })();
         """.trimIndent()
@@ -2086,12 +1857,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             throw IOException(obj.optString("error", "CNR lookup failed in browser session."))
         }
         CookieManager.getInstance().flush()
-        val alertMsg = obj.optString("alertMessage").takeIf { it.isNotBlank() && it != "null" }
         WebViewRawPayload(
             rawText = obj.optString("rawText"),
             meta = extractMetaFromJson(route, obj),
             viaNativeHandler = obj.optBoolean("viaNative", false),
-            alertMessage = alertMsg
+            alertMessage = obj.optString("alertMessage").takeIf { it.isNotBlank() }
         )
     }
 
@@ -2404,19 +2174,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
-                var captureEntry = null;
-                var fallbackTimer = null;
                 function finish(obj) {
                     if (done) return;
                     done = true;
-                    if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
-                    try {
-                        if (captureEntry && Array.isArray(window.__ecourtsCaptureQueue)) {
-                            window.__ecourtsCaptureQueue = window.__ecourtsCaptureQueue.filter(function(item) {
-                                return item !== captureEntry;
-                            });
-                        }
-                    } catch (ignore) {}
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
@@ -2456,19 +2216,20 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         Array.isArray(window.__ecourtsCaptureQueue);
 
                     if (canRunClick) {
-                        fallbackTimer = setTimeout(function() {
+                        var timer = setTimeout(function() {
                             if (!done) fallbackPost();
                         }, 3200);
-                        captureEntry = {
+                        window.__ecourtsCaptureQueue.push({
                             matchSubstr: 'display_pdf',
                             resolve: function(res) {
+                                clearTimeout(timer);
                                 finish({ ok: true, rawText: res.text || '', viaNative: true });
                             }
-                        };
-                        window.__ecourtsCaptureQueue.push(captureEntry);
+                        });
                         try {
                             (new Function(rawClick))();
                         } catch (invokeErr) {
+                            clearTimeout(timer);
                             fallbackPost();
                         }
                     } else {
@@ -2518,8 +2279,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
      */
     suspend fun fetchCaptchaBytes(
         tier: CourtTier,
-        preferredRoute: ECourtsPortalRoute? = null,
-        preferExistingDomCaptcha: Boolean = false
+        preferredRoute: ECourtsPortalRoute? = null
     ): WebViewBinaryPayload = bridgeMutex.withLock {
         val route = preferredRoute ?: activeRouteFor(tier)
         ensureRouteLoadedLocked(route, forceReload = false)
@@ -2528,193 +2288,155 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         } else {
             "['securimage/securimage_show.php', 'vendor/securimage/securimage_show.php']"
         }
-        val preferDomFlag = if (preferExistingDomCaptcha) "true" else "false"
-        val isCnrRouteFlag = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) "true" else "false"
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
-                var preferDom = $preferDomFlag;
-                var isCnrRoute = $isCnrRouteFlag;
-                var defaultUrls = $urlsJson.slice();
+                var fallbackCandidates = $urlsJson;
 
-                function findPrimaryCaptchaImg() {
-                    try {
-                        if (isCnrRoute) {
-                            var cinoEl = document.getElementById('cino') || document.querySelector('input[name="cino"]');
-                            var form = cinoEl ? cinoEl.closest('form') : null;
-                            if (form) {
-                                var formImg = form.querySelector('#captcha_image, img[src*="securimage"], img[id*="captcha"]');
-                                if (formImg) return formImg;
-                            }
+                function findActiveCaptchaImages() {
+                    var list = [];
+                    var imgs = document.querySelectorAll('img#captcha_image, img[id*="captcha"], img[src*="securimage"]');
+                    for (var i = 0; i < imgs.length; i++) {
+                        list.push(imgs[i]);
+                    }
+                    return list;
+                }
+
+                function buildCandidatesFromDom() {
+                    var out = [];
+                    var seen = {};
+                    function pushUnique(baseUrl) {
+                        if (!baseUrl || seen[baseUrl]) return;
+                        seen[baseUrl] = true;
+                        out.push(baseUrl);
+                    }
+                    var imgs = findActiveCaptchaImages();
+                    for (var i = 0; i < imgs.length; i++) {
+                        var rawSrc = imgs[i].getAttribute('src') || imgs[i].src || '';
+                        if (!rawSrc || rawSrc.indexOf('data:') === 0) continue;
+                        if (rawSrc.toLowerCase().indexOf('securimage') !== -1 || rawSrc.toLowerCase().indexOf('captcha') !== -1) {
+                            try {
+                                var resolved = new URL(rawSrc, window.location.href);
+                                // Preserve any server-required query params (e.g. namespace) while stripping pure numeric cache-busters
+                                var kept = [];
+                                resolved.searchParams.forEach(function(v, k) {
+                                    if (k && !/^[0-9._-]+$/.test(k) && k !== '_t' && k !== 'sid' && k !== 'rand') {
+                                        kept.push(encodeURIComponent(k) + '=' + encodeURIComponent(v));
+                                    }
+                                });
+                                var cleanBase = resolved.pathname + (kept.length > 0 ? '?' + kept.join('&') : '');
+                                pushUnique(cleanBase);
+                            } catch (ignore) {}
                         }
-                        var imgs = document.querySelectorAll('#captcha_image, img[src*="securimage"], img[id*="captcha"]');
+                    }
+                    for (var j = 0; j < fallbackCandidates.length; j++) {
+                        pushUnique(fallbackCandidates[j]);
+                    }
+                    return out;
+                }
+
+                function syncDomCaptchaImgs(dataUrl) {
+                    try {
+                        var imgs = findActiveCaptchaImages();
                         for (var i = 0; i < imgs.length; i++) {
-                            var el = imgs[i];
-                            var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
-                            if (!st || (st.display !== 'none' && st.visibility !== 'hidden')) {
-                                return el;
+                            if (imgs[i].offsetParent !== null || imgs[i].id === 'captcha_image') {
+                                imgs[i].src = dataUrl;
                             }
-                        }
-                        return document.getElementById('captcha_image') || document.querySelector('img[src*="securimage"]');
-                    } catch (ignore) {
-                        return null;
-                    }
-                }
-
-                function recordOrigSrc(imgEl) {
-                    if (!imgEl || !imgEl.getAttribute) return '';
-                    var attrSrc = (imgEl.getAttribute('src') || '').trim();
-                    if (attrSrc && attrSrc.indexOf('data:') !== 0) {
-                        imgEl.dataset.ecOrigSrc = attrSrc;
-                        window.__ecourtsOrigCaptchaSrc = attrSrc;
-                        return attrSrc;
-                    }
-                    return (imgEl.dataset && imgEl.dataset.ecOrigSrc) || window.__ecourtsOrigCaptchaSrc || '';
-                }
-
-                function buildCacheBustedUrl(rawUrl) {
-                    var ts = Date.now() + '_' + Math.floor(Math.random() * 10000);
-                    if (!rawUrl) return '';
-                    try {
-                        var u = new URL(rawUrl, window.location.href);
-                        var kept = new URLSearchParams();
-                        u.searchParams.forEach(function(val, key) {
-                            // Preserve named params like namespace=... while dropping bare/old cachebusters
-                            if (key && val && key !== '_ec_ts' && key !== 'sid' && !/^[0-9._]+$/.test(key)) {
-                                kept.append(key, val);
-                            }
-                        });
-                        kept.set('_ec_ts', ts);
-                        return u.origin + u.pathname + '?' + kept.toString();
-                    } catch (ignore) {
-                        var base = rawUrl.split('?')[0];
-                        return base + '?_ec_ts=' + ts;
-                    }
-                }
-
-                function returnSuccess(dataUrl) {
-                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
-                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
-                        ok: true,
-                        dataUrl: dataUrl,
-                        appToken: tInfo.token || '',
-                        tokenSource: tInfo.source || 'None',
-                        tokenVersion: tInfo.version || 0
-                    }));
-                }
-
-                function tryCaptureDomImageViaCanvas(imgEl) {
-                    try {
-                        if (!imgEl || !imgEl.complete || !imgEl.naturalWidth || imgEl.naturalWidth < 20 || imgEl.naturalHeight < 12) {
-                            return '';
-                        }
-                        var canvas = document.createElement('canvas');
-                        canvas.width = imgEl.naturalWidth;
-                        canvas.height = imgEl.naturalHeight;
-                        var ctx = canvas.getContext('2d');
-                        if (!ctx) return '';
-                        ctx.drawImage(imgEl, 0, 0);
-                        var dUrl = canvas.toDataURL('image/png');
-                        if (dUrl && dUrl.indexOf('base64,') !== -1 && dUrl.length > 350) {
-                            return dUrl;
                         }
                     } catch (ignore) {}
-                    return '';
                 }
 
-                function fetchFreshFromServer(domImg) {
-                    var candidates = defaultUrls.slice();
-                    var savedSrc = recordOrigSrc(domImg);
-                    if (savedSrc && savedSrc.indexOf('data:') !== 0) {
-                        candidates.unshift(savedSrc);
-                    }
-                    var idx = 0;
-                    function tryNext() {
-                        if (idx >= candidates.length) {
-                            ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'Could not load CAPTCHA image from official eCourts server.' }));
-                            return;
-                        }
-                        var rawCandidate = candidates[idx++];
-                        var url = buildCacheBustedUrl(rawCandidate);
-                        fetch(url, {
-                            method: 'GET',
-                            credentials: 'include',
-                            cache: 'no-store'
-                        }).then(function(resp) {
-                            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                            return resp.blob();
-                        }).then(function(blob) {
-                            if (!blob || blob.size < 150) throw new Error('Empty image payload');
-                            var reader = new FileReader();
-                            reader.onloadend = function() {
-                                var dataUrl = reader.result || '';
-                                if (typeof dataUrl === 'string' && dataUrl.indexOf('base64,') !== -1) {
-                                    try {
-                                        var targetImg = findPrimaryCaptchaImg() || domImg;
-                                        if (targetImg) {
-                                            recordOrigSrc(targetImg);
-                                            targetImg.src = dataUrl;
-                                            targetImg.dataset.ecConsumed = '1';
-                                        }
-                                    } catch (ignore) {}
-                                    returnSuccess(dataUrl);
-                                } else {
-                                    tryNext();
-                                }
-                            };
-                            reader.onerror = function() { tryNext(); };
-                            reader.readAsDataURL(blob);
-                        }).catch(function() {
-                            tryNext();
-                        });
-                    }
-                    tryNext();
-                }
-
-                function waitForAllCaptchaImagesSettled(cb) {
+                function waitForDomCaptchaImgsSettled(maxWaitMs, cb) {
                     var start = Date.now();
-                    function check() {
-                        var docDone = document.readyState === 'complete';
-                        var imgs = document.querySelectorAll('#captcha_image, img[src*="securimage"]');
-                        var allDone = true;
+                    function poll() {
+                        var imgs = findActiveCaptchaImages();
+                        var pending = false;
                         for (var i = 0; i < imgs.length; i++) {
-                            var im = imgs[i];
-                            if (!im.complete) {
-                                allDone = false;
+                            var s = imgs[i].getAttribute('src') || '';
+                            if (s && s.indexOf('data:') !== 0 && !imgs[i].complete) {
+                                pending = true;
                                 break;
                             }
                         }
-                        if ((docDone && allDone) || (Date.now() - start >= 4500)) {
+                        if (!pending || (Date.now() - start) >= maxWaitMs) {
                             cb();
                             return;
                         }
-                        setTimeout(check, 100);
+                        setTimeout(poll, 100);
                     }
-                    // Brief initial delay when preferDom is true so any just-returned div_captcha HTML finishes inserting its <img>
-                    setTimeout(check, preferDom ? 260 : 60);
+                    poll();
                 }
 
-                function runAfterIdle() {
-                    waitForAllCaptchaImagesSettled(function() {
-                        var domImg = findPrimaryCaptchaImg();
-                        recordOrigSrc(domImg);
-                        if (preferDom && domImg && domImg.dataset.ecConsumed !== '1') {
-                            var captured = tryCaptureDomImageViaCanvas(domImg);
-                            if (captured) {
-                                domImg.dataset.ecConsumed = '1';
-                                returnSuccess(captured);
+                function startFetch() {
+                    waitForDomCaptchaImgsSettled(1600, function() {
+                        var candidates = buildCandidatesFromDom();
+                        var idx = 0;
+                        function tryNext() {
+                            if (idx >= candidates.length) {
+                                ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'Could not load CAPTCHA image from official eCourts server.' }));
                                 return;
                             }
+                            var base = candidates[idx++];
+                            var sep = base.indexOf('?') !== -1 ? '&' : '?';
+                            var url = base + sep + Date.now() + '_' + Math.floor(Math.random() * 10000);
+                            fetch(url, {
+                                method: 'GET',
+                                credentials: 'include',
+                                cache: 'no-store'
+                            }).then(function(resp) {
+                                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                                return resp.blob();
+                            }).then(function(blob) {
+                                if (!blob || blob.size < 150) throw new Error('Empty image payload');
+                                var reader = new FileReader();
+                                reader.onloadend = function() {
+                                    var dataUrl = reader.result || '';
+                                    if (typeof dataUrl === 'string' && dataUrl.indexOf('base64,') !== -1) {
+                                        syncDomCaptchaImgs(dataUrl);
+                                        var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                                            ok: true,
+                                            dataUrl: dataUrl,
+                                            appToken: tInfo.token || '',
+                                            tokenSource: tInfo.source || 'None',
+                                            tokenVersion: tInfo.version || 0
+                                        }));
+                                    } else {
+                                        tryNext();
+                                    }
+                                };
+                                reader.onerror = function() { tryNext(); };
+                                reader.readAsDataURL(blob);
+                            }).catch(function() {
+                                tryNext();
+                            });
                         }
-                        fetchFreshFromServer(domImg);
+                        tryNext();
                     });
                 }
 
-                if (typeof window.__ecourtsWaitIdle === 'function') {
-                    window.__ecourtsWaitIdle(2000, runAfterIdle);
-                } else {
-                    runAfterIdle();
+                function waitForDocReadyThenStart() {
+                    if (document.readyState === 'complete') {
+                        if (typeof window.__ecourtsWaitIdle === 'function') {
+                            window.__ecourtsWaitIdle(1400, startFetch);
+                        } else {
+                            startFetch();
+                        }
+                    } else {
+                        var docStart = Date.now();
+                        var docTimer = setInterval(function() {
+                            if (document.readyState === 'complete' || (Date.now() - docStart) >= 1500) {
+                                clearInterval(docTimer);
+                                if (typeof window.__ecourtsWaitIdle === 'function') {
+                                    window.__ecourtsWaitIdle(1400, startFetch);
+                                } else {
+                                    startFetch();
+                                }
+                            }
+                        }, 90);
+                    }
                 }
+                waitForDocReadyThenStart();
             })();
         """.trimIndent()
 
@@ -2737,16 +2459,28 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     suspend fun postDistrictRawViaWebView(
         endpoint: String,
         params: Map<String, String>,
-        route: ECourtsPortalRoute = activeRouteFor(CourtTier.DISTRICT_COURT)
+        route: ECourtsPortalRoute = activeRouteFor(CourtTier.DISTRICT_COURT),
+        requireLiveSession: Boolean = false
     ): WebViewRawPayload = bridgeMutex.withLock {
-        ensureRouteLoadedLocked(route, forceReload = false)
+        val routeReloaded = ensureRouteLoadedLocked(route, forceReload = false)
+        if (requireLiveSession && routeReloaded) {
+            throw ECourtsSessionResetException(
+                "eCourts ${route.label} page reloaded and generated a new CAPTCHA. Please enter the refreshed CAPTCHA and submit again."
+            )
+        }
         executeDistrictRawLocked(route, endpoint, params)
     }
 
     suspend fun postHighCourtRawViaWebView(
-        params: Map<String, String>
+        params: Map<String, String>,
+        requireLiveSession: Boolean = false
     ): WebViewRawPayload = bridgeMutex.withLock {
-        ensureRouteLoadedLocked(ECourtsPortalRoute.HIGH_COURT_MAIN, forceReload = false)
+        val routeReloaded = ensureRouteLoadedLocked(ECourtsPortalRoute.HIGH_COURT_MAIN, forceReload = false)
+        if (requireLiveSession && routeReloaded) {
+            throw ECourtsSessionResetException(
+                "High Court eCourts page reloaded and generated a new CAPTCHA. Please enter the refreshed CAPTCHA and submit again."
+            )
+        }
         executeHighCourtRawLocked(params)
     }
 
@@ -2812,16 +2546,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     fun destroy() {
         mainHandler.post {
             pendingCallbacks.values.forEach { cont ->
-                if (cont.isActive) {
-                    runCatching { cont.resumeWithException(IOException("Bridge destroyed")) }
-                }
+                runCatching { cont.resumeWithException(IOException("Bridge destroyed")) }
             }
             pendingCallbacks.clear()
-            pageLoadContinuation?.let { cont ->
+            pageLoadContinuation?.let {
                 pageLoadContinuation = null
-                if (cont.isActive) {
-                    runCatching { cont.resumeWithException(IOException("Bridge destroyed")) }
-                }
+                runCatching { it.resumeWithException(IOException("Bridge destroyed")) }
             }
             runCatching {
                 webView?.stopLoading()
@@ -2972,62 +2702,43 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         return parseRawTextIntoDropdown(ECourtsPortalRoute.HIGH_COURT_MAIN, raw, includeHeaders)
     }
 
-    private suspend fun ensureRouteLoadedLocked(route: ECourtsPortalRoute, forceReload: Boolean) {
+    private suspend fun ensureRouteLoadedLocked(route: ECourtsPortalRoute, forceReload: Boolean): Boolean {
         if (!forceReload && pageReady && loadedRoute == route && webView != null) {
             val alive = runCatching { isRouteDomReady(route) }.getOrDefault(false)
             if (alive) {
                 installNetworkInterceptorLocked()
-                return
+                return false
             }
         }
 
         val firstLoadOk = runCatching {
             loadUrlAndWait(route)
-            waitForRouteDomReady(route, maxAttempts = 45)
+            waitForRouteDomReady(route, maxAttempts = 24)
         }.getOrDefault(false)
 
         if (!firstLoadOk) {
-            // Preserve WAF/session cookies first via a soft reload before destroying WebView.
-            Log.w(TAG, "Initial WebView load slow/incomplete for ${route.label}; attempting cookie-preserving soft reload.")
-            val softRetryOk = runCatching {
+            Log.w(TAG, "Initial WebView load did not become ready for ${route.label}; resetting WebView and retrying once.")
+            resetWebViewOnMain()
+            val retryOk = runCatching {
                 loadUrlAndWait(route)
-                waitForRouteDomReady(route, maxAttempts = 45)
+                waitForRouteDomReady(route, maxAttempts = 24)
             }.getOrDefault(false)
-
-            if (!softRetryOk) {
-                Log.w(TAG, "Soft reload did not become ready for ${route.label}; resetting WebView and retrying once.")
+            if (!retryOk) {
+                pageReady = false
                 resetWebViewOnMain()
-                val hardRetryOk = runCatching {
-                    loadUrlAndWait(route)
-                    waitForRouteDomReady(route, maxAttempts = 45)
-                }.getOrDefault(false)
-                if (!hardRetryOk) {
-                    pageReady = false
-                    resetWebViewOnMain()
-                    throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
-                }
+                throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
             }
         }
 
         // Install the live XHR/fetch token interceptor immediately — NEVER issue destructive background page GETs!
         installNetworkInterceptorLocked()
         pageReady = true
+        return true
     }
 
     private suspend fun resetWebViewOnMain() {
         withContext(Dispatchers.Main) {
-            pendingCallbacks.values.forEach { cont ->
-                if (cont.isActive) {
-                    runCatching { cont.resumeWithException(IOException("WebView session reset")) }
-                }
-            }
-            pendingCallbacks.clear()
-            pageLoadContinuation?.let { cont ->
-                pageLoadContinuation = null
-                if (cont.isActive) {
-                    runCatching { cont.resumeWithException(IOException("WebView session reset")) }
-                }
-            }
+            pageLoadContinuation = null
             pageReady = false
             loadedRoute = null
             runCatching {
@@ -3062,7 +2773,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         for (attempt in 0 until maxAttempts) {
             val ready = runCatching { isRouteDomReady(route) }.getOrDefault(false)
             if (ready) return true
-            delay(400L)
+            delay(350L)
         }
         return false
     }
@@ -3253,7 +2964,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             }
                             xhr.addEventListener('load', function() {
                                 try {
-                                    var txt = (xhr.responseType === '' || xhr.responseType === 'text') ? (xhr.responseText || '') : '';
+                                    var txt = '';
+                                    if (xhr.responseType === '' || xhr.responseType === 'text') {
+                                        txt = xhr.responseText || '';
+                                    } else if (xhr.responseType === 'json' && xhr.response != null) {
+                                        txt = JSON.stringify(xhr.response);
+                                    }
                                     window.__ecourtsTokenState.lastUrl = xhr.__ecUrl || '';
                                     window.__ecourtsTokenState.lastStatus = xhr.status || 0;
                                     var tok = extractTokenFromText(txt);
@@ -3364,8 +3080,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val wv = WebView(appContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
+            settings.databaseEnabled = true
             settings.loadsImagesAutomatically = true
             settings.blockNetworkImage = false
             settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -3376,14 +3091,6 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             addJavascriptInterface(JsBridge(), "ECourtsAndroidBridge")
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?
-                ): Boolean {
-                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
-                    return scheme != "http" && scheme != "https"
-                }
-
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) {
@@ -3392,9 +3099,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     CookieManager.getInstance().flush()
                     val cont = pageLoadContinuation
                     pageLoadContinuation = null
-                    if (cont != null && cont.isActive) {
-                        runCatching { cont.resume(Unit) }
-                    }
+                    cont?.resume(Unit)
                 }
 
                 override fun onReceivedError(
@@ -3406,13 +3111,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     if (request?.isForMainFrame == true && error?.errorCode != WebViewClient.ERROR_UNKNOWN) {
                         val cont = pageLoadContinuation
                         pageLoadContinuation = null
-                        if (cont != null && cont.isActive) {
-                            runCatching {
-                                cont.resumeWithException(
-                                    IOException("WebView page load failed: ${error?.description ?: "Network error"}")
-                                )
-                            }
-                        }
+                        cont?.resumeWithException(
+                            IOException("WebView page load failed: ${error?.description ?: "Network error"}")
+                        )
                     }
                 }
             }

@@ -1,6 +1,5 @@
 package com.example.alarm
 
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -45,9 +44,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,32 +70,6 @@ import com.example.ui.theme.SuccessGreen
  */
 class ReminderAlarmActivity : ComponentActivity() {
 
-    private var fallbackAlarmState by mutableStateOf(
-        ActiveRingingAlarm(
-            reminderId = "",
-            userId = "",
-            title = "Court Reminder",
-            dateIso = "",
-            timeText = "10:00"
-        )
-    )
-
-    private fun extractAlarm(source: Intent?): ActiveRingingAlarm = ActiveRingingAlarm(
-        reminderId = source?.getStringExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID).orEmpty(),
-        userId = source?.getStringExtra(ReminderAlarmScheduler.EXTRA_USER_ID).orEmpty(),
-        title = source?.getStringExtra(ReminderAlarmScheduler.EXTRA_TITLE).orEmpty().ifBlank { "Court Reminder" },
-        dateIso = source?.getStringExtra(ReminderAlarmScheduler.EXTRA_DATE_ISO).orEmpty(),
-        timeText = source?.getStringExtra(ReminderAlarmScheduler.EXTRA_TIME_TEXT).orEmpty().ifBlank { "10:00" },
-        notes = source?.getStringExtra(ReminderAlarmScheduler.EXTRA_NOTES)?.takeIf { it.isNotBlank() },
-        isSnooze = source?.getBooleanExtra(ReminderAlarmScheduler.EXTRA_IS_SNOOZE, false) == true
-    )
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        fallbackAlarmState = extractAlarm(intent)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -115,19 +85,24 @@ class ReminderAlarmActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        fallbackAlarmState = extractAlarm(intent)
+        val fallbackAlarm = ActiveRingingAlarm(
+            reminderId = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID).orEmpty(),
+            userId = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_USER_ID).orEmpty(),
+            title = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_TITLE).orEmpty().ifBlank { "Court Reminder" },
+            dateIso = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_DATE_ISO).orEmpty(),
+            timeText = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_TIME_TEXT).orEmpty().ifBlank { "10:00" },
+            notes = intent.getStringExtra(ReminderAlarmScheduler.EXTRA_NOTES)?.takeIf { it.isNotBlank() },
+            isSnooze = intent.getBooleanExtra(ReminderAlarmScheduler.EXTRA_IS_SNOOZE, false)
+        )
 
         setContent {
             ECourtsAiTheme {
                 val activeAlarm by ReminderAlarmState.activeAlarm.collectAsStateWithLifecycle()
-                val displayAlarm = activeAlarm ?: fallbackAlarmState
-                var sawActiveAlarm by remember { mutableStateOf(activeAlarm != null) }
+                val displayAlarm = activeAlarm ?: fallbackAlarm
 
-                // Close automatically once an active alarm is stopped/snoozed from the notification bar
+                // Close automatically if dismissed from notification bar
                 LaunchedEffect(activeAlarm) {
-                    if (activeAlarm != null) {
-                        sawActiveAlarm = true
-                    } else if (sawActiveAlarm || fallbackAlarmState.reminderId.isBlank()) {
+                    if (activeAlarm == null && intent.getStringExtra(ReminderAlarmScheduler.EXTRA_REMINDER_ID).isNullOrBlank()) {
                         finish()
                     }
                 }

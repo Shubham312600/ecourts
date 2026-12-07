@@ -93,7 +93,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.AppCustomizationConfig
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
 import com.example.data.CaseAdvocateExtras
@@ -176,12 +175,10 @@ fun MyCasesScreen(
     onDismissCaseChangeAlert: (String) -> Unit = {},
     onClearAllChangeAlerts: () -> Unit = {},
     onShareWhatsAppUpdate: (SavedCase) -> Unit = {},
-    onShowMessage: (String) -> Unit = {},
-    appConfig: AppCustomizationConfig = AppCustomizationConfig()
+    onShowMessage: (String) -> Unit = {}
 ) {
     val allCases = (casesState as? UiState.Success)?.data.orEmpty()
     val detailCase = detailCaseId?.let { id -> allCases.firstOrNull { it.id == id } }
-    val effectiveSubView = if (appConfig.showMyCasesCalendarView) subView else MyCasesSubView.MY_CASES
     var fabExpanded by remember { mutableStateOf(false) }
     val unreadAlertsCount = remember(caseExtrasById) {
         caseExtrasById.values.count { it.hasUnreadChangeAlert }
@@ -217,32 +214,30 @@ fun MyCasesScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Toggle Bar: CALENDAR | MY CASES (matching Screen 4 rounded pill toggles)
-            if (appConfig.showMyCasesCalendarView) {
-                Row(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SubViewToggleButton(
+                    selected = subView == MyCasesSubView.CALENDAR,
+                    label = "CALENDAR",
+                    icon = Icons.Filled.CalendarMonth,
+                    onClick = { onSelectSubView(MyCasesSubView.CALENDAR) },
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SubViewToggleButton(
-                        selected = effectiveSubView == MyCasesSubView.CALENDAR,
-                        label = "CALENDAR",
-                        icon = Icons.Filled.CalendarMonth,
-                        onClick = { onSelectSubView(MyCasesSubView.CALENDAR) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("my_cases_calendar_toggle")
-                    )
-                    SubViewToggleButton(
-                        selected = effectiveSubView == MyCasesSubView.MY_CASES,
-                        label = "MY CASES (${allCases.size})",
-                        icon = Icons.Filled.BusinessCenter,
-                        onClick = { onSelectSubView(MyCasesSubView.MY_CASES) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("my_cases_list_toggle")
-                    )
-                }
+                        .weight(1f)
+                        .testTag("my_cases_calendar_toggle")
+                )
+                SubViewToggleButton(
+                    selected = subView == MyCasesSubView.MY_CASES,
+                    label = "MY CASES (${allCases.size})",
+                    icon = Icons.Filled.BusinessCenter,
+                    onClick = { onSelectSubView(MyCasesSubView.MY_CASES) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("my_cases_list_toggle")
+                )
             }
 
             when (casesState) {
@@ -278,7 +273,7 @@ fun MyCasesScreen(
                 }
 
                 is UiState.Success -> {
-                    if (effectiveSubView == MyCasesSubView.CALENDAR) {
+                    if (subView == MyCasesSubView.CALENDAR) {
                         MyCasesCalendarContent(
                             cases = allCases,
                             holidays = holidays,
@@ -306,10 +301,7 @@ fun MyCasesScreen(
                             onRequestMorningBrief = onRequestMorningBrief,
                             onOpenAdvocateTool = onOpenAdvocateTool,
                             onAskAiAboutCase = onAskAiAboutCase,
-                            onShareWhatsAppUpdate = onShareWhatsAppUpdate,
-                            showHolidayManager = appConfig.showMyCasesHolidayManager,
-                            showMorningBrief = appConfig.showMyCasesMorningBrief,
-                            showAdvocateTools = appConfig.showMyCasesAdvocateTools
+                            onShareWhatsAppUpdate = onShareWhatsAppUpdate
                         )
                     } else {
                         MyCasesListContent(
@@ -334,9 +326,7 @@ fun MyCasesScreen(
                             onToggleReminderCompleted = onToggleReminderCompleted,
                             onDeleteReminder = onDeleteReminder,
                             onAskAiAboutCase = onAskAiAboutCase,
-                            onShareWhatsAppUpdate = onShareWhatsAppUpdate,
-                            showGroupingToggle = appConfig.showMyCasesGroupingToggle,
-                            showBulkActions = appConfig.showMyCasesBulkActions
+                            onShareWhatsAppUpdate = onShareWhatsAppUpdate
                         )
                     }
                 }
@@ -344,7 +334,7 @@ fun MyCasesScreen(
         }
 
         // Dual-action speed-dial FAB: Add Case + Add Reminder
-        val datePrefill = if (effectiveSubView == MyCasesSubView.CALENDAR) {
+        val datePrefill = if (subView == MyCasesSubView.CALENDAR) {
             selectedCalendarDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
         } else null
         Column(
@@ -538,10 +528,7 @@ private fun MyCasesCalendarContent(
     onRequestMorningBrief: () -> Unit,
     onOpenAdvocateTool: (DrawerDestination) -> Unit,
     onAskAiAboutCase: (SavedCase) -> Unit,
-    onShareWhatsAppUpdate: (SavedCase) -> Unit,
-    showHolidayManager: Boolean = true,
-    showMorningBrief: Boolean = true,
-    showAdvocateTools: Boolean = true
+    onShareWhatsAppUpdate: (SavedCase) -> Unit
 ) {
     var showHolidayDialog by remember { mutableStateOf(false) }
 
@@ -593,18 +580,14 @@ private fun MyCasesCalendarContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Feature 9: Today's Command Strip (At-a-Glance Advocate Docket Hero)
-        if (showMorningBrief || showAdvocateTools) {
-            item(key = "todays_command_strip_item") {
-                TodaysCommandStrip(
-                    savedCases = cases,
-                    reminders = reminders,
-                    unreadAlertsCount = unreadAlertsCount,
-                    onRequestMorningBrief = onRequestMorningBrief,
-                    onOpenTool = onOpenAdvocateTool,
-                    showMorningBriefButton = showMorningBrief,
-                    showAdvocateToolsRow = showAdvocateTools
-                )
-            }
+        item(key = "todays_command_strip_item") {
+            TodaysCommandStrip(
+                savedCases = cases,
+                reminders = reminders,
+                unreadAlertsCount = unreadAlertsCount,
+                onRequestMorningBrief = onRequestMorningBrief,
+                onOpenTool = onOpenAdvocateTool
+            )
         }
 
         // Frosted Today's Case List Card Strip + Mark Holiday Pill
@@ -652,40 +635,38 @@ private fun MyCasesCalendarContent(
                         }
                     }
 
-                    if (showHolidayManager) {
-                        Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selectedHoliday != null) ErrorRed.copy(alpha = 0.55f) else ecColors.cardBorder
-                            ),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier
-                                .clickable { showHolidayDialog = true }
-                                .testTag("calendar_mark_holiday_button")
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedHoliday != null) ErrorRed.copy(alpha = 0.55f) else ecColors.cardBorder
+                        ),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .clickable { showHolidayDialog = true }
+                            .testTag("calendar_mark_holiday_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (selectedHoliday != null) Icons.Filled.EventBusy else Icons.Filled.EventAvailable,
-                                    contentDescription = null,
-                                    tint = if (selectedHoliday != null) ErrorRed else RoyalBlue,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = if (selectedHoliday != null) "Edit Holiday" else "Mark Holiday",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selectedHoliday != null) ErrorRed else RoyalBlue,
-                                    maxLines = 1
-                                )
-                            }
+                            Icon(
+                                imageVector = if (selectedHoliday != null) Icons.Filled.EventBusy else Icons.Filled.EventAvailable,
+                                contentDescription = null,
+                                tint = if (selectedHoliday != null) ErrorRed else RoyalBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (selectedHoliday != null) "Edit Holiday" else "Mark Holiday",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedHoliday != null) ErrorRed else RoyalBlue,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -1516,9 +1497,7 @@ private fun MyCasesListContent(
     onToggleReminderCompleted: (String) -> Unit,
     onDeleteReminder: (String) -> Unit,
     onAskAiAboutCase: (SavedCase) -> Unit,
-    onShareWhatsAppUpdate: (SavedCase) -> Unit,
-    showGroupingToggle: Boolean = true,
-    showBulkActions: Boolean = true
+    onShareWhatsAppUpdate: (SavedCase) -> Unit
 ) {
     val expandedSections = remember { mutableStateMapOf<String, Boolean>() }
     var remindersExpanded by remember { mutableStateOf(true) }
@@ -1553,7 +1532,7 @@ private fun MyCasesListContent(
                     map["Undated Cases"] = it.toMutableList()
                 }
                 filtered.filter { !it.nextHearingDate.isNullOrBlank() }
-                    .groupBy { it.nextHearingDate.orEmpty() }
+                    .groupBy { it.nextHearingDate!! }
                     .toSortedMap()
                     .forEach { (dateIso, list) ->
                         val label = runCatching {
@@ -1573,40 +1552,38 @@ private fun MyCasesListContent(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tabs: DATE WISE | DISTRICT WISE (matching Screenshot 3)
-        if (showGroupingToggle) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    MyCasesGroupBy.DATE_WISE to "DATE WISE",
-                    MyCasesGroupBy.DISTRICT_WISE to "DISTRICT WISE"
-                ).forEach { (mode, label) ->
-                    val active = mode == groupBy
-                    Column(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                MyCasesGroupBy.DATE_WISE to "DATE WISE",
+                MyCasesGroupBy.DISTRICT_WISE to "DISTRICT WISE"
+            ).forEach { (mode, label) ->
+                val active = mode == groupBy
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelectGroupBy(mode) }
+                        .padding(vertical = 8.dp)
+                        .testTag("group_${mode.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clickable { onSelectGroupBy(mode) }
-                            .padding(vertical = 8.dp)
-                            .testTag("group_${mode.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .background(if (active) BurnishedGold else Color.Transparent)
-                        )
-                    }
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(if (active) BurnishedGold else Color.Transparent)
+                    )
                 }
             }
         }
@@ -1630,19 +1607,17 @@ private fun MyCasesListContent(
                     .weight(1f)
                     .testTag("my_cases_search_input")
             )
-            if (showBulkActions) {
-                IconButton(
-                    onClick = onDeleteSelected,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("my_cases_delete_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "Delete Selected Cases",
-                        tint = if (selectedIdsForDelete.isNotEmpty()) CrimsonDocket else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            IconButton(
+                onClick = onDeleteSelected,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("my_cases_delete_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "Delete Selected Cases",
+                    tint = if (selectedIdsForDelete.isNotEmpty()) CrimsonDocket else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             IconButton(
                 onClick = onRefreshSync,
@@ -1897,7 +1872,7 @@ private fun MyCasesListContent(
                             ) {
                                 SavedCaseRowCard(
                                     savedCase = item,
-                                    selectable = showBulkActions,
+                                    selectable = true,
                                     selected = selectedIdsForDelete.contains(item.id),
                                     hasUnreadUpdate = caseExtrasById[item.id]?.hasUnreadChangeAlert == true,
                                     onToggleSelect = { onToggleDeleteSelection(item.id) },

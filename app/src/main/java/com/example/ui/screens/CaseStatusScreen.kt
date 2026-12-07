@@ -89,8 +89,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AdvocateSearchBy
-import com.example.data.AppCustomizationConfig
-import com.example.data.AppCustomizationEngine
 import com.example.data.CaseSearchMode
 import com.example.data.CaseStatusFilter
 import com.example.data.CaveatSearchType
@@ -198,13 +196,9 @@ fun CaseStatusScreen(
     onResetForm: () -> Unit,
     onOpenCaseHistory: (DirectoryCaseRecord) -> Unit,
     onSaveCase: (DirectoryCaseRecord) -> Unit,
-    onOpenLivePortal: (LivePortalRequest) -> Unit,
-    appConfig: AppCustomizationConfig = AppCustomizationConfig()
+    onOpenLivePortal: (LivePortalRequest) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    val visibleSearchModes = remember(appConfig.hiddenCaseSearchModes) {
-        AppCustomizationEngine.visibleSearchModes(appConfig)
-    }
     val isAnySyncing = isLoadingStates || isLoadingDistricts || isLoadingComplexes || isLoadingComplexMetadata
 
     var showAdvocateDatePicker by remember { mutableStateOf(false) }
@@ -353,53 +347,51 @@ fun CaseStatusScreen(
                                 }
                             }
 
-                            if (appConfig.showCaseStatusLivePortalButton) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(26.dp)
-                                        .background(ecColors.cardBorder)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(26.dp)
+                                    .background(ecColors.cardBorder)
+                            )
 
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, ecColors.cardBorder),
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier
-                                        .clickable {
-                                            val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                                LivePortalSection.HIGH_COURT
-                                            } else {
-                                                LivePortalSection.CASE_STATUS
-                                            }
-                                            onOpenLivePortal(
-                                                LivePortalRequest(
-                                                    section = section,
-                                                    queryHint = "$selectedState • $selectedDistrict"
-                                                )
-                                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, ecColors.cardBorder),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .clickable {
+                                        val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                            LivePortalSection.HIGH_COURT
+                                        } else {
+                                            LivePortalSection.CASE_STATUS
                                         }
-                                        .testTag("official_portal_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.OpenInNew,
-                                            contentDescription = "Open Official eCourts Portal",
-                                            tint = RoyalBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = "Portal",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = RoyalBlue
+                                        onOpenLivePortal(
+                                            LivePortalRequest(
+                                                section = section,
+                                                queryHint = "$selectedState • $selectedDistrict"
+                                            )
                                         )
                                     }
+                                    .testTag("official_portal_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.OpenInNew,
+                                        contentDescription = "Open Official eCourts Portal",
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Portal",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = RoyalBlue
+                                    )
                                 }
                             }
                         }
@@ -482,7 +474,7 @@ fun CaseStatusScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        itemsIndexed(visibleSearchModes, key = { _, m -> m.name }) { idx, mode ->
+                        itemsIndexed(CaseSearchMode.entries, key = { _, m -> m.name }) { idx, mode ->
                             StaggeredEntranceItem(
                                 index = idx,
                                 key = "mode_${mode.name}",
@@ -507,56 +499,54 @@ fun CaseStatusScreen(
                 onBack = onCloseMode,
                 backButtonTestTag = "case_status_back_button",
                 trailingContent = {
-                    if (appConfig.showCaseStatusLivePortalButton) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, ecColors.cardBorder),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.clickable {
-                                val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                    LivePortalSection.HIGH_COURT
-                                } else {
-                                    LivePortalSection.CASE_STATUS
-                                }
-                                val hint = buildLivePortalQueryHint(
-                                    mode = currentSearchMode,
-                                    query = query,
-                                    year = year,
-                                    selectedCaseType = selectedCaseType,
-                                    selectedPoliceStation = selectedPoliceStation,
-                                    selectedActName = selectedActName,
-                                    underSection = underSection,
-                                    advocateSearchBy = selectedAdvocateSearchBy,
-                                    advocateDateDisplay = advocateDateDisplay,
-                                    district = selectedDistrict
-                                )
-                                onOpenLivePortal(
-                                    LivePortalRequest(
-                                        section = section,
-                                        queryHint = hint
-                                    )
-                                )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ecColors.cardBorder),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.clickable {
+                            val section = if (courtTier == CourtTier.HIGH_COURT) {
+                                LivePortalSection.HIGH_COURT
+                            } else {
+                                LivePortalSection.CASE_STATUS
                             }
+                            val hint = buildLivePortalQueryHint(
+                                mode = currentSearchMode,
+                                query = query,
+                                year = year,
+                                selectedCaseType = selectedCaseType,
+                                selectedPoliceStation = selectedPoliceStation,
+                                selectedActName = selectedActName,
+                                underSection = underSection,
+                                advocateSearchBy = selectedAdvocateSearchBy,
+                                advocateDateDisplay = advocateDateDisplay,
+                                district = selectedDistrict
+                            )
+                            onOpenLivePortal(
+                                LivePortalRequest(
+                                    section = section,
+                                    queryHint = hint
+                                )
+                            )
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.OpenInNew,
-                                    contentDescription = "Official Portal",
-                                    tint = RoyalBlue,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Portal",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = RoyalBlue
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = "Official Portal",
+                                tint = RoyalBlue,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Portal",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = RoyalBlue
+                            )
                         }
                     }
                 }

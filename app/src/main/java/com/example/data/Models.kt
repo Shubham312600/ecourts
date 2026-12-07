@@ -124,8 +124,7 @@ data class LivePortalRequest(
     val section: LivePortalSection,
     val url: String = section.url,
     val title: String = "Official eCourts Portal — ${section.label}",
-    val queryHint: String? = null,
-    val isVehiclePortal: Boolean = false
+    val queryHint: String? = null
 )
 
 /**
@@ -215,7 +214,6 @@ data class UserPreferences(
     val defaultCourtComplex: String? = null,
     val themeMode: String = ThemeMode.SYSTEM.name,
     val voiceAutoSend: Boolean = true,
-    val customizationJson: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
@@ -715,7 +713,6 @@ data class AiChatMessage(
     val orderCard: AiOrderExplanationCard? = null,
     val searchResultsCard: AiCaseSearchResultsCard? = null,
     val driveCard: AiDriveUploadCard? = null,
-    val vehicleCard: AiVehicleCardData? = null,
     val attachments: List<AiChatAttachment> = emptyList(),
     val pendingCnrLookupCnr: String? = null,
     val timestampMillis: Long = System.currentTimeMillis()
@@ -807,14 +804,6 @@ data class AutoHearingAlarmConfig(
     val morningOfTime: String = "08:30"
 )
 
-data class WidgetQuickScriptItem(
-    val id: String,
-    val name: String,
-    val iconTag: String = "bolt",
-    val isBuiltInFallback: Boolean = false,
-    val fallbackAction: String = ""
-)
-
 data class WidgetDocketSnapshot(
     val updatedDateIso: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
     val todaysHearingsCount: Int = 0,
@@ -824,9 +813,7 @@ data class WidgetDocketSnapshot(
     val nextHearingSubtitle: String = "",
     val nextReminderTitle: String = "",
     val nextReminderTimeLabel: String = "",
-    val upcomingHearings: List<CachedHearingAlarmTarget> = emptyList(),
-    val savedCasesSummary: List<CachedHearingAlarmTarget> = emptyList(),
-    val quickScripts: List<WidgetQuickScriptItem> = emptyList()
+    val upcomingHearings: List<CachedHearingAlarmTarget> = emptyList()
 )
 
 data class CachedHearingAlarmTarget(
@@ -835,12 +822,7 @@ data class CachedHearingAlarmTarget(
     val title: String,
     val nextHearingDateIso: String,
     val courtHall: String = "",
-    val stage: String = "",
-    val cnrNumber: String = "",
-    val status: String = "PENDING",
-    val hasUnreadChangeAlert: Boolean = false,
-    val clientName: String = "",
-    val clientPhone: String = ""
+    val stage: String = ""
 )
 
 enum class LegalDraftTemplate(

@@ -1,13 +1,7 @@
-import java.io.File
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-}
-
-val hasGoogleServicesJson = file("google-services.json").exists()
-if (hasGoogleServicesJson) {
-    apply(plugin = "com.google.gms.google-services")
+    alias(libs.plugins.google.services)
 }
 
 android {
@@ -18,11 +12,8 @@ android {
         applicationId = "com.aistudio.ecourtsai.kvnrtx"
         minSdk = 26
         targetSdk = 36
-        versionCode = 41
-        versionName = "4.1.0"
-        if (!hasGoogleServicesJson) {
-            resValue("string", "default_web_client_id", "")
-        }
+        versionCode = 30
+        versionName = "3.0.0"
     }
 
     signingConfigs {
@@ -56,26 +47,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        resValues = true
     }
-}
 
-val sourceManifestFile = file("source-manifest.txt")
-if (sourceManifestFile.exists()) {
-    val allowedSources = sourceManifestFile.readLines()
-        .map { it.trim().replace('\\', '/') }
-        .filter { it.isNotEmpty() && !it.startsWith("#") }
-        .toSet()
-    val mainJavaRoot = file("src/main/java").canonicalFile
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-        exclude { details ->
-            val canonical = details.file.canonicalFile
-            if (!canonical.isFile) return@exclude false
-            val rootPrefix = mainJavaRoot.path + File.separator
-            if (!canonical.path.startsWith(rootPrefix)) return@exclude false
-            val rel = canonical.path.removePrefix(rootPrefix).replace('\\', '/')
-            rel !in allowedSources
-        }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 
@@ -104,4 +79,9 @@ dependencies {
     implementation(libs.googleid)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.auth)
+    implementation(libs.mlkit.text.recognition)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.org.json)
 }

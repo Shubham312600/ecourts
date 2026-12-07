@@ -21,6 +21,9 @@
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
         <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="geo" />
         </intent>
@@ -31,14 +34,6 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="application/pdf" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="upi" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.DIAL" />
-            <data android:scheme="tel" />
         </intent>
         <package android:name="com.google.android.apps.docs" />
         <package android:name="com.whatsapp" />
@@ -66,22 +61,11 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.ECourtsAI">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".widget.PinnedCaseWidgetConfigActivity"
-            android:exported="true"
-            android:label="Pin Case to Home Screen"
-            android:theme="@style/Theme.ECourtsAI">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
         </activity>
 
@@ -114,11 +98,6 @@
         </receiver>
 
         <receiver
-            android:name=".widget.WidgetMidnightRefreshReceiver"
-            android:exported="false" />
-
-        <!-- Widget 1: Today's Courtroom Docket (Scrollable 4x3) -->
-        <receiver
             android:name=".widget.TodayDocketWidgetProvider"
             android:exported="true"
             android:label="eCourts AI • Today\'s Docket">
@@ -128,68 +107,6 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/today_docket_widget_info" />
-        </receiver>
-
-        <service
-            android:name=".widget.DocketWidgetRemoteViewsService"
-            android:exported="false"
-            android:permission="android.permission.BIND_REMOTEVIEWS" />
-
-        <!-- Widget 2: AI Quick Command & Search Bar (4x1) -->
-        <receiver
-            android:name=".widget.AiCommandWidgetProvider"
-            android:exported="true"
-            android:label="eCourts AI • Quick Command Bar">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/ai_command_widget_info" />
-        </receiver>
-
-        <!-- Widget 3: Reminders & Deadlines Interactive Checklist (4x3) -->
-        <receiver
-            android:name=".widget.RemindersChecklistWidgetProvider"
-            android:exported="true"
-            android:label="eCourts AI • Reminders Checklist">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/reminders_checklist_widget_info" />
-        </receiver>
-
-        <service
-            android:name=".widget.RemindersWidgetRemoteViewsService"
-            android:exported="false"
-            android:permission="android.permission.BIND_REMOTEVIEWS" />
-
-        <!-- Widget 4: Single Pinned Case Countdown Card (2x2 / 4x2) -->
-        <receiver
-            android:name=".widget.PinnedCaseWidgetProvider"
-            android:exported="true"
-            android:label="eCourts AI • Pinned Case Countdown">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/pinned_case_widget_info" />
-        </receiver>
-
-        <!-- Widget 5: App Scripts & Quick Actions Dock (4x1) -->
-        <receiver
-            android:name=".widget.ScriptsDockWidgetProvider"
-            android:exported="true"
-            android:label="eCourts AI • Scripts &amp; Quick Dock">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/scripts_dock_widget_info" />
         </receiver>
     </application>
 

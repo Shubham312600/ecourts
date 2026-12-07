@@ -2,10 +2,11 @@ package com.example.ui.components
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.content.ClipboardManager
-import android.content.Context
 import android.graphics.Bitmap
-import android.widget.Toast
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import com.example.extensions.ocr.CaptchaBoundsRegistry
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,11 +28,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,9 +39,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -50,7 +46,6 @@ import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Logout
@@ -63,22 +58,11 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material.icons.outlined.BusinessCenter
-import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.FactCheck
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Shield
-import com.example.data.VehicleTab
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -122,8 +106,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -490,12 +476,9 @@ private fun TopBarOverflowMenu(
 fun ECourtsBottomBar(
     activeTab: AppTab,
     savedCasesCount: Int,
-    onSelectTab: (AppTab) -> Unit,
-    visibleTabs: List<AppTab> = AppTab.entries,
-    onSwitchToVehicleInfo: (() -> Unit)? = null
+    onSelectTab: (AppTab) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    val tabsToShow = visibleTabs.ifEmpty { listOf(AppTab.AI) }
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
     Surface(
@@ -513,7 +496,7 @@ fun ECourtsBottomBar(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            tabsToShow.forEachIndexed { index, tab ->
+            AppTab.entries.forEachIndexed { index, tab ->
                 val selected = tab == activeTab
                 val icon = when (tab) {
                     AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
@@ -648,249 +631,12 @@ fun ECourtsBottomBar(
                 }
 
                 // Hairline divider between tabs matching reference screenshots
-                if (index < tabsToShow.lastIndex) {
+                if (index < AppTab.entries.lastIndex) {
                     Box(
                         modifier = Modifier
                             .width(0.75.dp)
                             .height(28.dp)
                             .background(ecColors.cardBorder.copy(alpha = 0.7f))
-                    )
-                }
-            }
-
-            // One-tap switcher to Vehicle Info Hub right on the bottom bar
-            if (onSwitchToVehicleInfo != null) {
-                Box(
-                    modifier = Modifier
-                        .width(0.75.dp)
-                        .height(28.dp)
-                        .background(ecColors.cardBorder.copy(alpha = 0.7f))
-                )
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 5.dp, vertical = 8.dp)
-                        .height(52.dp)
-                        .widthIn(min = 58.dp)
-                        .pressSpringScale(0.92f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFF1F54DD), Color(0xFF11359E))
-                            )
-                        )
-                        .clickable(onClick = onSwitchToVehicleInfo)
-                        .padding(horizontal = 6.dp)
-                        .testTag("nav_switch_to_vehicle_info"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DirectionsCar,
-                            contentDescription = "Switch to eVehicle",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "eVehicle",
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun VehicleInfoBottomBar(
-    activeTab: VehicleTab,
-    garageCount: Int,
-    onSelectTab: (VehicleTab) -> Unit,
-    onSwitchToECourts: () -> Unit,
-    onOpenDualAiChat: () -> Unit
-) {
-    val ecColors = LocalECourtsColors.current
-    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-    val mobilityBlue = Color(0xFF1F54DD)
-
-    Surface(
-        shape = shape,
-        color = ecColors.bottomBarSurface,
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.dp, ecColors.cardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .height(68.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val mainVehicleTabs = listOf(
-                VehicleTab.HOME,
-                VehicleTab.INSURANCE,
-                VehicleTab.MY_GARAGE,
-                VehicleTab.SERVICES
-            )
-            mainVehicleTabs.forEach { tab ->
-                val selected = tab == activeTab
-                val icon = when (tab) {
-                    VehicleTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
-                    VehicleTab.INSURANCE -> if (selected) Icons.Filled.Shield else Icons.Outlined.Shield
-                    VehicleTab.MY_GARAGE -> if (selected) Icons.Filled.DirectionsCar else Icons.Outlined.DirectionsCar
-                    VehicleTab.SERVICES -> if (selected) Icons.Filled.GridView else Icons.Outlined.GridView
-                    VehicleTab.AI -> Icons.Filled.AutoAwesome
-                }
-                val tint = if (selected) {
-                    if (ecColors.isDark) CyanHighlight else mobilityBlue
-                } else {
-                    if (ecColors.isDark) Color(0xFF9FB4D1) else DeepJudicialNavy
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .pressSpringScale(0.92f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (selected) mobilityBlue.copy(alpha = if (ecColors.isDark) 0.25f else 0.11f)
-                            else Color.Transparent
-                        )
-                        .clickable { onSelectTab(tab) }
-                        .testTag("vehicle_nav_${tab.name.lowercase()}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        if (tab == VehicleTab.MY_GARAGE && garageCount > 0) {
-                            BadgedBox(
-                                badge = {
-                                    Badge(
-                                        containerColor = mobilityBlue,
-                                        contentColor = Color.White
-                                    ) {
-                                        Text(
-                                            text = garageCount.toString(),
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-                            ) {
-                                Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(22.dp))
-                            }
-                        } else {
-                            Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (tab == VehicleTab.MY_GARAGE) "Garage" else tab.label,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = tint
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .width(0.75.dp)
-                    .height(28.dp)
-                    .background(ecColors.cardBorder.copy(alpha = 0.7f))
-            )
-
-            // Dedicated Independent eVehicle AI Agent button
-            val isVehicleAiSelected = activeTab == VehicleTab.AI
-            Box(
-                modifier = Modifier
-                    .padding(start = 3.dp, end = 3.dp, top = 8.dp, bottom = 8.dp)
-                    .height(52.dp)
-                    .widthIn(min = 44.dp)
-                    .pressSpringScale(0.92f)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(
-                        if (isVehicleAiSelected) {
-                            Brush.verticalGradient(colors = listOf(Color(0xFF0D6E96), Color(0xFF1646C2)))
-                        } else {
-                            Brush.verticalGradient(colors = listOf(ecColors.bottomBarActivePill, ecColors.bottomBarActivePill))
-                        }
-                    )
-                    .clickable(onClick = onOpenDualAiChat)
-                    .padding(horizontal = 6.dp)
-                    .testTag("vehicle_nav_open_ai"),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "Open eVehicle AI",
-                        tint = if (isVehicleAiSelected) Color.White else if (ecColors.isDark) CyanHighlight else RoyalBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "AI",
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isVehicleAiSelected) Color.White else if (ecColors.isDark) CyanHighlight else RoyalBlue
-                    )
-                }
-            }
-
-            // One-tap return toggle to eCourts workspace
-            Box(
-                modifier = Modifier
-                    .padding(end = 4.dp, top = 8.dp, bottom = 8.dp)
-                    .height(52.dp)
-                    .widthIn(min = 56.dp)
-                    .pressSpringScale(0.92f)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(DeepJudicialNavy, RoyalBlue)
-                        )
-                    )
-                    .clickable(onClick = onSwitchToECourts)
-                    .padding(horizontal = 6.dp)
-                    .testTag("nav_switch_to_ecourts"),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Filled.Balance,
-                        contentDescription = "Switch to eCourts",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "eCourts",
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
                     )
                 }
             }
@@ -902,20 +648,16 @@ fun VehicleInfoBottomBar(
 fun ECourtsNavigationRail(
     activeTab: AppTab,
     savedCasesCount: Int,
-    onSelectTab: (AppTab) -> Unit,
-    visibleTabs: List<AppTab> = AppTab.entries,
-    onToggleWorkspace: (() -> Unit)? = null,
-    isVehicleWorkspace: Boolean = false
+    onSelectTab: (AppTab) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    val tabsToShow = visibleTabs.ifEmpty { listOf(AppTab.AI) }
 
     NavigationRail(
         containerColor = ecColors.bottomBarSurface
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        tabsToShow.forEach { tab ->
-            val selected = !isVehicleWorkspace && tab == activeTab
+        AppTab.entries.forEach { tab ->
+            val selected = tab == activeTab
             val icon = when (tab) {
                 AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
                 AppTab.CASE_STATUS -> if (selected) Icons.Filled.Balance else Icons.Outlined.Balance
@@ -944,15 +686,6 @@ fun ECourtsNavigationRail(
                     }
                 },
                 label = { Text(if (tab == AppTab.AI) "AI" else tab.label) }
-            )
-        }
-        if (onToggleWorkspace != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            NavigationRailItem(
-                selected = isVehicleWorkspace,
-                onClick = onToggleWorkspace,
-                icon = { Icon(Icons.Filled.DirectionsCar, contentDescription = "eVehicle") },
-                label = { Text("eVehicle") }
             )
         }
     }
@@ -1629,82 +1362,6 @@ fun ECourtsGoResetRow(
 }
 
 @Composable
-fun CaptchaPasteSideButton(
-    onPasteText: (String) -> Unit,
-    enabled: Boolean = true,
-    modifier: Modifier = Modifier,
-    testTagName: String = "captcha_paste_button"
-) {
-    val context = LocalContext.current
-    val ecColors = LocalECourtsColors.current
-    Surface(
-        onClick = {
-            if (!enabled) return@Surface
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clip = clipboard?.primaryClip
-            val pasted = clip
-                ?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)
-                ?.coerceToText(context)
-                ?.toString()
-                ?.trim()
-                ?.replace(Regex("[\\r\\n]+"), "")
-                .orEmpty()
-            if (pasted.isNotEmpty()) {
-                onPasteText(pasted)
-            } else {
-                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-            }
-        },
-        enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        color = if (enabled) {
-            RoyalBlue.copy(alpha = if (ecColors.isDark) 0.24f else 0.12f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (enabled) RoyalBlue.copy(alpha = 0.45f) else ecColors.cardBorder
-        ),
-        modifier = modifier
-            .height(54.dp)
-            .widthIn(min = 64.dp)
-            .testTag(testTagName)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.ContentPaste,
-                contentDescription = "Paste copied text",
-                tint = if (enabled) {
-                    if (ecColors.isDark) CyanHighlight else RoyalBlue
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                },
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Paste",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                color = if (enabled) {
-                    if (ecColors.isDark) CyanHighlight else RoyalBlue
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                }
-            )
-        }
-    }
-}
-
-@Composable
 fun LiveCaptchaCard(
     captchaBitmap: Bitmap?,
     captchaInput: String,
@@ -1738,86 +1395,140 @@ fun LiveCaptchaCard(
                 ECourtsFieldLabel(label = "Live Govt CAPTCHA Verification", required = true)
             }
 
-            ClearCaptchaDisplaySection(
-                captchaBitmap = captchaBitmap,
-                isLoading = isLoadingCaptcha,
-                loadingMessage = "Loading CAPTCHA…",
-                emptyMessage = "Tap refresh to load CAPTCHA",
-                onRefreshCaptcha = onRefreshCaptcha,
-                refreshEnabled = !isLoadingCaptcha,
-                boxHeight = 76.dp,
-                testTagPrefix = testTagPrefix
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
-                    value = captchaInput,
-                    onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
-                    placeholder = {
-                        Text(
-                            text = "Type CAPTCHA",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    ),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = null,
-                            tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = if (captchaInput.isNotEmpty()) {
-                        {
-                            IconButton(
-                                onClick = { onCaptchaInputChange("") },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .testTag("${testTagPrefix}_clear_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Clear CAPTCHA",
-                                    modifier = Modifier.size(18.dp)
+                val captchaBoundsKey = "live_captcha_card_$testTagPrefix"
+                DisposableEffect(captchaBoundsKey) {
+                    onDispose {
+                        CaptchaBoundsRegistry.unregister(captchaBoundsKey)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PureWhite,
+                    border = BorderStroke(1.2.dp, Color(0xFF94A3B8)),
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(60.dp)
+                        .onGloballyPositioned { coords ->
+                            val rect = coords.boundsInWindow()
+                            CaptchaBoundsRegistry.register(
+                                key = captchaBoundsKey,
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom
+                            )
+                        }
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            isLoadingCaptcha -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    color = RoyalBlue
+                                )
+                            }
+                            captchaBitmap != null -> {
+                                Image(
+                                    bitmap = captchaBitmap.asImageBitmap(),
+                                    contentDescription = "Official eCourts Live CAPTCHA",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = "Tap refresh to load CAPTCHA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF475467)
                                 )
                             }
                         }
-                    } else null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Done
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = RoyalBlue,
-                        unfocusedBorderColor = ecColors.cardBorder
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("${testTagPrefix}_input")
-                )
+                    }
+                }
 
-                CaptchaPasteSideButton(
-                    onPasteText = { pasted -> onCaptchaInputChange(pasted) },
-                    enabled = !isLoadingCaptcha,
-                    testTagName = "${testTagPrefix}_paste_button"
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, ecColors.cardBorder),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clickable(enabled = !isLoadingCaptcha, onClick = onRefreshCaptcha)
+                        .testTag("${testTagPrefix}_refresh_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh CAPTCHA",
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
             }
+
+            OutlinedTextField(
+                value = captchaInput,
+                onValueChange = { raw -> onCaptchaInputChange(raw.filterNot(Char::isWhitespace)) },
+                placeholder = { Text("Enter the CAPTCHA characters shown above") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = null,
+                        tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = if (captchaInput.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { onCaptchaInputChange("") },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("${testTagPrefix}_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear CAPTCHA",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Ascii,
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Done
+                ),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = RoyalBlue,
+                    unfocusedBorderColor = ecColors.cardBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_input")
+            )
         }
     }
 }
@@ -2663,9 +2374,7 @@ fun AddReminderDialog(
                             )
                         }
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
@@ -2676,8 +2385,8 @@ fun AddReminderDialog(
                                     )
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 36.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.NotificationsActive,
@@ -2690,25 +2399,21 @@ fun AddReminderDialog(
                                     text = "Test Alarm Sound",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = RoyalBlue,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    color = RoyalBlue
                                 )
                             }
                             if (!exactAllowed) {
                                 OutlinedButton(
                                     onClick = { ReminderAlarmScheduler.openExactAlarmSettings(context) },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 36.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(34.dp)
                                 ) {
                                     Text(
                                         text = "Enable Exact Alarm",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = DeepJudicialNavy,
-                                        maxLines = 1,
-                                        softWrap = false
+                                        color = DeepJudicialNavy
                                     )
                                 }
                             }

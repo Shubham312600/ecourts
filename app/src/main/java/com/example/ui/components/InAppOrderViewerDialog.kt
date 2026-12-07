@@ -142,7 +142,9 @@ fun InAppOrderViewerDialog(
     LaunchedEffect(state.cacheKey, state.pdfBytes?.size) {
         val bytes = state.pdfBytes
         if (bytes == null || bytes.isEmpty()) {
+            val old = renderedPages
             renderedPages = emptyList()
+            old.forEach { if (!it.isRecycled) it.recycle() }
             isRenderingPages = false
             renderError = null
             return@LaunchedEffect
@@ -157,8 +159,9 @@ fun InAppOrderViewerDialog(
                 maxWidthPx = 1600
             )
         }
-        // Let NativeAllocationRegistry reclaim prior Bitmaps safely once RenderThread finishes drawing
+        val previous = renderedPages
         renderedPages = bitmaps
+        previous.forEach { if (!it.isRecycled) it.recycle() }
         isRenderingPages = false
         if (bitmaps.isEmpty()) {
             renderError = "Could not render PDF pages. You can still download or share this order."
@@ -167,7 +170,7 @@ fun InAppOrderViewerDialog(
 
     DisposableEffect(Unit) {
         onDispose {
-            renderedPages = emptyList()
+            renderedPages.forEach { if (!it.isRecycled) it.recycle() }
         }
     }
 
@@ -467,7 +470,6 @@ fun InAppOrderViewerDialog(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 renderedPages.forEachIndexed { index, bitmap ->
-                                    if (bitmap.isRecycled) return@forEachIndexed
                                     val aspectRatio = (bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f))
                                         .coerceIn(0.45f, 1.8f)
                                     Surface(
@@ -619,14 +621,7 @@ fun InAppOrderViewerDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            items(
-                                count = sortedOrders.size,
-                                key = { idx ->
-                                    val item = sortedOrders[idx]
-                                    "viewer_order_${item.orderNumber}_${item.orderDate}_$idx"
-                                }
-                            ) { idx ->
-                                val item = sortedOrders[idx]
+                            items(sortedOrders, key = { "viewer_order_${it.orderNumber}_${it.orderDate}" }) { item ->
                                 val isSelected = item.orderNumber == state.order.orderNumber
                                 FilterChip(
                                     selected = isSelected,

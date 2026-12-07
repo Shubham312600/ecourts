@@ -26,7 +26,8 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+    val auth = FirebaseAuth.getInstance()
+    val currentUser = auth.currentUser
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {

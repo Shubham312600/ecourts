@@ -7,6 +7,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -15,10 +18,10 @@ import com.example.ai.AiAttachmentExtractor
 import com.example.ai.AiCourtController
 import com.example.ai.AiToolCall
 import com.example.ai.LoadedAiAttachment
-import com.example.ai.VehicleAiController
 import com.example.alarm.ReminderAlarmScheduler
 import com.example.alarm.ReminderAlarmState
 import com.example.data.ActiveOrderViewerState
+import com.example.data.ActiveWorkflowStatus
 import com.example.data.AdvocateSearchBy
 import com.example.data.AiCaseSearchResultsCard
 import com.example.data.AiChatAttachment
@@ -35,33 +38,50 @@ import com.example.data.AiPendingCaseLookup
 import com.example.data.AiPersonaStyle
 import com.example.data.AiSessionSyncState
 import com.example.data.AppCustomizationConfig
-import com.example.data.AppCustomizationEngine
 import com.example.data.AppExtensionScript
 import com.example.data.AppTab
 import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CachedHearingAlarmTarget
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
+import com.example.data.DynamicUiButtonPlacement
+import com.example.data.ExtensionAuditEntry
+import com.example.data.ExtensionPermission
+import com.example.data.ExtensionValidationResult
+import com.example.data.InjectedUiButton
 import com.example.data.LiveDebugTelemetry
+import com.example.data.PendingExtensionConfirmation
+import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptActionStep
 import com.example.data.ScriptActionType
 import com.example.data.ScriptExecutionLog
-import com.example.data.ScriptResultPopup
-import com.example.data.ScriptTriggerCondition
 import com.example.data.ScriptTriggerEvent
-import com.example.data.ScriptUiButtonConfig
-import com.example.data.ScriptUiButtonSlot
-import com.example.data.ScriptUiTarget
 import com.example.data.defaultBuiltInAppScripts
+import com.example.data.exportExtensionsBackupJson
+import com.example.data.importExtensionsBackupJson
 import com.example.data.parseAppExtensionScriptJson
-import com.example.network.ECourtsHtmlParser
-import com.example.scripts.AppScriptJsRuntime
-import com.example.scripts.JsScriptCommand
-import com.example.scripts.JsScriptExecutionResult
-import com.example.scripts.ScreenElement
-import com.example.scripts.ScreenSelectorEngine
-import com.example.scripts.ScreenSnapshot
-import com.example.scripts.ScriptTriggerMatcher
+import com.example.data.validateExtensionJson
+import com.example.extensions.engine.AuthorizedImageHandle
+import com.example.extensions.engine.ConfirmationDecision
+import com.example.extensions.engine.ExtensionEvent
+import com.example.extensions.engine.ExtensionEventBus
+import com.example.extensions.engine.ExtensionPermissionManager
+import com.example.extensions.engine.ExtensionWorkflowEngine
+import com.example.extensions.engine.RegisteredEventListenerInfo
+import com.example.extensions.engine.WorkflowExecutionResult
+import com.example.extensions.engine.WorkflowHostBridge
+import com.example.extensions.ocr.ImageMetadata
+import com.example.extensions.ocr.ImageProcessingEngine
+import com.example.extensions.ocr.OcrConfiguration
+import com.example.extensions.ocr.OcrEngine
+import com.example.extensions.ocr.OcrResult
+import com.example.extensions.ocr.PreprocessOptions
+import com.example.extensions.ocr.ScreenCaptureProvider
+import com.example.ui.components.AdaptiveQuickActionManager
+import com.example.ui.components.SmartActionLauncherState
+import com.example.ui.components.SmartActionType
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import com.example.data.CaseAdvocateExtras
 import com.example.data.CaseHistoryRecord
 import com.example.data.CaseSearchMode
@@ -76,7 +96,6 @@ import com.example.data.CaveatSearchType
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DrawerDestination
-import com.example.data.DrawerPreset
 import com.example.data.DriveConnectionState
 import com.example.data.ECourtsOption
 import com.example.data.ExecutedAction
@@ -91,37 +110,9 @@ import com.example.data.MyCasesGroupBy
 import com.example.data.MyCasesSubView
 import com.example.data.PreTrialType
 import com.example.data.SavedCase
-import com.example.data.SettingsSection
 import com.example.data.UiState
 import com.example.data.UserPreferences
-import com.example.data.ActiveVehicleToolModal
-import com.example.data.AiVehicleCardData
-import com.example.data.AppWorkspaceMode
-import com.example.data.ChallanStatus
-import com.example.data.ComplianceHealth
-import com.example.data.GarageSubTab
-import com.example.data.GarageVehicle
-import com.example.data.LiveChallanRecord
-import com.example.data.LiveDlRecord
-import com.example.data.LivePortalSection
-import com.example.data.LivePuccRecord
-import com.example.data.LiveVahanRcRecord
-import com.example.data.NativeVehicleServiceTab
-import com.example.data.VehicleDocumentEntry
-import com.example.data.VehicleLiveCacheSnapshot
-import com.example.data.VehicleLiveFetchState
-import com.example.data.VehiclePortalKind
-import com.example.data.VehicleReferenceCatalog
-import com.example.data.VehicleTab
-import com.example.data.VehicleType
-import com.example.data.evaluateComplianceDate
-import com.example.data.formatIndianPlate
-import com.example.data.isValidIndianPlate
-import com.example.data.normalizeIndianPlate
-import com.example.data.parseVehicleDocuments
-import com.example.data.serializeVehicleDocuments
 import com.example.data.WidgetDocketSnapshot
-import com.example.data.WidgetQuickScriptItem
 import com.example.data.formatReminderTime12h
 import com.example.data.normalizeReminderTime24h
 import com.example.data.parseCaseStatus
@@ -140,14 +131,11 @@ import com.example.drive.MIME_PDF
 import com.example.drive.VaultFileToWrite
 import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsPortalRoute
-import com.example.network.EVehicleLiveBridge
 import com.example.network.ECourtsSessionDiagnostics
 import com.example.network.ECourtsSessionResetException
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
-import com.example.widget.WidgetDeepLink
-import com.example.widget.WidgetDeepLinkRequest
-import com.example.widget.WidgetUpdateHub
+import com.example.widget.TodayDocketWidgetProvider
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -156,7 +144,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -165,12 +152,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import org.json.JSONArray
-import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -287,11 +271,12 @@ data class AppUiState(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI — your unrestricted Gemini Brain for Indian Courts & Legal Practice. Search live District/High Court cases & orders, manage My Cases & reminders, draft court-ready DOCX/PDF pleadings, analyze attachments, or ask anything."
+            text = "Welcome to eCourts AI v3.0 — now powered by a full Gemini Brain with persistent Adaptive Memory, Smart Civil/Criminal Court Auto-Switch, Master Customization & Developer Toggles, and Chrome-extension-style App Scripts. Ask me anything (legal, general, or automation), tell me preferences to remember, or build custom app scripts in seconds."
         )
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,
     val aiCaptchaInput: String = "",
+    val aiPromptDraft: String = "",
     val pendingAiAttachments: List<AiChatAttachment> = emptyList(),
     val isLoadingAttachments: Boolean = false,
     val driveState: DriveConnectionState = DriveConnectionState(),
@@ -300,7 +285,7 @@ data class AppUiState(
     val lastAiErrorRaw: String? = null,
     val hasPersonalGeminiApiKey: Boolean = false,
     val maskedPersonalGeminiApiKey: String = "Not configured",
-    val activeAiEngineLabel: String = "Firebase AI Logic (gemini-4-hydrogen)",
+    val activeAiEngineLabel: String = "Firebase AI Logic (gemini-3.5-flash-lite)",
     val isTestingAiConnection: Boolean = false,
     val aiConnectionTestResult: String? = null,
     val sessionDiagnostics: ECourtsSessionDiagnostics = ECourtsSessionDiagnostics(),
@@ -320,44 +305,19 @@ data class AppUiState(
     val aiMemories: List<AiMemoryItem> = emptyList(),
     val appScripts: List<AppExtensionScript> = emptyList(),
     val scriptExecutionLogs: List<ScriptExecutionLog> = emptyList(),
-    val runtimeScriptUiButtons: List<ScriptUiButtonConfig> = emptyList(),
-    val activeScriptResultPopup: ScriptResultPopup? = null,
-    val lastScriptConsoleOutput: String = "",
-    val isRunningCustomScript: Boolean = false,
     val isGeneratingScriptWithAi: Boolean = false,
     val debugTelemetry: LiveDebugTelemetry = LiveDebugTelemetry(),
     val causeListAutoSwitchBanner: String? = null,
+    val injectedUiButtons: List<InjectedUiButton> = emptyList(),
+    val lastScreenSnapshot: ScreenViewSnapshot = ScreenViewSnapshot(),
 
-    // eCourts AI v4.0 — 9-Section Settings Hub & Cloud Sync State
-    val activeSettingsSection: SettingsSection? = null,
-    val settingsCloudSynced: Boolean = false,
-
-    // eVehicle Hub, My Garage Vault, Dedicated eVehicle AI Agent & One-Tap Workspace Switcher
-    val activeWorkspaceMode: AppWorkspaceMode = AppWorkspaceMode.ECOURTS,
-    val activeVehicleTab: VehicleTab = VehicleTab.HOME,
-    val activeGarageSubTab: GarageSubTab = GarageSubTab.ALERTS,
-    val vehicleCity: String = "Palwal",
-    val garageVehicles: List<GarageVehicle> = emptyList(),
-    val selectedGarageVehicleId: String? = null,
-    val activeVehicleToolModal: ActiveVehicleToolModal? = null,
-
-    // Independent eVehicle AI Agent (Separate Gemini Brain, History, Memories & Attachments)
-    val activeVehicleChatSessionId: String = UUID.randomUUID().toString(),
-    val vehicleChatSessions: List<AiChatSession> = emptyList(),
-    val vehicleChatMessages: List<AiChatMessage> = listOf(
-        AiChatMessage(
-            id = "vehicle_welcome",
-            isUser = false,
-            text = "Welcome to eVehicle AI — your dedicated, unrestricted Gemini Brain for Indian Vehicles, RTO, Challans, Insurance, PUCC, My Garage & everything else. Decode any plate, inspect RC/insurance/challan documents, draft Form 29/30 sale agreements or challan contest letters as DOCX/PDF, track expiry reminders, or ask any question freely."
-        )
-    ),
-    val vehicleAiMemories: List<AiMemoryItem> = emptyList(),
-    val pendingVehicleAiAttachments: List<AiChatAttachment> = emptyList(),
-    val isLoadingVehicleAttachments: Boolean = false,
-    val isVehicleAiBusy: Boolean = false,
-    val lastVehicleAiErrorRaw: String? = null,
-    val activeVehicleAiEngineLabel: String = "Firebase AI Logic (gemini-4-hydrogen)",
-    val vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState()
+    // Scripts & Extensions Engine 2.0 state
+    val extensionAuditLogs: List<ExtensionAuditEntry> = emptyList(),
+    val activeWorkflows: List<ActiveWorkflowStatus> = emptyList(),
+    val pendingExtensionConfirmation: PendingExtensionConfirmation? = null,
+    val lastDebugWorkflowResult: WorkflowExecutionResult? = null,
+    val isNetworkOnline: Boolean = true,
+    val smartActionState: SmartActionLauncherState = SmartActionLauncherState()
 )
 
 class ECourtsViewModel(
@@ -369,30 +329,57 @@ class ECourtsViewModel(
     private val aiController: AiCourtController = AiCourtController(
         personalApiKeyProvider = { localSettings?.getPersonalGeminiApiKey() }
     ),
-    private val vehicleAiController: VehicleAiController = VehicleAiController(
-        personalApiKeyProvider = { localSettings?.getPersonalGeminiApiKey() }
-    ),
     private val liveClient: ECourtsLiveClient = ECourtsLiveClient()
 ) : ViewModel() {
-
-    private val vehicleLiveBridge: EVehicleLiveBridge? by lazy {
-        appContext?.let { EVehicleLiveBridge(it) }
-    }
-    private var vehicleLiveJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         AppUiState(
             hasPersonalGeminiApiKey = localSettings?.hasPersonalGeminiApiKey() == true,
             maskedPersonalGeminiApiKey = localSettings?.getMaskedPersonalGeminiApiKey() ?: "Not configured",
             activeAiEngineLabel = aiController.activeEngineLabel(),
-            activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel()
+            smartActionState = AdaptiveQuickActionManager.loadState(localSettings)
         )
     )
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
-    private var scriptJsRuntime: AppScriptJsRuntime? = null
-    private var lastObservedScreenFingerprint: String = ""
-    private var cloudConfigSyncJob: Job? = null
+    fun updateAiPromptDraft(value: String) {
+        _uiState.update { it.copy(aiPromptDraft = value) }
+    }
+
+    fun recordSmartActionUsed(action: SmartActionType) {
+        val updated = AdaptiveQuickActionManager.markActionUsed(_uiState.value.smartActionState, action)
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun selectSmartLauncherApp(packageName: String, appName: String, activityName: String = "") {
+        val updated = AdaptiveQuickActionManager.selectLauncherApp(
+            state = _uiState.value.smartActionState,
+            packageName = packageName,
+            appName = appName,
+            activityName = activityName
+        )
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun updateAudioAutoRead(enabled: Boolean) {
+        val updated = _uiState.value.smartActionState.copy(audioAutoReadEnabled = enabled)
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun updateAudioSpeechRate(rate: Float) {
+        val updated = _uiState.value.smartActionState.copy(audioSpeechRate = rate.coerceIn(0.70f, 1.50f))
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
+
+    fun updateVoiceLanguageTag(langTag: String) {
+        val updated = _uiState.value.smartActionState.copy(voiceLanguageTag = langTag.trim())
+        _uiState.update { it.copy(smartActionState = updated) }
+        AdaptiveQuickActionManager.persistState(localSettings, updated)
+    }
 
     val casesState: StateFlow<UiState<List<SavedCase>>> = repository.observeCases(currentUserId)
         .map<List<SavedCase>, UiState<List<SavedCase>>> { UiState.Success(it) }
@@ -479,18 +466,14 @@ class ECourtsViewModel(
     }
 
     private val conversationHistory = mutableListOf<Content>()
-    private val vehicleConversationHistory = mutableListOf<Content>()
     private val aiFetchedHistoriesByCnr = mutableMapOf<String, CaseHistoryRecord>()
     private val latestOrderExplanationByCnr = mutableMapOf<String, String>()
     private val orderPdfCache = LinkedHashMap<String, CachedOrderPdf>()
     private val driveClient = GoogleDriveClient()
     private val loadedAttachmentsById = LinkedHashMap<String, LoadedAiAttachment>()
-    private val vehicleLoadedAttachmentsById = LinkedHashMap<String, LoadedAiAttachment>()
     private val pendingArchiveJobsByKey = LinkedHashMap<String, PendingArchiveJob>()
     private var lastSentAttachments: List<LoadedAiAttachment> = emptyList()
-    private var lastVehicleSentAttachments: List<LoadedAiAttachment> = emptyList()
     private var lastAiDocumentAnalysisText: String? = null
-    private var lastVehicleDocumentAnalysisText: String? = null
     private var lastActiveCaseKey: String? = null
     private var cachedDriveAccessToken: String? = null
     private var pendingDriveContinuation: (suspend (String) -> Unit)? = null
@@ -505,6 +488,353 @@ class ECourtsViewModel(
     private var loadedCaseTypesComplexKey: String = ""
     private var loadedPoliceStationsComplexKey: String = ""
 
+    // --- Scripts & Extensions Engine 2.0 Services ---
+    private val imageProcessingEngine = ImageProcessingEngine()
+    private val localOcrEngine = OcrEngine(preprocessor = imageProcessingEngine)
+    private val extensionPermissionManager = ExtensionPermissionManager { entry ->
+        _uiState.update { st ->
+            st.copy(extensionAuditLogs = (listOf(entry) + st.extensionAuditLogs).take(120))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveExtensionAuditLogs(currentUserId, _uiState.value.extensionAuditLogs)
+        }
+    }
+    private val extensionEventBus = ExtensionEventBus(
+        scope = viewModelScope,
+        dispatcher = Dispatchers.Default,
+        permissionManager = extensionPermissionManager
+    )
+    private var pendingConfirmationDeferred: CompletableDeferred<ConfirmationDecision>? = null
+    private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var hasEverLoadedCaptcha = false
+
+    private val workflowHostBridge: WorkflowHostBridge = object : WorkflowHostBridge {
+        override fun captureScreenSnapshot(): ScreenViewSnapshot = captureLiveScreenSnapshot()
+
+        override fun selectFromScreen(snapshot: ScreenViewSnapshot, selector: String): String =
+            selectFromScreenSnapshot(snapshot, selector)
+
+        override fun getBaseTemplateVariables(snapshot: ScreenViewSnapshot): Map<String, String> {
+            val st = _uiState.value
+            val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+            return buildScreenTemplateVars(snapshot) + mapOf(
+                "today" to todayIso,
+                "state" to st.selectedState.ifBlank { "India" },
+                "district" to st.selectedDistrict.ifBlank { "District Court" },
+                "court" to st.selectedCourtHall.ifBlank { st.selectedComplex.ifBlank { "Court" } },
+                "complex" to st.selectedComplex.ifBlank { "Court Complex" },
+                "saved_count" to currentCasesList().size.toString(),
+                "list_type" to (st.selectedCauseListType?.label ?: "CIVIL"),
+                "cause_list_count" to st.causeListResults.size.toString(),
+                "case_number" to "",
+                "case_title" to "",
+                "hearing_date" to ""
+            )
+        }
+
+        override fun getNetworkStatusLabel(): String = if (_uiState.value.isNetworkOnline) "ONLINE" else "OFFLINE"
+        override fun getSavedCasesCount(): Int = currentCasesList().size
+        override fun getCauseListCount(): Int = _uiState.value.causeListResults.size
+        override fun getCourtTierName(): String = _uiState.value.courtTier.name
+
+        override suspend fun resolveAuthorizedImage(sourceSelector: String): AuthorizedImageHandle? {
+            ImageProcessingEngine.validateAuthorizedSource(sourceSelector)
+            val normalized = sourceSelector.trim().uppercase()
+            if (normalized in setOf("SCREEN_VIEW", "CURRENT_SCREEN", "LIVE_SCREEN", "SCREENSHOT")) {
+                val bmp = ScreenCaptureProvider.captureActiveScreenSanitized() ?: return null
+                return AuthorizedImageHandle(
+                    sourceId = "screen_view_${System.currentTimeMillis()}",
+                    bitmap = bmp,
+                    label = "Active Screen View (CAPTCHA Masked)"
+                )
+            }
+            val allAttachments = buildList {
+                addAll(loadedAttachmentsById.values)
+                addAll(lastSentAttachments)
+            }.filter { att -> att.renderedBitmaps.any { !it.isRecycled } }
+            if (allAttachments.isEmpty()) return null
+
+            val chosen = if (sourceSelector.startsWith("ATTACHMENT_INDEX:", ignoreCase = true)) {
+                val idx = sourceSelector.substringAfter(":").trim().toIntOrNull() ?: 0
+                allAttachments.getOrNull(idx) ?: allAttachments.last()
+            } else {
+                allAttachments.last()
+            }
+            val bmp = chosen.renderedBitmaps.firstOrNull { !it.isRecycled } ?: return null
+            return AuthorizedImageHandle(
+                sourceId = "attachment_${chosen.meta.id}",
+                bitmap = bmp,
+                label = chosen.meta.displayName
+            )
+        }
+
+        override suspend fun runLocalOcr(bitmap: Bitmap, sourceId: String, config: OcrConfiguration): OcrResult =
+            localOcrEngine.recognize(bitmap, sourceId, config)
+
+        override suspend fun preprocessImage(bitmap: Bitmap, sourceId: String, options: PreprocessOptions): Bitmap =
+            imageProcessingEngine.preprocess(bitmap, sourceId, options)
+
+        override fun extractImageMetadata(bitmap: Bitmap, sourceId: String): ImageMetadata =
+            imageProcessingEngine.extractMetadata(bitmap, sourceId)
+
+        override suspend fun requestUserConfirmation(request: PendingExtensionConfirmation): ConfirmationDecision {
+            pendingConfirmationDeferred?.cancel()
+            val deferred = CompletableDeferred<ConfirmationDecision>()
+            pendingConfirmationDeferred = deferred
+            _uiState.update { it.copy(pendingExtensionConfirmation = request) }
+            return try {
+                deferred.await()
+            } finally {
+                if (pendingConfirmationDeferred === deferred) {
+                    pendingConfirmationDeferred = null
+                }
+                _uiState.update { st ->
+                    if (st.pendingExtensionConfirmation?.requestId == request.requestId) {
+                        st.copy(pendingExtensionConfirmation = null)
+                    } else st
+                }
+            }
+        }
+
+        override fun setAllowedAppInput(targetField: String, value: String): Boolean {
+            if (ExtensionPermissionManager.isProtectedCaptchaInputTarget(targetField)) return false
+            return when (targetField.trim().uppercase()) {
+                "AI_PROMPT", "AI_INPUT", "CHAT_INPUT", "PROMPT" -> {
+                    _uiState.update { it.copy(aiPromptDraft = value) }
+                    true
+                }
+                "CASE_STATUS_QUERY", "SEARCH_QUERY", "CASE_SEARCH_QUERY" -> {
+                    _uiState.update { it.copy(caseStatusQuery = value, caseStatusValidationError = null) }
+                    true
+                }
+                "CNR_INPUT", "CNR_NUMBER", "CNR" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.CNR_NUMBER,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "PARTY_NAME", "PARTY_INPUT", "PARTY" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.PARTY_NAME,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "FIR_NUMBER", "FIR_INPUT", "FIR" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.FIR_NUMBER,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "FILING_NUMBER", "FILING_INPUT" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.FILING_NUMBER,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "ADVOCATE_NAME", "ADVOCATE_INPUT", "ADVOCATE" -> {
+                    _uiState.update {
+                        it.copy(
+                            activeSearchMode = CaseSearchMode.ADVOCATE,
+                            caseStatusQuery = value,
+                            caseStatusValidationError = null
+                        )
+                    }
+                    true
+                }
+                "CASE_STATUS_YEAR", "SEARCH_YEAR", "YEAR" -> {
+                    _uiState.update { it.copy(caseStatusYear = value.filter { ch -> ch.isDigit() }.take(4)) }
+                    true
+                }
+                "UNDER_SECTION", "SECTION" -> {
+                    _uiState.update { it.copy(underSection = value) }
+                    true
+                }
+                "CAVEATEE" -> {
+                    _uiState.update { it.copy(caveateeText = value) }
+                    true
+                }
+                "ADVOCATE_DATE" -> {
+                    _uiState.update { it.copy(advocateDateDisplay = value) }
+                    true
+                }
+                "CAUSE_LIST_SEARCH", "CAUSE_LIST_FILTER" -> {
+                    _uiState.update { it.copy(causeListInlineSearch = value) }
+                    true
+                }
+                "CAUSE_LIST_DATE" -> {
+                    val clean = parseFlexibleIsoDate(value) ?: value
+                    _uiState.update { it.copy(causeListDateIso = clean) }
+                    true
+                }
+                "MY_CASES_SEARCH", "MY_CASES_FILTER" -> {
+                    _uiState.update { it.copy(myCasesSearchQuery = value) }
+                    true
+                }
+                "LOCATOR_QUERY", "LOCATOR_SEARCH" -> {
+                    _uiState.update { it.copy(locatorSearchQuery = value) }
+                    true
+                }
+                "AI_LOOKUP_QUERY" -> {
+                    _uiState.update { st ->
+                        val pending = st.pendingAiLookup
+                        if (pending != null) {
+                            st.copy(pendingAiLookup = pending.copy(query = value))
+                        } else {
+                            st.copy(caseStatusQuery = value, caseStatusValidationError = null)
+                        }
+                    }
+                    true
+                }
+                "AI_LOOKUP_YEAR" -> {
+                    val digits = value.filter { ch -> ch.isDigit() }.take(4)
+                    _uiState.update { st ->
+                        val pending = st.pendingAiLookup
+                        if (pending != null) {
+                            st.copy(pendingAiLookup = pending.copy(year = digits))
+                        } else {
+                            st.copy(caseStatusYear = digits)
+                        }
+                    }
+                    true
+                }
+                "AI_LOOKUP_SECTION" -> {
+                    _uiState.update { st ->
+                        val pending = st.pendingAiLookup
+                        if (pending != null) {
+                            st.copy(pendingAiLookup = pending.copy(underSection = value))
+                        } else {
+                            st.copy(underSection = value)
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        override fun copyToClipboard(label: String, text: String): Boolean {
+            val ctx = appContext ?: return false
+            return runCatching {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+                cm.setPrimaryClip(ClipData.newPlainText(label, text))
+                true
+            }.getOrDefault(false)
+        }
+
+        override fun readFromClipboard(): String {
+            val ctx = appContext ?: return ""
+            return runCatching {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+                val clip = cm.primaryClip ?: return ""
+                if (clip.itemCount <= 0) return ""
+                clip.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+            }.getOrDefault("")
+        }
+
+        override fun showBannerMessage(message: String) {
+            showMessage(message)
+        }
+
+        override fun addInjectedUiButton(button: InjectedUiButton) {
+            _uiState.update { st ->
+                st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.id == button.id } + button)
+            }
+        }
+
+        override fun removeInjectedUiButtonsForScript(scriptId: String) {
+            _uiState.update { st ->
+                st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.scriptId == scriptId })
+            }
+        }
+
+        override fun dispatchAiPrompt(prompt: String) {
+            sendAiPrompt(prompt, appContext)
+        }
+
+        override fun navigateToTab(tabName: String): Boolean {
+            val tab = AppTab.entries.firstOrNull { it.name.equals(tabName, ignoreCase = true) } ?: return false
+            _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
+            return true
+        }
+
+        override fun switchCourtTier(tierName: String): String {
+            val tier = parseCourtTier(tierName)
+            this@ECourtsViewModel.switchCourtTier(tier)
+            return tier.label
+        }
+
+        override fun createReminder(
+            title: String,
+            dateToken: String,
+            timeRaw: String,
+            scriptName: String,
+            hearingDateVar: String
+        ): String {
+            val today = LocalDate.now()
+            val targetDateIso = when (dateToken.uppercase()) {
+                "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                "HEARING_MINUS_1" -> {
+                    val hRaw = hearingDateVar.trim()
+                    val parsed = runCatching { LocalDate.parse(hRaw, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+                    val minusOne = parsed?.minusDays(1)
+                    when {
+                        minusOne != null && !minusOne.isBefore(today) -> minusOne.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        parsed != null && !parsed.isBefore(today) -> parsed.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                        else -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+                    }
+                }
+                else -> parseFlexibleIsoDate(dateToken) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            }
+            val targetTime = normalizeReminderTime24h(timeRaw.ifBlank { "09:00" })
+            saveReminder(
+                title = title,
+                dateIso = targetDateIso,
+                timeText = targetTime,
+                notes = "Auto-created by App Script: $scriptName"
+            )
+            return "$targetDateIso $targetTime"
+        }
+
+        override fun saveMemory(title: String, content: String) {
+            addOrUpdateAiMemory(
+                title = title,
+                content = content,
+                category = AiMemoryCategory.WORKFLOW,
+                source = "AUTO"
+            )
+        }
+
+        override fun toggleSetting(key: String, enabled: Boolean) {
+            toggleAppSettingByKey(key, enabled)
+        }
+
+        override fun summarizeCauseList(focusPrompt: String) {
+            sendAiPrompt(focusPrompt, appContext)
+        }
+    }
+
+    private val extensionWorkflowEngine = ExtensionWorkflowEngine(
+        host = workflowHostBridge,
+        permissionManager = extensionPermissionManager
+    )
+
     init {
         val savedVaultUri = localSettings?.getCaseVaultTreeUri()
         val savedVaultLabel = localSettings?.getCaseVaultFolderLabel() ?: "Downloads / eCourts AI"
@@ -518,11 +848,8 @@ class ECourtsViewModel(
         val initialAppConfig = localSettings?.getAppCustomizationConfig() ?: AppCustomizationConfig()
         val initialMemories = localUserDataStore?.loadAiMemories(currentUserId).orEmpty()
         val initialScripts = localUserDataStore?.loadAppScripts(currentUserId) ?: defaultBuiltInAppScripts()
-        val initialGarageVehicles = localUserDataStore?.loadGarageVehicles(currentUserId).orEmpty()
-        val initialVehicleCity = localSettings?.getVehicleCity() ?: "Palwal"
-        val initialVehicleChatSessions = localUserDataStore?.loadVehicleChatSessions(currentUserId).orEmpty()
-        val initialVehicleMemories = localUserDataStore?.loadVehicleAiMemories(currentUserId).orEmpty()
-        val initialVehicleLiveCache = localUserDataStore?.loadVehicleLiveCache(currentUserId) ?: VehicleLiveCacheSnapshot()
+        val initialAuditLogs = localUserDataStore?.loadExtensionAuditLogs(currentUserId).orEmpty()
+        extensionPermissionManager.seedAuditLogs(initialAuditLogs)
         _uiState.update { st ->
             st.copy(
                 reminders = initialReminders,
@@ -535,22 +862,7 @@ class ECourtsViewModel(
                 appConfig = initialAppConfig,
                 aiMemories = initialMemories,
                 appScripts = initialScripts,
-                garageVehicles = initialGarageVehicles,
-                selectedGarageVehicleId = initialGarageVehicles.firstOrNull()?.id,
-                vehicleCity = initialVehicleCity,
-                vehicleChatSessions = initialVehicleChatSessions,
-                vehicleAiMemories = initialVehicleMemories,
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    registrationNumber = initialGarageVehicles.firstOrNull()?.registrationNumber.orEmpty(),
-                    last5ChassisOrEngine = initialGarageVehicles.firstOrNull()?.registrationNumber
-                        ?.let { initialVehicleLiveCache.savedChassisLast5ByPlate[normalizeIndianPlate(it)] }
-                        .orEmpty(),
-                    fetchedChallansByPlate = initialVehicleLiveCache.challansByPlate,
-                    fetchedRcByPlate = initialVehicleLiveCache.rcByPlate,
-                    fetchedPuccByPlate = initialVehicleLiveCache.puccByPlate,
-                    savedDlRecords = initialVehicleLiveCache.dlRecords,
-                    savedChassisLast5ByPlate = initialVehicleLiveCache.savedChassisLast5ByPlate
-                ),
+                extensionAuditLogs = initialAuditLogs,
                 driveState = st.driveState.copy(
                     vaultTreeUri = savedVaultUri,
                     vaultFolderLabel = savedVaultLabel
@@ -558,6 +870,7 @@ class ECourtsViewModel(
             )
         }
         appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, initialReminders) }
+        registerNetworkStatusObserver()
         syncRemindersAndChatsFromCloudBestEffort()
         triggerAppScriptsForEvent(ScriptTriggerEvent.ON_APP_LAUNCH, emptyMap(), appContext)
 
@@ -638,73 +951,66 @@ class ECourtsViewModel(
                         )
                     }
                 }
-                // Bidirectional Cloud Sync for Settings Hub visibility toggles
-                val cloudJson = prefs.customizationJson
-                if (!cloudJson.isNullOrBlank()) {
-                    val remoteCfg = AppCustomizationEngine.deserialize(cloudJson)
-                    val localCfg = _uiState.value.appConfig
-                    if (remoteCfg != null && remoteCfg.configUpdatedAtMillis > localCfg.configUpdatedAtMillis) {
-                        localSettings?.saveAppCustomizationConfig(remoteCfg)
-                        _uiState.update { st ->
-                            val nextTab = if (AppCustomizationEngine.isTabEnabled(remoteCfg, st.activeTab)) {
-                                st.activeTab
-                            } else {
-                                AppCustomizationEngine.firstVisibleTab(remoteCfg)
-                            }
-                            val nextMode = st.activeSearchMode?.takeIf {
-                                AppCustomizationEngine.isSearchModeEnabled(remoteCfg, it)
-                            }
-                            st.copy(
-                                appConfig = remoteCfg,
-                                activeTab = nextTab,
-                                activeSearchMode = nextMode,
-                                settingsCloudSynced = true
-                            )
-                        }
-                    } else if (prefs.userId.isNotBlank()) {
-                        _uiState.update { it.copy(settingsCloudSynced = true) }
-                    }
-                }
-            }
-        }
-        // Automatic Screen Watcher & Custom Rule Trigger Engine
-        viewModelScope.launch {
-            uiState.collect { st ->
-                if (!st.appConfig.appScriptsEngineEnabled) return@collect
-                val hasWatchers = st.appScripts.any {
-                    it.enabled && (it.trigger == ScriptTriggerEvent.ON_SCREEN_DATA_CHANGED || it.trigger == ScriptTriggerEvent.CUSTOM_RULE_MATCH)
-                }
-                if (!hasWatchers) return@collect
-                val snap = buildCurrentScreenSnapshot()
-                if (snap.fingerprint != lastObservedScreenFingerprint) {
-                    lastObservedScreenFingerprint = snap.fingerprint
-                    triggerAppScriptsForEvent(ScriptTriggerEvent.ON_SCREEN_DATA_CHANGED, emptyMap(), appContext)
-                }
-            }
-        }
-
-        // Automatic Interval Timer Runner for ON_INTERVAL_TIMER scripts
-        viewModelScope.launch {
-            while (isActive) {
-                delay(15_000L)
-                val st = _uiState.value
-                if (st.appConfig.appScriptsEngineEnabled &&
-                    st.appScripts.any { it.enabled && it.trigger == ScriptTriggerEvent.ON_INTERVAL_TIMER }
-                ) {
-                    triggerAppScriptsForEvent(ScriptTriggerEvent.ON_INTERVAL_TIMER, emptyMap(), appContext)
-                }
             }
         }
     }
 
     override fun onCleared() {
-        vehicleLiveJob?.cancel()
-        vehicleLiveJob = null
-        vehicleLiveBridge?.destroy()
-        scriptJsRuntime?.destroy()
-        scriptJsRuntime = null
+        unregisterNetworkStatusObserver()
+        pendingConfirmationDeferred?.cancel()
+        extensionEventBus.cancelAllRuns()
+        localOcrEngine.release()
         liveClient.release()
         super.onCleared()
+    }
+
+    private fun registerNetworkStatusObserver() {
+        val ctx = appContext ?: return
+        runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val activeCaps = cm.getNetworkCapabilities(cm.activeNetwork)
+            val initiallyOnline = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            _uiState.update { it.copy(isNetworkOnline = initiallyOnline) }
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val wasOnline = _uiState.value.isNetworkOnline
+                    _uiState.update { it.copy(isNetworkOnline = true) }
+                    if (!wasOnline) {
+                        triggerAppScriptsForEvent(
+                            event = ScriptTriggerEvent.ON_NETWORK_STATUS_CHANGED,
+                            vars = mapOf("network_status" to "ONLINE"),
+                            context = appContext
+                        )
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    val stillOnline = runCatching {
+                        cm.getNetworkCapabilities(cm.activeNetwork)
+                            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                    }.getOrDefault(false)
+                    if (!stillOnline) {
+                        _uiState.update { it.copy(isNetworkOnline = false) }
+                        triggerAppScriptsForEvent(
+                            event = ScriptTriggerEvent.ON_NETWORK_STATUS_CHANGED,
+                            vars = mapOf("network_status" to "OFFLINE"),
+                            context = appContext
+                        )
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(callback)
+            registeredNetworkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkStatusObserver() {
+        val cb = registeredNetworkCallback ?: return
+        registeredNetworkCallback = null
+        runCatching {
+            val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        }
     }
 
     fun clearSnackbar() {
@@ -730,16 +1036,10 @@ class ECourtsViewModel(
     }
 
     fun selectTab(tab: AppTab) {
-        val currentConfig = _uiState.value.appConfig
-        if (!AppCustomizationEngine.isTabEnabled(currentConfig, tab)) {
-            showMessage("${tab.label} tab is hidden in Settings.")
-            return
-        }
         _uiState.update {
             it.copy(
                 activeTab = tab,
                 activeDrawerDestination = null,
-                activeSettingsSection = null,
                 activeCaseHistory = null,
                 activeLivePortal = null,
                 debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Tab -> ${tab.name}")
@@ -769,16 +1069,20 @@ class ECourtsViewModel(
                         complexCode = latest.selectedComplexCode,
                         preferredCourt = latest.selectedCourtHall.takeIf { it.isNotBlank() }
                     )
-                } else if (routeChanged || latest.captchaBitmap == null) {
+                } else if (routeChanged || latest.captchaBitmap == null || !liveClient.isCaptchaBoundToRoute(latest.courtTier, route)) {
                     refreshCaptcha(route)
                 }
             }
-        } else if (tab == AppTab.CASE_STATUS &&
-            st.captchaBitmap == null &&
-            !st.isLoadingCaptcha &&
-            cascadeJob?.isActive != true
-        ) {
-            refreshCaptcha(currentPortalRoute())
+        } else if (tab == AppTab.CASE_STATUS && cascadeJob?.isActive != true) {
+            val route = currentPortalRoute()
+            modePrepJob?.cancel()
+            modePrepJob = viewModelScope.launch {
+                val routeChanged = liveClient.alignRoute(route).getOrDefault(false)
+                val latest = _uiState.value
+                if (routeChanged || latest.captchaBitmap == null || !liveClient.isCaptchaBoundToRoute(latest.courtTier, route)) {
+                    refreshCaptcha(route)
+                }
+            }
         }
     }
 
@@ -816,13 +1120,11 @@ class ECourtsViewModel(
 
     fun retryLiveDropdownSync() {
         val st = _uiState.value
-        val route = currentPortalRoute()
         when {
             st.liveStates.isEmpty() -> refreshLiveJurisdiction()
             st.selectedStateCode.isNotBlank() && st.liveDistricts.isEmpty() -> {
                 cascadeJob?.cancel()
                 cascadeJob = viewModelScope.launch {
-                    liveClient.alignRoute(route)
                     cascadeFromState(
                         tier = st.courtTier,
                         stateCode = st.selectedStateCode,
@@ -830,15 +1132,11 @@ class ECourtsViewModel(
                         preferredComplex = st.selectedComplex.takeIf { it.isNotBlank() },
                         preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() }
                     )
-                    if (_uiState.value.captchaBitmap == null && !_uiState.value.isLoadingCaptcha) {
-                        refreshCaptcha(route)
-                    }
                 }
             }
             st.selectedDistrictCode.isNotBlank() && st.liveComplexes.isEmpty() -> {
                 cascadeJob?.cancel()
                 cascadeJob = viewModelScope.launch {
-                    liveClient.alignRoute(route)
                     cascadeFromDistrict(
                         tier = st.courtTier,
                         stateCode = st.selectedStateCode,
@@ -847,9 +1145,6 @@ class ECourtsViewModel(
                         preferredComplex = st.selectedComplex.takeIf { it.isNotBlank() },
                         preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() }
                     )
-                    if (_uiState.value.captchaBitmap == null && !_uiState.value.isLoadingCaptcha) {
-                        refreshCaptcha(route)
-                    }
                 }
             }
             st.activeTab == AppTab.CASE_STATUS &&
@@ -879,7 +1174,6 @@ class ECourtsViewModel(
             st.selectedComplexCode.isNotBlank() && st.liveCauseListCourts.isEmpty() -> {
                 cascadeJob?.cancel()
                 cascadeJob = viewModelScope.launch {
-                    liveClient.alignRoute(route)
                     cascadeFromComplex(
                         tier = st.courtTier,
                         stateCode = st.selectedStateCode,
@@ -887,9 +1181,6 @@ class ECourtsViewModel(
                         complexCode = st.selectedComplexCode,
                         preferredCourt = st.selectedCourtHall.takeIf { it.isNotBlank() }
                     )
-                    if (_uiState.value.captchaBitmap == null && !_uiState.value.isLoadingCaptcha) {
-                        refreshCaptcha(route)
-                    }
                 }
             }
             else -> refreshLiveJurisdiction()
@@ -908,9 +1199,7 @@ class ECourtsViewModel(
                 hasPersonalGeminiApiKey = true,
                 maskedPersonalGeminiApiKey = localSettings?.getMaskedPersonalGeminiApiKey() ?: "Configured",
                 activeAiEngineLabel = aiController.activeEngineLabel(),
-                activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel(),
                 lastAiErrorRaw = null,
-                lastVehicleAiErrorRaw = null,
                 aiConnectionTestResult = null
             )
         }
@@ -924,7 +1213,6 @@ class ECourtsViewModel(
                 hasPersonalGeminiApiKey = false,
                 maskedPersonalGeminiApiKey = "Not configured",
                 activeAiEngineLabel = aiController.activeEngineLabel(),
-                activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel(),
                 aiConnectionTestResult = null
             )
         }
@@ -941,8 +1229,6 @@ class ECourtsViewModel(
                     _uiState.update {
                         it.copy(
                             isTestingAiConnection = false,
-                            activeAiEngineLabel = aiController.activeEngineLabel(),
-                            activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel(),
                             aiConnectionTestResult = "OK — $msg",
                             lastAiErrorRaw = null
                         )
@@ -953,8 +1239,6 @@ class ECourtsViewModel(
                     _uiState.update {
                         it.copy(
                             isTestingAiConnection = false,
-                            activeAiEngineLabel = aiController.activeEngineLabel(),
-                            activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel(),
                             aiConnectionTestResult = "Failed — $raw",
                             lastAiErrorRaw = raw
                         )
@@ -1094,10 +1378,8 @@ class ECourtsViewModel(
 
         val aiRouteOverride = _uiState.value.takeIf { it.activeTab == AppTab.AI }
             ?.pendingAiLookup?.let { routeForAiLookup(it) }
-            ?: currentPortalRoute()
         liveClient.fetchDistricts(tier, stateCode, preferredRoute = aiRouteOverride)
             .onSuccess { districts ->
-                localSettings?.saveCachedDistricts(tier, stateCode, districts)
                 val chosenDist = pickBestOption(districts, preferredDistrict)
                     ?: districts.firstOrNull()
                 _uiState.update {
@@ -1124,42 +1406,15 @@ class ECourtsViewModel(
                         preferredComplex = preferredComplex,
                         preferredCourt = preferredCourt
                     )
-                } else if (_uiState.value.captchaBitmap == null && !_uiState.value.isLoadingCaptcha) {
-                    refreshCaptcha(currentPortalRoute())
                 }
             }
             .onFailure { err ->
                 Log.e(TAG, "Live district sync failed", err)
-                val cachedDistricts = localSettings?.getCachedDistricts(tier, stateCode).orEmpty()
-                if (cachedDistricts.isNotEmpty()) {
-                    val chosenDist = pickBestOption(cachedDistricts, preferredDistrict)
-                        ?: cachedDistricts.firstOrNull()
-                    _uiState.update {
-                        it.copy(
-                            liveDistricts = cachedDistricts,
-                            isLoadingDistricts = false,
-                            selectedDistrict = chosenDist?.label.orEmpty(),
-                            selectedDistrictCode = chosenDist?.code.orEmpty(),
-                            liveSyncError = null
-                        )
-                    }
-                    if (chosenDist != null) {
-                        cascadeFromDistrict(
-                            tier = tier,
-                            stateCode = stateCode,
-                            distCode = chosenDist.code,
-                            distLabel = chosenDist.label,
-                            preferredComplex = preferredComplex,
-                            preferredCourt = preferredCourt
-                        )
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isLoadingDistricts = false,
-                            liveSyncError = "Failed to load districts from eCourts: ${err.localizedMessage ?: "Network error"}"
-                        )
-                    }
+                _uiState.update {
+                    it.copy(
+                        isLoadingDistricts = false,
+                        liveSyncError = "Failed to load districts from eCourts: ${err.localizedMessage ?: "Network error"}"
+                    )
                 }
             }
     }
@@ -1198,7 +1453,6 @@ class ECourtsViewModel(
 
         val aiRouteOverride = _uiState.value.takeIf { it.activeTab == AppTab.AI }
             ?.pendingAiLookup?.let { routeForAiLookup(it) }
-            ?: currentPortalRoute()
         liveClient.fetchComplexes(tier, stateCode, distCode, preferredRoute = aiRouteOverride)
             .onSuccess { rawComplexes ->
                 val complexes = if (tier == CourtTier.HIGH_COURT) {
@@ -1206,7 +1460,6 @@ class ECourtsViewModel(
                 } else {
                     rawComplexes
                 }
-                localSettings?.saveCachedComplexes(tier, stateCode, distCode, complexes)
                 val chosenComplex = pickBestOption(complexes, preferredComplex)
                     ?: complexes.firstOrNull()
                 _uiState.update {
@@ -1227,35 +1480,15 @@ class ECourtsViewModel(
                         complex = chosenComplex.label
                     )
                     cascadeFromComplex(tier, stateCode, distCode, chosenComplex.code, preferredCourt = preferredCourt)
-                } else if (_uiState.value.captchaBitmap == null && !_uiState.value.isLoadingCaptcha) {
-                    refreshCaptcha(currentPortalRoute())
                 }
             }
             .onFailure { err ->
                 Log.e(TAG, "Live court complex sync failed", err)
-                val cachedComplexes = localSettings?.getCachedComplexes(tier, stateCode, distCode).orEmpty()
-                if (cachedComplexes.isNotEmpty()) {
-                    val chosenComplex = pickBestOption(cachedComplexes, preferredComplex)
-                        ?: cachedComplexes.firstOrNull()
-                    _uiState.update {
-                        it.copy(
-                            liveComplexes = cachedComplexes,
-                            isLoadingComplexes = false,
-                            selectedComplex = chosenComplex?.label.orEmpty(),
-                            selectedComplexCode = chosenComplex?.code.orEmpty(),
-                            liveSyncError = null
-                        )
-                    }
-                    if (chosenComplex != null) {
-                        cascadeFromComplex(tier, stateCode, distCode, chosenComplex.code, preferredCourt = preferredCourt)
-                    }
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isLoadingComplexes = false,
-                            liveSyncError = "Failed to load court complexes from eCourts: ${err.localizedMessage ?: "Network error"}"
-                        )
-                    }
+                _uiState.update {
+                    it.copy(
+                        isLoadingComplexes = false,
+                        liveSyncError = "Failed to load court complexes from eCourts: ${err.localizedMessage ?: "Network error"}"
+                    )
                 }
             }
     }
@@ -1421,35 +1654,39 @@ class ECourtsViewModel(
     }
 
     fun updateCaptchaInput(input: String) {
-        val cleaned = input.filterNot { it.isWhitespace() }
-        _uiState.update { it.copy(captchaInput = cleaned, caseStatusValidationError = null) }
+        _uiState.update { it.copy(captchaInput = input, caseStatusValidationError = null) }
     }
 
     fun refreshCaptcha() {
-        refreshCaptcha(routeOverride = null, preferExistingDomCaptcha = false)
+        refreshCaptcha(routeOverride = null, settleDelayMs = 0L)
     }
 
-    fun refreshCaptcha(
-        routeOverride: ECourtsPortalRoute?,
-        preferExistingDomCaptcha: Boolean = false
-    ) {
+    fun refreshCaptcha(routeOverride: ECourtsPortalRoute?, settleDelayMs: Long = 0L) {
         captchaJob?.cancel()
         val tier = _uiState.value.courtTier
         val targetRoute = routeOverride ?: currentPortalRoute()
         captchaJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCaptcha = true, captchaInput = "") }
-            liveClient.fetchCaptchaBitmap(
-                tier = tier,
-                preferredRoute = targetRoute,
-                preferExistingDomCaptcha = preferExistingDomCaptcha
-            )
+            if (settleDelayMs > 0L) {
+                delay(settleDelayMs)
+            }
+            liveClient.waitForAiSessionIdle(tier, targetRoute)
+            liveClient.fetchCaptchaBitmap(tier, preferredRoute = targetRoute)
                 .onSuccess { bmp ->
+                    val isRefresh = hasEverLoadedCaptcha
+                    hasEverLoadedCaptcha = true
                     _uiState.update {
                         it.copy(
                             captchaBitmap = bmp,
                             isLoadingCaptcha = false
                         )
                     }
+                    // Pure lifecycle event only — CAPTCHA bitmap/characters are strictly never exposed to extensions
+                    triggerAppScriptsForEvent(
+                        event = if (isRefresh) ScriptTriggerEvent.ON_CAPTCHA_REFRESHED else ScriptTriggerEvent.ON_CAPTCHA_LOADED,
+                        vars = mapOf("status" to if (isRefresh) "REFRESHED" else "LOADED"),
+                        context = appContext
+                    )
                 }
                 .onFailure { err ->
                     Log.w(TAG, "CAPTCHA fetch failed: ${err.message}")
@@ -1577,11 +1814,6 @@ class ECourtsViewModel(
     // --- Live Case Status Form Actions (All 10 Official Modes) ---
 
     fun openCaseSearchMode(mode: CaseSearchMode) {
-        val cfg = _uiState.value.appConfig
-        if (!AppCustomizationEngine.isSearchModeEnabled(cfg, mode)) {
-            showMessage("${mode.title} is hidden in Settings → Case Status.")
-            return
-        }
         _uiState.update {
             it.copy(
                 activeSearchMode = mode,
@@ -1611,11 +1843,12 @@ class ECourtsViewModel(
                     mode = mode
                 )
             }
-            if (routeChanged || _uiState.value.captchaBitmap == null) {
-                refreshCaptcha(
-                    routeOverride = targetRoute,
-                    preferExistingDomCaptcha = routeChanged && mode == CaseSearchMode.CNR_NUMBER
-                )
+            val currentAfter = _uiState.value
+            if (routeChanged ||
+                currentAfter.captchaBitmap == null ||
+                !liveClient.isCaptchaBoundToRoute(currentAfter.courtTier, targetRoute)
+            ) {
+                refreshCaptcha(targetRoute)
             }
         }
     }
@@ -1626,6 +1859,11 @@ class ECourtsViewModel(
 
     fun updateCaseStatusQuery(query: String) {
         _uiState.update { it.copy(caseStatusQuery = query, caseStatusValidationError = null) }
+        triggerAppScriptsForEvent(
+            event = ScriptTriggerEvent.ON_INPUT_CHANGED,
+            vars = mapOf("query" to query, "target" to "CASE_STATUS_QUERY"),
+            context = appContext
+        )
     }
 
     fun updateCaseStatusYear(year: String) {
@@ -1813,13 +2051,9 @@ class ECourtsViewModel(
                     st.selectedPoliceStationCode.isBlank() -> "Please select a Police Station."
                     else -> null
                 }
-                CaseSearchMode.CNR_NUMBER -> {
-                    val normCnr = ECourtsHtmlParser.normalizeIndianCnr(q)
-                    when {
-                        !ECourtsHtmlParser.isValidIndianCnr(normCnr) ->
-                            "Please enter a valid 16-character CNR Number (4 letters + 12 digits, e.g. HRPL010020272025)."
-                        else -> null
-                    }
+                CaseSearchMode.CNR_NUMBER -> when {
+                    q.length < 10 -> "Please enter a valid 16-character CNR Number."
+                    else -> null
                 }
             }
         }
@@ -1829,22 +2063,13 @@ class ECourtsViewModel(
             return
         }
 
-        val finalQuery = if (mode == CaseSearchMode.CNR_NUMBER) {
-            ECourtsHtmlParser.normalizeIndianCnr(q)
-        } else {
-            q
-        }
-        if (mode == CaseSearchMode.CNR_NUMBER && finalQuery != st.caseStatusQuery) {
-            _uiState.update { it.copy(caseStatusQuery = finalQuery) }
-        }
-
         val params = CaseStatusSearchParams(
             mode = mode,
             courtTier = st.courtTier,
             state = st.selectedState,
             district = st.selectedDistrict,
             courtComplex = st.selectedComplex,
-            query = finalQuery,
+            query = q,
             year = y,
             caseType = st.selectedCaseType,
             statusFilter = st.selectedStatusFilter,
@@ -1867,6 +2092,16 @@ class ECourtsViewModel(
                     liveSyncError = null
                 )
             }
+            triggerAppScriptsForEvent(
+                event = ScriptTriggerEvent.ON_SEARCH_STARTED,
+                vars = mapOf("query" to q, "mode" to mode.name),
+                context = appContext
+            )
+            val submitRoute = when {
+                st.courtTier == CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                mode == CaseSearchMode.CNR_NUMBER -> ECourtsPortalRoute.DISTRICT_CNR_HOME
+                else -> ECourtsPortalRoute.DISTRICT_CASE_STATUS
+            }
             liveClient.submitCaseStatus(
                 params = params,
                 stateCode = st.selectedStateCode,
@@ -1887,33 +2122,30 @@ class ECourtsViewModel(
                     )
                 }
                 triggerAppScriptsForEvent(
-                    event = ScriptTriggerEvent.ON_SEARCH_RESULTS_LOADED,
+                    event = ScriptTriggerEvent.ON_SEARCH_COMPLETED,
                     vars = mapOf(
-                        "results_count" to outcome.records.size.toString(),
-                        "case_number" to (outcome.records.firstOrNull()?.caseNumber ?: outcome.directHistory?.registrationNumber.orEmpty())
+                        "query" to q,
+                        "mode" to mode.name,
+                        "result_count" to outcome.records.size.toString()
                     ),
                     context = appContext
                 )
-                refreshCaptcha(
-                    routeOverride = if (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT) {
-                        ECourtsPortalRoute.DISTRICT_CNR_HOME
-                    } else null,
-                    preferExistingDomCaptcha = (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT)
-                )
+                refreshCaptcha(submitRoute, settleDelayMs = 250L)
             }.onFailure { err ->
                 Log.w(TAG, "Live case status search failed", err)
+                val errText = err.localizedMessage ?: "Live search failed. Please retry."
                 _uiState.update {
                     it.copy(
                         isSubmittingCaseStatus = false,
-                        caseStatusValidationError = err.localizedMessage ?: "Live search failed. Please retry."
+                        caseStatusValidationError = errText
                     )
                 }
-                refreshCaptcha(
-                    routeOverride = if (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT) {
-                        ECourtsPortalRoute.DISTRICT_CNR_HOME
-                    } else null,
-                    preferExistingDomCaptcha = (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT)
+                triggerAppScriptsForEvent(
+                    event = ScriptTriggerEvent.ON_SEARCH_FAILED,
+                    vars = mapOf("query" to q, "mode" to mode.name, "error" to errText),
+                    context = appContext
                 )
+                refreshCaptcha(submitRoute, settleDelayMs = 450L)
             }
         }
     }
@@ -1927,7 +2159,18 @@ class ECourtsViewModel(
         viewModelScope.launch {
             val savedCase = IndianCourtDirectory.buildCaseHistory(record).toSavedCase(currentUserId)
             repository.addCase(currentUserId, savedCase)
-                .onSuccess { showMessage("Saved ${record.caseNumber} to My Cases.") }
+                .onSuccess {
+                    showMessage("Saved ${record.caseNumber} to My Cases.")
+                    triggerAppScriptsForEvent(
+                        event = ScriptTriggerEvent.ON_CASE_SAVED,
+                        vars = mapOf(
+                            "case_number" to savedCase.caseNumber,
+                            "case_title" to savedCase.title,
+                            "hearing_date" to (savedCase.nextHearingDate ?: "")
+                        ),
+                        context = appContext
+                    )
+                }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save case.") }
         }
     }
@@ -1946,6 +2189,11 @@ class ECourtsViewModel(
 
     fun updateCauseListInlineSearch(query: String) {
         _uiState.update { it.copy(causeListInlineSearch = query) }
+        triggerAppScriptsForEvent(
+            event = ScriptTriggerEvent.ON_INPUT_CHANGED,
+            vars = mapOf("query" to query, "target" to "CAUSE_LIST_SEARCH"),
+            context = appContext
+        )
     }
 
     fun fetchCauseList(type: CauseListType) {
@@ -2146,6 +2394,7 @@ class ECourtsViewModel(
                     }
                 }
 
+                val wasAlreadyLoaded = _uiState.value.hasFetchedCauseList
                 _uiState.update {
                     it.copy(
                         isSubmittingCauseList = false,
@@ -2161,25 +2410,54 @@ class ECourtsViewModel(
                 showMessage(
                     fallbackBanner ?: "Synced ${entries.size} live ${type.label} case(s) from eCourts."
                 )
+                val clVars = mapOf(
+                    "list_type" to type.label,
+                    "cause_list_count" to entries.size.toString(),
+                    "court" to activeState.selectedCourtHall.ifBlank { activeState.selectedComplex }
+                )
                 triggerAppScriptsForEvent(
                     event = ScriptTriggerEvent.ON_CAUSE_LIST_LOADED,
-                    vars = mapOf(
-                        "list_type" to type.label,
-                        "cause_list_count" to entries.size.toString(),
-                        "court" to activeState.selectedCourtHall.ifBlank { activeState.selectedComplex }
-                    ),
+                    vars = clVars,
                     context = appContext
                 )
-                refreshCaptcha()
+                if (wasAlreadyLoaded) {
+                    triggerAppScriptsForEvent(
+                        event = ScriptTriggerEvent.ON_CAUSE_LIST_REFRESHED,
+                        vars = clVars,
+                        context = appContext
+                    )
+                }
+                triggerAppScriptsForEvent(
+                    event = ScriptTriggerEvent.ON_SEARCH_COMPLETED,
+                    vars = clVars + ("mode" to "CAUSE_LIST"),
+                    context = appContext
+                )
+                val causeRoute = if (activeState.courtTier == CourtTier.HIGH_COURT) {
+                    ECourtsPortalRoute.HIGH_COURT_MAIN
+                } else {
+                    ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                }
+                refreshCaptcha(causeRoute, settleDelayMs = 250L)
             }.onFailure { failure ->
                 Log.w(TAG, "Live cause list submit failed", failure)
+                val failMsg = failure.localizedMessage ?: "Failed to fetch live Cause List."
                 _uiState.update {
                     it.copy(
                         isSubmittingCauseList = false,
-                        liveSyncError = failure.localizedMessage ?: "Failed to fetch live Cause List."
+                        liveSyncError = failMsg
                     )
                 }
-                refreshCaptcha()
+                triggerAppScriptsForEvent(
+                    event = ScriptTriggerEvent.ON_SEARCH_FAILED,
+                    vars = mapOf("mode" to "CAUSE_LIST", "error" to failMsg),
+                    context = appContext
+                )
+                val causeRoute = if (activeState.courtTier == CourtTier.HIGH_COURT) {
+                    ECourtsPortalRoute.HIGH_COURT_MAIN
+                } else {
+                    ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                }
+                refreshCaptcha(causeRoute, settleDelayMs = 450L)
             }
         }
     }
@@ -2211,24 +2489,10 @@ class ECourtsViewModel(
 
     // --- Full 9-Section Live Case History Navigation & Official PDF Download ---
 
-    private fun notifyCaseOpenedScripts(history: CaseHistoryRecord) {
-        triggerAppScriptsForEvent(
-            event = ScriptTriggerEvent.ON_CASE_OPENED,
-            vars = mapOf(
-                "case_number" to history.registrationNumber,
-                "case_title" to history.title,
-                "hearing_date" to history.nextHearingDateIso
-            ),
-            context = appContext
-        )
-    }
-
     fun openCaseHistory(record: DirectoryCaseRecord) {
         val liveArgs = record.liveHistoryArgs
         if (liveArgs == null) {
-            val history = IndianCourtDirectory.buildCaseHistory(record)
-            _uiState.update { it.copy(activeCaseHistory = history) }
-            notifyCaseOpenedScripts(history)
+            _uiState.update { it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(record)) }
             return
         }
         viewModelScope.launch {
@@ -2244,17 +2508,14 @@ class ECourtsViewModel(
                 cacheFetchedHistory(enriched, extraKey = record.caseNumber)
                 lastActiveCaseKey = enriched.cnrNumber.ifBlank { enriched.registrationNumber }
                 _uiState.update { it.copy(isLoadingCaseHistory = false, activeCaseHistory = enriched) }
-                notifyCaseOpenedScripts(enriched)
             }.onFailure { err ->
                 Log.w(TAG, "Live history fetch failed, showing summary record", err)
-                val fallback = IndianCourtDirectory.buildCaseHistory(record)
                 _uiState.update {
                     it.copy(
                         isLoadingCaseHistory = false,
-                        activeCaseHistory = fallback
+                        activeCaseHistory = IndianCourtDirectory.buildCaseHistory(record)
                     )
                 }
-                notifyCaseOpenedScripts(fallback)
                 showMessage("Showing summary record (live detail error: ${err.localizedMessage ?: "session expired"}). Refresh CAPTCHA to re-sync.")
             }
         }
@@ -2263,9 +2524,7 @@ class ECourtsViewModel(
     fun openCaseHistory(entry: CauseListEntry) {
         val liveArgs = entry.liveHistoryArgs
         if (liveArgs == null) {
-            val history = IndianCourtDirectory.buildCaseHistory(entry)
-            _uiState.update { it.copy(activeCaseHistory = history) }
-            notifyCaseOpenedScripts(history)
+            _uiState.update { it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(entry)) }
             return
         }
         viewModelScope.launch {
@@ -2279,26 +2538,21 @@ class ECourtsViewModel(
             ).onSuccess { fullRecord ->
                 cacheFetchedHistory(fullRecord, extraKey = entry.caseNumber)
                 _uiState.update { it.copy(isLoadingCaseHistory = false, activeCaseHistory = fullRecord) }
-                notifyCaseOpenedScripts(fullRecord)
             }.onFailure { err ->
                 Log.w(TAG, "Live cause list history fetch failed", err)
-                val fallback = IndianCourtDirectory.buildCaseHistory(entry)
                 _uiState.update {
                     it.copy(
                         isLoadingCaseHistory = false,
-                        activeCaseHistory = fallback
+                        activeCaseHistory = IndianCourtDirectory.buildCaseHistory(entry)
                     )
                 }
-                notifyCaseOpenedScripts(fallback)
                 showMessage("Loaded cause list details (live history unavailable: ${err.localizedMessage ?: "timeout"}).")
             }
         }
     }
 
     fun openCaseHistory(savedCase: SavedCase) {
-        val history = IndianCourtDirectory.buildCaseHistory(savedCase)
-        _uiState.update { it.copy(activeCaseHistory = history) }
-        notifyCaseOpenedScripts(history)
+        _uiState.update { it.copy(activeCaseHistory = IndianCourtDirectory.buildCaseHistory(savedCase)) }
     }
 
     fun closeCaseHistory() {
@@ -2657,14 +2911,36 @@ class ECourtsViewModel(
                         stage = existing.stage,
                         status = existing.statusEnum,
                         notes = notes
-                    ).onSuccess { showMessage("Updated notes for ${record.registrationNumber}.") }
-                        .onFailure { showMessage(it.localizedMessage ?: "Could not update case notes.") }
+                    ).onSuccess {
+                        showMessage("Updated notes for ${record.registrationNumber}.")
+                        triggerAppScriptsForEvent(
+                            event = ScriptTriggerEvent.ON_CASE_UPDATED,
+                            vars = mapOf(
+                                "case_number" to existing.caseNumber,
+                                "case_title" to existing.title,
+                                "hearing_date" to (existing.nextHearingDate ?: "")
+                            ),
+                            context = appContext
+                        )
+                    }.onFailure { showMessage(it.localizedMessage ?: "Could not update case notes.") }
                 } else {
                     showMessage("${record.registrationNumber} is already saved in My Cases.")
                 }
             } else {
-                repository.addCase(currentUserId, record.toSavedCase(currentUserId, notes))
-                    .onSuccess { showMessage("Added ${record.registrationNumber} to My Cases.") }
+                val newSaved = record.toSavedCase(currentUserId, notes)
+                repository.addCase(currentUserId, newSaved)
+                    .onSuccess {
+                        showMessage("Added ${record.registrationNumber} to My Cases.")
+                        triggerAppScriptsForEvent(
+                            event = ScriptTriggerEvent.ON_CASE_SAVED,
+                            vars = mapOf(
+                                "case_number" to newSaved.caseNumber,
+                                "case_title" to newSaved.title,
+                                "hearing_date" to (newSaved.nextHearingDate ?: "")
+                            ),
+                            context = appContext
+                        )
+                    }
                     .onFailure { showMessage(it.localizedMessage ?: "Failed to save case.") }
             }
         }
@@ -2681,10 +2957,6 @@ class ECourtsViewModel(
     }
 
     fun askAiAboutCaseHistory(record: CaseHistoryRecord) {
-        if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.AI)) {
-            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
-            return
-        }
         val actsBrief = record.acts.joinToString(", ") { "${it.actName} (${it.sections})" }.ifBlank { "None listed" }
         val firBrief = record.firDetails?.let { "FIR ${it.firNumber}/${it.year} at PS ${it.policeStation}" } ?: "Non-FIR"
         _uiState.update {
@@ -2747,18 +3019,6 @@ class ECourtsViewModel(
 
     fun openCaseDetail(caseId: String) {
         _uiState.update { it.copy(detailCaseId = caseId) }
-        val opened = currentCasesList().firstOrNull { it.id == caseId }
-        if (opened != null) {
-            triggerAppScriptsForEvent(
-                event = ScriptTriggerEvent.ON_CASE_OPENED,
-                vars = mapOf(
-                    "case_number" to opened.caseNumber,
-                    "case_title" to opened.title,
-                    "hearing_date" to opened.nextHearingDate.orEmpty()
-                ),
-                context = appContext
-            )
-        }
     }
 
     fun closeCaseDetail() {
@@ -2810,6 +3070,15 @@ class ECourtsViewModel(
                 notes = notes
             ).onSuccess {
                 showMessage("Updated ${existingCase.caseNumber}.")
+                triggerAppScriptsForEvent(
+                    event = ScriptTriggerEvent.ON_CASE_UPDATED,
+                    vars = mapOf(
+                        "case_number" to existingCase.caseNumber,
+                        "case_title" to existingCase.title,
+                        "hearing_date" to (nextHearingDate ?: existingCase.nextHearingDate ?: "")
+                    ),
+                    context = appContext
+                )
             }.onFailure {
                 showMessage(it.localizedMessage ?: "Could not update case.")
             }
@@ -2833,31 +3102,24 @@ class ECourtsViewModel(
         _uiState.update {
             it.copy(
                 activeDrawerDestination = destination,
-                activeSettingsSection = if (destination == DrawerDestination.SETTINGS) it.activeSettingsSection else null,
                 activeCaseHistory = null,
                 activeLivePortal = null
             )
         }
-    }
-
-    fun openSettingsSection(section: SettingsSection?) {
-        _uiState.update {
-            it.copy(
-                activeDrawerDestination = DrawerDestination.SETTINGS,
-                activeSettingsSection = section,
-                activeCaseHistory = null,
-                activeLivePortal = null
-            )
-        }
+        triggerAppScriptsForEvent(
+            event = ScriptTriggerEvent.ON_SCREEN_CHANGED,
+            vars = mapOf("screen" to destination.title),
+            context = appContext
+        )
     }
 
     fun closeDrawerDestination() {
-        _uiState.update {
-            it.copy(
-                activeDrawerDestination = null,
-                activeSettingsSection = null
-            )
-        }
+        _uiState.update { it.copy(activeDrawerDestination = null) }
+        triggerAppScriptsForEvent(
+            event = ScriptTriggerEvent.ON_SCREEN_CHANGED,
+            vars = mapOf("screen" to _uiState.value.activeTab.name),
+            context = appContext
+        )
     }
 
     fun updateLocatorSearchQuery(query: String) {
@@ -2865,28 +3127,15 @@ class ECourtsViewModel(
     }
 
     fun saveUserPreferences(prefs: UserPreferences) {
-        val previous = preferencesState.value
-        val jurisdictionChanged = previous.defaultCourtTier != prefs.defaultCourtTier ||
-            previous.defaultState.orEmpty() != prefs.defaultState.orEmpty() ||
-            previous.defaultDistrict.orEmpty() != prefs.defaultDistrict.orEmpty() ||
-            previous.defaultCourtComplex.orEmpty() != prefs.defaultCourtComplex.orEmpty()
-
-        val serializedCfg = AppCustomizationEngine.serialize(_uiState.value.appConfig)
-        val mergedPrefs = prefs.copy(
-            customizationJson = prefs.customizationJson ?: serializedCfg
-        )
         viewModelScope.launch {
-            repository.savePreferences(currentUserId, mergedPrefs)
+            repository.savePreferences(currentUserId, prefs)
                 .onSuccess {
-                    if (jurisdictionChanged && !mergedPrefs.defaultState.isNullOrBlank()) {
-                        startLiveBootstrap(
-                            tier = mergedPrefs.tierEnum,
-                            preferredState = mergedPrefs.defaultState,
-                            preferredDistrict = mergedPrefs.defaultDistrict,
-                            preferredComplex = mergedPrefs.defaultCourtComplex
-                        )
-                    }
-                    _uiState.update { it.copy(settingsCloudSynced = true) }
+                    startLiveBootstrap(
+                        tier = prefs.tierEnum,
+                        preferredState = prefs.defaultState,
+                        preferredDistrict = prefs.defaultDistrict,
+                        preferredComplex = prefs.defaultCourtComplex
+                    )
                     showMessage("Preferences synced to cloud.")
                 }
                 .onFailure { showMessage(it.localizedMessage ?: "Failed to save preferences.") }
@@ -2904,20 +3153,12 @@ class ECourtsViewModel(
     fun exportCasesJson(): String = repository.exportCasesToJson(currentCasesList())
 
     fun askAiAboutCase(savedCase: SavedCase) {
-        if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.AI)) {
-            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
-            return
-        }
         selectTab(AppTab.AI)
         sendAiPrompt("Give me a brief preparation checklist and status overview for my case ${savedCase.caseNumber} (${savedCase.title}) at ${savedCase.courtComplex ?: savedCase.district}, stage: ${savedCase.stage ?: "Pending"}, next hearing: ${savedCase.nextHearingDate ?: "Undated"}.")
     }
 
     fun askAiAboutCauseList() {
         val st = _uiState.value
-        if (!AppCustomizationEngine.isTabEnabled(st.appConfig, AppTab.AI)) {
-            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
-            return
-        }
         selectTab(AppTab.AI)
         val typeLabel = st.selectedCauseListType?.label ?: "CIVIL"
         sendAiPrompt("Summarize the currently loaded $typeLabel live cause list (${st.causeListResults.size} cases) for ${st.selectedComplex} / ${st.selectedCourtHall} on ${st.causeListDateIso} and highlight any matches with my saved cases.")
@@ -2947,10 +3188,9 @@ class ECourtsViewModel(
     }
 
     fun updateAiCaptchaInput(input: String) {
-        val cleaned = input.filterNot { it.isWhitespace() }
         _uiState.update { st ->
             st.copy(
-                aiCaptchaInput = cleaned,
+                aiCaptchaInput = input,
                 pendingAiLookup = st.pendingAiLookup?.copy(errorMessage = null)
             )
         }
@@ -3132,16 +3372,17 @@ class ECourtsViewModel(
         try {
             withTimeout(38_000L) {
                 val latest = _uiState.value
+                val targetTier = pending.courtTier
                 val stateCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedStateCode
                 val distCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedDistrictCode
                 val complexCode = if (pending.mode == CaseSearchMode.CNR_NUMBER) "" else latest.selectedComplexCode
 
                 if (pending.mode != CaseSearchMode.CNR_NUMBER &&
                     (stateCode.isBlank() || distCode.isBlank() ||
-                        (latest.courtTier == CourtTier.DISTRICT_COURT && complexCode.isBlank()))
+                        (targetTier == CourtTier.DISTRICT_COURT && complexCode.isBlank()))
                 ) {
                     if (latest.liveStates.isEmpty()) {
-                        val states = liveClient.fetchStates(latest.courtTier, forceRefresh = false).getOrDefault(emptyList())
+                        val states = liveClient.fetchStates(targetTier, forceRefresh = false).getOrDefault(emptyList())
                         _uiState.update { it.copy(liveStates = states, isLoadingStates = false) }
                     }
                     _uiState.update { st ->
@@ -3162,7 +3403,7 @@ class ECourtsViewModel(
                 // 1. Align (or reset on recovery) the exact target route, bind State -> District -> Complex (`set_data`),
                 //    and activate the target search mode tab pane BEFORE fetching the CAPTCHA
                 liveClient.prepareAiLookupSession(
-                    tier = latest.courtTier,
+                    tier = targetTier,
                     route = targetRoute,
                     stateCode = stateCode,
                     distCode = distCode,
@@ -3180,7 +3421,7 @@ class ECourtsViewModel(
                     if (pending.mode == CaseSearchMode.ACT && pending.actName.isNotBlank()) {
                         _uiState.update { it.copy(isLoadingComplexMetadata = true) }
                         val acts = liveClient.fetchActs(
-                            tier = latest.courtTier,
+                            tier = targetTier,
                             stateCode = stateCode,
                             distCode = distCode,
                             complexRawCode = complexCode,
@@ -3194,7 +3435,7 @@ class ECourtsViewModel(
                         }
                     }
                     loadCaseStatusModeDropdownsOnDemand(
-                        tier = latest.courtTier,
+                        tier = targetTier,
                         stateCode = stateCode,
                         distCode = distCode,
                         complexCode = complexCode,
@@ -3202,8 +3443,8 @@ class ECourtsViewModel(
                     )
                 }
 
-                // Wait for any page-load or dropdown XHRs to settle before reading/capturing CAPTCHA
-                liveClient.waitForAiSessionIdle(latest.courtTier, targetRoute)
+                // Ensure any page-load or dropdown XHR has finished rotating app_token and loading initial <img> tags for ALL modes (including CNR)
+                liveClient.waitForAiSessionIdle(targetTier, targetRoute)
 
                 val afterSync = _uiState.value
                 val matchedCaseType = if (pending.mode == CaseSearchMode.CASE_NUMBER || pending.mode == CaseSearchMode.CASE_TYPE) {
@@ -3221,12 +3462,8 @@ class ECourtsViewModel(
                         ?: afterSync.liveActs.firstOrNull()
                 } else null
 
-                // 3. Synchronously capture/fetch a live official CAPTCHA bound to this settled session & token
-                val captchaResult = liveClient.fetchCaptchaBitmap(
-                    tier = afterSync.courtTier,
-                    preferredRoute = targetRoute,
-                    preferExistingDomCaptcha = (pending.mode == CaseSearchMode.CNR_NUMBER && afterSync.courtTier == CourtTier.DISTRICT_COURT)
-                )
+                // 3. Synchronously fetch a brand-new official CAPTCHA bound to this settled session & token
+                val captchaResult = liveClient.fetchCaptchaBitmap(targetTier, preferredRoute = targetRoute)
                 val bmp = captchaResult.getOrNull()
                 val captchaErr = captchaResult.exceptionOrNull()?.localizedMessage
 
@@ -3248,7 +3485,7 @@ class ECourtsViewModel(
                             step = AiLookupStep.AWAITING_CAPTCHA,
                             syncState = if (bmp != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
                             syncStatusLabel = if (bmp != null) {
-                                buildAiSyncedBadgeLabel(afterSync.courtTier)
+                                buildAiSyncedBadgeLabel(targetTier)
                             } else {
                                 "CAPTCHA unavailable — tap Refresh"
                             },
@@ -3288,6 +3525,7 @@ class ECourtsViewModel(
     fun refreshAiLookupCaptcha() {
         val st = _uiState.value
         val pending = st.pendingAiLookup ?: return
+        val targetTier = pending.courtTier
         val route = routeForAiLookup(pending)
         captchaJob?.cancel()
         aiLookupSyncJob?.cancel()
@@ -3303,8 +3541,8 @@ class ECourtsViewModel(
                     )
                 )
             }
-            liveClient.waitForAiSessionIdle(st.courtTier, route)
-            val result = liveClient.fetchCaptchaBitmap(st.courtTier, preferredRoute = route)
+            liveClient.waitForAiSessionIdle(targetTier, route)
+            val result = liveClient.fetchCaptchaBitmap(targetTier, preferredRoute = route)
             val bmp = result.getOrNull()
             val errMsg = result.exceptionOrNull()?.localizedMessage
             _uiState.update { current ->
@@ -3314,7 +3552,7 @@ class ECourtsViewModel(
                     pendingAiLookup = current.pendingAiLookup?.copy(
                         syncState = if (bmp != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
                         syncStatusLabel = if (bmp != null) {
-                            buildAiSyncedBadgeLabel(st.courtTier)
+                            buildAiSyncedBadgeLabel(targetTier)
                         } else {
                             "CAPTCHA refresh failed — tap Refresh"
                         },
@@ -3407,10 +3645,10 @@ class ECourtsViewModel(
         val fallbackPet = source.petitioner.takeIf { sourceHasRealPet } ?: splitFromTitle.first
         val fallbackResp = source.respondent.takeIf { sourceHasRealResp } ?: splitFromTitle.second
 
-        val fetchedPetGeneric = fetched.petitioners.firstOrNull()?.first.isNullOrBlank() ||
-            fetched.petitioners.firstOrNull()?.first.equals("Petitioner", ignoreCase = true)
-        val fetchedRespGeneric = fetched.respondents.firstOrNull()?.first.isNullOrBlank() ||
-            fetched.respondents.firstOrNull()?.first.equals("Respondent", ignoreCase = true)
+        val fetchedPetGeneric = fetched.petitioners.isEmpty() ||
+            fetched.petitioners.first().first.equals("Petitioner", ignoreCase = true)
+        val fetchedRespGeneric = fetched.respondents.isEmpty() ||
+            fetched.respondents.first().first.equals("Respondent", ignoreCase = true)
 
         val pets = if (fetchedPetGeneric && fallbackPet.isNotBlank()) {
             listOf(fallbackPet to source.advocate)
@@ -3531,13 +3769,15 @@ class ECourtsViewModel(
         if (pending.isSubmitting || st.isAiBusy) return
 
         val captcha = st.aiCaptchaInput.trim()
-        val mode = pending.mode
-        val q = if (mode == CaseSearchMode.CNR_NUMBER) {
-            ECourtsHtmlParser.normalizeIndianCnr(pending.query)
-        } else {
-            pending.query.trim()
-        }
+        val q = pending.query.trim()
         val y = pending.year.trim()
+        val mode = pending.mode
+        val resolvedCaseTypeCode = pending.caseTypeCode.ifBlank { st.selectedCaseTypeCode }
+        val resolvedCaseTypeLabel = pending.caseType.ifBlank { st.selectedCaseType }
+        val resolvedPoliceStationCode = pending.policeStationCode.ifBlank { st.selectedPoliceStationCode }
+        val resolvedPoliceStationLabel = pending.policeStation.ifBlank { st.selectedPoliceStation }
+        val resolvedActCode = pending.actCode.ifBlank { st.selectedActCode }
+        val resolvedActLabel = pending.actName.ifBlank { st.selectedActName }
 
         val validationError = when {
             mode != CaseSearchMode.CNR_NUMBER && st.selectedStateCode.isBlank() ->
@@ -3550,14 +3790,14 @@ class ECourtsViewModel(
                 "Please enter the live eCourts CAPTCHA characters shown above."
             else -> when (mode) {
                 CaseSearchMode.CASE_NUMBER -> when {
-                    pending.caseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
+                    resolvedCaseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
                     q.isBlank() -> "Please enter the Case Number."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
                 CaseSearchMode.PARTY_NAME -> when {
                     q.isBlank() -> "Please enter Petitioner or Respondent name."
-                    y.length != 4 -> "Please enter a valid 4-digit Year."
+                    y.isNotBlank() && y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
                 CaseSearchMode.FILING_NUMBER -> when {
@@ -3566,7 +3806,7 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.FIR_NUMBER -> when {
-                    pending.policeStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
+                    resolvedPoliceStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
@@ -3576,11 +3816,11 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.ACT -> when {
-                    pending.actCode.isBlank() -> "Please pick an Act Type from the dropdown above."
+                    resolvedActCode.isBlank() -> "Please pick an Act Type from the dropdown above."
                     else -> null
                 }
                 CaseSearchMode.CASE_TYPE -> when {
-                    pending.caseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
+                    resolvedCaseTypeCode.isBlank() -> "Please pick a Case Type from the dropdown above."
                     y.length != 4 -> "Please enter a valid 4-digit Year."
                     else -> null
                 }
@@ -3589,12 +3829,11 @@ class ECourtsViewModel(
                     else -> null
                 }
                 CaseSearchMode.PRE_TRIAL_APPLICATION -> when {
-                    pending.policeStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
+                    resolvedPoliceStationCode.isBlank() -> "Please pick a Police Station from the dropdown above."
                     else -> null
                 }
                 CaseSearchMode.CNR_NUMBER -> when {
-                    !ECourtsHtmlParser.isValidIndianCnr(q) ->
-                        "Please enter a valid 16-character CNR Number (4 letters + 12 digits, e.g. HRPL010020272025)."
+                    q.length < 10 -> "Please enter a valid 16-character CNR Number."
                     else -> null
                 }
             }
@@ -3602,7 +3841,7 @@ class ECourtsViewModel(
 
         if (validationError != null) {
             _uiState.update {
-                it.copy(pendingAiLookup = pending.copy(query = q, errorMessage = validationError))
+                it.copy(pendingAiLookup = pending.copy(errorMessage = validationError))
             }
             return
         }
@@ -3614,7 +3853,16 @@ class ECourtsViewModel(
             _uiState.update {
                 it.copy(
                     isAiBusy = true,
-                    pendingAiLookup = pending.copy(query = q, isSubmitting = true, errorMessage = null)
+                    pendingAiLookup = pending.copy(
+                        caseType = resolvedCaseTypeLabel,
+                        caseTypeCode = resolvedCaseTypeCode,
+                        policeStation = resolvedPoliceStationLabel,
+                        policeStationCode = resolvedPoliceStationCode,
+                        actName = resolvedActLabel,
+                        actCode = resolvedActCode,
+                        isSubmitting = true,
+                        errorMessage = null
+                    )
                 )
             }
             try {
@@ -3626,14 +3874,14 @@ class ECourtsViewModel(
                     courtComplex = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplex,
                     query = q,
                     year = y,
-                    caseType = pending.caseType,
+                    caseType = resolvedCaseTypeLabel,
                     statusFilter = pending.statusFilter,
-                    policeStation = pending.policeStation,
+                    policeStation = resolvedPoliceStationLabel,
                     firType = pending.firType,
                     preTrialType = pending.preTrialType,
                     advocateSearchBy = pending.advocateSearchBy,
                     advocateDateIso = pending.advocateDateDisplay,
-                    actName = pending.actName,
+                    actName = resolvedActLabel,
                     underSection = pending.underSection,
                     caveatSearchType = pending.caveatSearchType,
                     caveatee = pending.caveateeText
@@ -3643,9 +3891,9 @@ class ECourtsViewModel(
                     stateCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedStateCode,
                     distCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedDistrictCode,
                     complexRawCode = if (mode == CaseSearchMode.CNR_NUMBER) "" else st.selectedComplexCode,
-                    caseTypeCode = pending.caseTypeCode,
-                    policeStationCode = pending.policeStationCode,
-                    actCode = pending.actCode,
+                    caseTypeCode = resolvedCaseTypeCode,
+                    policeStationCode = resolvedPoliceStationCode,
+                    actCode = resolvedActCode,
                     captchaCode = captcha,
                     useNativeCaseStatusForAi = true
                 ).onSuccess { outcome ->
@@ -3674,21 +3922,7 @@ class ECourtsViewModel(
                                 requestedOrderHint = pending.requestedOrderHint
                             )
                         }.onFailure { err ->
-                            val single = outcome.records.firstOrNull()
-                            if (single == null) {
-                                _uiState.update { current ->
-                                    current.copy(
-                                        isAiBusy = false,
-                                        chatMessages = current.chatMessages + AiChatMessage(
-                                            id = UUID.randomUUID().toString(),
-                                            isUser = false,
-                                            text = "Could not load full Case History from eCourts (${err.localizedMessage ?: "server busy"}). Please try again.",
-                                            isError = true
-                                        )
-                                    )
-                                }
-                                return@onFailure
-                            }
+                            val single = outcome.records.first()
                             val courtLabel = listOf(st.selectedComplex, st.selectedDistrict, st.selectedState)
                                 .filter { it.isNotBlank() }
                                 .joinToString(", ")
@@ -3792,11 +4026,9 @@ class ECourtsViewModel(
                                 )
                             )
                         }
-                        val freshCaptcha = liveClient.fetchCaptchaBitmap(
-                            tier = st.courtTier,
-                            preferredRoute = targetRoute,
-                            preferExistingDomCaptcha = (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT)
-                        ).getOrNull()
+                        delay(450L)
+                        liveClient.waitForAiSessionIdle(pending.courtTier, targetRoute)
+                        val freshCaptcha = liveClient.fetchCaptchaBitmap(pending.courtTier, preferredRoute = targetRoute).getOrNull()
                         _uiState.update { current ->
                             current.copy(
                                 captchaBitmap = freshCaptcha ?: current.captchaBitmap,
@@ -3804,7 +4036,7 @@ class ECourtsViewModel(
                                 pendingAiLookup = current.pendingAiLookup?.copy(
                                     syncState = if (freshCaptcha != null) AiSessionSyncState.READY else AiSessionSyncState.IDLE,
                                     syncStatusLabel = if (freshCaptcha != null) {
-                                        buildAiSyncedBadgeLabel(st.courtTier)
+                                        buildAiSyncedBadgeLabel(pending.courtTier)
                                     } else {
                                         "Tap Refresh to reload CAPTCHA"
                                     }
@@ -3838,20 +4070,12 @@ class ECourtsViewModel(
         appendLine("Case Summary: ${fullHistory.registrationNumber.ifBlank { fullHistory.cnrNumber }}")
         if (fullHistory.title.isNotBlank()) appendLine("• Parties: ${fullHistory.title}")
         if (fullHistory.cnrNumber.isNotBlank()) appendLine("• CNR Number: ${fullHistory.cnrNumber}")
-        if (fullHistory.caseType.isNotBlank() && fullHistory.caseType != "-") {
-            appendLine("• Case Type: ${fullHistory.caseType}")
-        }
-        val hasFilingNo = fullHistory.filingNumber.isNotBlank() && fullHistory.filingNumber != "-"
-        val hasFilingDate = fullHistory.filingDate.isNotBlank() && fullHistory.filingDate != "-"
-        if (hasFilingNo || hasFilingDate) {
+        if (fullHistory.caseType.isNotBlank()) appendLine("• Case Type: ${fullHistory.caseType}")
+        if (fullHistory.filingNumber.isNotBlank() || fullHistory.filingDate.isNotBlank()) {
             appendLine("• Filing: ${fullHistory.filingNumber.ifBlank { "-" }} (${fullHistory.filingDate.ifBlank { "-" }})")
         }
-        val hasRegNo = fullHistory.registrationNumber.isNotBlank() && fullHistory.registrationNumber != "-"
-        val hasRegDate = fullHistory.registrationDate.isNotBlank() && fullHistory.registrationDate != "-"
-        if (hasRegNo && hasRegDate) {
-            appendLine("• Registered: ${fullHistory.registrationNumber} (${fullHistory.registrationDate})")
-        } else if (hasRegDate) {
-            appendLine("• Registered: ${fullHistory.registrationDate}")
+        if (fullHistory.registrationDate.isNotBlank()) {
+            appendLine("• Registered: ${fullHistory.registrationNumber.ifBlank { "-" }} (${fullHistory.registrationDate})")
         }
         if (fullHistory.petitioners.isNotEmpty()) {
             val formatted = fullHistory.petitioners.joinToString("; ") { (name, adv) ->
@@ -3865,21 +4089,16 @@ class ECourtsViewModel(
             }
             appendLine("• Respondent & Advocate: $formatted")
         }
-        val court = fullHistory.courtEstablishment.trim().trim(',').trim()
-            .ifBlank { fullHistory.courtNumberAndJudge.trim().trim(',').trim() }
+        val court = fullHistory.courtEstablishment.ifBlank { fullHistory.courtNumberAndJudge }
         if (court.isNotBlank()) appendLine("• Court: $court")
-        val judgeClean = fullHistory.courtNumberAndJudge.trim().trim(',').trim()
-        if (judgeClean.isNotBlank() && judgeClean != court) {
-            appendLine("• Judge: $judgeClean")
+        if (fullHistory.courtNumberAndJudge.isNotBlank() && fullHistory.courtNumberAndJudge != court) {
+            appendLine("• Judge: ${fullHistory.courtNumberAndJudge}")
         }
         appendLine("• Stage / Status: ${fullHistory.caseStage.ifBlank { fullHistory.status.label }}")
-        if (fullHistory.firstHearingDate.isNotBlank() && fullHistory.firstHearingDate != "-") {
+        if (fullHistory.firstHearingDate.isNotBlank()) {
             appendLine("• First Hearing: ${fullHistory.firstHearingDate}")
         }
-        val nextHearingDisplay = fullHistory.nextHearingDate.takeIf { it.isNotBlank() && it != "-" }
-            ?: fullHistory.lastBusinessDate.takeIf { it.isNotBlank() && it != "-" }
-            ?: "Not listed"
-        appendLine("• Next Hearing Date: $nextHearingDisplay")
+        appendLine("• Next Hearing Date: ${fullHistory.nextHearingDate.ifBlank { fullHistory.lastBusinessDate.ifBlank { "Not listed" } }}")
         if (fullHistory.acts.isNotEmpty()) {
             appendLine("• Acts & Sections: ${fullHistory.acts.joinToString("; ") { "${it.actName} (${it.sections})" }}")
         }
@@ -3940,9 +4159,7 @@ class ECourtsViewModel(
                 .find(hint)?.groupValues?.getOrNull(1)?.toIntOrNull()
         }
         val targetOrder = if (requestedNum != null) {
-            orders.firstOrNull { it.orderNumber == requestedNum }
-                ?: orders.maxByOrNull { it.orderNumber }
-                ?: orders.last()
+            orders.firstOrNull { it.orderNumber == requestedNum } ?: orders.maxByOrNull { it.orderNumber }!!
         } else {
             orders.maxByOrNull { it.orderNumber } ?: orders.last()
         }
@@ -4193,6 +4410,9 @@ class ECourtsViewModel(
                     pendingAiAttachments = st.pendingAiAttachments + loadedList,
                     isLoadingAttachments = false
                 )
+            }
+            if (loadedList.isNotEmpty()) {
+                recordSmartActionUsed(SmartActionType.ATTACHMENT)
             }
             if (errors.isNotEmpty()) {
                 showMessage(errors.first())
@@ -5348,43 +5568,6 @@ class ECourtsViewModel(
                     _uiState.update { it.copy(chatSessions = merged) }
                 }
             }
-            repository.fetchVehicleChatSessionsFromCloud(currentUserId).onSuccess { cloudVehicleSessions ->
-                if (cloudVehicleSessions.isNotEmpty()) {
-                    val mergedMap = linkedMapOf<String, AiChatSession>()
-                    _uiState.value.vehicleChatSessions.forEach { mergedMap[it.id] = it }
-                    cloudVehicleSessions.forEach { cloud ->
-                        val existing = mergedMap[cloud.id]
-                        if (existing == null || cloud.updatedAtMillis > existing.updatedAtMillis) {
-                            mergedMap[cloud.id] = cloud
-                        }
-                    }
-                    val merged = mergedMap.values.sortedByDescending { it.updatedAtMillis }
-                    localUserDataStore?.saveVehicleChatSessions(currentUserId, merged)
-                    _uiState.update { it.copy(vehicleChatSessions = merged) }
-                }
-            }
-            repository.fetchGarageVehiclesFromCloud(currentUserId).onSuccess { cloudVehicles ->
-                if (cloudVehicles.isNotEmpty()) {
-                    val mergedMap = linkedMapOf<String, GarageVehicle>()
-                    _uiState.value.garageVehicles.forEach { mergedMap[it.id] = it }
-                    cloudVehicles.forEach { cloud ->
-                        val existing = mergedMap[cloud.id]
-                        if (existing == null || cloud.updatedAtMillis > existing.updatedAtMillis) {
-                            mergedMap[cloud.id] = cloud
-                        }
-                    }
-                    val merged = mergedMap.values.sortedByDescending { it.updatedAtMillis }
-                    localUserDataStore?.saveGarageVehicles(currentUserId, merged)
-                    _uiState.update { st ->
-                        st.copy(
-                            garageVehicles = merged,
-                            selectedGarageVehicleId = st.selectedGarageVehicleId
-                                ?.takeIf { selId -> merged.any { it.id == selId } }
-                                ?: merged.firstOrNull()?.id
-                        )
-                    }
-                }
-            }
         }
     }
 
@@ -5761,6 +5944,12 @@ class ECourtsViewModel(
             )
         }
 
+        triggerAppScriptsForEvent(
+            event = ScriptTriggerEvent.ON_AI_PROMPT,
+            vars = mapOf("query" to prompt.take(240)),
+            context = context ?: appContext
+        )
+
         viewModelScope.launch {
             try {
                 // Multimodal Document Analysis path when user attaches PDF / Image / Excel / Word files
@@ -5812,7 +6001,6 @@ class ECourtsViewModel(
                         RegexOption.IGNORE_CASE
                     ).containsMatchIn(prompt)
                     if (wantsDriveSave && context != null) {
-                        val safeDriveContext = context
                         val activeRecord = _uiState.value.activeCaseHistory
                             ?: lastActiveCaseKey?.let { findCachedHistory(it) }
                         val targetFolder = activeRecord?.let { resolveCleanCaseTitle(it) }
@@ -5838,7 +6026,7 @@ class ECourtsViewModel(
                             )
                         )
                         runWithDriveToken(
-                            context = safeDriveContext,
+                            context = context,
                             actionLabel = "Save uploaded files to Google Drive",
                             onError = { err, is403 ->
                                 handleDriveArchiveFailure(
@@ -5898,11 +6086,10 @@ class ECourtsViewModel(
                     )
 
                 if (wantsCnrLookup && cnrInPrompt != null) {
-                    val safeCnr = cnrInPrompt
                     val directCall = AiToolCall(
                         functionName = "lookupCaseAndOrderInChat",
                         searchMode = CaseSearchMode.CNR_NUMBER.name,
-                        cnrNumber = safeCnr,
+                        cnrNumber = cnrInPrompt,
                         query = prompt,
                         wantsOrder = true,
                         courtTier = if (prompt.contains("high court", ignoreCase = true)) {
@@ -5946,13 +6133,12 @@ class ECourtsViewModel(
                         prompt.contains("show", ignoreCase = true))
 
                 if (isBareOrLookupCaseNumber && compositeDirectMatch != null) {
-                    val safeComposite = compositeDirectMatch
                     val directCaseCall = AiToolCall(
                         functionName = "lookupCaseAndOrderInChat",
                         searchMode = CaseSearchMode.CASE_NUMBER.name,
-                        caseType = safeComposite.groupValues[1].uppercase(),
-                        caseNumber = safeComposite.groupValues[2],
-                        year = safeComposite.groupValues[3],
+                        caseType = compositeDirectMatch.groupValues[1].uppercase(),
+                        caseNumber = compositeDirectMatch.groupValues[2],
+                        year = compositeDirectMatch.groupValues[3],
                         query = prompt,
                         wantsOrder = true,
                         courtTier = if (prompt.contains("high court", ignoreCase = true)) {
@@ -6202,12 +6388,7 @@ class ECourtsViewModel(
                     isError = true
                 )
             } finally {
-                _uiState.update {
-                    it.copy(
-                        isAiBusy = false,
-                        activeAiEngineLabel = aiController.activeEngineLabel()
-                    )
-                }
+                _uiState.update { it.copy(isAiBusy = false) }
                 persistCurrentChatSession()
             }
         }
@@ -6221,8 +6402,7 @@ class ECourtsViewModel(
         isError: Boolean,
         orderCard: AiOrderExplanationCard? = null,
         searchResultsCard: AiCaseSearchResultsCard? = null,
-        driveCard: AiDriveUploadCard? = null,
-        vehicleCard: AiVehicleCardData? = null
+        driveCard: AiDriveUploadCard? = null
     ) {
         _uiState.update { st ->
             st.copy(
@@ -6235,8 +6415,7 @@ class ECourtsViewModel(
                             isError = isError,
                             orderCard = orderCard ?: msg.orderCard,
                             searchResultsCard = searchResultsCard ?: msg.searchResultsCard,
-                            driveCard = driveCard ?: msg.driveCard,
-                            vehicleCard = vehicleCard ?: msg.vehicleCard
+                            driveCard = driveCard ?: msg.driveCard
                         )
                     } else msg
                 }
@@ -6316,7 +6495,11 @@ class ECourtsViewModel(
 
         val activePromptHooksBrief = if (st.appConfig.appScriptsEngineEnabled) {
             st.appScripts
-                .filter { it.enabled && it.trigger == ScriptTriggerEvent.ON_BEFORE_AI_PROMPT }
+                .filter {
+                    it.enabled &&
+                        (it.trigger == ScriptTriggerEvent.ON_BEFORE_AI_PROMPT || it.trigger == ScriptTriggerEvent.ON_AI_PROMPT) &&
+                        ExtensionPermission.AI_REQUEST in it.grantedPermissions
+                }
                 .flatMap { s ->
                     s.actions.filter { it.type == ScriptActionType.APPEND_PROMPT_INSTRUCTION }
                         .map { "- [${s.name}]: ${it.param1}" }
@@ -6332,17 +6515,8 @@ class ECourtsViewModel(
             "- [$stateTag] ${s.name} (Trigger=${s.trigger.name}, Runs=${s.runCount}): ${s.description.take(90)}"
         }.ifBlank { "No app scripts installed." }
 
-        val garageVehiclesBrief = st.garageVehicles.take(20).joinToString("\n") { v ->
-            val insStatus = evaluateComplianceDate(v.insuranceExpiryDate).summary
-            val puccStatus = evaluateComplianceDate(v.puccValidUpto).summary
-            val rto = v.rtoOfficeName?.takeIf { it.isNotBlank() }
-                ?: VehicleReferenceCatalog.decodeIndianPlate(v.registrationNumber).rtoOfficeName
-            "- [${v.id}] ${formatIndianPlate(v.registrationNumber)} (${v.registrationNumber}) | ${v.brandModel.ifBlank { v.vehicleType.label }} | RTO=$rto | Insurance=$insStatus | PUCC=$puccStatus | Challan=${v.challanStatus.label}"
-        }.ifBlank { "No vehicles saved in My Garage yet." }
-
         return """
             Current Date: $todayIso
-            Active Workspace: ${st.activeWorkspaceMode.label} (City: ${st.vehicleCity})
             Active Court Tier: ${st.courtTier.name}
             Active Tab: ${st.activeTab.name}
             Full Gemini Brain Mode: ${st.appConfig.fullGeminiBrainMode}
@@ -6361,8 +6535,6 @@ class ECourtsViewModel(
             Saved Cases Count: ${cases.size} (Today's Hearings: ${todaysCases.size})
             Saved Cases:
             $caseListBrief
-            [MY GARAGE VEHICLES] (${st.garageVehicles.size} saved, City=${st.vehicleCity}):
-            $garageVehiclesBrief
             Custom Calendar Reminders (${reminders.size} total, $pendingRemindersCount pending):
             $remindersBrief
             Previous AI Chat History Sessions (${st.chatSessions.size} saved):
@@ -6385,8 +6557,7 @@ class ECourtsViewModel(
         val cnrRegex = Regex("\\b[A-Za-z]{4}[0-9A-Za-z]{12}\\b")
         val cnrCandidate = listOfNotNull(call.cnrNumber, call.caseNumber, call.caseIdOrNumber, call.query, userPrompt)
             .firstNotNullOfOrNull { cnrRegex.find(it)?.value }
-            ?.let { ECourtsHtmlParser.normalizeIndianCnr(it) }
-            ?.takeIf { ECourtsHtmlParser.isValidIndianCnr(it) }
+            ?.uppercase()
 
         // Deterministic extraction of composite patterns like "MACP/1611/2025", "CS/42/2024", "CRM-M-123-2025", or "MACP 1611 2025"
         val nonCaseTypeWords = setOf(
@@ -6445,10 +6616,8 @@ class ECourtsViewModel(
         // Extract primary query & 4-digit year deterministically from both AI tool args AND raw userPrompt
         val rawPrimary = when (resolvedMode) {
             CaseSearchMode.CNR_NUMBER -> cnrCandidate
-                ?: ECourtsHtmlParser.normalizeIndianCnr(
-                    listOfNotNull(call.cnrNumber, call.query, call.caseNumber, userPrompt)
-                        .firstOrNull { it.isNotBlank() }.orEmpty()
-                )
+                ?: listOfNotNull(call.cnrNumber, call.query, call.caseNumber, userPrompt).firstOrNull { it.isNotBlank() }.orEmpty()
+                    .replace(Regex("[^A-Za-z0-9]"), "").uppercase().take(16)
             CaseSearchMode.PARTY_NAME -> listOfNotNull(call.query, call.petitioner, call.respondent, call.title)
                 .firstOrNull { it.isNotBlank() }.orEmpty().trim()
             CaseSearchMode.ADVOCATE -> listOfNotNull(call.advocate, call.query)
@@ -7316,13 +7485,6 @@ class ECourtsViewModel(
 
             "navigateToTab" -> {
                 val tab = AppTab.entries.firstOrNull { it.name.equals(call.tab, ignoreCase = true) } ?: AppTab.AI
-                if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, tab)) {
-                    return ExecutedAction(
-                        toolName = call.functionName,
-                        label = "${tab.label} Disabled",
-                        detail = "Hidden in Settings"
-                    ) to "The ${tab.label} tab is currently hidden and blocked in Settings. Re-enable it in Settings → ${tab.label} if you want me to open it."
-                }
                 selectTab(tab)
                 ExecutedAction(
                     toolName = call.functionName,
@@ -7333,17 +7495,9 @@ class ECourtsViewModel(
             }
 
             "openMyCasesView" -> {
-                if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.MY_CASES)) {
-                    return ExecutedAction(
-                        toolName = call.functionName,
-                        label = "My Cases Disabled",
-                        detail = "Hidden in Settings"
-                    ) to "My Cases is currently hidden and blocked in Settings. Re-enable it in Settings → My Cases first."
-                }
                 val sub = MyCasesSubView.entries.firstOrNull {
                     it.name.equals(call.myCasesSubView, ignoreCase = true)
                 } ?: MyCasesSubView.CALENDAR
-                val effectiveSub = if (_uiState.value.appConfig.showMyCasesCalendarView) sub else MyCasesSubView.MY_CASES
                 val group = MyCasesGroupBy.entries.firstOrNull {
                     it.name.equals(call.groupBy, ignoreCase = true)
                 }
@@ -7354,14 +7508,14 @@ class ECourtsViewModel(
                     st.copy(
                         activeTab = AppTab.MY_CASES,
                         activeCaseHistory = null,
-                        myCasesSubView = effectiveSub,
+                        myCasesSubView = sub,
                         myCasesGroupBy = group ?: st.myCasesGroupBy,
                         selectedCalendarDate = parsedDate ?: st.selectedCalendarDate,
                         displayedMonth = parsedDate?.let { YearMonth.from(it) } ?: st.displayedMonth
                     )
                 }
                 val detailText = buildString {
-                    append(if (effectiveSub == MyCasesSubView.CALENDAR) "Calendar View" else "My Cases List")
+                    append(if (sub == MyCasesSubView.CALENDAR) "Calendar View" else "My Cases List")
                     if (group != null) append(" • ${group.name.replace('_', ' ')}")
                     if (parsedDate != null) append(" • $parsedDate")
                 }
@@ -7374,26 +7528,10 @@ class ECourtsViewModel(
             }
 
             "searchCaseStatus" -> {
-                val cfg = _uiState.value.appConfig
-                if (!AppCustomizationEngine.isTabEnabled(cfg, AppTab.CASE_STATUS)) {
-                    return ExecutedAction(
-                        toolName = call.functionName,
-                        label = "Case Status Disabled",
-                        detail = "Hidden in Settings"
-                    ) to "Case Status is currently hidden and blocked in Settings. Re-enable it in Settings → Case Status first."
-                }
                 val targetTier = call.courtTier?.let { parseCourtTier(it) } ?: _uiState.value.courtTier
-                val requestedMode = CaseSearchMode.entries.firstOrNull {
+                val mode = CaseSearchMode.entries.firstOrNull {
                     it.name.equals(call.searchMode, ignoreCase = true)
                 } ?: CaseSearchMode.PARTY_NAME
-                if (!AppCustomizationEngine.isSearchModeEnabled(cfg, requestedMode)) {
-                    return ExecutedAction(
-                        toolName = call.functionName,
-                        label = "${requestedMode.title} Hidden",
-                        detail = "Disabled in Settings"
-                    ) to "${requestedMode.title} is currently turned off in Settings → Case Status. Re-enable it or ask me to search with another enabled mode."
-                }
-                val mode = requestedMode
 
                 if (!call.state.isNullOrBlank() || !call.district.isNullOrBlank() || targetTier != _uiState.value.courtTier) {
                     startLiveBootstrap(
@@ -7425,13 +7563,6 @@ class ECourtsViewModel(
 
             "fetchCauseList" -> {
                 val st = _uiState.value
-                if (!AppCustomizationEngine.isTabEnabled(st.appConfig, AppTab.CAUSE_LIST)) {
-                    return ExecutedAction(
-                        toolName = call.functionName,
-                        label = "Cause List Disabled",
-                        detail = "Hidden in Settings"
-                    ) to "Cause List is currently hidden and blocked in Settings. Re-enable it in Settings → Cause List first."
-                }
                 val targetTier = call.courtTier?.let { parseCourtTier(it) } ?: st.courtTier
                 val type = CauseListType.entries.firstOrNull {
                     it.name.equals(call.listType, ignoreCase = true)
@@ -8061,9 +8192,18 @@ class ECourtsViewModel(
                     ExecutedAction(call.functionName, "Script Not Found", q) to
                         "No installed App Script matched '$q'."
                 } else {
-                    val outcome = executeSingleAppScript(match, emptyMap(), context ?: appContext, allowAiPromptDispatch = false)
+                    val runId = "ai_${match.id}_${UUID.randomUUID().toString().take(8)}"
+                    val result = extensionWorkflowEngine.execute(
+                        runId = runId,
+                        script = match,
+                        triggerLabel = "AI Tool",
+                        extraVars = emptyMap(),
+                        allowAiPromptDispatch = false
+                    )
+                    recordWorkflowCompletion(match, result, publishDebugResult = false)
+                    val outcome = result.summary
                     ExecutedAction(call.functionName, "Ran Script: ${match.name}", outcome.take(70)) to
-                        "Executed App Script **\"${match.name}\"**: $outcome"
+                        "Executed App Script **\"${match.name}\"** (${result.durationMs}ms): $outcome"
                 }
             }
 
@@ -8099,251 +8239,6 @@ class ECourtsViewModel(
                     }
                 }
                 ExecutedAction(call.functionName, "App Scripts (${scripts.size})", "Extensions Studio") to report
-            }
-
-            "lookupVehicleInfo" -> {
-                val rawPlate = listOfNotNull(call.registrationNumber, call.query, userPrompt)
-                    .firstNotNullOfOrNull { text ->
-                        Regex("\\b(?:[A-Za-z]{2}[\\s-]?\\d{1,2}[\\s-]?[A-Za-z]{0,3}[\\s-]?\\d{1,4}|\\d{2}[\\s-]?[Bb][Hh][\\s-]?\\d{4}[\\s-]?[A-Za-z]{1,2})\\b")
-                            .find(text)?.value
-                    } ?: call.registrationNumber.orEmpty()
-                val cleanPlate = normalizeIndianPlate(rawPlate)
-                val portalKind = when (call.vehiclePortalType?.uppercase()?.trim()) {
-                    "FASTAG", "FASTAG_NHAI" -> VehiclePortalKind.FASTAG_NHAI
-                    else -> VehiclePortalKind.entries.firstOrNull {
-                        it.name.equals(call.vehiclePortalType, ignoreCase = true)
-                    }
-                } ?: when {
-                    userPrompt.contains("challan", true) -> VehiclePortalKind.ECHALLAN
-                    userPrompt.contains("pucc", true) || userPrompt.contains("pollution", true) -> VehiclePortalKind.PUCC
-                    userPrompt.contains("virtual court", true) -> VehiclePortalKind.VIRTUAL_COURT
-                    userPrompt.contains("dl", true) || userPrompt.contains("licence", true) || userPrompt.contains("license", true) -> VehiclePortalKind.SARATHI_DL
-                    userPrompt.contains("fastag", true) -> VehiclePortalKind.FASTAG_NHAI
-                    else -> VehiclePortalKind.VAHAN_RC
-                }
-
-                if (!isValidIndianPlate(cleanPlate)) {
-                    ExecutedAction(
-                        toolName = call.functionName,
-                        label = "Vehicle Plate Needed",
-                        detail = "Enter a valid Indian registration number"
-                    ) to "Please share a valid Indian registration number (for example `HR30AB1234`, `DL01CA9999`, or `24BH1234AA`) and I will decode its RTO and prepare one-tap official Vahan RC, e-Challan, PUCC, and Virtual Court checks right here."
-                } else {
-                    val decoded = VehicleReferenceCatalog.decodeIndianPlate(cleanPlate)
-                    val savedVehicle = _uiState.value.garageVehicles.firstOrNull {
-                        normalizeIndianPlate(it.registrationNumber) == cleanPlate
-                    }
-                    val insStatus = evaluateComplianceDate(savedVehicle?.insuranceExpiryDate)
-                    val puccStatus = evaluateComplianceDate(savedVehicle?.puccValidUpto)
-                    val card = AiVehicleCardData(
-                        registrationNumber = cleanPlate,
-                        formattedPlate = decoded.formattedPlate,
-                        stateName = decoded.stateName,
-                        rtoCode = decoded.rtoCode,
-                        rtoOfficeName = decoded.rtoOfficeName,
-                        brandModel = savedVehicle?.brandModel?.takeIf { it.isNotBlank() },
-                        vehicleType = savedVehicle?.vehicleType,
-                        inGarage = savedVehicle != null,
-                        insuranceSummary = if (savedVehicle != null) insStatus.summary else null,
-                        puccSummary = if (savedVehicle != null) puccStatus.summary else null,
-                        challanSummary = savedVehicle?.challanStatus?.label
-                    )
-                    updateAiMessage(
-                        id = pendingMessageId,
-                        text = "",
-                        actions = emptyList(),
-                        isStreaming = true,
-                        isError = false,
-                        vehicleCard = card
-                    )
-                    val report = buildString {
-                        appendLine("## eVehicle Info: `${decoded.formattedPlate}`")
-                        appendLine()
-                        appendLine("| Field | Verified Value |")
-                        appendLine("|---|---|")
-                        appendLine("| **Registration** | `${decoded.formattedPlate}` |")
-                        appendLine("| **RTO Code & Office** | **${decoded.rtoCode}** — ${decoded.rtoOfficeName} |")
-                        appendLine("| **State / Series** | ${decoded.stateName}${if (decoded.isBharatSeries) " (Bharat Series)" else ""} |")
-                        if (savedVehicle != null) {
-                            appendLine("| **My Garage Status** | Saved (${savedVehicle.brandModel.ifBlank { savedVehicle.vehicleType.label }}) |")
-                            appendLine("| **Insurance** | ${insStatus.summary} |")
-                            appendLine("| **PUCC** | ${puccStatus.summary} |")
-                            appendLine("| **Challan Status** | ${savedVehicle.challanStatus.label} |")
-                        } else {
-                            appendLine("| **My Garage Status** | Not saved yet (tap **Save to Garage** below) |")
-                        }
-                        appendLine()
-                        append("Tap **${portalKind.title}**, **e-Challan**, **PUCC**, or **Virtual Court** in the card below — `${cleanPlate}` will auto-copy to your clipboard for instant verification on the official `.gov.in` portal.")
-                    }
-                    ExecutedAction(
-                        toolName = call.functionName,
-                        label = "Decoded ${decoded.formattedPlate}",
-                        detail = "${decoded.rtoOfficeName} • ${portalKind.title}"
-                    ) to report
-                }
-            }
-
-            "manageGarageVehicle" -> {
-                val action = call.vehicleAction?.uppercase()?.trim() ?: "LIST"
-                val vehicles = _uiState.value.garageVehicles
-                when (action) {
-                    "ADD", "UPDATE" -> {
-                        val cleanPlate = normalizeIndianPlate(call.registrationNumber ?: call.query.orEmpty())
-                        if (!isValidIndianPlate(cleanPlate)) {
-                            ExecutedAction(call.functionName, "Plate Required", "Provide a valid plate number") to
-                                "Please specify a valid Indian registration number (e.g. `HR30AB1234`) to save or update in **My Garage**."
-                        } else {
-                            val existing = vehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == cleanPlate }
-                            val decoded = VehicleReferenceCatalog.decodeIndianPlate(cleanPlate)
-                            val parsedType = VehicleType.entries.firstOrNull {
-                                it.name.equals(call.vehicleType, ignoreCase = true)
-                            } ?: existing?.vehicleType ?: VehicleType.CAR
-                            val parsedChallan = ChallanStatus.entries.firstOrNull {
-                                it.name.equals(call.challanStatus, ignoreCase = true)
-                            } ?: existing?.challanStatus ?: ChallanStatus.UNCHECKED
-                            val normalizedInsExpiry = call.insuranceExpiryDate?.trim()?.takeIf { it.isNotBlank() }
-                                ?.let { parseFlexibleIsoDate(it) }
-                                ?: existing?.insuranceExpiryDate
-                            val normalizedPuccExpiry = call.puccValidUpto?.trim()?.takeIf { it.isNotBlank() }
-                                ?.let { parseFlexibleIsoDate(it) }
-                                ?: existing?.puccValidUpto
-                            val updatedVehicle = (existing ?: GarageVehicle(
-                                userId = currentUserId,
-                                registrationNumber = cleanPlate,
-                                rtoCode = decoded.rtoCode,
-                                rtoOfficeName = decoded.rtoOfficeName
-                            )).copy(
-                                registrationNumber = cleanPlate,
-                                vehicleType = parsedType,
-                                brandModel = call.brandModel?.trim()?.takeIf { it.isNotBlank() }
-                                    ?: existing?.brandModel?.takeIf { it.isNotBlank() }
-                                    ?: decoded.formattedPlate,
-                                rtoCode = decoded.rtoCode,
-                                rtoOfficeName = decoded.rtoOfficeName,
-                                insuranceExpiryDate = normalizedInsExpiry,
-                                puccValidUpto = normalizedPuccExpiry,
-                                challanStatus = parsedChallan,
-                                notes = call.notes?.trim()?.takeIf { it.isNotBlank() } ?: existing?.notes
-                            )
-                            saveGarageVehicle(updatedVehicle)
-                            val card = AiVehicleCardData(
-                                registrationNumber = cleanPlate,
-                                formattedPlate = decoded.formattedPlate,
-                                stateName = decoded.stateName,
-                                rtoCode = decoded.rtoCode,
-                                rtoOfficeName = decoded.rtoOfficeName,
-                                brandModel = updatedVehicle.brandModel.takeIf { it.isNotBlank() },
-                                vehicleType = updatedVehicle.vehicleType,
-                                inGarage = true,
-                                insuranceSummary = evaluateComplianceDate(updatedVehicle.insuranceExpiryDate).summary,
-                                puccSummary = evaluateComplianceDate(updatedVehicle.puccValidUpto).summary,
-                                challanSummary = updatedVehicle.challanStatus.label
-                            )
-                            updateAiMessage(
-                                id = pendingMessageId,
-                                text = "",
-                                actions = emptyList(),
-                                isStreaming = true,
-                                isError = false,
-                                vehicleCard = card
-                            )
-                            val verb = if (existing == null) "Saved" else "Updated"
-                            ExecutedAction(
-                                toolName = call.functionName,
-                                label = "$verb in My Garage",
-                                detail = "${decoded.formattedPlate} • Cloud synced"
-                            ) to "$verb **`${decoded.formattedPlate}`** (${updatedVehicle.brandModel.ifBlank { parsedType.label }}, ${decoded.rtoOfficeName}) in **My Garage** and synced to your Firebase vault."
-                        }
-                    }
-
-                    "DELETE" -> {
-                        val targetQuery = normalizeIndianPlate(call.registrationNumber ?: call.query.orEmpty())
-                        val match = vehicles.firstOrNull {
-                            normalizeIndianPlate(it.registrationNumber) == targetQuery ||
-                                (!call.query.isNullOrBlank() && it.brandModel.contains(call.query, true))
-                        }
-                        if (match == null) {
-                            ExecutedAction(call.functionName, "Vehicle Not Found", targetQuery) to
-                                "No saved vehicle in **My Garage** matched `${call.registrationNumber ?: call.query.orEmpty()}`."
-                        } else {
-                            deleteGarageVehicle(match.id)
-                            ExecutedAction(call.functionName, "Removed from Garage", formatIndianPlate(match.registrationNumber)) to
-                                "Removed **`${formatIndianPlate(match.registrationNumber)}`** from **My Garage**."
-                        }
-                    }
-
-                    else -> {
-                        val report = if (vehicles.isEmpty()) {
-                            "Your **My Garage** vault currently has no saved vehicles. Tell me a plate number (e.g., *\"Save HR30AB1234 Swift to My Garage\"*) or switch to **eVehicle → My Garage** to add your car or bike!"
-                        } else {
-                            buildString {
-                                val heading = if (action == "CHECK_ALERTS") "## My Garage Expiry & Compliance Alerts" else "## My Garage Vault (${vehicles.size} Vehicles)"
-                                appendLine(heading)
-                                appendLine()
-                                appendLine("| Plate | Vehicle | RTO | Insurance | PUCC | Challan |")
-                                appendLine("|---|---|---|---|---|---|")
-                                vehicles.forEach { v ->
-                                    val ins = evaluateComplianceDate(v.insuranceExpiryDate).summary
-                                    val pucc = evaluateComplianceDate(v.puccValidUpto).summary
-                                    appendLine("| `${formatIndianPlate(v.registrationNumber)}` | ${v.brandModel.ifBlank { v.vehicleType.label }} | ${v.rtoCode?.ifBlank { "-" } ?: "-"} | $ins | $pucc | ${v.challanStatus.label} |")
-                                }
-                            }
-                        }
-                        vehicles.firstOrNull()?.let { first ->
-                            val dec = VehicleReferenceCatalog.decodeIndianPlate(first.registrationNumber)
-                            updateAiMessage(
-                                id = pendingMessageId,
-                                text = "",
-                                actions = emptyList(),
-                                isStreaming = true,
-                                isError = false,
-                                vehicleCard = AiVehicleCardData(
-                                    registrationNumber = first.registrationNumber,
-                                    formattedPlate = dec.formattedPlate,
-                                    stateName = dec.stateName,
-                                    rtoCode = dec.rtoCode,
-                                    rtoOfficeName = dec.rtoOfficeName,
-                                    brandModel = first.brandModel.takeIf { it.isNotBlank() },
-                                    vehicleType = first.vehicleType,
-                                    inGarage = true,
-                                    insuranceSummary = evaluateComplianceDate(first.insuranceExpiryDate).summary,
-                                    puccSummary = evaluateComplianceDate(first.puccValidUpto).summary,
-                                    challanSummary = first.challanStatus.label
-                                )
-                            )
-                        }
-                        ExecutedAction(
-                            toolName = call.functionName,
-                            label = "My Garage (${vehicles.size})",
-                            detail = if (action == "CHECK_ALERTS") "Compliance & expiry scan" else "Synced Firebase vault"
-                        ) to report
-                    }
-                }
-            }
-
-            "openVehicleSection" -> {
-                val targetTab = VehicleTab.entries.firstOrNull {
-                    it.name.equals(call.vehicleTab, ignoreCase = true)
-                }
-                val targetTool = ActiveVehicleToolModal.entries.firstOrNull {
-                    it.name.equals(call.vehicleTool, ignoreCase = true)
-                }
-                switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO)
-                if (targetTab != null) {
-                    selectVehicleTab(targetTab)
-                }
-                if (targetTool != null) {
-                    openVehicleToolModal(targetTool)
-                }
-                val destLabel = targetTool?.name?.replace('_', ' ')?.lowercase()
-                    ?.replaceFirstChar { it.uppercase() }
-                    ?: targetTab?.label
-                    ?: "eVehicle Hub"
-                ExecutedAction(
-                    toolName = call.functionName,
-                    label = "Opened $destLabel",
-                    detail = "eVehicle workspace"
-                ) to "Switched to **eVehicle → $destLabel**. Tap **eCourts** or **AI** anytime on the bottom bar to jump straight back."
             }
 
             else -> {
@@ -8440,7 +8335,6 @@ class ECourtsViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveCaseExtras(currentUserId, updated)
         }
-        refreshWidgetsFromCurrentState()
     }
 
     fun openLegalDraftingForCase(caseId: String) {
@@ -8453,10 +8347,6 @@ class ECourtsViewModel(
     }
 
     fun askAiFromTool(prompt: String, context: Context? = null) {
-        if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, AppTab.AI)) {
-            showMessage("AI Assistant is hidden in Settings. Re-enable it in Settings → AI Chat.")
-            return
-        }
         _uiState.update {
             it.copy(
                 activeDrawerDestination = null,
@@ -8696,13 +8586,6 @@ class ECourtsViewModel(
     fun searchClipboardCnr(cnr: String) {
         val cleanCnr = cnr.trim().uppercase()
         if (cleanCnr.length < 16) return
-        val cfg = _uiState.value.appConfig
-        if (!AppCustomizationEngine.isTabEnabled(cfg, AppTab.CASE_STATUS) ||
-            !AppCustomizationEngine.isSearchModeEnabled(cfg, CaseSearchMode.CNR_NUMBER)
-        ) {
-            showMessage("Case Status / CNR search is currently hidden in Settings.")
-            return
-        }
         _uiState.update {
             it.copy(
                 activeDrawerDestination = null,
@@ -8719,196 +8602,6 @@ class ECourtsViewModel(
         showMessage("Loaded CNR $cleanCnr — enter CAPTCHA to fetch live case status.")
     }
 
-    fun refreshWidgetsFromCurrentState() {
-        syncAutoHearingAlarmsAndWidget(
-            cases = currentCasesList(),
-            reminders = _uiState.value.reminders,
-            config = _uiState.value.autoHearingAlarmConfig
-        )
-    }
-
-    fun handleWidgetDeepLink(
-        request: WidgetDeepLinkRequest,
-        context: Context,
-        onOpenAiFullScreen: () -> Unit,
-        onTriggerVoiceInput: () -> Unit
-    ) {
-        fun ensureTabAvailable(tab: AppTab): Boolean {
-            if (!AppCustomizationEngine.isTabEnabled(_uiState.value.appConfig, tab)) {
-                showMessage("${tab.label} tab is hidden in Settings. Re-enable it in Settings → ${tab.label}.")
-                return false
-            }
-            return true
-        }
-        when (request.action) {
-            WidgetDeepLink.ACTION_OPEN_AI_CHAT -> {
-                if (!ensureTabAvailable(AppTab.AI)) return
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.AI,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-            }
-            WidgetDeepLink.ACTION_OPEN_AI_FULLSCREEN -> {
-                if (!ensureTabAvailable(AppTab.AI)) return
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.AI,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-                onOpenAiFullScreen()
-            }
-            WidgetDeepLink.ACTION_OPEN_AI_VOICE -> {
-                if (!ensureTabAvailable(AppTab.AI)) return
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.AI,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-                onTriggerVoiceInput()
-            }
-            WidgetDeepLink.ACTION_RUN_MORNING_BRIEF -> {
-                if (!ensureTabAvailable(AppTab.AI)) return
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.AI,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-                requestTodaysCourtBrief(context)
-            }
-            WidgetDeepLink.ACTION_OPEN_CNR_SEARCH -> {
-                if (!ensureTabAvailable(AppTab.CASE_STATUS)) return
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.CASE_STATUS,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-                if (AppCustomizationEngine.isSearchModeEnabled(_uiState.value.appConfig, CaseSearchMode.CNR_NUMBER)) {
-                    openCaseSearchMode(CaseSearchMode.CNR_NUMBER)
-                } else {
-                    showMessage("CNR Number search is hidden in Settings → Case Status.")
-                }
-            }
-            WidgetDeepLink.ACTION_OPEN_CAUSE_LIST -> {
-                if (!ensureTabAvailable(AppTab.CAUSE_LIST)) return
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.CAUSE_LIST,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-            }
-            WidgetDeepLink.ACTION_OPEN_CALENDAR -> {
-                if (!ensureTabAvailable(AppTab.MY_CASES)) return
-                val targetDate = request.dateIso?.let {
-                    runCatching { LocalDate.parse(it, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
-                }
-                val allowCalendar = _uiState.value.appConfig.showMyCasesCalendarView
-                _uiState.update { st ->
-                    st.copy(
-                        activeTab = AppTab.MY_CASES,
-                        myCasesSubView = if (allowCalendar) MyCasesSubView.CALENDAR else MyCasesSubView.MY_CASES,
-                        selectedCalendarDate = targetDate ?: st.selectedCalendarDate,
-                        displayedMonth = targetDate?.let { java.time.YearMonth.from(it) } ?: st.displayedMonth,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-            }
-            WidgetDeepLink.ACTION_OPEN_ADD_REMINDER -> {
-                if (!ensureTabAvailable(AppTab.MY_CASES)) return
-                val allowCalendar = _uiState.value.appConfig.showMyCasesCalendarView
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.MY_CASES,
-                        myCasesSubView = if (allowCalendar) MyCasesSubView.CALENDAR else MyCasesSubView.MY_CASES,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-                openAddReminderDialog(request.dateIso)
-            }
-            WidgetDeepLink.ACTION_OPEN_CASE -> {
-                if (!ensureTabAvailable(AppTab.MY_CASES)) return
-                val cases = currentCasesList()
-                val matched = cases.firstOrNull {
-                    (!request.caseId.isNullOrBlank() && it.id == request.caseId) ||
-                        (!request.cnrNumber.isNullOrBlank() && it.cnrNumber.equals(request.cnrNumber, ignoreCase = true))
-                }
-                _uiState.update {
-                    it.copy(
-                        activeTab = AppTab.MY_CASES,
-                        myCasesSubView = MyCasesSubView.MY_CASES,
-                        activeDrawerDestination = null,
-                        activeCaseHistory = null,
-                        activeLivePortal = null
-                    )
-                }
-                if (matched != null) {
-                    openCaseDetail(matched.id)
-                } else {
-                    showMessage("Opened My Cases docket.")
-                }
-            }
-            WidgetDeepLink.ACTION_SHARE_CASE_WHATSAPP -> {
-                val cases = currentCasesList()
-                val matched = cases.firstOrNull {
-                    (!request.caseId.isNullOrBlank() && it.id == request.caseId) ||
-                        (!request.cnrNumber.isNullOrBlank() && it.cnrNumber.equals(request.cnrNumber, ignoreCase = true))
-                }
-                if (matched != null) {
-                    shareCaseWhatsAppUpdate(context, matched)
-                } else {
-                    if (!ensureTabAvailable(AppTab.MY_CASES)) return
-                    _uiState.update { it.copy(activeTab = AppTab.MY_CASES, activeDrawerDestination = null) }
-                    showMessage("Select a saved case to share a client update.")
-                }
-            }
-            WidgetDeepLink.ACTION_OPEN_DRAWER_TOOL -> {
-                val dest = request.drawerTool?.let { raw ->
-                    DrawerDestination.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
-                }
-                if (dest != null) {
-                    openDrawerDestination(dest)
-                }
-            }
-            WidgetDeepLink.ACTION_RUN_SCRIPT -> {
-                val scriptId = request.scriptId.orEmpty()
-                if (scriptId.isNotBlank()) {
-                    _uiState.update {
-                        it.copy(
-                            activeDrawerDestination = null,
-                            activeCaseHistory = null,
-                            activeLivePortal = null
-                        )
-                    }
-                    runAppScriptById(scriptId, context)
-                } else {
-                    openDrawerDestination(DrawerDestination.APP_SCRIPTS)
-                }
-            }
-        }
-    }
-
     private fun syncAutoHearingAlarmsAndWidget(
         cases: List<SavedCase>,
         reminders: List<CalendarReminder>,
@@ -8917,57 +8610,21 @@ class ECourtsViewModel(
         val ctx = appContext ?: return 0
         val today = LocalDate.now()
         val todayIso = today.format(DateTimeFormatter.ISO_LOCAL_DATE)
-        val extrasById = _uiState.value.caseExtrasById
-
-        fun toCachedTarget(c: SavedCase): CachedHearingAlarmTarget {
-            val ext = extrasById[c.id]
-            return CachedHearingAlarmTarget(
-                caseId = c.id,
-                caseNumber = c.caseNumber,
-                title = c.title,
-                nextHearingDateIso = c.nextHearingDate?.trim().orEmpty(),
-                courtHall = c.courtHall?.takeIf { it.isNotBlank() } ?: c.courtComplex ?: c.district,
-                stage = c.stage.orEmpty(),
-                cnrNumber = c.cnrNumber.orEmpty(),
-                status = c.status,
-                hasUnreadChangeAlert = ext?.hasUnreadChangeAlert == true,
-                clientName = ext?.clientName.orEmpty(),
-                clientPhone = ext?.clientPhone.orEmpty()
-            )
-        }
 
         val upcomingTargets = cases.mapNotNull { c ->
             val dateIso = c.nextHearingDate?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val parsed = runCatching { LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
                 ?: return@mapNotNull null
             if (parsed.isBefore(today)) return@mapNotNull null
-            toCachedTarget(c)
+            CachedHearingAlarmTarget(
+                caseId = c.id,
+                caseNumber = c.caseNumber,
+                title = c.title,
+                nextHearingDateIso = dateIso,
+                courtHall = c.courtComplex ?: c.district,
+                stage = c.stage.orEmpty()
+            )
         }.sortedBy { it.nextHearingDateIso }
-
-        val allCasesSummary = cases
-            .map { toCachedTarget(it) }
-            .sortedWith(
-                compareBy<CachedHearingAlarmTarget>(
-                    { it.nextHearingDateIso.isBlank() },
-                    { if (it.nextHearingDateIso >= todayIso) 0 else 1 },
-                    { it.nextHearingDateIso }
-                )
-            )
-
-        val quickScripts = _uiState.value.appScripts
-            .filter { it.enabled }
-            .sortedWith(
-                compareByDescending<AppExtensionScript> { it.trigger == ScriptTriggerEvent.MANUAL_QUICK_BUTTON }
-                    .thenByDescending { it.runCount }
-            )
-            .take(8)
-            .map { script ->
-                WidgetQuickScriptItem(
-                    id = script.id,
-                    name = script.name,
-                    iconTag = script.iconTag
-                )
-            }
 
         val scheduledCount = ReminderAlarmScheduler.syncAutoHearingAlarms(ctx, upcomingTargets, config)
 
@@ -8991,14 +8648,12 @@ class ECourtsViewModel(
             nextReminderTimeLabel = nextReminder?.let {
                 if (it.dateIso == todayIso) it.formattedTime12h else "${it.dateIso} ${it.formattedTime12h}"
             }.orEmpty(),
-            upcomingHearings = upcomingTargets.take(40),
-            savedCasesSummary = allCasesSummary.take(100),
-            quickScripts = quickScripts
+            upcomingHearings = upcomingTargets.take(30)
         )
 
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveWidgetDocketSnapshot(snapshot)
-            WidgetUpdateHub.updateAllWidgets(ctx)
+            TodayDocketWidgetProvider.updateAllWidgets(ctx)
         }
         return scheduledCount
     }
@@ -9066,123 +8721,21 @@ class ECourtsViewModel(
     // --- Master App Customization & Developer/Debug Mode Controls ---
 
     fun updateAppCustomizationConfig(transform: (AppCustomizationConfig) -> AppCustomizationConfig) {
-        val updated = AppCustomizationEngine.sanitize(
-            transform(_uiState.value.appConfig).copy(configUpdatedAtMillis = System.currentTimeMillis())
-        )
-        applyUpdatedCustomizationConfig(updated)
-    }
-
-    private fun applyUpdatedCustomizationConfig(updated: AppCustomizationConfig) {
+        val updated = transform(_uiState.value.appConfig)
         localSettings?.saveAppCustomizationConfig(updated)
-        _uiState.update { st ->
-            val nextTab = if (AppCustomizationEngine.isTabEnabled(updated, st.activeTab)) {
-                st.activeTab
-            } else {
-                AppCustomizationEngine.firstVisibleTab(updated)
-            }
-            val nextSearchMode = st.activeSearchMode?.takeIf {
-                AppCustomizationEngine.isSearchModeEnabled(updated, it)
-            }
-            val nextSubView = if (updated.showMyCasesCalendarView) st.myCasesSubView else MyCasesSubView.MY_CASES
-            st.copy(
+        _uiState.update {
+            it.copy(
                 appConfig = updated,
-                activeTab = nextTab,
-                activeSearchMode = nextSearchMode,
-                myCasesSubView = nextSubView,
-                debugTelemetry = st.debugTelemetry.copy(lastEventLabel = "Settings Updated")
+                debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Config Updated")
             )
         }
-        scheduleCustomizationCloudSync(updated)
-    }
-
-    private fun scheduleCustomizationCloudSync(cfg: AppCustomizationConfig) {
-        cloudConfigSyncJob?.cancel()
-        cloudConfigSyncJob = viewModelScope.launch {
-            delay(550L)
-            val currentPrefs = preferencesState.value
-            val serialized = AppCustomizationEngine.serialize(cfg)
-            val toSave = currentPrefs.copy(
-                userId = currentUserId,
-                customizationJson = serialized
-            )
-            repository.savePreferences(currentUserId, toSave)
-                .onSuccess {
-                    _uiState.update { it.copy(settingsCloudSynced = true) }
-                }
-        }
-    }
-
-    fun toggleMainTabEnabled(tab: AppTab, enabled: Boolean) {
-        val current = _uiState.value.appConfig
-        if (!enabled && !AppCustomizationEngine.canHideTab(current, tab)) {
-            showMessage("Keep at least 1 main tab visible.")
-            return
-        }
-        val next = AppCustomizationEngine.setTabEnabled(current, tab, enabled)
-        applyUpdatedCustomizationConfig(next)
-        showMessage(
-            if (enabled) "${tab.label} tab enabled."
-            else "${tab.label} tab hidden from navigation and blocked from AI."
-        )
-    }
-
-    fun toggleCaseSearchModeEnabled(mode: CaseSearchMode, enabled: Boolean) {
-        val current = _uiState.value.appConfig
-        if (!enabled && !AppCustomizationEngine.canHideSearchMode(current, mode)) {
-            showMessage("Keep at least 1 Case Status search mode enabled.")
-            return
-        }
-        val next = AppCustomizationEngine.setSearchModeEnabled(current, mode, enabled)
-        applyUpdatedCustomizationConfig(next)
-    }
-
-    fun toggleDrawerItemVisibility(dest: DrawerDestination, visible: Boolean) {
-        if (dest == DrawerDestination.SETTINGS) {
-            showMessage("Settings stays pinned in the sidebar so you can never get locked out.")
-            return
-        }
-        val next = AppCustomizationEngine.setDrawerItemVisible(_uiState.value.appConfig, dest, visible)
-        applyUpdatedCustomizationConfig(next)
-    }
-
-    fun moveDrawerItemOrder(dest: DrawerDestination, delta: Int) {
-        val next = AppCustomizationEngine.moveDrawerItem(_uiState.value.appConfig, dest, delta)
-        applyUpdatedCustomizationConfig(next)
-    }
-
-    fun applyDrawerPreset(preset: DrawerPreset) {
-        val next = AppCustomizationEngine.applyDrawerPreset(_uiState.value.appConfig, preset)
-        applyUpdatedCustomizationConfig(next)
-        showMessage("Sidebar updated: ${preset.label}")
-    }
-
-    fun toggleMinimalMode(enabled: Boolean) {
-        val next = AppCustomizationEngine.setMinimalMode(_uiState.value.appConfig, enabled)
-        applyUpdatedCustomizationConfig(next)
-        showMessage(
-            if (enabled) "Minimal Mode ON — app decluttered."
-            else "Minimal Mode OFF — restored your previous setup."
-        )
-    }
-
-    fun resetSettingsSection(section: SettingsSection) {
-        val next = AppCustomizationEngine.resetSection(_uiState.value.appConfig, section)
-        applyUpdatedCustomizationConfig(next)
-        if (section == SettingsSection.THEME_AND_DISPLAY) {
-            updateReadingFontScale(1.0f)
-            if (_uiState.value.courtroomLowGlareMode) toggleCourtroomLowGlare(false)
-        } else if (section == SettingsSection.ALARMS_AND_WIDGETS) {
-            updateAutoHearingAlarmConfig(AutoHearingAlarmConfig())
-        }
-        showMessage("Reset ${section.title} to defaults.")
     }
 
     fun resetAppCustomizationToDefaults() {
-        val defaults = AppCustomizationConfig(configUpdatedAtMillis = System.currentTimeMillis())
-        applyUpdatedCustomizationConfig(defaults)
-        updateReadingFontScale(1.0f)
-        if (_uiState.value.courtroomLowGlareMode) toggleCourtroomLowGlare(false)
-        showMessage("Reset all settings & visibility toggles to defaults.")
+        val defaults = AppCustomizationConfig()
+        localSettings?.saveAppCustomizationConfig(defaults)
+        _uiState.update { it.copy(appConfig = defaults) }
+        showMessage("Reset all app customization & developer toggles to defaults.")
     }
 
     fun updateAiPersona(style: AiPersonaStyle) {
@@ -9374,493 +8927,206 @@ class ECourtsViewModel(
         showMessage("Cleared Gemini Brain Memory Bank.")
     }
 
-    // --- Chrome-Extension-Style App Scripts Engine (Custom JS, Dynamic UI Buttons, Screen Reader & Custom Triggers) ---
+    // --- Chrome-Extension-Style App Scripts Engine 2.0 CRUD, Permissions, Backup & Event Execution ---
 
-    private fun ensureScriptJsRuntime(context: Context?): AppScriptJsRuntime? {
-        val ctx = (context ?: appContext)?.applicationContext ?: return null
-        val existing = scriptJsRuntime
-        if (existing != null) return existing
-        return AppScriptJsRuntime(ctx).also { scriptJsRuntime = it }
+    fun saveAppScript(script: AppExtensionScript) {
+        val inferred = script.requiredPermissions()
+        val normalized = script.copy(
+            permissions = inferred,
+            grantedPermissions = if (script.grantedPermissions.isEmpty() && !script.isBuiltIn) {
+                inferred.filterNot { it.isSensitive }.toSet()
+            } else {
+                script.grantedPermissions.intersect(inferred)
+            }
+        )
+        val current = _uiState.value.appScripts.toMutableList()
+        val idx = current.indexOfFirst { it.id == normalized.id }
+        if (idx >= 0) current[idx] = normalized else current.add(0, normalized)
+        _uiState.update { it.copy(appScripts = current) }
+        syncStaticUiButtonsFromScripts(current)
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAppScripts(currentUserId, current)
+        }
+        showMessage("Saved extension \"${normalized.name}\".")
     }
 
-    private fun copyTextToClipboard(text: String, context: Context?) {
-        val ctx = context ?: appContext ?: return
-        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("eCourts Script Output", text))
+    fun validateScriptJsonInput(rawJson: String): ExtensionValidationResult {
+        val installedIds = _uiState.value.appScripts.map { it.id }.toSet()
+        return validateExtensionJson(rawJson, installedIds)
     }
 
-    fun currentScriptScreenTarget(): ScriptUiTarget {
-        val st = _uiState.value
-        if (st.activeCaseHistory != null) return ScriptUiTarget.CASE_HISTORY
-        return when (st.activeTab) {
-            AppTab.AI -> ScriptUiTarget.AI
-            AppTab.CASE_STATUS -> ScriptUiTarget.CASE_STATUS
-            AppTab.CAUSE_LIST -> ScriptUiTarget.CAUSE_LIST
-            AppTab.MY_CASES -> ScriptUiTarget.MY_CASES
+    fun importAppScriptJson(rawJson: String, grantedPermissionsOverride: Set<ExtensionPermission>? = null) {
+        val validation = validateScriptJsonInput(rawJson)
+        if (!validation.isValid || validation.parsedScript == null) {
+            showMessage("Invalid extension JSON: ${validation.errors.firstOrNull() ?: "check syntax"}")
+            return
         }
-    }
-
-    /**
-     * Builds a sanitized, structured snapshot of everything currently visible on the active screen.
-     * Security boundary: never includes CAPTCHA images/inputs, API keys, or auth credentials.
-     */
-    fun buildCurrentScreenSnapshot(): ScreenSnapshot {
-        val st = _uiState.value
-        val activeTarget = currentScriptScreenTarget()
-        val savedCases = currentCasesList()
-        val elements = mutableListOf<ScreenElement>()
-        val visibleLines = mutableListOf<String>()
-
-        fun addEl(id: String, role: String, label: String, value: String, section: String, selector: String) {
-            val clean = value.trim()
-            if (clean.isBlank()) return
-            elements.add(ScreenElement(id = id, role = role, label = label, value = clean, section = section, selector = selector))
-            visibleLines.add("$label: $clean")
-        }
-
-        val screenLabel = when {
-            st.activeCaseHistory != null -> "Case History"
-            st.activeDrawerDestination != null -> st.activeDrawerDestination.title
-            else -> activeTarget.label
-        }
-
-        // Jurisdiction
-        addEl("court_tier", "badge", "Court Tier", st.courtTier.label, "Jurisdiction", "courtTier")
-        addEl("jurisdiction_state", "field", "State", st.selectedState, "Jurisdiction", "jurisdiction.state")
-        addEl("jurisdiction_district", "field", "District", st.selectedDistrict, "Jurisdiction", "jurisdiction.district")
-        addEl("jurisdiction_complex", "field", "Court Complex", st.selectedComplex, "Jurisdiction", "jurisdiction.complex")
-        addEl("jurisdiction_court", "field", "Court / Judge", st.selectedCourtHall, "Jurisdiction", "jurisdiction.courtHall")
-
-        val stateJson = JSONObject().apply {
-            put("activeScreen", activeTarget.name)
-            put("screenLabel", screenLabel)
-            put("courtTier", st.courtTier.label)
-            put("today", LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE))
-            put("jurisdiction", JSONObject().apply {
-                put("state", st.selectedState)
-                put("district", st.selectedDistrict)
-                put("complex", st.selectedComplex)
-                put("courtHall", st.selectedCourtHall)
-            })
-
-            // Active Case (either Case History screen or opened SavedCase detail)
-            val detailSaved = st.detailCaseId?.let { id -> savedCases.firstOrNull { it.id == id } }
-            val activeHistory = st.activeCaseHistory
-            if (activeHistory != null) {
-                val activeCaseObj = JSONObject().apply {
-                    put("cnr", activeHistory.cnrNumber)
-                    put("caseNumber", activeHistory.registrationNumber)
-                    put("filingNumber", activeHistory.filingNumber)
-                    put("title", activeHistory.title)
-                    put("petitioner", activeHistory.petitioners.firstOrNull()?.first.orEmpty())
-                    put("respondent", activeHistory.respondents.firstOrNull()?.first.orEmpty())
-                    put("stage", activeHistory.caseStage)
-                    put("status", activeHistory.status.name)
-                    put("nextHearingDate", activeHistory.nextHearingDate)
-                    put("nextHearingDateIso", activeHistory.nextHearingDateIso)
-                    put("judge", activeHistory.courtNumberAndJudge)
-                    put("courtEstablishment", activeHistory.courtEstablishment)
-                    put("ordersCount", activeHistory.interimOrders.size)
-                    put("latestOrderTitle", activeHistory.interimOrders.lastOrNull()?.orderTitle ?: activeHistory.lastOrderTitle)
-                    put("latestOrderText", activeHistory.interimOrders.lastOrNull()?.orderText.orEmpty().take(1200))
-                }
-                put("activeCase", activeCaseObj)
-                addEl("active_case_cnr", "case", "Active Case CNR", activeHistory.cnrNumber, "Active Case", "activeCase.cnr")
-                addEl("active_case_number", "case", "Case Number", activeHistory.registrationNumber, "Active Case", "activeCase.caseNumber")
-                addEl("active_case_title", "case", "Parties", activeHistory.title, "Active Case", "activeCase.title")
-                addEl("active_case_stage", "case", "Case Stage", activeHistory.caseStage, "Active Case", "activeCase.stage")
-                addEl("active_case_next_date", "case", "Next Hearing Date", activeHistory.nextHearingDate, "Active Case", "activeCase.nextHearingDate")
-                addEl("active_case_judge", "case", "Court & Judge", activeHistory.courtNumberAndJudge, "Active Case", "activeCase.judge")
-                if (activeHistory.interimOrders.isNotEmpty()) {
-                    addEl("active_case_latest_order", "order", "Latest Order", activeHistory.interimOrders.last().orderTitle, "Active Case", "activeCase.latestOrderTitle")
-                }
-            } else if (detailSaved != null) {
-                val activeCaseObj = JSONObject().apply {
-                    put("id", detailSaved.id)
-                    put("cnr", detailSaved.cnrNumber.orEmpty())
-                    put("caseNumber", detailSaved.caseNumber)
-                    put("title", detailSaved.title)
-                    put("petitioner", detailSaved.petitioner.orEmpty())
-                    put("respondent", detailSaved.respondent.orEmpty())
-                    put("advocate", detailSaved.advocate.orEmpty())
-                    put("stage", detailSaved.stage.orEmpty())
-                    put("status", detailSaved.status)
-                    put("nextHearingDate", detailSaved.nextHearingDate.orEmpty())
-                    put("judge", detailSaved.judgeName.orEmpty())
-                    put("notes", detailSaved.notes.orEmpty())
-                }
-                put("activeCase", activeCaseObj)
-                addEl("active_case_cnr", "case", "Active Case CNR", detailSaved.cnrNumber.orEmpty(), "Active Case", "activeCase.cnr")
-                addEl("active_case_number", "case", "Case Number", detailSaved.caseNumber, "Active Case", "activeCase.caseNumber")
-                addEl("active_case_title", "case", "Parties", detailSaved.title, "Active Case", "activeCase.title")
-                addEl("active_case_stage", "case", "Stage", detailSaved.stage.orEmpty(), "Active Case", "activeCase.stage")
-                addEl("active_case_next_date", "case", "Next Hearing Date", detailSaved.nextHearingDate.orEmpty(), "Active Case", "activeCase.nextHearingDate")
-                addEl("active_case_notes", "note", "Case Notes", detailSaved.notes.orEmpty(), "Active Case", "activeCase.notes")
-            }
-
-            // Case Status Search & Results
-            val searchArr = JSONArray()
-            st.caseStatusResults.take(40).forEachIndexed { idx, rec ->
-                searchArr.put(
-                    JSONObject().apply {
-                        put("caseNumber", rec.caseNumber)
-                        put("cnr", rec.cnrNumber)
-                        put("title", rec.title)
-                        put("petitioner", rec.petitioner)
-                        put("respondent", rec.respondent)
-                        put("advocate", rec.advocate)
-                        put("stage", rec.stage)
-                        put("status", rec.status.name)
-                        put("nextHearingDate", rec.nextHearingDate)
-                        put("judge", rec.judgeName)
-                    }
-                )
-                if (idx < 8 || activeTarget == ScriptUiTarget.CASE_STATUS) {
-                    addEl(
-                        id = "search_result_$idx",
-                        role = "result_row",
-                        label = "Search #${idx + 1} (${rec.caseNumber})",
-                        value = "${rec.title} | CNR: ${rec.cnrNumber} | Stage: ${rec.stage} | Next: ${rec.nextHearingDate}",
-                        section = "Case Search Results",
-                        selector = "search.results[$idx].caseNumber"
-                    )
-                }
-            }
-            put("search", JSONObject().apply {
-                put("mode", st.activeSearchMode?.name.orEmpty())
-                put("query", st.caseStatusQuery)
-                put("year", st.caseStatusYear)
-                put("caseType", st.selectedCaseType)
-                put("resultsCount", st.caseStatusResults.size)
-                put("results", searchArr)
-            })
-            if (st.caseStatusQuery.isNotBlank()) {
-                addEl("search_query", "input", "Search Query", st.caseStatusQuery, "Case Search", "search.query")
-            }
-
-            // Cause List Entries
-            val clArr = JSONArray()
-            st.causeListResults.take(60).forEachIndexed { idx, entry ->
-                clArr.put(
-                    JSONObject().apply {
-                        put("serialNo", entry.serialNo)
-                        put("caseNumber", entry.caseNumber)
-                        put("cnr", entry.cnrNumber)
-                        put("parties", entry.title)
-                        put("petitioner", entry.petitioner)
-                        put("respondent", entry.respondent)
-                        put("advocate", entry.advocate)
-                        put("stage", entry.stage)
-                        put("purpose", entry.stageGroup)
-                        put("nextDate", entry.nextDateUnderCaseNo)
-                        put("judge", entry.judgeName)
-                    }
-                )
-                if (idx < 10 || activeTarget == ScriptUiTarget.CAUSE_LIST) {
-                    addEl(
-                        id = "cause_list_$idx",
-                        role = "cause_list_row",
-                        label = "Item #${entry.serialNo} ${entry.caseNumber}",
-                        value = "${entry.title} | Stage: ${entry.stage} | Adv: ${entry.advocate} | CNR: ${entry.cnrNumber}",
-                        section = "Cause List",
-                        selector = "causeList.entries[$idx].caseNumber"
-                    )
-                }
-            }
-            put("causeList", JSONObject().apply {
-                put("date", st.causeListDateIso)
-                put("type", st.selectedCauseListType?.label.orEmpty())
-                put("count", st.causeListResults.size)
-                put("entries", clArr)
-            })
-
-            // Saved Cases
-            val savedArr = JSONArray()
-            savedCases.take(50).forEachIndexed { idx, c ->
-                savedArr.put(
-                    JSONObject().apply {
-                        put("id", c.id)
-                        put("caseNumber", c.caseNumber)
-                        put("cnr", c.cnrNumber.orEmpty())
-                        put("title", c.title)
-                        put("stage", c.stage.orEmpty())
-                        put("status", c.status)
-                        put("nextHearingDate", c.nextHearingDate.orEmpty())
-                        put("courtComplex", c.courtComplex.orEmpty())
-                        put("district", c.district)
-                    }
-                )
-                if (activeTarget == ScriptUiTarget.MY_CASES && idx < 12) {
-                    addEl(
-                        id = "saved_case_$idx",
-                        role = "saved_case",
-                        label = c.caseNumber,
-                        value = "${c.title} | CNR: ${c.cnrNumber.orEmpty()} | Next: ${c.nextHearingDate.orEmpty()} | Stage: ${c.stage.orEmpty()}",
-                        section = "My Cases",
-                        selector = "savedCases.items[$idx].caseNumber"
-                    )
-                }
-            }
-            put("savedCases", JSONObject().apply {
-                put("count", savedCases.size)
-                put("items", savedArr)
-            })
-
-            // Reminders
-            val remArr = JSONArray()
-            st.reminders.take(30).forEach { r ->
-                remArr.put(
-                    JSONObject().apply {
-                        put("id", r.id)
-                        put("title", r.title)
-                        put("dateIso", r.dateIso)
-                        put("time", r.timeText)
-                        put("completed", r.isCompleted)
-                    }
-                )
-            }
-            put("reminders", JSONObject().apply {
-                put("count", st.reminders.size)
-                put("pendingCount", st.reminders.count { !it.isCompleted })
-                put("items", remArr)
-            })
-
-            // AI Chat recent messages
-            val msgArr = JSONArray()
-            st.chatMessages.takeLast(8).forEach { m ->
-                msgArr.put(
-                    JSONObject().apply {
-                        put("role", if (m.isUser) "user" else "assistant")
-                        put("text", m.text.take(1200))
-                    }
-                )
-            }
-            val lastUser = st.chatMessages.lastOrNull { it.isUser }?.text.orEmpty()
-            val lastAi = st.chatMessages.lastOrNull { !it.isUser }?.text.orEmpty()
-            put("aiChat", JSONObject().apply {
-                put("messageCount", st.chatMessages.size)
-                put("lastUserMessage", lastUser.take(1000))
-                put("lastAiMessage", lastAi.take(1500))
-                put("recentMessages", msgArr)
-            })
-            if (activeTarget == ScriptUiTarget.AI && lastAi.isNotBlank()) {
-                addEl("ai_last_reply", "chat_message", "Last AI Reply", lastAi.take(400), "AI Chat", "aiChat.lastAiMessage")
-            }
-        }
-
-        val visibleText = visibleLines.joinToString("\n")
-        val fingerprint = listOf(
-            activeTarget.name,
-            st.selectedState,
-            st.selectedDistrict,
-            st.selectedComplex,
-            st.selectedCourtHall,
-            st.caseStatusResults.size.toString(),
-            st.causeListResults.size.toString(),
-            st.activeCaseHistory?.cnrNumber.orEmpty(),
-            st.detailCaseId.orEmpty(),
-            st.chatMessages.size.toString(),
-            savedCases.size.toString()
-        ).joinToString("|")
-
-        return ScreenSnapshot(
-            activeScreen = activeTarget,
-            screenLabel = screenLabel,
-            stateJson = stateJson,
-            elements = elements,
-            visibleText = visibleText,
-            fingerprint = fingerprint
+        val parsed = validation.parsedScript
+        val granted = grantedPermissionsOverride ?: parsed.grantedPermissions
+        val installed = parsed.copy(
+            id = UUID.randomUUID().toString(),
+            isBuiltIn = false,
+            grantedPermissions = granted
+        )
+        saveAppScript(installed)
+        extensionPermissionManager.recordAudit(
+            ExtensionAuditEntry(
+                scriptId = installed.id,
+                scriptName = installed.name,
+                category = "MIGRATION",
+                action = "IMPORT_JSON",
+                detail = "Imported schema v${validation.detectedSchemaVersion} -> v${installed.schemaVersion} with ${granted.size}/${installed.requiredPermissions().size} permissions granted.",
+                allowed = true
+            )
         )
     }
 
-    fun activeUiButtonsForScreen(screen: ScriptUiTarget): List<ScriptUiButtonConfig> {
-        val st = _uiState.value
-        if (!st.appConfig.appScriptsEngineEnabled) return emptyList()
-        val staticButtons = st.appScripts
-            .filter { it.enabled }
-            .flatMap { script ->
-                script.uiButtons.map { btn ->
-                    if (btn.scriptId.isBlank()) btn.copy(scriptId = script.id) else btn
-                }
-            }
-        val combined = LinkedHashMap<String, ScriptUiButtonConfig>()
-        staticButtons.forEach { combined[it.id] = it }
-        st.runtimeScriptUiButtons.forEach { combined[it.id] = it }
-        return combined.values.filter { btn ->
-            btn.targetScreen == ScriptUiTarget.ALL_SCREENS || btn.targetScreen == screen
+    fun toggleScriptPermission(scriptId: String, permission: ExtensionPermission, granted: Boolean) {
+        var targetName = ""
+        val updated = _uiState.value.appScripts.map { script ->
+            if (script.id == scriptId) {
+                targetName = script.name
+                val nextPerms = if (granted) script.grantedPermissions + permission else script.grantedPermissions - permission
+                script.copy(grantedPermissions = nextPerms)
+            } else script
         }
-    }
-
-    fun removeDynamicScriptButton(buttonId: String) {
-        _uiState.update { st ->
-            st.copy(runtimeScriptUiButtons = st.runtimeScriptUiButtons.filterNot { it.id == buttonId })
-        }
-        showMessage("Removed dynamic UI button.")
-    }
-
-    fun clearDynamicScriptButtons() {
-        _uiState.update { it.copy(runtimeScriptUiButtons = emptyList()) }
-        showMessage("Cleared all dynamically injected UI buttons.")
-    }
-
-    fun dismissScriptResultPopup() {
-        _uiState.update { it.copy(activeScriptResultPopup = null) }
-    }
-
-    fun runScriptUiButton(button: ScriptUiButtonConfig, context: Context? = null) {
-        val ctx = context ?: appContext
-        if (button.onClickCode.isNotBlank()) {
-            val owning = _uiState.value.appScripts.firstOrNull { it.id == button.scriptId }
-            val synthetic = AppExtensionScript(
-                id = owning?.id ?: button.id,
-                name = button.label,
-                description = "UI Button Action",
-                trigger = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
-                customCode = button.onClickCode,
-                scriptStorageJson = owning?.scriptStorageJson ?: "{}",
-                enabled = true
-            )
-            executeScriptAsync(
-                script = synthetic,
-                extraVars = mapOf("button_id" to button.id, "button_label" to button.label),
-                context = ctx,
-                allowAiPromptDispatch = true,
-                persistStatsToScriptId = owning?.id,
-                announceOutcome = false
-            )
-        } else {
-            val targetScript = _uiState.value.appScripts.firstOrNull { it.id == button.scriptId }
-            if (targetScript != null) {
-                executeScriptAsync(
-                    script = targetScript,
-                    extraVars = mapOf("button_id" to button.id, "button_label" to button.label),
-                    context = ctx,
-                    allowAiPromptDispatch = true,
-                    persistStatsToScriptId = targetScript.id,
-                    announceOutcome = false
-                )
-            } else {
-                showMessage("Button \"${button.label}\" is not linked to an installed script.")
-            }
-        }
-    }
-
-    fun testRunCustomJsCode(code: String, scriptName: String = "Live Test", context: Context? = null) {
-        val clean = code.trim()
-        if (clean.isBlank()) {
-            _uiState.update { it.copy(lastScriptConsoleOutput = "Enter JavaScript code to test.") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isRunningCustomScript = true, lastScriptConsoleOutput = "Running in sandbox…") }
-            val runtime = ensureScriptJsRuntime(context)
-            if (runtime == null) {
-                _uiState.update {
-                    it.copy(
-                        isRunningCustomScript = false,
-                        lastScriptConsoleOutput = "Error: Android context unavailable for JS sandbox."
-                    )
-                }
-                return@launch
-            }
-            val snap = buildCurrentScreenSnapshot()
-            val result = runtime.execute(
-                scriptId = "live_test",
-                scriptName = scriptName,
-                code = clean,
-                snapshot = snap,
-                storageJson = "{}",
-                triggerName = "MANUAL_TEST",
-                triggerVars = emptyMap()
-            )
-            val commandOutcomes = applyJsScriptCommands(
-                commands = result.commands,
-                scriptName = scriptName,
-                context = context,
-                allowAiPromptDispatch = true
-            )
-            val formattedConsole = buildString {
-                if (result.consoleLines.isNotEmpty()) {
-                    appendLine("— Console —")
-                    result.consoleLines.forEach { appendLine("> $it") }
-                }
-                if (commandOutcomes.isNotEmpty()) {
-                    appendLine("— Actions —")
-                    commandOutcomes.forEach { appendLine("✓ $it") }
-                }
-                if (result.returnValue.isNotBlank()) {
-                    appendLine("← Return: ${result.returnValue}")
-                }
-                if (!result.ok && !result.errorMessage.isNullOrBlank()) {
-                    appendLine("✗ ${result.errorMessage}")
-                }
-            }.trim().ifBlank { if (result.ok) "✓ Executed with no output." else "✗ Failed" }
-
-            _uiState.update {
-                it.copy(
-                    isRunningCustomScript = false,
-                    lastScriptConsoleOutput = formattedConsole
-                )
-            }
-        }
-    }
-
-    fun installStarterScriptTemplates() {
-        val current = _uiState.value.appScripts.toMutableList()
-        val existingIds = current.map { it.id }.toSet()
-        val toAdd = defaultBuiltInAppScripts().filter { it.id !in existingIds }
-        if (toAdd.isEmpty()) {
-            showMessage("All built-in JS & custom trigger templates are already installed.")
-            return
-        }
-        current.addAll(0, toAdd)
-        _uiState.update { it.copy(appScripts = current) }
+        _uiState.update { it.copy(appScripts = updated) }
         viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveAppScripts(currentUserId, current)
+            localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
-        showMessage("Installed ${toAdd.size} starter extension script(s).")
+        extensionPermissionManager.recordAudit(
+            ExtensionAuditEntry(
+                scriptId = scriptId,
+                scriptName = targetName.ifBlank { scriptId },
+                category = "PERMISSION",
+                action = if (granted) "GRANT_${permission.name}" else "REVOKE_${permission.name}",
+                detail = if (granted) "User granted ${permission.label}" else "User revoked ${permission.label}",
+                allowed = granted
+            )
+        )
     }
 
-    fun saveAppScript(script: AppExtensionScript) {
-        val normalizedButtons = script.uiButtons.map { btn ->
-            if (btn.scriptId.isBlank()) btn.copy(scriptId = script.id) else btn
+    fun grantAllScriptPermissions(scriptId: String) {
+        var targetName = ""
+        val updated = _uiState.value.appScripts.map { script ->
+            if (script.id == scriptId) {
+                targetName = script.name
+                script.copy(grantedPermissions = script.requiredPermissions())
+            } else script
         }
-        val finalScript = script.copy(uiButtons = normalizedButtons)
-        val current = _uiState.value.appScripts.toMutableList()
-        val idx = current.indexOfFirst { it.id == finalScript.id }
-        if (idx >= 0) current[idx] = finalScript else current.add(0, finalScript)
-        _uiState.update { it.copy(appScripts = current) }
+        _uiState.update { it.copy(appScripts = updated) }
         viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveAppScripts(currentUserId, current)
+            localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
-        refreshWidgetsFromCurrentState()
-        showMessage("Saved extension script \"${finalScript.name}\".")
+        extensionPermissionManager.recordAudit(
+            ExtensionAuditEntry(
+                scriptId = scriptId,
+                scriptName = targetName.ifBlank { scriptId },
+                category = "PERMISSION",
+                action = "GRANT_ALL",
+                detail = "User granted all requested permissions.",
+                allowed = true
+            )
+        )
+        showMessage("Granted all requested permissions for \"$targetName\".")
     }
 
-    fun importAppScriptJson(rawJson: String) {
-        parseAppExtensionScriptJson(rawJson)
-            .onSuccess { parsed ->
-                val newId = UUID.randomUUID().toString()
-                val reboundButtons = parsed.uiButtons.map { it.copy(scriptId = newId) }
-                saveAppScript(parsed.copy(id = newId, uiButtons = reboundButtons, isBuiltIn = false))
+    fun revokeAllScriptPermissions(scriptId: String) {
+        var targetName = ""
+        val updated = _uiState.value.appScripts.map { script ->
+            if (script.id == scriptId) {
+                targetName = script.name
+                script.copy(grantedPermissions = emptySet())
+            } else script
+        }
+        _uiState.update { it.copy(appScripts = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveAppScripts(currentUserId, updated)
+        }
+        extensionPermissionManager.recordAudit(
+            ExtensionAuditEntry(
+                scriptId = scriptId,
+                scriptName = targetName.ifBlank { scriptId },
+                category = "PERMISSION",
+                action = "REVOKE_ALL",
+                detail = "User revoked all permissions.",
+                allowed = false
+            )
+        )
+        showMessage("Revoked all permissions for \"$targetName\".")
+    }
+
+    fun exportAllScriptsBackupJson(): String = exportExtensionsBackupJson(_uiState.value.appScripts)
+
+    fun restoreScriptsFromBackupJson(rawJson: String) {
+        importExtensionsBackupJson(rawJson)
+            .onSuccess { restored ->
+                if (restored.isEmpty()) {
+                    showMessage("Backup contained 0 extensions.")
+                    return@onSuccess
+                }
+                val merged = _uiState.value.appScripts.associateBy { it.id }.toMutableMap()
+                restored.forEach { merged[it.id] = it }
+                val finalList = merged.values.toList()
+                _uiState.update { it.copy(appScripts = finalList) }
+                syncStaticUiButtonsFromScripts(finalList)
+                viewModelScope.launch(Dispatchers.IO) {
+                    localUserDataStore?.saveAppScripts(currentUserId, finalList)
+                }
+                showMessage("Restored ${restored.size} extension(s) from backup.")
             }
             .onFailure { err ->
-                showMessage("Invalid script JSON: ${err.localizedMessage ?: "check syntax"}")
+                showMessage("Backup restore failed: ${err.localizedMessage ?: "invalid backup JSON"}")
             }
     }
+
+    fun respondToPendingConfirmation(approved: Boolean, editedValue: String? = null) {
+        val currentReq = _uiState.value.pendingExtensionConfirmation
+        val finalVal = editedValue ?: currentReq?.editableValue.orEmpty()
+        pendingConfirmationDeferred?.complete(ConfirmationDecision(approved = approved, editedValue = finalVal))
+        _uiState.update { it.copy(pendingExtensionConfirmation = null) }
+    }
+
+    fun cancelActiveWorkflow(runId: String? = null) {
+        if (runId != null) {
+            extensionEventBus.cancelRun(runId)
+        } else {
+            extensionEventBus.cancelAllRuns()
+        }
+        pendingConfirmationDeferred?.complete(ConfirmationDecision(approved = false, editedValue = ""))
+        _uiState.update { it.copy(activeWorkflows = extensionEventBus.getActiveRuns(), pendingExtensionConfirmation = null) }
+        showMessage("Cancelled running extension workflow.")
+    }
+
+    fun clearDebugWorkflowResult() {
+        _uiState.update { it.copy(lastDebugWorkflowResult = null) }
+    }
+
+    fun clearExtensionAuditLogs() {
+        extensionPermissionManager.clearAuditLogs()
+        _uiState.update { it.copy(extensionAuditLogs = emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveExtensionAuditLogs(currentUserId, emptyList())
+        }
+    }
+
+    fun getRegisteredEventListeners(): List<RegisteredEventListenerInfo> =
+        extensionEventBus.listRegisteredListeners(_uiState.value.appScripts)
+
+    fun getRecentObservedEvents(): List<ExtensionEvent> =
+        extensionEventBus.getRecentEvents()
 
     fun deleteAppScript(scriptId: String) {
         val updated = _uiState.value.appScripts.filterNot { it.id == scriptId }
         _uiState.update { st ->
             st.copy(
                 appScripts = updated,
-                runtimeScriptUiButtons = st.runtimeScriptUiButtons.filterNot { it.scriptId == scriptId }
+                injectedUiButtons = st.injectedUiButtons.filterNot { it.scriptId == scriptId }
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
-        refreshWidgetsFromCurrentState()
         showMessage("Removed extension script.")
     }
 
@@ -9868,37 +9134,264 @@ class ECourtsViewModel(
         val updated = _uiState.value.appScripts.map {
             if (it.id == scriptId) it.copy(enabled = enabled) else it
         }
-        _uiState.update { st ->
-            st.copy(
-                appScripts = updated,
-                runtimeScriptUiButtons = if (!enabled) {
-                    st.runtimeScriptUiButtons.filterNot { it.scriptId == scriptId }
-                } else {
-                    st.runtimeScriptUiButtons
-                }
-            )
-        }
+        _uiState.update { it.copy(appScripts = updated) }
+        syncStaticUiButtonsFromScripts(updated)
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveAppScripts(currentUserId, updated)
         }
-        refreshWidgetsFromCurrentState()
     }
 
     fun clearScriptExecutionLogs() {
-        _uiState.update { it.copy(scriptExecutionLogs = emptyList(), lastScriptConsoleOutput = "") }
+        _uiState.update { it.copy(scriptExecutionLogs = emptyList()) }
     }
 
-    fun runAppScriptById(scriptId: String, context: Context? = null) {
+    fun runAppScriptById(scriptId: String, context: Context? = null, openDebugger: Boolean = false) {
         val script = _uiState.value.appScripts.firstOrNull { it.id == scriptId } ?: return
-        executeScriptAsync(
+        val manualEvent = ExtensionEvent(
+            type = ScriptTriggerEvent.MANUAL_QUICK_BUTTON,
+            payload = mapOf("invoked" to if (openDebugger) "debugger" else "manual")
+        )
+        extensionEventBus.launchManualRun(
             script = script,
-            extraVars = emptyMap(),
-            context = context ?: appContext,
-            allowAiPromptDispatch = true,
-            persistStatsToScriptId = script.id,
-            announceOutcome = true
+            event = manualEvent,
+            onStatusChanged = { active -> _uiState.update { it.copy(activeWorkflows = active) } }
+        ) { runId, targetScript, ev ->
+            val result = extensionWorkflowEngine.execute(
+                runId = runId,
+                script = targetScript,
+                triggerLabel = if (openDebugger) "Debug Test" else "Manual Run",
+                eventId = ev.id,
+                extraVars = ev.payload,
+                allowAiPromptDispatch = true,
+                onProgress = { progress ->
+                    extensionEventBus.updateRunStatus(progress)
+                    _uiState.update { it.copy(activeWorkflows = extensionEventBus.getActiveRuns()) }
+                }
+            )
+            recordWorkflowCompletion(targetScript, result, publishDebugResult = openDebugger)
+            showMessage("Script \"${targetScript.name}\": ${result.summary}")
+        }
+    }
+
+    /**
+     * Captures a live structured snapshot of everything currently visible in the app so custom scripts
+     * and the Live Screen Inspector can read & select specific data (CNRs, Case Numbers, Dates, Parties, etc.).
+     */
+    fun inspectLiveScreenNow(): ScreenViewSnapshot {
+        val snap = captureLiveScreenSnapshot()
+        _uiState.update { it.copy(lastScreenSnapshot = snap) }
+        return snap
+    }
+
+    fun triggerInjectedUiButton(buttonId: String, context: Context? = null) {
+        val btn = _uiState.value.injectedUiButtons.firstOrNull { it.id == buttonId } ?: return
+        val payload = btn.actionPayload.trim()
+        val snap = inspectLiveScreenNow()
+        val baseVars = buildScreenTemplateVars(snap)
+        val looksLikeCode = payload.contains("screen.") ||
+            payload.contains("ui.") ||
+            payload.contains("ai.") ||
+            payload.contains("nav.") ||
+            payload.contains("reminder.") ||
+            payload.contains("memory.") ||
+            payload.contains("ocr.") ||
+            payload.contains("clipboard.") ||
+            payload.contains("let ")
+        if (looksLikeCode) {
+            val parentScript = _uiState.value.appScripts.firstOrNull { it.id == btn.scriptId }
+            val adHoc = (parentScript ?: AppExtensionScript(
+                id = btn.scriptId,
+                name = btn.label,
+                description = "Custom UI Button",
+                grantedPermissions = com.example.data.inferPermissionsFromDslCode(payload)
+            )).copy(actions = emptyList(), customCode = payload)
+            val ev = ExtensionEvent(type = ScriptTriggerEvent.MANUAL_QUICK_BUTTON)
+            extensionEventBus.launchManualRun(
+                script = adHoc,
+                event = ev,
+                onStatusChanged = { active -> _uiState.update { it.copy(activeWorkflows = active) } }
+            ) { runId, targetScript, event ->
+                val result = extensionWorkflowEngine.execute(
+                    runId = runId,
+                    script = targetScript,
+                    triggerLabel = "UI Button",
+                    eventId = event.id,
+                    extraVars = baseVars,
+                    allowAiPromptDispatch = true
+                )
+                showMessage(result.summary)
+            }
+        } else if (payload.isNotBlank()) {
+            val resolved = ExtensionWorkflowEngine.resolveTemplate(payload, baseVars)
+            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
+            sendAiPrompt(resolved, context ?: appContext)
+        } else {
+            runAppScriptById(btn.scriptId, context)
+        }
+    }
+
+    fun removeInjectedUiButton(buttonId: String) {
+        _uiState.update { st ->
+            st.copy(injectedUiButtons = st.injectedUiButtons.filterNot { it.id == buttonId })
+        }
+    }
+
+    private fun syncStaticUiButtonsFromScripts(scripts: List<AppExtensionScript>) {
+        val currentDynamic = _uiState.value.injectedUiButtons
+        val enabledIds = scripts.filter { it.enabled }.map { it.id }.toSet()
+        val kept = currentDynamic.filter { it.scriptId in enabledIds }.toMutableList()
+        scripts.filter { it.enabled }.forEach { script ->
+            script.actions.filter { it.type == ScriptActionType.ADD_UI_BUTTON }.forEachIndexed { idx, step ->
+                val label = step.param1.trim().ifBlank { script.name }
+                val placement = DynamicUiButtonPlacement.entries.firstOrNull {
+                    it.name.equals(step.param2.trim(), ignoreCase = true)
+                } ?: DynamicUiButtonPlacement.FLOATING_DOCK
+                val stableId = "static_${script.id}_$idx"
+                if (kept.none { it.id == stableId }) {
+                    kept.add(
+                        InjectedUiButton(
+                            id = stableId,
+                            scriptId = script.id,
+                            label = label,
+                            actionPayload = step.param3.trim(),
+                            placement = placement,
+                            iconTag = script.iconTag
+                        )
+                    )
+                }
+            }
+        }
+        _uiState.update { it.copy(injectedUiButtons = kept) }
+    }
+
+    private fun captureLiveScreenSnapshot(): ScreenViewSnapshot {
+        val st = _uiState.value
+        val screenName = when {
+            st.activeLivePortal != null -> "Live eCourts Portal"
+            st.activeCaseHistory != null -> "Case History: ${st.activeCaseHistory.registrationNumber}"
+            st.activeDrawerDestination != null -> st.activeDrawerDestination.title
+            st.activeTab == AppTab.AI -> "AI Command Center"
+            st.activeTab == AppTab.CASE_STATUS -> "Case Status"
+            st.activeTab == AppTab.CAUSE_LIST -> "Cause List"
+            else -> "My Cases"
+        }
+        val courtHeader = listOf(st.courtTier.label, st.selectedState, st.selectedDistrict, st.selectedComplex, st.selectedCourtHall)
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+
+        val latestAiReply = st.chatMessages.lastOrNull { !it.isUser && !it.isError && it.id != "welcome" }?.text.orEmpty()
+        val causeListRows = st.causeListResults.take(40).joinToString("\n") {
+            "#${it.serialNo} | ${it.caseNumber} | ${it.title} | ${it.stageGroup} | Adv: ${it.advocate}"
+        }
+        val caseStatusSummary = st.caseStatusResults.take(25).joinToString("\n") {
+            "${it.caseNumber} (CNR: ${it.cnrNumber}) | ${it.title} | Next: ${it.nextHearingDate}"
+        }
+        val savedCasesSummary = currentCasesList().take(35).joinToString("\n") {
+            "${it.caseNumber} (CNR: ${it.cnrNumber.orEmpty()}) | ${it.title} | Next: ${it.nextHearingDate.orEmpty()} | ${it.courtComplex.orEmpty()}"
+        }
+        val activeHistoryText = st.activeCaseHistory?.let { h ->
+            "CNR: ${h.cnrNumber} | Case: ${h.registrationNumber} | ${h.title} | Next: ${h.nextHearingDate} | Stage: ${h.caseStage}"
+        }.orEmpty()
+
+        val visibleCombined = buildString {
+            appendLine("Screen: $screenName")
+            if (courtHeader.isNotBlank()) appendLine("Court: $courtHeader")
+            if (activeHistoryText.isNotBlank()) appendLine(activeHistoryText)
+            when (st.activeTab) {
+                AppTab.AI -> {
+                    if (latestAiReply.isNotBlank()) appendLine(latestAiReply.take(2400))
+                    if (savedCasesSummary.isNotBlank()) appendLine(savedCasesSummary.take(1200))
+                }
+                AppTab.CAUSE_LIST -> {
+                    if (causeListRows.isNotBlank()) appendLine(causeListRows)
+                }
+                AppTab.CASE_STATUS -> {
+                    if (caseStatusSummary.isNotBlank()) appendLine(caseStatusSummary)
+                }
+                AppTab.MY_CASES -> {
+                    if (savedCasesSummary.isNotBlank()) appendLine(savedCasesSummary)
+                }
+            }
+        }.trim()
+
+        val cnrRegex = Regex("\\b[A-Z]{4}[0-9A-Z]{2}[0-9]{10}\\b")
+        val caseNumRegex = Regex("\\b[A-Z]{1,6}(?:\\s?[A-Z]{1,4})?[/\\-]\\d{1,6}[/\\-]\\d{4}\\b")
+        val dateRegex = Regex("\\b(?:\\d{4}-\\d{2}-\\d{2}|\\d{2}-\\d{2}-\\d{4}|\\d{2}/\\d{2}/\\d{4})\\b")
+
+        val cnrs = cnrRegex.findAll(visibleCombined.uppercase()).map { it.value }.distinct().take(20).toList()
+        val caseNums = caseNumRegex.findAll(visibleCombined.uppercase()).map { it.value }.distinct().take(30).toList()
+        val dates = dateRegex.findAll(visibleCombined).map { it.value }.distinct().take(20).toList()
+        val parties = buildList {
+            st.activeCaseHistory?.let { if (it.title.isNotBlank()) add(it.title) }
+            st.causeListResults.take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
+            st.caseStatusResults.take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
+            currentCasesList().take(15).forEach { if (it.title.isNotBlank()) add(it.title) }
+        }.distinct().take(20)
+
+        return ScreenViewSnapshot(
+            activeScreenName = screenName,
+            activeTabName = st.activeTab.name,
+            courtHeader = courtHeader,
+            visibleText = visibleCombined,
+            cnrNumbers = cnrs,
+            caseNumbers = caseNums,
+            dates = dates,
+            parties = parties,
+            causeListSummary = causeListRows,
+            latestAiReply = latestAiReply.take(1800)
         )
     }
+
+    private fun selectFromScreenSnapshot(snapshot: ScreenViewSnapshot, rawSelector: String): String {
+        val sel = rawSelector.trim()
+        val upper = sel.uppercase()
+        return when {
+            upper == "CNR_NUMBERS" || upper == "CNR" -> snapshot.cnrNumbers.joinToString(", ").ifBlank { "None on screen" }
+            upper == "CASE_NUMBERS" || upper == "CASES" -> snapshot.caseNumbers.joinToString(", ").ifBlank { "None on screen" }
+            upper == "NEXT_DATES" || upper == "DATES" -> snapshot.dates.joinToString(", ").ifBlank { "None on screen" }
+            upper == "PARTIES" -> snapshot.parties.joinToString("; ").ifBlank { "None on screen" }
+            upper == "CAUSE_LIST_ROWS" || upper == "CAUSE_LIST" -> snapshot.causeListSummary.ifBlank { "No cause list loaded" }
+            upper == "LATEST_AI_REPLY" || upper == "AI_REPLY" -> snapshot.latestAiReply.ifBlank { "No AI reply yet" }
+            upper == "ALL_TEXT" || upper.isBlank() -> snapshot.visibleText.take(1600)
+            upper.startsWith("REGEX:") -> {
+                val pattern = sel.substringAfter(":").trim()
+                runCatching {
+                    Regex(pattern, RegexOption.IGNORE_CASE)
+                        .findAll(snapshot.visibleText)
+                        .map { it.value }
+                        .distinct()
+                        .take(20)
+                        .joinToString(", ")
+                }.getOrDefault("").ifBlank { "No regex match" }
+            }
+            upper.startsWith("CONTAINS:") -> {
+                val kw = sel.substringAfter(":").trim()
+                snapshot.visibleText.lines()
+                    .filter { it.contains(kw, ignoreCase = true) }
+                    .take(12)
+                    .joinToString("\n")
+                    .ifBlank { "No lines containing '$kw'" }
+            }
+            else -> {
+                // Smart keyword line selector
+                snapshot.visibleText.lines()
+                    .filter { it.contains(sel, ignoreCase = true) }
+                    .take(10)
+                    .joinToString("\n")
+                    .ifBlank { "No match for '$sel'" }
+            }
+        }
+    }
+
+    private fun buildScreenTemplateVars(snapshot: ScreenViewSnapshot): Map<String, String> = mapOf(
+        "screen_name" to snapshot.activeScreenName,
+        "screen_tab" to snapshot.activeTabName,
+        "screen_text" to snapshot.visibleText.take(1500),
+        "screen_cnrs" to snapshot.cnrNumbers.joinToString(", "),
+        "screen_cases" to snapshot.caseNumbers.joinToString(", "),
+        "screen_dates" to snapshot.dates.joinToString(", "),
+        "screen_selected" to snapshot.cnrNumbers.ifEmpty { snapshot.caseNumbers }.joinToString(", ")
+    )
 
     fun generateAndInstallAppScriptWithAi(userGoal: String, context: Context? = null) {
         val cleanGoal = userGoal.trim()
@@ -9912,13 +9405,7 @@ class ECourtsViewModel(
                 )
                 parseAppExtensionScriptJson(rawJson)
                     .onSuccess { parsed ->
-                        val newId = UUID.randomUUID().toString()
-                        val installed = parsed.copy(
-                            id = newId,
-                            uiButtons = parsed.uiButtons.map { it.copy(scriptId = newId) },
-                            isBuiltIn = false,
-                            enabled = true
-                        )
+                        val installed = parsed.copy(id = UUID.randomUUID().toString(), isBuiltIn = false, enabled = true)
                         saveAppScript(installed)
                         showMessage("Gemini created & installed script \"${installed.name}\"!")
                     }
@@ -9961,2763 +9448,91 @@ class ECourtsViewModel(
     ) {
         val st = _uiState.value
         if (!st.appConfig.appScriptsEngineEnabled) return
-        val snapshot = buildCurrentScreenSnapshot()
-        val now = System.currentTimeMillis()
-        val allowAi = event != ScriptTriggerEvent.ON_AFTER_AI_RESPONSE &&
-            event != ScriptTriggerEvent.ON_BEFORE_AI_PROMPT &&
-            event != ScriptTriggerEvent.ON_SCREEN_DATA_CHANGED &&
-            event != ScriptTriggerEvent.ON_INTERVAL_TIMER
+        if (event == ScriptTriggerEvent.ON_APP_LAUNCH) {
+            syncStaticUiButtonsFromScripts(st.appScripts)
+        }
+        val snapshot = captureLiveScreenSnapshot()
+        _uiState.update { it.copy(lastScreenSnapshot = snapshot) }
+        val mergedVars = buildScreenTemplateVars(snapshot) + vars
 
-        st.appScripts.forEach { script ->
-            val match = ScriptTriggerMatcher.shouldFire(script, event, snapshot, now)
-            if (match.matched) {
-                val enrichedVars = LinkedHashMap(vars)
-                if (match.matchedText.isNotBlank()) {
-                    enrichedVars["trigger_match"] = match.matchedText
-                }
-                executeScriptAsync(
-                    script = script,
-                    extraVars = enrichedVars,
-                    context = context ?: appContext,
-                    allowAiPromptDispatch = allowAi,
-                    persistStatsToScriptId = script.id,
-                    announceOutcome = false
-                )
+        val extraCandidates = buildSet {
+            if (event == ScriptTriggerEvent.ON_TAB_SWITCH ||
+                event == ScriptTriggerEvent.ON_TAB_CHANGED ||
+                event == ScriptTriggerEvent.ON_CAUSE_LIST_LOADED
+            ) {
+                add(ScriptTriggerEvent.ON_SCREEN_CHANGE)
+                add(ScriptTriggerEvent.ON_SCREEN_CHANGED)
+                add(ScriptTriggerEvent.ON_TEXT_MATCH_ON_SCREEN)
+            }
+            if (event == ScriptTriggerEvent.ON_SCREEN_CHANGED || event == ScriptTriggerEvent.ON_SCREEN_CHANGE) {
+                add(ScriptTriggerEvent.ON_TEXT_MATCH_ON_SCREEN)
             }
         }
-    }
 
-    private fun resolveScriptTemplate(
-        raw: String,
-        vars: Map<String, String>,
-        snapshot: ScreenSnapshot
-    ): String {
-        val st = _uiState.value
-        val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-        val merged = linkedMapOf(
-            "today" to todayIso,
-            "state" to st.selectedState.ifBlank { "India" },
-            "district" to st.selectedDistrict.ifBlank { "District Court" },
-            "court" to st.selectedCourtHall.ifBlank { st.selectedComplex.ifBlank { "Court" } },
-            "complex" to st.selectedComplex.ifBlank { "Court Complex" },
-            "saved_count" to currentCasesList().size.toString(),
-            "list_type" to (st.selectedCauseListType?.label ?: "CIVIL"),
-            "cause_list_count" to st.causeListResults.size.toString(),
-            "screen" to snapshot.activeScreen.name,
-            "screen_text" to snapshot.visibleText.take(1500),
-            "case_number" to (st.activeCaseHistory?.registrationNumber ?: ""),
-            "case_title" to (st.activeCaseHistory?.title ?: ""),
-            "hearing_date" to (st.activeCaseHistory?.nextHearingDateIso ?: ""),
-            "selected" to "",
-            "trigger_match" to ""
+        val extEvent = ExtensionEvent(
+            type = event,
+            payload = mergedVars,
+            dedupKey = "${event.name}:${vars.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value.take(40)}" }}"
         )
-        merged.putAll(vars)
-        var out = raw
-        merged.forEach { (k, v) ->
-            out = out.replace("{{$k}}", v, ignoreCase = true)
-        }
-        return out
-    }
 
-    private fun applyJsScriptCommands(
-        commands: List<JsScriptCommand>,
-        scriptName: String,
-        context: Context?,
-        allowAiPromptDispatch: Boolean
-    ): List<String> {
-        val notes = mutableListOf<String>()
-        commands.forEach { cmd ->
-            when (cmd) {
-                is JsScriptCommand.AddUiButton -> {
-                    _uiState.update { st ->
-                        val updated = st.runtimeScriptUiButtons.filterNot { it.id == cmd.button.id } + cmd.button
-                        st.copy(runtimeScriptUiButtons = updated.takeLast(12))
-                    }
-                    notes.add("Added button '${cmd.button.label}'")
-                }
-                is JsScriptCommand.RemoveUiButton -> {
-                    _uiState.update { st ->
-                        st.copy(runtimeScriptUiButtons = st.runtimeScriptUiButtons.filterNot { it.id == cmd.buttonId })
-                    }
-                    notes.add("Removed button '${cmd.buttonId}'")
-                }
-                is JsScriptCommand.Toast -> {
-                    showMessage(cmd.message)
-                    notes.add(cmd.message.take(48))
-                }
-                is JsScriptCommand.ShowResult -> {
-                    _uiState.update {
-                        it.copy(
-                            activeScriptResultPopup = ScriptResultPopup(
-                                title = cmd.title,
-                                content = cmd.content,
-                                scriptName = scriptName
-                            )
-                        )
-                    }
-                    notes.add("Opened '${cmd.title}'")
-                }
-                is JsScriptCommand.CopyToClipboard -> {
-                    copyTextToClipboard(cmd.text, context)
-                    notes.add("Copied ${cmd.text.length} chars")
-                }
-                is JsScriptCommand.NavigateTab -> {
-                    val tab = AppTab.entries.firstOrNull { it.name.equals(cmd.tabName, ignoreCase = true) }
-                    if (tab != null) {
-                        _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
-                        notes.add("Opened ${tab.name}")
-                    }
-                }
-                is JsScriptCommand.AskAi -> {
-                    if (allowAiPromptDispatch) {
-                        _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
-                        sendAiPrompt(cmd.prompt, context)
-                        notes.add("Sent AI prompt")
-                    }
-                }
-                is JsScriptCommand.CreateReminder -> {
-                    val today = LocalDate.now()
-                    val dateIso = when (cmd.dateIso.uppercase()) {
-                        "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        else -> parseFlexibleIsoDate(cmd.dateIso) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                    }
-                    val targetTime = normalizeReminderTime24h(cmd.time24h.ifBlank { "09:00" })
-                    saveReminder(
-                        title = cmd.title,
-                        dateIso = dateIso,
-                        timeText = targetTime,
-                        notes = "Created by JS Script: $scriptName"
-                    )
-                    notes.add("Reminder ($dateIso $targetTime)")
-                }
-                is JsScriptCommand.RememberFact -> {
-                    addOrUpdateAiMemory(
-                        title = cmd.title,
-                        content = cmd.content,
-                        category = AiMemoryCategory.WORKFLOW,
-                        source = "AUTO"
-                    )
-                    notes.add("Saved memory")
-                }
-                is JsScriptCommand.ToggleSetting -> {
-                    toggleAppSettingByKey(cmd.key, cmd.enabled)
-                    notes.add("${cmd.key}=${cmd.enabled}")
-                }
+        extensionEventBus.dispatch(
+            event = extEvent,
+            scripts = st.appScripts,
+            engineEnabled = st.appConfig.appScriptsEngineEnabled,
+            extraCandidateEvents = extraCandidates,
+            conditionEvaluator = { script, _ ->
+                extensionWorkflowEngine.evaluateCondition(script.conditionExpression, mergedVars, snapshot)
+            },
+            onStatusChanged = { active ->
+                _uiState.update { it.copy(activeWorkflows = active) }
             }
-        }
-        return notes
-    }
-
-    private fun executeScriptAsync(
-        script: AppExtensionScript,
-        extraVars: Map<String, String>,
-        context: Context?,
-        allowAiPromptDispatch: Boolean,
-        persistStatsToScriptId: String?,
-        announceOutcome: Boolean
-    ) {
-        viewModelScope.launch {
-            val outcome = executeSingleAppScriptSuspend(
+        ) { runId, script, dispatchedEvent ->
+            val allowAi = event != ScriptTriggerEvent.ON_AFTER_AI_RESPONSE &&
+                event != ScriptTriggerEvent.ON_AI_RESPONSE &&
+                event != ScriptTriggerEvent.ON_BEFORE_AI_PROMPT &&
+                event != ScriptTriggerEvent.ON_AI_PROMPT &&
+                script.trigger != ScriptTriggerEvent.ON_SCREEN_CHANGE &&
+                script.trigger != ScriptTriggerEvent.ON_SCREEN_CHANGED &&
+                event != ScriptTriggerEvent.ON_INPUT_CHANGED
+            val result = extensionWorkflowEngine.execute(
+                runId = runId,
                 script = script,
-                extraVars = extraVars,
-                context = context,
-                allowAiPromptDispatch = allowAiPromptDispatch,
-                persistStatsToScriptId = persistStatsToScriptId
+                triggerLabel = dispatchedEvent.type.badge,
+                eventId = dispatchedEvent.id,
+                extraVars = mergedVars,
+                allowAiPromptDispatch = allowAi,
+                onProgress = { progress ->
+                    extensionEventBus.updateRunStatus(progress)
+                    _uiState.update { it.copy(activeWorkflows = extensionEventBus.getActiveRuns()) }
+                }
             )
-            if (announceOutcome) {
-                showMessage("Script \"${script.name}\": $outcome")
-            }
+            recordWorkflowCompletion(script, result, publishDebugResult = false)
         }
     }
 
-    private fun executeSingleAppScript(
+    private fun recordWorkflowCompletion(
         script: AppExtensionScript,
-        extraVars: Map<String, String>,
-        context: Context?,
-        allowAiPromptDispatch: Boolean
-    ): String {
-        executeScriptAsync(
-            script = script,
-            extraVars = extraVars,
-            context = context,
-            allowAiPromptDispatch = allowAiPromptDispatch,
-            persistStatsToScriptId = script.id,
-            announceOutcome = false
-        )
-        return "Dispatched"
-    }
-
-    private suspend fun executeSingleAppScriptSuspend(
-        script: AppExtensionScript,
-        extraVars: Map<String, String>,
-        context: Context?,
-        allowAiPromptDispatch: Boolean,
-        persistStatsToScriptId: String?
-    ): String {
-        val snapshot = buildCurrentScreenSnapshot()
-        val workingVars = LinkedHashMap(extraVars)
-        val outcomes = mutableListOf<String>()
-        val consoleLines = mutableListOf<String>()
-        var allOk = true
-        var updatedStorageJson: String? = null
-
-        // 1. Run primary custom JavaScript code if present
-        if (script.customCode.isNotBlank()) {
-            val runtime = ensureScriptJsRuntime(context)
-            if (runtime == null) {
-                allOk = false
-                outcomes.add("JS sandbox unavailable")
-            } else {
-                val jsResult: JsScriptExecutionResult = runtime.execute(
-                    scriptId = script.id,
-                    scriptName = script.name,
-                    code = script.customCode,
-                    snapshot = snapshot,
-                    storageJson = script.scriptStorageJson,
-                    triggerName = script.trigger.name,
-                    triggerVars = workingVars
-                )
-                consoleLines.addAll(jsResult.consoleLines)
-                if (jsResult.updatedStorageJson != null) {
-                    updatedStorageJson = jsResult.updatedStorageJson
-                }
-                val cmdNotes = applyJsScriptCommands(
-                    commands = jsResult.commands,
-                    scriptName = script.name,
-                    context = context,
-                    allowAiPromptDispatch = allowAiPromptDispatch
-                )
-                outcomes.addAll(cmdNotes)
-                if (jsResult.returnValue.isNotBlank()) {
-                    workingVars["selected"] = jsResult.returnValue
-                    if (cmdNotes.isEmpty()) outcomes.add(jsResult.returnValue.take(64))
-                }
-                if (!jsResult.ok) {
-                    allOk = false
-                    outcomes.add("JS Err: ${jsResult.errorMessage ?: "failed"}")
-                    consoleLines.add("ERROR: ${jsResult.errorMessage}")
-                }
-            }
-        }
-
-        // 2. Run structured visual action pipeline steps
-        for (step in script.actions) {
-            val p1 = resolveScriptTemplate(step.param1, workingVars, snapshot).trim()
-            val p2 = resolveScriptTemplate(step.param2, workingVars, snapshot).trim()
-            val p3 = resolveScriptTemplate(step.param3, workingVars, snapshot).trim()
-            runCatching {
-                when (step.type) {
-                    ScriptActionType.RUN_CUSTOM_JS -> {
-                        val runtime = ensureScriptJsRuntime(context)
-                        if (runtime != null && step.param1.isNotBlank()) {
-                            val res = runtime.execute(
-                                scriptId = script.id,
-                                scriptName = script.name,
-                                code = step.param1,
-                                snapshot = snapshot,
-                                storageJson = updatedStorageJson ?: script.scriptStorageJson,
-                                triggerName = script.trigger.name,
-                                triggerVars = workingVars
-                            )
-                            consoleLines.addAll(res.consoleLines)
-                            if (res.updatedStorageJson != null) updatedStorageJson = res.updatedStorageJson
-                            outcomes.addAll(applyJsScriptCommands(res.commands, script.name, context, allowAiPromptDispatch))
-                            if (res.returnValue.isNotBlank()) {
-                                workingVars["selected"] = res.returnValue
-                                outcomes.add(res.returnValue.take(48))
-                            }
-                            if (!res.ok) {
-                                allOk = false
-                                outcomes.add("JS Err: ${res.errorMessage ?: "failed"}")
-                            }
-                        }
-                    }
-                    ScriptActionType.EXTRACT_SCREEN_INFO -> {
-                        val extracted = ScreenSelectorEngine.selectValues(snapshot, p1)
-                        val joined = extracted.joinToString("\n")
-                        workingVars["selected"] = joined
-                        consoleLines.add("select($p1) -> ${extracted.size} item(s)")
-                        if (joined.isBlank()) {
-                            outcomes.add("No match for '$p1'")
-                        } else {
-                            when (p2.uppercase()) {
-                                "COPY" -> {
-                                    copyTextToClipboard(joined, context)
-                                    showMessage("Copied ${extracted.size} selected item(s) from screen.")
-                                    outcomes.add("Copied ${extracted.size} item(s)")
-                                }
-                                "ASK_AI" -> {
-                                    if (allowAiPromptDispatch) {
-                                        val prefix = p3.ifBlank { "Analyze this extracted screen information:" }
-                                        _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
-                                        sendAiPrompt("$prefix\n\n$joined", context)
-                                        outcomes.add("Sent ${extracted.size} item(s) to AI")
-                                    }
-                                }
-                                else -> {
-                                    _uiState.update {
-                                        it.copy(
-                                            activeScriptResultPopup = ScriptResultPopup(
-                                                title = p3.ifBlank { "Selected From ${snapshot.screenLabel}" },
-                                                content = joined,
-                                                scriptName = script.name
-                                            )
-                                        )
-                                    }
-                                    outcomes.add("Extracted ${extracted.size} item(s)")
-                                }
-                            }
-                        }
-                    }
-                    ScriptActionType.ADD_UI_BUTTON -> {
-                        val target = ScriptUiTarget.entries.firstOrNull {
-                            it.name.equals(p2, ignoreCase = true)
-                        } ?: ScriptUiTarget.ALL_SCREENS
-                        val btn = ScriptUiButtonConfig(
-                            id = "dyn_${script.id}_${p1.hashCode()}",
-                            label = p1.ifBlank { script.name.take(22) },
-                            iconTag = script.iconTag,
-                            targetScreen = target,
-                            slot = ScriptUiButtonSlot.TOP_RIBBON,
-                            onClickCode = step.param3,
-                            scriptId = script.id,
-                            isRuntimeDynamic = true
-                        )
-                        _uiState.update { st ->
-                            val updated = st.runtimeScriptUiButtons.filterNot { it.id == btn.id } + btn
-                            st.copy(runtimeScriptUiButtons = updated.takeLast(12))
-                        }
-                        outcomes.add("Added UI button '${btn.label}'")
-                    }
-                    ScriptActionType.COPY_TO_CLIPBOARD -> {
-                        if (p1.isNotBlank()) {
-                            copyTextToClipboard(p1, context)
-                            showMessage("Copied to clipboard.")
-                            outcomes.add("Copied text")
-                        }
-                    }
-                    ScriptActionType.RUN_AI_PROMPT -> {
-                        if (allowAiPromptDispatch && p1.isNotBlank()) {
-                            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
-                            sendAiPrompt(p1, context)
-                            outcomes.add("Sent AI prompt")
-                        } else {
-                            outcomes.add("Prompt queued")
-                        }
-                    }
-                    ScriptActionType.APPEND_PROMPT_INSTRUCTION -> {
-                        outcomes.add("Prompt hook active")
-                    }
-                    ScriptActionType.CREATE_REMINDER -> {
-                        val today = LocalDate.now()
-                        val targetDateIso = when (p2.uppercase()) {
-                            "", "TODAY" -> today.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                            "TOMORROW" -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
-                            "HEARING_MINUS_1" -> {
-                                val hRaw = workingVars["hearing_date"].orEmpty().trim()
-                                val parsed = runCatching { LocalDate.parse(hRaw, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
-                                val minusOne = parsed?.minusDays(1)
-                                when {
-                                    minusOne != null && !minusOne.isBefore(today) -> minusOne.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                                    parsed != null && !parsed.isBefore(today) -> parsed.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                                    else -> today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
-                                }
-                            }
-                            else -> parseFlexibleIsoDate(p2) ?: today.format(DateTimeFormatter.ISO_LOCAL_DATE)
-                        }
-                        val targetTime = normalizeReminderTime24h(p3.ifBlank { "09:00" })
-                        if (p1.isNotBlank()) {
-                            saveReminder(
-                                title = p1,
-                                dateIso = targetDateIso,
-                                timeText = targetTime,
-                                notes = "Auto-created by App Script: ${script.name}"
-                            )
-                            outcomes.add("Reminder set ($targetDateIso $targetTime)")
-                        }
-                    }
-                    ScriptActionType.REMEMBER_FACT -> {
-                        if (p1.isNotBlank() || p2.isNotBlank()) {
-                            addOrUpdateAiMemory(
-                                title = p1.ifBlank { "Script Memory" },
-                                content = p2.ifBlank { p1 },
-                                category = AiMemoryCategory.WORKFLOW,
-                                source = "AUTO"
-                            )
-                            outcomes.add("Saved memory")
-                        }
-                    }
-                    ScriptActionType.NAVIGATE_TAB -> {
-                        val tab = AppTab.entries.firstOrNull { it.name.equals(p1, ignoreCase = true) }
-                        if (tab != null) {
-                            _uiState.update { it.copy(activeTab = tab, activeDrawerDestination = null) }
-                            outcomes.add("Opened ${tab.name}")
-                        }
-                    }
-                    ScriptActionType.SWITCH_COURT_TIER -> {
-                        val tier = parseCourtTier(p1)
-                        switchCourtTier(tier)
-                        outcomes.add("Switched to ${tier.label}")
-                    }
-                    ScriptActionType.TOGGLE_SETTING -> {
-                        val flag = p2.equals("true", ignoreCase = true) || p2.equals("on", ignoreCase = true)
-                        toggleAppSettingByKey(p1, flag)
-                        outcomes.add("Toggled $p1=$flag")
-                    }
-                    ScriptActionType.SHOW_ALERT_BANNER -> {
-                        if (p1.isNotBlank()) {
-                            showMessage(p1)
-                            outcomes.add(p1.take(48))
-                        }
-                    }
-                    ScriptActionType.SUMMARIZE_CAUSE_LIST -> {
-                        if (allowAiPromptDispatch) {
-                            _uiState.update { it.copy(activeTab = AppTab.AI, activeDrawerDestination = null) }
-                            val focus = p1.ifBlank { "Summarize the currently loaded cause list in a clean stage-wise table." }
-                            sendAiPrompt(focus, context)
-                            outcomes.add("Summarized cause list")
-                        }
-                    }
-                }
-            }.onFailure { err ->
-                allOk = false
-                outcomes.add("Err: ${err.localizedMessage ?: "failed"}")
-            }
-        }
-
-        val summary = outcomes.joinToString(" • ").ifBlank { "Completed" }
-        val consoleText = consoleLines.joinToString("\n")
+        result: WorkflowExecutionResult,
+        publishDebugResult: Boolean
+    ) {
         val now = System.currentTimeMillis()
-        val logEntry = ScriptExecutionLog(
-            scriptId = script.id,
-            scriptName = script.name,
-            triggerLabel = script.trigger.badge,
-            summary = summary,
-            consoleOutput = consoleText,
-            timestampMillis = now,
-            success = allOk
-        )
-        val updatedScripts = if (persistStatsToScriptId != null) {
-            _uiState.value.appScripts.map {
-                if (it.id == persistStatsToScriptId) {
-                    it.copy(
-                        runCount = it.runCount + 1,
-                        lastRunAtMillis = now,
-                        scriptStorageJson = updatedStorageJson ?: it.scriptStorageJson
-                    )
-                } else it
-            }
-        } else {
-            _uiState.value.appScripts
+        val updatedScripts = _uiState.value.appScripts.map {
+            if (it.id == script.id) it.copy(runCount = it.runCount + 1, lastRunAtMillis = now) else it
         }
-
         _uiState.update { st ->
             st.copy(
                 appScripts = updatedScripts,
-                scriptExecutionLogs = (listOf(logEntry) + st.scriptExecutionLogs).take(60),
-                lastScriptConsoleOutput = consoleText.ifBlank { st.lastScriptConsoleOutput },
+                scriptExecutionLogs = (listOf(result.logEntry) + st.scriptExecutionLogs).take(60),
+                lastDebugWorkflowResult = if (publishDebugResult) result else st.lastDebugWorkflowResult,
                 debugTelemetry = st.debugTelemetry.copy(
                     totalScriptRuns = st.debugTelemetry.totalScriptRuns + 1,
-                    lastEventLabel = "Script: ${script.name.take(22)}"
+                    lastEventLabel = "Ext: ${script.name.take(18)} (${result.durationMs}ms)"
                 )
-            )
-        }
-        if (persistStatsToScriptId != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                localUserDataStore?.saveAppScripts(currentUserId, updatedScripts)
-            }
-        }
-        return summary
-    }
-
-    // =========================================================================
-    // Vehicle Info Hub, My Garage Firebase Vault & One-Tap Workspace Switcher
-    // =========================================================================
-
-    fun switchWorkspaceMode(mode: AppWorkspaceMode) {
-        _uiState.update { st ->
-            st.copy(
-                activeWorkspaceMode = mode,
-                activeDrawerDestination = if (mode == AppWorkspaceMode.VEHICLE_INFO) null else st.activeDrawerDestination,
-                activeVehicleToolModal = if (mode == AppWorkspaceMode.ECOURTS) null else st.activeVehicleToolModal
-            )
-        }
-    }
-
-    fun toggleWorkspaceMode() {
-        val next = if (_uiState.value.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO) {
-            AppWorkspaceMode.ECOURTS
-        } else {
-            AppWorkspaceMode.VEHICLE_INFO
-        }
-        switchWorkspaceMode(next)
-    }
-
-    fun selectVehicleTab(tab: VehicleTab) {
-        _uiState.update { it.copy(activeVehicleTab = tab) }
-    }
-
-    fun selectGarageVehicle(vehicleId: String) {
-        _uiState.update { it.copy(selectedGarageVehicleId = vehicleId) }
-    }
-
-    fun selectGarageSubTab(subTab: GarageSubTab) {
-        _uiState.update { it.copy(activeGarageSubTab = subTab) }
-    }
-
-    fun updateVehicleCity(city: String) {
-        val cleaned = city.trim().take(60).ifBlank { "Palwal" }
-        localSettings?.saveVehicleCity(cleaned)
-        _uiState.update { it.copy(vehicleCity = cleaned, activeVehicleToolModal = null) }
-        showMessage("eVehicle city set to $cleaned.")
-    }
-
-    fun openVehicleToolModal(modal: ActiveVehicleToolModal?) {
-        _uiState.update { it.copy(activeVehicleToolModal = modal) }
-    }
-
-    fun saveGarageVehicle(vehicle: GarageVehicle) {
-        val cleanPlate = normalizeIndianPlate(vehicle.registrationNumber)
-        if (!isValidIndianPlate(cleanPlate)) {
-            showMessage("Please enter a valid Indian registration number (e.g. HR30AB1234).")
-            return
-        }
-        val decoded = VehicleReferenceCatalog.decodeIndianPlate(cleanPlate)
-        val now = System.currentTimeMillis()
-        val existingByPlate = _uiState.value.garageVehicles.firstOrNull {
-            it.id == vehicle.id || normalizeIndianPlate(it.registrationNumber) == cleanPlate
-        }
-        val saved = vehicle.copy(
-            id = existingByPlate?.id ?: vehicle.id.ifBlank { UUID.randomUUID().toString() },
-            userId = currentUserId,
-            registrationNumber = cleanPlate,
-            brandModel = vehicle.brandModel.trim()
-                .ifBlank { existingByPlate?.brandModel?.trim().orEmpty() }
-                .ifBlank { decoded.formattedPlate },
-            rtoCode = vehicle.rtoCode?.takeIf { it.isNotBlank() } ?: decoded.rtoCode,
-            rtoOfficeName = vehicle.rtoOfficeName?.takeIf { it.isNotBlank() } ?: decoded.rtoOfficeName,
-            createdAtMillis = existingByPlate?.createdAtMillis ?: vehicle.createdAtMillis,
-            updatedAtMillis = now
-        )
-        val updatedList = (_uiState.value.garageVehicles.filterNot { it.id == saved.id } + saved)
-            .sortedByDescending { it.updatedAtMillis }
-        _uiState.update {
-            it.copy(
-                garageVehicles = updatedList,
-                selectedGarageVehicleId = saved.id
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveGarageVehicles(currentUserId, updatedList)
-            repository.upsertGarageVehicleInCloud(currentUserId, saved)
-        }
-        showMessage("Saved ${formatIndianPlate(saved.registrationNumber)} to My Garage.")
-    }
-
-    fun saveVehicleFromAiCard(registrationNumber: String) {
-        val clean = normalizeIndianPlate(registrationNumber)
-        if (!isValidIndianPlate(clean)) {
-            showMessage("Invalid Indian registration number.")
-            return
-        }
-        val decoded = VehicleReferenceCatalog.decodeIndianPlate(clean)
-        saveGarageVehicle(
-            GarageVehicle(
-                userId = currentUserId,
-                registrationNumber = clean,
-                rtoCode = decoded.rtoCode,
-                rtoOfficeName = decoded.rtoOfficeName
-            )
-        )
-    }
-
-    fun deleteGarageVehicle(vehicleId: String) {
-        val existing = _uiState.value.garageVehicles.firstOrNull { it.id == vehicleId } ?: return
-        val updatedList = _uiState.value.garageVehicles.filterNot { it.id == vehicleId }
-        _uiState.update { st ->
-            st.copy(
-                garageVehicles = updatedList,
-                selectedGarageVehicleId = if (st.selectedGarageVehicleId == vehicleId) {
-                    updatedList.firstOrNull()?.id
-                } else {
-                    st.selectedGarageVehicleId
-                }
-            )
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveGarageVehicles(currentUserId, updatedList)
-            repository.deleteGarageVehicleInCloud(currentUserId, vehicleId)
-        }
-        showMessage("Removed ${formatIndianPlate(existing.registrationNumber)} from My Garage.")
-    }
-
-    fun attachVehicleDocument(vehicleId: String, doc: VehicleDocumentEntry) {
-        val vehicle = _uiState.value.garageVehicles.firstOrNull { it.id == vehicleId } ?: return
-        val updatedDocs = (listOf(doc) + vehicle.documentEntries).take(30)
-        val updatedVehicle = vehicle.copy(
-            documentEntries = updatedDocs,
-            updatedAtMillis = System.currentTimeMillis()
-        )
-        saveGarageVehicle(updatedVehicle)
-    }
-
-    fun removeVehicleDocument(vehicleId: String, docId: String) {
-        val vehicle = _uiState.value.garageVehicles.firstOrNull { it.id == vehicleId } ?: return
-        val updatedDocs = vehicle.documentEntries.filterNot { it.id == docId }
-        val updatedVehicle = vehicle.copy(
-            documentEntries = updatedDocs,
-            updatedAtMillis = System.currentTimeMillis()
-        )
-        saveGarageVehicle(updatedVehicle)
-    }
-
-    fun scheduleVehicleExpiryReminder(
-        vehicle: GarageVehicle,
-        docTypeLabel: String,
-        expiryIsoDate: String
-    ) {
-        val parsed = runCatching { LocalDate.parse(expiryIsoDate.trim()) }.getOrNull()
-        if (parsed == null) {
-            showMessage("Please enter a valid YYYY-MM-DD expiry date first.")
-            return
-        }
-        val today = LocalDate.now()
-        val triggerDate = when {
-            parsed.minusDays(7).isAfter(today) -> parsed.minusDays(7)
-            parsed.isAfter(today) -> parsed
-            else -> today
-        }
-        val plate = formatIndianPlate(vehicle.registrationNumber)
-        val modelPart = vehicle.brandModel.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-        saveReminder(
-            title = "Renew $docTypeLabel — $plate$modelPart",
-            dateIso = triggerDate.format(DateTimeFormatter.ISO_LOCAL_DATE),
-            timeText = "09:30",
-            notes = "$docTypeLabel expiry date: $expiryIsoDate • eVehicle My Garage"
-        )
-    }
-
-    /**
-     * Routes ALL eVehicle portal/service requests directly into the 100% Native In-App
-     * eVehicle Live Control Center (zero WebView popups!).
-     */
-    fun openVehiclePortal(kind: VehiclePortalKind, plate: String? = null) {
-        openNativeVehicleLiveCenter(kind.toNativeServiceTab(), plate)
-    }
-
-    private fun persistVehicleLiveCacheLocked() {
-        val ls = _uiState.value.vehicleLiveState
-        localUserDataStore?.saveVehicleLiveCache(
-            currentUserId,
-            VehicleLiveCacheSnapshot(
-                challansByPlate = ls.fetchedChallansByPlate,
-                rcByPlate = ls.fetchedRcByPlate,
-                puccByPlate = ls.fetchedPuccByPlate,
-                dlRecords = ls.savedDlRecords,
-                savedChassisLast5ByPlate = ls.savedChassisLast5ByPlate
-            )
-        )
-    }
-
-    fun openNativeVehicleLiveCenter(
-        service: NativeVehicleServiceTab,
-        plate: String? = null
-    ) {
-        val currentLive = _uiState.value.vehicleLiveState
-        val cleanPlate = plate?.let { normalizeIndianPlate(it) }?.takeIf { it.isNotBlank() }
-            ?: currentLive.registrationNumber.takeIf { it.isNotBlank() }
-            ?: _uiState.value.garageVehicles.firstOrNull()?.registrationNumber.orEmpty()
-        val savedLast5 = currentLive.savedChassisLast5ByPlate[cleanPlate] ?: currentLive.last5ChassisOrEngine
-
-        _uiState.update { st ->
-            st.copy(
-                activeWorkspaceMode = AppWorkspaceMode.VEHICLE_INFO,
-                activeVehicleToolModal = null,
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    isSheetOpen = true,
-                    activeService = service,
-                    registrationNumber = cleanPlate,
-                    last5ChassisOrEngine = savedLast5,
-                    captchaBitmap = null,
-                    captchaInput = "",
-                    statusMessage = null,
-                    errorMessage = null,
-                    portalNote = null,
-                    aiPendingLookupMessageId = null
-                )
-            )
-        }
-        if (service != NativeVehicleServiceTab.FASTAG) {
-            refreshLiveVehicleCaptcha(forceReload = true)
-        }
-    }
-
-    fun dismissNativeVehicleLiveCenter() {
-        _uiState.update { st ->
-            st.copy(vehicleLiveState = st.vehicleLiveState.copy(isSheetOpen = false))
-        }
-    }
-
-    fun selectNativeVehicleService(service: NativeVehicleServiceTab) {
-        _uiState.update { st ->
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    activeService = service,
-                    captchaBitmap = null,
-                    captchaInput = "",
-                    statusMessage = null,
-                    errorMessage = null,
-                    portalNote = null
-                )
-            )
-        }
-        if (service != NativeVehicleServiceTab.FASTAG) {
-            refreshLiveVehicleCaptcha(forceReload = true)
-        }
-    }
-
-    fun updateLiveVehiclePlate(plate: String) {
-        val clean = normalizeIndianPlate(plate)
-        _uiState.update { st ->
-            val savedLast5 = st.vehicleLiveState.savedChassisLast5ByPlate[clean]
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    registrationNumber = clean,
-                    last5ChassisOrEngine = savedLast5 ?: st.vehicleLiveState.last5ChassisOrEngine,
-                    errorMessage = null
-                )
-            )
-        }
-    }
-
-    fun updateLiveChallanSearchMode(mode: String) {
-        _uiState.update { st ->
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    challanSearchMode = mode,
-                    captchaBitmap = null,
-                    captchaInput = "",
-                    errorMessage = null,
-                    statusMessage = null
-                )
-            )
-        }
-        refreshLiveVehicleCaptcha(forceReload = true)
-    }
-
-    fun updateLiveChallanNumber(value: String) {
-        _uiState.update { st ->
-            st.copy(vehicleLiveState = st.vehicleLiveState.copy(challanNumberInput = value.trim().uppercase()))
-        }
-    }
-
-    fun updateLiveDlNumber(value: String) {
-        _uiState.update { st ->
-            st.copy(vehicleLiveState = st.vehicleLiveState.copy(dlNumberInput = value.trim().uppercase()))
-        }
-    }
-
-    fun updateLiveDlDob(value: String) {
-        _uiState.update { st ->
-            st.copy(vehicleLiveState = st.vehicleLiveState.copy(dlDobInput = value.trim()))
-        }
-    }
-
-    fun updateLiveLast5Chassis(value: String) {
-        val clean = value.uppercase().filter { it.isLetterOrDigit() }.take(8)
-        _uiState.update { st ->
-            val plate = normalizeIndianPlate(st.vehicleLiveState.registrationNumber)
-            val updatedMap = if (plate.isNotBlank() && clean.length >= 5) {
-                st.vehicleLiveState.savedChassisLast5ByPlate + (plate to clean)
-            } else {
-                st.vehicleLiveState.savedChassisLast5ByPlate
-            }
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    last5ChassisOrEngine = clean,
-                    savedChassisLast5ByPlate = updatedMap,
-                    errorMessage = null
-                )
-            )
-        }
-        persistVehicleLiveCacheLocked()
-    }
-
-    fun updateLiveVirtualCourtState(stateName: String) {
-        _uiState.update { st ->
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    virtualCourtState = stateName,
-                    captchaBitmap = null,
-                    captchaInput = "",
-                    errorMessage = null,
-                    statusMessage = null
-                )
-            )
-        }
-        refreshLiveVehicleCaptcha(forceReload = true)
-    }
-
-    fun updateLiveCaptchaInput(value: String) {
-        _uiState.update { st ->
-            st.copy(vehicleLiveState = st.vehicleLiveState.copy(captchaInput = value.take(12)))
-        }
-    }
-
-    fun refreshLiveVehicleCaptcha(forceReload: Boolean = true) {
-        val bridge = vehicleLiveBridge
-        if (bridge == null) {
-            _uiState.update { st ->
-                st.copy(vehicleLiveState = st.vehicleLiveState.copy(errorMessage = "Live eVehicle engine unavailable."))
-            }
-            return
-        }
-        val ls = _uiState.value.vehicleLiveState
-        if (ls.activeService == NativeVehicleServiceTab.FASTAG) return
-
-        vehicleLiveJob?.cancel()
-        vehicleLiveJob = viewModelScope.launch {
-            _uiState.update { st ->
-                st.copy(
-                    vehicleLiveState = st.vehicleLiveState.copy(
-                        isCaptchaLoading = true,
-                        captchaBitmap = null,
-                        captchaInput = "",
-                        errorMessage = null,
-                        portalNote = null
-                    )
-                )
-            }
-            val result = when (ls.activeService) {
-                NativeVehicleServiceTab.ECHALLAN -> bridge.prepareEChallanSession(ls.challanSearchMode, forceReload)
-                NativeVehicleServiceTab.VAHAN_RC -> bridge.prepareVahanRcSession(forceReload)
-                NativeVehicleServiceTab.PUCC -> bridge.preparePuccSession(forceReload)
-                NativeVehicleServiceTab.VIRTUAL_COURT -> bridge.prepareVirtualCourtSession(ls.virtualCourtState, forceReload)
-                NativeVehicleServiceTab.DRIVING_LICENCE -> bridge.prepareSarathiDlSession(forceReload)
-                NativeVehicleServiceTab.FASTAG -> return@launch
-            }
-            _uiState.update { st ->
-                st.copy(
-                    vehicleLiveState = st.vehicleLiveState.copy(
-                        isCaptchaLoading = false,
-                        captchaBitmap = result.captchaBitmap,
-                        requiresChassisOrEngine = result.requiresChassisOrEngine,
-                        portalNote = result.portalNote,
-                        errorMessage = if (result.ok) null else result.errorMessage
-                    )
-                )
-            }
-        }
-    }
-
-    fun startInlineVehicleLiveFetchInAiChat(
-        service: NativeVehicleServiceTab,
-        plate: String,
-        aiMessageId: String
-    ) {
-        val cleanPlate = normalizeIndianPlate(plate)
-        val savedLast5 = _uiState.value.vehicleLiveState.savedChassisLast5ByPlate[cleanPlate].orEmpty()
-        _uiState.update { st ->
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    isSheetOpen = false,
-                    activeService = service,
-                    registrationNumber = cleanPlate,
-                    challanSearchMode = "VEHICLE",
-                    last5ChassisOrEngine = savedLast5,
-                    captchaBitmap = null,
-                    captchaInput = "",
-                    statusMessage = null,
-                    errorMessage = null,
-                    portalNote = null,
-                    aiPendingLookupMessageId = aiMessageId
-                )
-            )
-        }
-        if (service != NativeVehicleServiceTab.FASTAG) {
-            refreshLiveVehicleCaptcha(forceReload = true)
-        }
-    }
-
-    fun submitLiveVehicleLookup() {
-        val bridge = vehicleLiveBridge ?: return
-        val ls = _uiState.value.vehicleLiveState
-        val cleanPlate = normalizeIndianPlate(ls.registrationNumber)
-        val captcha = ls.captchaInput.trim()
-        if (captcha.isBlank()) {
-            _uiState.update { st ->
-                st.copy(vehicleLiveState = st.vehicleLiveState.copy(errorMessage = "Please enter the CAPTCHA shown above."))
-            }
-            return
-        }
-
-        vehicleLiveJob?.cancel()
-        vehicleLiveJob = viewModelScope.launch {
-            _uiState.update { st ->
-                st.copy(
-                    vehicleLiveState = st.vehicleLiveState.copy(
-                        isSubmitting = true,
-                        errorMessage = null,
-                        statusMessage = null
-                    )
-                )
-            }
-
-            when (ls.activeService) {
-                NativeVehicleServiceTab.ECHALLAN -> {
-                    val res = bridge.submitEChallanSession(
-                        searchMode = ls.challanSearchMode,
-                        registrationNumber = cleanPlate,
-                        challanNumber = ls.challanNumberInput,
-                        dlNumber = ls.dlNumberInput,
-                        last5ChassisOrEngine = ls.last5ChassisOrEngine,
-                        captchaText = captcha
-                    )
-                    if (res.ok) {
-                        val keyPlate = cleanPlate.ifBlank { res.challans.firstOrNull()?.vehicleNumber.orEmpty() }.ifBlank { "GENERAL" }
-                        _uiState.update { st ->
-                            val existing = st.vehicleLiveState.fetchedChallansByPlate[keyPlate].orEmpty()
-                            val nonParivahan = existing.filter { !it.sourcePortal.contains("Parivahan", true) }
-                            val merged = (res.challans + nonParivahan).distinctBy { it.challanNumber.ifBlank { it.id } }
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    captchaInput = "",
-                                    statusMessage = res.message.ifBlank { "Live e-Challan check completed (${res.challans.size} record(s))." },
-                                    errorMessage = null,
-                                    fetchedChallansByPlate = st.vehicleLiveState.fetchedChallansByPlate + (keyPlate to merged),
-                                    aiPendingLookupMessageId = null
-                                )
-                            )
-                        }
-                        persistVehicleLiveCacheLocked()
-                        autoUpdateGarageChallanStatus(keyPlate)
-                        postLiveFetchResultToVehicleAiIfPending(
-                            pendingMsgId = ls.aiPendingLookupMessageId,
-                            plate = keyPlate,
-                            service = NativeVehicleServiceTab.ECHALLAN,
-                            summaryNote = res.message
-                        )
-                    } else {
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    errorMessage = res.errorMessage ?: "Could not fetch live e-Challans.",
-                                    requiresChassisOrEngine = res.requiresChassisOrEngine || st.vehicleLiveState.requiresChassisOrEngine
-                                )
-                            )
-                        }
-                        if (res.needsFreshCaptcha) refreshLiveVehicleCaptcha(forceReload = true)
-                    }
-                }
-
-                NativeVehicleServiceTab.VAHAN_RC -> {
-                    val res = bridge.submitVahanRcSession(cleanPlate, captcha)
-                    if (res.ok && res.record != null) {
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    captchaInput = "",
-                                    statusMessage = res.message,
-                                    errorMessage = null,
-                                    fetchedRcByPlate = st.vehicleLiveState.fetchedRcByPlate + (cleanPlate to res.record),
-                                    aiPendingLookupMessageId = null
-                                )
-                            )
-                        }
-                        persistVehicleLiveCacheLocked()
-                        postLiveFetchResultToVehicleAiIfPending(
-                            pendingMsgId = ls.aiPendingLookupMessageId,
-                            plate = cleanPlate,
-                            service = NativeVehicleServiceTab.VAHAN_RC,
-                            summaryNote = res.message
-                        )
-                    } else {
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    errorMessage = res.errorMessage ?: "Could not fetch Vahan RC details."
-                                )
-                            )
-                        }
-                        if (res.needsFreshCaptcha) refreshLiveVehicleCaptcha(forceReload = true)
-                    }
-                }
-
-                NativeVehicleServiceTab.PUCC -> {
-                    val res = bridge.submitPuccSession(cleanPlate, ls.last5ChassisOrEngine, captcha)
-                    if (res.ok && res.record != null) {
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    captchaInput = "",
-                                    statusMessage = res.message,
-                                    errorMessage = null,
-                                    fetchedPuccByPlate = st.vehicleLiveState.fetchedPuccByPlate + (cleanPlate to res.record),
-                                    aiPendingLookupMessageId = null
-                                )
-                            )
-                        }
-                        persistVehicleLiveCacheLocked()
-                        postLiveFetchResultToVehicleAiIfPending(
-                            pendingMsgId = ls.aiPendingLookupMessageId,
-                            plate = cleanPlate,
-                            service = NativeVehicleServiceTab.PUCC,
-                            summaryNote = res.message
-                        )
-                    } else {
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    errorMessage = res.errorMessage ?: "Could not fetch PUCC certificate."
-                                )
-                            )
-                        }
-                        if (res.needsFreshCaptcha) refreshLiveVehicleCaptcha(forceReload = true)
-                    }
-                }
-
-                NativeVehicleServiceTab.VIRTUAL_COURT -> {
-                    val res = bridge.submitVirtualCourtSession(cleanPlate, ls.challanNumberInput, captcha)
-                    if (res.ok) {
-                        val keyPlate = cleanPlate.ifBlank { res.challans.firstOrNull()?.vehicleNumber.orEmpty() }.ifBlank { "VCOURT" }
-                        _uiState.update { st ->
-                            val existing = st.vehicleLiveState.fetchedChallansByPlate[keyPlate].orEmpty()
-                            val nonVc = existing.filter { !it.sourcePortal.contains("Virtual", true) }
-                            val merged = (res.challans + nonVc).distinctBy { it.challanNumber.ifBlank { it.id } }
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    captchaInput = "",
-                                    statusMessage = res.message.ifBlank { "Virtual Traffic Court check completed (${res.challans.size} record(s))." },
-                                    errorMessage = null,
-                                    fetchedChallansByPlate = st.vehicleLiveState.fetchedChallansByPlate + (keyPlate to merged),
-                                    aiPendingLookupMessageId = null
-                                )
-                            )
-                        }
-                        persistVehicleLiveCacheLocked()
-                        autoUpdateGarageChallanStatus(keyPlate)
-                        postLiveFetchResultToVehicleAiIfPending(
-                            pendingMsgId = ls.aiPendingLookupMessageId,
-                            plate = keyPlate,
-                            service = NativeVehicleServiceTab.VIRTUAL_COURT,
-                            summaryNote = res.message
-                        )
-                    } else {
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    errorMessage = res.errorMessage ?: "Could not fetch Virtual Traffic Court records."
-                                )
-                            )
-                        }
-                        if (res.needsFreshCaptcha) refreshLiveVehicleCaptcha(forceReload = true)
-                    }
-                }
-
-                NativeVehicleServiceTab.DRIVING_LICENCE -> {
-                    val res = bridge.submitSarathiDlSession(ls.dlNumberInput, ls.dlDobInput, captcha)
-                    if (res.ok && res.record != null) {
-                        _uiState.update { st ->
-                            val updated = listOf(res.record) + st.vehicleLiveState.savedDlRecords.filterNot { it.dlNumber.equals(res.record.dlNumber, true) }
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    captchaInput = "",
-                                    statusMessage = res.message,
-                                    errorMessage = null,
-                                    savedDlRecords = updated,
-                                    aiPendingLookupMessageId = null
-                                )
-                            )
-                        }
-                        persistVehicleLiveCacheLocked()
-                    } else {
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleLiveState = st.vehicleLiveState.copy(
-                                    isSubmitting = false,
-                                    errorMessage = res.errorMessage ?: "Could not fetch Sarathi DL status."
-                                )
-                            )
-                        }
-                        if (res.needsFreshCaptcha) refreshLiveVehicleCaptcha(forceReload = true)
-                    }
-                }
-
-                NativeVehicleServiceTab.FASTAG -> {
-                    _uiState.update { st -> st.copy(vehicleLiveState = st.vehicleLiveState.copy(isSubmitting = false)) }
-                }
-            }
-        }
-    }
-
-    private fun postLiveFetchResultToVehicleAiIfPending(
-        pendingMsgId: String?,
-        plate: String,
-        service: NativeVehicleServiceTab,
-        summaryNote: String
-    ) {
-        if (pendingMsgId.isNullOrBlank()) return
-        val st = _uiState.value
-        val decoded = VehicleReferenceCatalog.decodeIndianPlate(plate)
-        val savedVehicle = st.garageVehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == plate }
-        val challans = st.vehicleLiveState.fetchedChallansByPlate[plate].orEmpty()
-        val pendingChallans = challans.filter { it.isPending }
-        val totalFine = pendingChallans.sumOf { it.fineAmountInr }
-        val liveRc = st.vehicleLiveState.fetchedRcByPlate[plate]
-        val livePucc = st.vehicleLiveState.fetchedPuccByPlate[plate]
-
-        val card = AiVehicleCardData(
-            registrationNumber = plate,
-            formattedPlate = decoded.formattedPlate.ifBlank { plate },
-            stateName = decoded.stateName,
-            rtoCode = decoded.rtoCode,
-            rtoOfficeName = decoded.rtoOfficeName,
-            brandModel = liveRc?.makerModel?.takeIf { it.isNotBlank() } ?: savedVehicle?.brandModel?.takeIf { it.isNotBlank() },
-            vehicleType = savedVehicle?.vehicleType,
-            inGarage = savedVehicle != null,
-            insuranceSummary = liveRc?.insuranceValidUpto?.takeIf { it.isNotBlank() }
-                ?: savedVehicle?.let { evaluateComplianceDate(it.insuranceExpiryDate).summary },
-            puccSummary = livePucc?.validUpto?.takeIf { it.isNotBlank() }
-                ?: liveRc?.puccValidUpto?.takeIf { it.isNotBlank() }
-                ?: savedVehicle?.let { evaluateComplianceDate(it.puccValidUpto).summary },
-            challanSummary = if (pendingChallans.isNotEmpty()) "${pendingChallans.size} Pending (₹$totalFine)" else if (challans.isNotEmpty()) "All Settled" else "0 Pending Challans",
-            liveChallans = challans,
-            pendingChallanCount = pendingChallans.size,
-            totalPendingFineInr = totalFine,
-            liveRc = liveRc,
-            livePucc = livePucc,
-            pendingLiveService = null
-        )
-
-        val liveMarkdown = buildString {
-            appendLine("## Live ${service.label} Result: `${decoded.formattedPlate.ifBlank { plate }}`")
-            if (summaryNote.isNotBlank()) {
-                appendLine()
-                appendLine(summaryNote)
-            }
-            when (service) {
-                NativeVehicleServiceTab.ECHALLAN, NativeVehicleServiceTab.VIRTUAL_COURT -> {
-                    appendLine()
-                    if (challans.isEmpty()) {
-                        appendLine("**Status:** No pending traffic challans found on official **${service.label}** right now.")
-                    } else {
-                        appendLine("**Pending Challans:** ${pendingChallans.size} • **Total Pending Fine:** ₹$totalFine")
-                        appendLine()
-                        appendLine("| Challan No. | Date | Offence / Place | Fine | Status |")
-                        appendLine("|---|---|---|---|---|")
-                        challans.take(15).forEach { c ->
-                            appendLine("| `${c.challanNumber}` | ${c.challanDate.ifBlank { "-" }} | ${c.offence}${if (c.place.isNotBlank()) " (${c.place})" else ""} | ₹${c.fineAmountInr} | **${c.status}** |")
-                        }
-                        if (pendingChallans.isNotEmpty()) {
-                            appendLine()
-                            append("Ask me to **draft a Virtual Traffic Court contest representation**, **Lok Adalat settlement petition**, or **check MV Act sections** for any challan above!")
-                        }
-                    }
-                }
-                NativeVehicleServiceTab.VAHAN_RC -> {
-                    if (liveRc != null) {
-                        appendLine()
-                        appendLine("| Field | Live Vahan Value |")
-                        appendLine("|---|---|")
-                        if (liveRc.ownerName.isNotBlank()) appendLine("| **Owner** | ${liveRc.ownerName} |")
-                        if (liveRc.makerModel.isNotBlank()) appendLine("| **Maker / Model** | ${liveRc.makerModel} |")
-                        if (liveRc.vehicleClass.isNotBlank()) appendLine("| **Class** | ${liveRc.vehicleClass} |")
-                        if (liveRc.fuelType.isNotBlank()) appendLine("| **Fuel / Norms** | ${liveRc.fuelType} ${liveRc.emissionNorms} |")
-                        if (liveRc.rtoOffice.isNotBlank()) appendLine("| **RTO** | ${liveRc.rtoOffice} |")
-                        if (liveRc.fitnessValidUpto.isNotBlank()) appendLine("| **Fitness Valid** | ${liveRc.fitnessValidUpto} |")
-                        if (liveRc.insuranceValidUpto.isNotBlank()) appendLine("| **Insurance Valid** | ${liveRc.insuranceValidUpto} (${liveRc.insuranceCompany}) |")
-                        if (liveRc.puccValidUpto.isNotBlank()) appendLine("| **PUCC Valid** | ${liveRc.puccValidUpto} |")
-                        appendLine("| **RC Status** | **${liveRc.rcStatus}** |")
-                    }
-                }
-                NativeVehicleServiceTab.PUCC -> {
-                    if (livePucc != null) {
-                        appendLine()
-                        appendLine("| Field | Live PUCC Value |")
-                        appendLine("|---|---|")
-                        appendLine("| **Certificate No.** | `${livePucc.certificateNumber}` |")
-                        appendLine("| **Valid Upto** | **${livePucc.validUpto}** |")
-                        if (livePucc.testDate.isNotBlank()) appendLine("| **Test Date** | ${livePucc.testDate} |")
-                        if (livePucc.centreName.isNotBlank()) appendLine("| **Testing Centre** | ${livePucc.centreName} |")
-                        appendLine("| **Status** | **${livePucc.status}** |")
-                    }
-                }
-                else -> Unit
-            }
-        }
-
-        updateVehicleAiMessage(
-            id = pendingMsgId,
-            text = liveMarkdown,
-            actions = listOf(ExecutedAction("liveFetchVehicleData", "Live ${service.label}", "${decoded.formattedPlate.ifBlank { plate }} • Synced in-app")),
-            isStreaming = false,
-            isError = false,
-            vehicleCard = card
-        )
-        persistCurrentVehicleChatSession()
-    }
-
-    private fun autoUpdateGarageChallanStatus(plate: String) {
-        val clean = normalizeIndianPlate(plate)
-        val existing = _uiState.value.garageVehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == clean } ?: return
-        val list = _uiState.value.vehicleLiveState.fetchedChallansByPlate[clean].orEmpty()
-        val pendingCount = list.count { it.isPending }
-        val status = if (pendingCount > 0) ChallanStatus.PENDING else ChallanStatus.SETTLED
-        saveGarageVehicle(
-            existing.copy(
-                challanStatus = status,
-                pendingChallanCount = pendingCount,
-                lastChallanCheckedDate = LocalDate.now().toString()
-            )
-        )
-    }
-
-    fun addManualChallan(plate: String, challan: LiveChallanRecord) {
-        val clean = normalizeIndianPlate(plate).ifBlank { "GENERAL" }
-        _uiState.update { st ->
-            val current = st.vehicleLiveState.fetchedChallansByPlate[clean].orEmpty()
-            val updated = listOf(challan.copy(vehicleNumber = clean)) + current.filterNot { it.challanNumber.equals(challan.challanNumber, true) }
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    fetchedChallansByPlate = st.vehicleLiveState.fetchedChallansByPlate + (clean to updated),
-                    statusMessage = "Recorded challan ${challan.challanNumber} for ${formatIndianPlate(clean)} (synced with eVehicle AI)."
-                )
-            )
-        }
-        persistVehicleLiveCacheLocked()
-        autoUpdateGarageChallanStatus(clean)
-    }
-
-    fun markChallanSettled(plate: String, challanNumber: String) {
-        val clean = normalizeIndianPlate(plate)
-        _uiState.update { st ->
-            val current = st.vehicleLiveState.fetchedChallansByPlate[clean].orEmpty()
-            val updated = current.map { c ->
-                if (c.challanNumber.equals(challanNumber, ignoreCase = true)) {
-                    c.copy(status = "Disposed / Paid", isPending = false)
-                } else {
-                    c
-                }
-            }
-            st.copy(
-                vehicleLiveState = st.vehicleLiveState.copy(
-                    fetchedChallansByPlate = st.vehicleLiveState.fetchedChallansByPlate + (clean to updated),
-                    statusMessage = "Marked challan $challanNumber as Paid / Settled."
-                )
-            )
-        }
-        persistVehicleLiveCacheLocked()
-        autoUpdateGarageChallanStatus(clean)
-    }
-
-    fun syncLiveDataToGarage(plate: String) {
-        val clean = normalizeIndianPlate(plate)
-        if (!isValidIndianPlate(clean)) {
-            showMessage("Enter a valid Indian registration number first.")
-            return
-        }
-        val st = _uiState.value
-        val existing = st.garageVehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == clean }
-        val decoded = VehicleReferenceCatalog.decodeIndianPlate(clean)
-        val liveRc = st.vehicleLiveState.fetchedRcByPlate[clean]
-        val livePucc = st.vehicleLiveState.fetchedPuccByPlate[clean]
-        val challans = st.vehicleLiveState.fetchedChallansByPlate[clean].orEmpty()
-        val pendingCount = challans.count { it.isPending }
-        val challanStatus = when {
-            pendingCount > 0 -> ChallanStatus.PENDING
-            challans.isNotEmpty() -> ChallanStatus.SETTLED
-            else -> existing?.challanStatus ?: ChallanStatus.UNCHECKED
-        }
-
-        val vehicle = (existing ?: GarageVehicle(
-            userId = currentUserId,
-            registrationNumber = clean,
-            brandModel = liveRc?.makerModel?.takeIf { it.isNotBlank() } ?: decoded.formattedPlate,
-            rtoCode = decoded.rtoCode,
-            rtoOfficeName = decoded.rtoOfficeName
-        )).copy(
-            registrationNumber = clean,
-            brandModel = liveRc?.makerModel?.takeIf { it.isNotBlank() } ?: existing?.brandModel?.takeIf { it.isNotBlank() } ?: decoded.formattedPlate,
-            ownerName = liveRc?.ownerName?.takeIf { it.isNotBlank() } ?: existing?.ownerName,
-            fuelType = liveRc?.fuelType?.takeIf { it.isNotBlank() } ?: existing?.fuelType,
-            rtoCode = decoded.rtoCode,
-            rtoOfficeName = liveRc?.rtoOffice?.takeIf { it.isNotBlank() } ?: decoded.rtoOfficeName,
-            registrationDate = liveRc?.registrationDate?.let { parseFlexibleIsoDate(it) } ?: existing?.registrationDate,
-            fitnessValidUpto = liveRc?.fitnessValidUpto?.let { parseFlexibleIsoDate(it) } ?: existing?.fitnessValidUpto,
-            insuranceProvider = liveRc?.insuranceCompany?.takeIf { it.isNotBlank() } ?: existing?.insuranceProvider,
-            insurancePolicyNumber = liveRc?.insurancePolicyNo?.takeIf { it.isNotBlank() } ?: existing?.insurancePolicyNumber,
-            insuranceExpiryDate = liveRc?.insuranceValidUpto?.let { parseFlexibleIsoDate(it) } ?: existing?.insuranceExpiryDate,
-            puccCertificateNo = livePucc?.certificateNumber?.takeIf { it.isNotBlank() } ?: liveRc?.puccNumber?.takeIf { it.isNotBlank() } ?: existing?.puccCertificateNo,
-            puccValidUpto = (livePucc?.validUpto ?: liveRc?.puccValidUpto)?.let { parseFlexibleIsoDate(it) } ?: existing?.puccValidUpto,
-            challanStatus = challanStatus,
-            pendingChallanCount = pendingCount,
-            lastChallanCheckedDate = LocalDate.now().toString()
-        )
-        saveGarageVehicle(vehicle)
-        showMessage("Synced live RC, Challan & PUCC data for ${formatIndianPlate(clean)} to My Garage!")
-    }
-
-    fun saveFastagForVehicle(plate: String, bankName: String, balanceNote: String) {
-        val clean = normalizeIndianPlate(plate)
-        if (clean.length !in 4..16 || !Regex("^[A-Z0-9]{4,16}$").matches(clean)) {
-            showMessage("Please enter a valid vehicle number (e.g. HR30AB1234) before saving FASTag.")
-            return
-        }
-        val existing = _uiState.value.garageVehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == clean }
-        val decoded = VehicleReferenceCatalog.decodeIndianPlate(clean)
-        val updated = (existing ?: GarageVehicle(
-            userId = currentUserId,
-            registrationNumber = clean,
-            brandModel = decoded.formattedPlate,
-            rtoCode = decoded.rtoCode,
-            rtoOfficeName = decoded.rtoOfficeName
-        )).copy(
-            fastagBank = bankName.take(80),
-            fastagBalanceNote = balanceNote.take(120)
-        )
-        saveGarageVehicle(updated)
-        showMessage("Saved FASTag ($bankName) for ${formatIndianPlate(clean)} in My Garage.")
-    }
-
-    fun saveManualDl(record: LiveDlRecord) {
-        _uiState.update { st ->
-            val updated = listOf(record) + st.vehicleLiveState.savedDlRecords.filterNot { it.dlNumber.equals(record.dlNumber, true) }
-            st.copy(vehicleLiveState = st.vehicleLiveState.copy(savedDlRecords = updated, statusMessage = "Saved Driving Licence ${record.dlNumber} to eVehicle Vault."))
-        }
-        persistVehicleLiveCacheLocked()
-    }
-
-    fun schedulePuccReminderByPlate(plate: String, validUptoRaw: String) {
-        val clean = normalizeIndianPlate(plate)
-        val iso = parseFlexibleIsoDate(validUptoRaw) ?: validUptoRaw
-        val vehicle = _uiState.value.garageVehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == clean }
-            ?: GarageVehicle(registrationNumber = clean, brandModel = formatIndianPlate(clean))
-        scheduleVehicleExpiryReminder(vehicle, "PUCC Renewal", iso)
-    }
-
-    /**
-     * Opens the dedicated, independent **eVehicle AI** agent right inside the eVehicle workspace
-     * (never hijacking eCourts AI's brain, chat history, or memory vault).
-     */
-    fun openDualDomainAiFromVehicle(optionalPrompt: String? = null, context: Context? = null) {
-        _uiState.update {
-            it.copy(
-                activeWorkspaceMode = AppWorkspaceMode.VEHICLE_INFO,
-                activeVehicleTab = VehicleTab.AI,
-                activeDrawerDestination = null,
-                activeVehicleToolModal = null
-            )
-        }
-        val prompt = optionalPrompt?.trim().orEmpty()
-        if (prompt.isNotBlank()) {
-            sendVehicleAiPrompt(prompt, context ?: appContext)
-        }
-    }
-
-    // =========================================================================
-    // Independent eVehicle AI Agent (Dedicated Gemini Brain, History & Memory)
-    // =========================================================================
-
-    private fun defaultVehicleWelcomeMessage(): AiChatMessage = AiChatMessage(
-        id = "vehicle_welcome",
-        isUser = false,
-        text = "Welcome to eVehicle AI — your dedicated, unrestricted Gemini Brain for Indian Vehicles, RTO, Challans, Insurance, PUCC, My Garage & everything else. Decode any plate, inspect RC/insurance/challan documents, draft Form 29/30 sale agreements or challan contest letters as DOCX/PDF, track expiry reminders, or ask any question freely."
-    )
-
-    private fun persistCurrentVehicleChatSession() {
-        val st = _uiState.value
-        if (!st.appConfig.autoSaveChatHistory) return
-        val meaningfulMessages = st.vehicleChatMessages.filter { it.id != "vehicle_welcome" && !it.isStreaming }
-        if (meaningfulMessages.isEmpty()) return
-
-        val firstUserText = meaningfulMessages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
-        val lastText = meaningfulMessages.lastOrNull()?.text?.trim().orEmpty()
-        val title = firstUserText
-            .replace(Regex("\\s+"), " ")
-            .take(64)
-            .ifBlank { "eVehicle AI Chat" }
-        val preview = lastText
-            .replace(Regex("\\s+"), " ")
-            .take(140)
-        val now = System.currentTimeMillis()
-        val existing = st.vehicleChatSessions.firstOrNull { it.id == st.activeVehicleChatSessionId }
-        val session = AiChatSession(
-            id = st.activeVehicleChatSessionId,
-            userId = currentUserId,
-            title = existing?.title?.takeIf { it.isNotBlank() && it != "New eVehicle AI Chat" } ?: title,
-            preview = preview,
-            createdAtMillis = existing?.createdAtMillis ?: now,
-            updatedAtMillis = now,
-            messages = st.vehicleChatMessages.filterNot { it.isStreaming }
-        )
-        val updatedSessions = (st.vehicleChatSessions.filterNot { it.id == session.id } + session)
-            .sortedByDescending { it.updatedAtMillis }
-        _uiState.update { it.copy(vehicleChatSessions = updatedSessions) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveVehicleChatSessions(currentUserId, updatedSessions)
-            repository.upsertVehicleChatSessionInCloud(currentUserId, session)
-        }
-    }
-
-    fun startNewVehicleAiChat() {
-        persistCurrentVehicleChatSession()
-        vehicleConversationHistory.clear()
-        _uiState.update {
-            it.copy(
-                activeVehicleChatSessionId = UUID.randomUUID().toString(),
-                vehicleChatMessages = listOf(defaultVehicleWelcomeMessage()),
-                pendingVehicleAiAttachments = emptyList(),
-                activeWorkspaceMode = AppWorkspaceMode.VEHICLE_INFO,
-                activeVehicleTab = VehicleTab.AI,
-                activeVehicleToolModal = null
-            )
-        }
-        showMessage("Started a new eVehicle AI chat. Previous chat saved in eVehicle history.")
-    }
-
-    fun openVehicleChatSession(sessionId: String) {
-        val target = _uiState.value.vehicleChatSessions.firstOrNull { it.id == sessionId } ?: return
-        if (target.id != _uiState.value.activeVehicleChatSessionId) {
-            persistCurrentVehicleChatSession()
-        }
-        val restoredMessages = if (target.messages.isEmpty()) {
-            listOf(defaultVehicleWelcomeMessage())
-        } else {
-            target.messages
-        }
-        vehicleConversationHistory.clear()
-        restoredMessages
-            .filter { it.id != "vehicle_welcome" && it.text.isNotBlank() }
-            .takeLast(16)
-            .forEach { msg ->
-                val role = if (msg.isUser) "user" else "model"
-                vehicleConversationHistory.add(content(role) { text(msg.text.take(2500)) })
-            }
-        _uiState.update {
-            it.copy(
-                activeVehicleChatSessionId = target.id,
-                vehicleChatMessages = restoredMessages,
-                pendingVehicleAiAttachments = emptyList(),
-                activeWorkspaceMode = AppWorkspaceMode.VEHICLE_INFO,
-                activeVehicleTab = VehicleTab.AI,
-                activeVehicleToolModal = null
-            )
-        }
-    }
-
-    fun deleteVehicleChatSession(sessionId: String) {
-        val st = _uiState.value
-        val updatedSessions = st.vehicleChatSessions.filterNot { it.id == sessionId }
-        val deletingActive = st.activeVehicleChatSessionId == sessionId
-        if (deletingActive) {
-            vehicleConversationHistory.clear()
-        }
-        _uiState.update {
-            it.copy(
-                vehicleChatSessions = updatedSessions,
-                activeVehicleChatSessionId = if (deletingActive) UUID.randomUUID().toString() else it.activeVehicleChatSessionId,
-                vehicleChatMessages = if (deletingActive) listOf(defaultVehicleWelcomeMessage()) else it.vehicleChatMessages
-            )
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveVehicleChatSessions(currentUserId, updatedSessions)
-            repository.deleteVehicleChatSessionInCloud(currentUserId, sessionId)
-        }
-        showMessage("Removed eVehicle chat from history.")
-    }
-
-    fun askVehicleAiAboutChatSession(session: AiChatSession, context: Context? = null) {
-        val prompt = "Summarize my previous eVehicle AI chat titled \"${session.title}\" and highlight any plates, expiry dates, challans, or follow-up actions."
-        sendVehicleAiPrompt(prompt, context)
-    }
-
-    fun updateVehicleAiChatMessageText(messageId: String, updatedText: String) {
-        val cleaned = updatedText.trim()
-        if (cleaned.isBlank()) return
-        _uiState.update { st ->
-            st.copy(
-                vehicleChatMessages = st.vehicleChatMessages.map { msg ->
-                    if (msg.id == messageId) msg.copy(text = cleaned) else msg
-                }
-            )
-        }
-        persistCurrentVehicleChatSession()
-    }
-
-    private fun findVehicleChatSession(lookup: String): AiChatSession? {
-        val q = lookup.trim()
-        val sessions = _uiState.value.vehicleChatSessions
-        if (sessions.isEmpty()) return null
-        if (q.isBlank() || q.equals("last", true) || q.equals("latest", true) || q.equals("previous", true)) {
-            return sessions.firstOrNull { it.id != _uiState.value.activeVehicleChatSessionId } ?: sessions.firstOrNull()
-        }
-        return sessions.firstOrNull { it.id.equals(q, ignoreCase = true) }
-            ?: sessions.firstOrNull { it.title.equals(q, ignoreCase = true) }
-            ?: sessions.firstOrNull { it.title.contains(q, ignoreCase = true) }
-            ?: sessions.firstOrNull { s ->
-                s.preview.contains(q, ignoreCase = true) ||
-                    s.messages.any { it.text.contains(q, ignoreCase = true) }
-            }
-    }
-
-    // --- Independent eVehicle AI Attachments ---
-
-    fun addVehicleAiAttachmentsFromUris(context: Context, uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        val existingCount = _uiState.value.pendingVehicleAiAttachments.size
-        val remainingSlots = (3 - existingCount).coerceAtLeast(0)
-        if (remainingSlots <= 0) {
-            showMessage("You can attach up to 3 files per message.")
-            return
-        }
-        val safeAppContext = context.applicationContext
-        val toLoad = uris.take(remainingSlots)
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingVehicleAttachments = true) }
-            val loadedList = mutableListOf<AiChatAttachment>()
-            val errors = mutableListOf<String>()
-            for (uri in toLoad) {
-                AiAttachmentExtractor.loadFromUri(safeAppContext, uri)
-                    .onSuccess { loaded ->
-                        vehicleLoadedAttachmentsById[loaded.meta.id] = loaded
-                        loadedList.add(loaded.meta)
-                    }
-                    .onFailure { err ->
-                        errors.add(err.localizedMessage ?: "Unsupported file")
-                    }
-            }
-            _uiState.update { st ->
-                st.copy(
-                    pendingVehicleAiAttachments = st.pendingVehicleAiAttachments + loadedList,
-                    isLoadingVehicleAttachments = false
-                )
-            }
-            if (errors.isNotEmpty()) {
-                showMessage(errors.first())
-            } else if (uris.size > remainingSlots) {
-                showMessage("Attached $remainingSlots file(s) (maximum 3 per message).")
-            }
-        }
-    }
-
-    fun removeVehicleAiAttachment(attachmentId: String) {
-        vehicleLoadedAttachmentsById.remove(attachmentId)?.let { removed ->
-            removed.renderedBitmaps.forEach { bmp -> runCatching { if (!bmp.isRecycled) bmp.recycle() } }
-        }
-        _uiState.update { st ->
-            st.copy(pendingVehicleAiAttachments = st.pendingVehicleAiAttachments.filterNot { it.id == attachmentId })
-        }
-    }
-
-    fun clearPendingVehicleAiAttachments() {
-        val ids = _uiState.value.pendingVehicleAiAttachments.map { it.id }
-        ids.forEach { id ->
-            vehicleLoadedAttachmentsById.remove(id)?.renderedBitmaps?.forEach { bmp ->
-                runCatching { if (!bmp.isRecycled) bmp.recycle() }
-            }
-        }
-        _uiState.update { it.copy(pendingVehicleAiAttachments = emptyList()) }
-    }
-
-    // --- Independent eVehicle AI Persistent Adaptive Memory Vault ---
-
-    fun addOrUpdateVehicleAiMemory(
-        title: String,
-        content: String,
-        category: AiMemoryCategory = AiMemoryCategory.PREFERENCE,
-        isPinned: Boolean = false,
-        source: String = "USER",
-        existingId: String? = null
-    ) {
-        val cleanTitle = title.trim().ifBlank { content.trim().take(42) }
-        val cleanContent = content.trim()
-        if (cleanContent.isBlank()) return
-        val now = System.currentTimeMillis()
-        val current = _uiState.value.vehicleAiMemories.toMutableList()
-        val matchIdx = current.indexOfFirst {
-            (existingId != null && it.id == existingId) ||
-                it.title.equals(cleanTitle, ignoreCase = true)
-        }
-        val item = if (matchIdx >= 0) {
-            current[matchIdx].copy(
-                title = cleanTitle,
-                content = cleanContent,
-                category = category,
-                isPinned = isPinned,
-                isActive = true,
-                updatedAtMillis = now
-            )
-        } else {
-            AiMemoryItem(
-                title = cleanTitle,
-                content = cleanContent,
-                category = category,
-                isPinned = isPinned,
-                isActive = true,
-                source = source,
-                createdAtMillis = now,
-                updatedAtMillis = now
-            )
-        }
-        if (matchIdx >= 0) current[matchIdx] = item else current.add(0, item)
-        val sorted = current.sortedWith(compareByDescending<AiMemoryItem> { it.isPinned }.thenByDescending { it.updatedAtMillis })
-        _uiState.update { it.copy(vehicleAiMemories = sorted) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveVehicleAiMemories(currentUserId, sorted)
-        }
-    }
-
-    fun deleteVehicleAiMemory(memoryId: String) {
-        val updated = _uiState.value.vehicleAiMemories.filterNot { it.id == memoryId }
-        _uiState.update { it.copy(vehicleAiMemories = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveVehicleAiMemories(currentUserId, updated)
-        }
-        showMessage("Deleted memory from eVehicle Gemini Brain.")
-    }
-
-    fun toggleVehicleAiMemoryPin(memoryId: String) {
-        val updated = _uiState.value.vehicleAiMemories
-            .map { if (it.id == memoryId) it.copy(isPinned = !it.isPinned, updatedAtMillis = System.currentTimeMillis()) else it }
-            .sortedWith(compareByDescending<AiMemoryItem> { it.isPinned }.thenByDescending { it.updatedAtMillis })
-        _uiState.update { it.copy(vehicleAiMemories = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveVehicleAiMemories(currentUserId, updated)
-        }
-    }
-
-    fun toggleVehicleAiMemoryActive(memoryId: String) {
-        val updated = _uiState.value.vehicleAiMemories
-            .map { if (it.id == memoryId) it.copy(isActive = !it.isActive, updatedAtMillis = System.currentTimeMillis()) else it }
-        _uiState.update { it.copy(vehicleAiMemories = updated) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveVehicleAiMemories(currentUserId, updated)
-        }
-    }
-
-    fun clearAllVehicleAiMemories() {
-        _uiState.update { it.copy(vehicleAiMemories = emptyList()) }
-        viewModelScope.launch(Dispatchers.IO) {
-            localUserDataStore?.saveVehicleAiMemories(currentUserId, emptyList())
-        }
-        showMessage("Cleared eVehicle Gemini Brain Memory Bank.")
-    }
-
-    // --- Independent eVehicle AI Command Engine ---
-
-    private fun updateVehicleAiMessage(
-        id: String,
-        text: String,
-        actions: List<ExecutedAction>,
-        isStreaming: Boolean,
-        isError: Boolean,
-        driveCard: AiDriveUploadCard? = null,
-        vehicleCard: AiVehicleCardData? = null
-    ) {
-        _uiState.update { st ->
-            st.copy(
-                vehicleChatMessages = st.vehicleChatMessages.map { msg ->
-                    if (msg.id == id) {
-                        msg.copy(
-                            text = text,
-                            actions = actions,
-                            isStreaming = isStreaming,
-                            isError = isError,
-                            driveCard = driveCard ?: msg.driveCard,
-                            vehicleCard = vehicleCard ?: msg.vehicleCard
-                        )
-                    } else msg
-                }
-            )
-        }
-    }
-
-    private fun isVehicleDraftingPrompt(prompt: String): Boolean {
-        val lower = prompt.lowercase()
-        val hasAppActionIntent = listOf(
-            "google drive", "save to drive", "upload to drive",
-            "reminder", "alarm", "my garage", "save to garage", "add to garage",
-            "remove from garage", "delete from garage", "open insurance", "open garage",
-            "open services", "chat history", "remember that", "forget memory",
-            "list memories", "my memories", "run script", "create script"
-        ).any { it in lower }
-        if (hasAppActionIntent) return false
-
-        val hasDraftVerb = Regex(
-            "\\b(create|draft|write|prepare|generate|make|give me|provide|compose|sample|format|template|specimen|proforma|polish|improve|rewrite|convert|export|download|edit|docx|pdf|word)\\b"
-        ).containsMatchIn(lower)
-        val hasExportFormatKeyword = Regex(
-            "\\b(docx|\\.docx|word\\s+file|word\\s+doc|pdf|\\.pdf)\\b"
-        ).containsMatchIn(lower)
-        val hasVehicleDocNoun = Regex(
-            "\\b(sale\\s+agreement|delivery\\s+note|form\\s+2[89]|form\\s+3[05]|noc\\s+letter|hypothecation|challan\\s+contest|lok\\s+adalat|insurance\\s+claim|grievance|rto\\s+application|affidavit|indemnity|undertaking|authority\\s+letter|ownership\\s+transfer|duplicate\\s+rc|fir\\s+theft|lost\\s+rc|complaint|representation|notice|letter|agreement|deed|draft|checklist|comparison|guide|application)\\b"
-        ).containsMatchIn(lower)
-        val isAutoOrGeneralExplainQuestion = Regex(
-            "\\b(what is|explain|define|meaning of|difference between|compare|mv\\s+act|motor\\s+vehicles\\s+act|cmvr|section\\s+\\d+|fine\\s+for|penalty\\s+for|how\\s+to\\s+transfer|how\\s+to\\s+remove\\s+hypothecation|how\\s+to\\s+contest|idv|ncb|zero\\s+dep|bh\\s+series|fastag|pucc\\s+rules|mileage|maintenance|resale\\s+value)\\b"
-        ).containsMatchIn(lower)
-
-        return (hasDraftVerb && hasVehicleDocNoun) ||
-            (hasExportFormatKeyword && (hasVehicleDocNoun || lower.contains("draft") || lower.contains("format") || lower.contains("letter"))) ||
-            isAutoOrGeneralExplainQuestion
-    }
-
-    private fun buildLiveVehicleContextSummary(): String {
-        val st = _uiState.value
-        val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-        val activePersona = st.appConfig.aiPersonaStyle
-        val activeMemories = if (st.appConfig.adaptiveMemoryEnabled) {
-            st.vehicleAiMemories.filter { it.isActive }.take(24)
-        } else {
-            emptyList()
-        }
-        val activePromptHooks = if (st.appConfig.appScriptsEngineEnabled) {
-            st.appScripts.filter { it.enabled && it.trigger == ScriptTriggerEvent.ON_BEFORE_AI_PROMPT }
-        } else {
-            emptyList()
-        }
-        val recentSessions = st.vehicleChatSessions.take(8)
-        val upcomingReminders = st.reminders.filter { !it.isCompleted }.take(12)
-
-        return buildString {
-            appendLine("Current Date: $todayIso")
-            appendLine("Active Workspace: eVehicle (Independent eVehicle AI Agent)")
-            appendLine("Selected eVehicle City: ${st.vehicleCity}")
-            appendLine("Active AI Persona: ${activePersona.label} — ${activePersona.systemDirective}")
-            appendLine()
-            appendLine("[MY GARAGE VEHICLES (${st.garageVehicles.size} saved)]")
-            if (st.garageVehicles.isEmpty()) {
-                appendLine("(No vehicles saved in My Garage yet)")
-            } else {
-                st.garageVehicles.take(25).forEach { v ->
-                    val ins = evaluateComplianceDate(v.insuranceExpiryDate)
-                    val pucc = evaluateComplianceDate(v.puccValidUpto)
-                    appendLine(
-                        "- ${formatIndianPlate(v.registrationNumber)} | ${v.brandModel} (${v.vehicleType.label})" +
-                            " | RTO: ${v.rtoCode ?: "-"} ${v.rtoOfficeName ?: ""}" +
-                            " | Fuel: ${v.fuelType ?: "-"}" +
-                            " | Insurance: ${ins.summary} (${v.insuranceProvider ?: "-"})" +
-                            " | PUCC: ${pucc.summary}" +
-                            " | Challan: ${v.challanStatus.label} (${v.pendingChallanCount} pending)" +
-                            (v.fastagBank?.let { " | FASTag: $it (${v.fastagBalanceNote ?: "Active"})" } ?: "") +
-                            (v.notes?.let { " | Notes: ${it.take(100)}" } ?: "")
-                    )
-                }
-            }
-            val liveChallansMap = st.vehicleLiveState.fetchedChallansByPlate
-            if (liveChallansMap.isNotEmpty()) {
-                appendLine()
-                appendLine("[LIVE FETCHED TRAFFIC CHALLANS & VIRTUAL COURT RECORDS]")
-                liveChallansMap.forEach { (plate, list) ->
-                    val pending = list.filter { it.isPending }
-                    val fine = pending.sumOf { it.fineAmountInr }
-                    appendLine("- Vehicle ${formatIndianPlate(plate)}: ${list.size} total, ${pending.size} pending (Total Pending Fine: ₹$fine)")
-                    list.take(12).forEach { c ->
-                        appendLine(
-                            "    * Challan ${c.challanNumber} | Date: ${c.challanDate} | Offence: ${c.offence}" +
-                                (c.section.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") +
-                                " | Place: ${c.place.ifBlank { c.stateOrRto }} | Fine: ₹${c.fineAmountInr} | Status: ${c.status} | Source: ${c.sourcePortal}"
-                        )
-                    }
-                }
-            }
-            val liveRcMap = st.vehicleLiveState.fetchedRcByPlate
-            if (liveRcMap.isNotEmpty()) {
-                appendLine()
-                appendLine("[LIVE FETCHED VAHAN RC DETAILS]")
-                liveRcMap.forEach { (plate, rc) ->
-                    appendLine(
-                        "- ${formatIndianPlate(plate)} | Owner: ${rc.ownerName} | Model: ${rc.makerModel} (${rc.vehicleClass}) | Fuel: ${rc.fuelType} ${rc.emissionNorms}" +
-                            " | RTO: ${rc.rtoOffice} | Fitness: ${rc.fitnessValidUpto} | Insurance: ${rc.insuranceValidUpto} (${rc.insuranceCompany})" +
-                            " | PUCC: ${rc.puccValidUpto} | Status: ${rc.rcStatus}"
-                    )
-                }
-            }
-            val livePuccMap = st.vehicleLiveState.fetchedPuccByPlate
-            if (livePuccMap.isNotEmpty()) {
-                appendLine()
-                appendLine("[LIVE FETCHED PUCC CERTIFICATES]")
-                livePuccMap.forEach { (plate, p) ->
-                    appendLine("- ${formatIndianPlate(plate)} | Cert: ${p.certificateNumber} | Valid Upto: ${p.validUpto} | Status: ${p.status} | Centre: ${p.centreName}")
-                }
-            }
-            if (st.vehicleLiveState.savedDlRecords.isNotEmpty()) {
-                appendLine()
-                appendLine("[SAVED DRIVING LICENCES]")
-                st.vehicleLiveState.savedDlRecords.forEach { d ->
-                    appendLine("- DL ${d.dlNumber} | Holder: ${d.holderName} | Classes: ${d.vehicleClasses} | Valid Upto: ${d.nonTransportValidUpto} | Status: ${d.status}")
-                }
-            }
-            if (activeMemories.isNotEmpty()) {
-                appendLine()
-                appendLine("[EVEHICLE GEMINI BRAIN MEMORY (${activeMemories.size} active — isolated from eCourts AI)]")
-                activeMemories.forEach { m ->
-                    val pinTag = if (m.isPinned) "[PINNED] " else ""
-                    appendLine("- $pinTag(${m.category.label}) ${m.title}: ${m.content}")
-                }
-            }
-            if (upcomingReminders.isNotEmpty()) {
-                appendLine()
-                appendLine("[UPCOMING REMINDERS (${upcomingReminders.size})]")
-                upcomingReminders.forEach { r ->
-                    appendLine("- ${r.dateIso} ${r.timeText}: ${r.title}${r.notes?.let { " (${it.take(80)})" } ?: ""}")
-                }
-            }
-            if (recentSessions.isNotEmpty()) {
-                appendLine()
-                appendLine("[EVEHICLE CHAT HISTORY (${recentSessions.size} recent sessions)]")
-                recentSessions.forEach { s ->
-                    appendLine("- [${s.id.take(8)}] \"${s.title}\" (${formatEpochDateTime(s.updatedAtMillis)}): ${s.preview.take(100)}")
-                }
-            }
-            if (activePromptHooks.isNotEmpty()) {
-                appendLine()
-                appendLine("[ACTIVE PROMPT HOOK SCRIPTS]")
-                activePromptHooks.forEach { hook ->
-                    val directive = hook.actions.firstOrNull()?.param1.orEmpty()
-                    if (directive.isNotBlank()) appendLine("- ${hook.name}: $directive")
-                }
-            }
-        }
-    }
-
-    fun sendVehicleAiPrompt(rawPrompt: String, context: Context? = null) {
-        val rawTrimmed = rawPrompt.trim()
-        val pendingMeta = _uiState.value.pendingVehicleAiAttachments
-        if ((rawTrimmed.isBlank() && pendingMeta.isEmpty()) || _uiState.value.isVehicleAiBusy) return
-
-        val prompt = rawTrimmed.ifBlank {
-            "Extract and explain all vehicle, RC, insurance, PUCC, or challan details from the attached file(s)."
-        }
-        val attachedLoaded = pendingMeta.mapNotNull { vehicleLoadedAttachmentsById[it.id] }
-        pendingMeta.forEach { vehicleLoadedAttachmentsById.remove(it.id) }
-
-        val userMsg = AiChatMessage(
-            id = UUID.randomUUID().toString(),
-            isUser = true,
-            text = prompt,
-            attachments = pendingMeta
-        )
-        val pendingAiId = UUID.randomUUID().toString()
-        val thinkingMsg = AiChatMessage(
-            id = pendingAiId,
-            isUser = false,
-            text = if (attachedLoaded.isNotEmpty()) {
-                "Reading ${attachedLoaded.size} attached vehicle file(s)…"
-            } else {
-                ""
-            },
-            isStreaming = true
-        )
-
-        _uiState.update {
-            it.copy(
-                vehicleChatMessages = it.vehicleChatMessages + userMsg + thinkingMsg,
-                pendingVehicleAiAttachments = emptyList(),
-                isVehicleAiBusy = true
-            )
-        }
-
-        viewModelScope.launch {
-            try {
-                // 1) Multimodal Document / Image Analysis path
-                if (attachedLoaded.isNotEmpty()) {
-                    lastVehicleSentAttachments = attachedLoaded
-                    val contextSummary = buildLiveVehicleContextSummary()
-                    val analysisAction = ExecutedAction(
-                        toolName = "analyzeVehicleAttachments",
-                        label = "Analyzed ${attachedLoaded.size} File(s)",
-                        detail = attachedLoaded.joinToString(", ") { it.meta.displayName }
-                    )
-                    val finalReply = vehicleAiController.analyzeVehicleAttachmentsAndRespond(
-                        userPrompt = prompt,
-                        attachments = attachedLoaded,
-                        liveContextSummary = contextSummary,
-                        onPartialText = { partial ->
-                            updateVehicleAiMessage(
-                                id = pendingAiId,
-                                text = partial,
-                                actions = listOf(analysisAction),
-                                isStreaming = true,
-                                isError = false
-                            )
-                        }
-                    ).ifBlank { "I reviewed the attached file(s), but could not extract a response." }
-
-                    lastVehicleDocumentAnalysisText = finalReply
-                    updateVehicleAiMessage(
-                        id = pendingAiId,
-                        text = finalReply,
-                        actions = listOf(analysisAction),
-                        isStreaming = false,
-                        isError = false
-                    )
-                    _uiState.update { it.copy(lastVehicleAiErrorRaw = null) }
-                    vehicleConversationHistory.add(
-                        content("user") {
-                            text("$prompt [Attached: ${attachedLoaded.joinToString(", ") { it.meta.displayName }}]")
-                        }
-                    )
-                    vehicleConversationHistory.add(content("model") { text(finalReply.take(3500)) })
-                    if (vehicleConversationHistory.size > 16) {
-                        vehicleConversationHistory.subList(0, vehicleConversationHistory.size - 16).clear()
-                    }
-
-                    val wantsDriveSave = (context ?: appContext) != null && Regex(
-                        "\\b(google\\s+drive|to\\s+drive|in\\s+drive|into\\s+drive|save\\s+to\\s+drive|upload\\s+to\\s+drive)\\b",
-                        RegexOption.IGNORE_CASE
-                    ).containsMatchIn(prompt)
-                    if (wantsDriveSave) {
-                        val safeCtx = context ?: appContext ?: return@launch
-                        val targetFolder = "eVehicle - " + attachedLoaded.first().meta.displayName
-                            .substringBeforeLast('.').ifBlank { "Vehicle Documents" }
-                        val driveMsgId = UUID.randomUUID().toString()
-                        _uiState.update { st ->
-                            st.copy(
-                                vehicleChatMessages = st.vehicleChatMessages + AiChatMessage(
-                                    id = driveMsgId,
-                                    isUser = false,
-                                    text = "Uploading vehicle file(s) & AI summary DOCX to Google Drive ($DEFAULT_DRIVE_ROOT_FOLDER / $targetFolder)…",
-                                    isStreaming = true
-                                )
-                            )
-                        }
-                        runWithDriveToken(
-                            context = safeCtx,
-                            actionLabel = "Save eVehicle files to Google Drive",
-                            onError = { err, _ ->
-                                updateVehicleAiMessage(
-                                    id = driveMsgId,
-                                    text = "Google Drive upload could not complete: $err",
-                                    actions = emptyList(),
-                                    isStreaming = false,
-                                    isError = true
-                                )
-                            }
-                        ) { token ->
-                            val card = uploadAttachmentsToDriveSuspend(
-                                accessToken = token,
-                                attachments = attachedLoaded,
-                                folderTitle = targetFolder,
-                                aiSummaryText = finalReply,
-                                createSummaryDocx = true
-                            )
-                            _uiState.update { st ->
-                                st.copy(
-                                    driveState = st.driveState.copy(
-                                        isConnected = true,
-                                        lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
-                                    )
-                                )
-                            }
-                            updateVehicleAiMessage(
-                                id = driveMsgId,
-                                text = "Uploaded ${card.uploadedFiles.size} file(s) to Google Drive folder **${card.folderPath}**.",
-                                actions = listOf(
-                                    ExecutedAction("saveAttachmentToGoogleDrive", "Saved to Google Drive", card.folderPath)
-                                ),
-                                isStreaming = false,
-                                isError = false,
-                                driveCard = card
-                            )
-                        }
-                    }
-                    return@launch
-                }
-
-                val aiStartMs = System.currentTimeMillis()
-                val contextSummary = buildLiveVehicleContextSummary()
-
-                // 2) Direct non-JSON streaming path for automotive/RTO/MV Act/general drafting & deep guides
-                if (isVehicleDraftingPrompt(prompt)) {
-                    updateVehicleAiMessage(
-                        id = pendingAiId,
-                        text = "Drafting your complete eVehicle document…",
-                        actions = emptyList(),
-                        isStreaming = true,
-                        isError = false
-                    )
-                    val drafted = vehicleAiController.streamFullVehicleResponse(
-                        userPrompt = prompt,
-                        liveContextSummary = contextSummary,
-                        recentHistory = vehicleConversationHistory.takeLast(8),
-                        onPartialText = { partial ->
-                            if (_uiState.value.appConfig.streamingResponsesEnabled) {
-                                updateVehicleAiMessage(
-                                    id = pendingAiId,
-                                    text = partial,
-                                    actions = emptyList(),
-                                    isStreaming = true,
-                                    isError = false
-                                )
-                            }
-                        }
-                    ).ifBlank { "Unable to draft the document right now. Please try again." }
-
-                    updateVehicleAiMessage(
-                        id = pendingAiId,
-                        text = drafted,
-                        actions = emptyList(),
-                        isStreaming = false,
-                        isError = false
-                    )
-                    _uiState.update {
-                        it.copy(
-                            lastVehicleAiErrorRaw = null,
-                            debugTelemetry = it.debugTelemetry.copy(
-                                lastAiLatencyMs = (System.currentTimeMillis() - aiStartMs).coerceAtLeast(1L),
-                                lastEventLabel = "eVehicle Gemini Draft Complete"
-                            )
-                        )
-                    }
-                    vehicleConversationHistory.add(content("user") { text(prompt) })
-                    vehicleConversationHistory.add(content("model") { text(drafted.take(3500)) })
-                    if (vehicleConversationHistory.size > 16) {
-                        vehicleConversationHistory.subList(0, vehicleConversationHistory.size - 16).clear()
-                    }
-                    return@launch
-                }
-
-                // 3) Dedicated eVehicle AI Planner + Action Execution + Streaming Summary
-                val plan = vehicleAiController.planVehicleActions(
-                    userPrompt = prompt,
-                    liveContextSummary = contextSummary,
-                    recentHistory = vehicleConversationHistory.takeLast(8)
-                )
-
-                val executedActions = mutableListOf<ExecutedAction>()
-                val executionLog = StringBuilder()
-                var triggeredAsyncDriveFlow = false
-
-                for (call in plan.toolCalls) {
-                    val (actionBadge, reportLine) = executeVehicleAiToolCall(call, pendingAiId, prompt, context)
-                    if (call.functionName == "saveAttachmentToGoogleDrive") {
-                        triggeredAsyncDriveFlow = true
-                    }
-                    executedActions.add(actionBadge)
-                    executionLog.appendLine(reportLine)
-                }
-
-                if (triggeredAsyncDriveFlow) {
-                    vehicleConversationHistory.add(content("user") { text(prompt) })
-                    vehicleConversationHistory.add(content("model") { text(executionLog.toString().trim().ifBlank { plan.assistantMessage }) })
-                    return@launch
-                }
-
-                val hasDataHeavyTools = plan.toolCalls.any {
-                    it.functionName in setOf(
-                        "lookupVehicleInfo",
-                        "manageGarageVehicle",
-                        "addReminder",
-                        "listReminders",
-                        "toggleReminderComplete",
-                        "updateReminder",
-                        "deleteReminder",
-                        "listChatHistory",
-                        "readChatSession",
-                        "openChatSession",
-                        "startNewChat",
-                        "rememberFact",
-                        "forgetMemory",
-                        "listMemories"
-                    )
-                }
-
-                val finalReply = if (hasDataHeavyTools && executionLog.isNotBlank()) {
-                    // For single lookupVehicleInfo or manageGarageVehicle LIST/CHECK_ALERTS, the structured Markdown table is already crisp and immediate
-                    val directMarkdownReport = plan.toolCalls.size == 1 &&
-                        plan.toolCalls.first().functionName in setOf("lookupVehicleInfo", "manageGarageVehicle")
-                    if (directMarkdownReport) {
-                        executionLog.toString().trim()
-                    } else {
-                        updateVehicleAiMessage(
-                            id = pendingAiId,
-                            text = plan.assistantMessage,
-                            actions = executedActions,
-                            isStreaming = true,
-                            isError = false
-                        )
-                        val streamed = vehicleAiController.streamVehicleExecutionSummary(
-                            userPrompt = prompt,
-                            executionReport = executionLog.toString(),
-                            onPartialText = { partial ->
-                                updateVehicleAiMessage(
-                                    id = pendingAiId,
-                                    text = partial,
-                                    actions = executedActions,
-                                    isStreaming = true,
-                                    isError = false
-                                )
-                            }
-                        )
-                        streamed.ifBlank { executionLog.toString().trim().ifBlank { plan.assistantMessage } }
-                    }
-                } else if (plan.toolCalls.isEmpty() && isIncompleteDraftStub(plan.assistantMessage)) {
-                    updateVehicleAiMessage(
-                        id = pendingAiId,
-                        text = plan.assistantMessage + "\n\nGenerating full formatted document…",
-                        actions = emptyList(),
-                        isStreaming = true,
-                        isError = false
-                    )
-                    val expanded = vehicleAiController.streamFullVehicleResponse(
-                        userPrompt = prompt,
-                        liveContextSummary = contextSummary,
-                        recentHistory = vehicleConversationHistory.takeLast(8),
-                        onPartialText = { partial ->
-                            updateVehicleAiMessage(
-                                id = pendingAiId,
-                                text = partial,
-                                actions = emptyList(),
-                                isStreaming = true,
-                                isError = false
-                            )
-                        }
-                    )
-                    expanded.ifBlank { plan.assistantMessage }
-                } else {
-                    plan.assistantMessage
-                }
-
-                updateVehicleAiMessage(
-                    id = pendingAiId,
-                    text = finalReply,
-                    actions = executedActions,
-                    isStreaming = false,
-                    isError = false
-                )
-                _uiState.update {
-                    it.copy(
-                        lastVehicleAiErrorRaw = null,
-                        debugTelemetry = it.debugTelemetry.copy(
-                            lastAiLatencyMs = (System.currentTimeMillis() - aiStartMs).coerceAtLeast(1L),
-                            lastEventLabel = if (executedActions.isNotEmpty()) {
-                                "eVehicle AI: ${executedActions.joinToString(",") { a -> a.toolName }.take(26)}"
-                            } else {
-                                "eVehicle Gemini Reply"
-                            }
-                        )
-                    )
-                }
-
-                vehicleConversationHistory.add(content("user") { text(prompt) })
-                vehicleConversationHistory.add(content("model") { text(finalReply.take(3500)) })
-                if (vehicleConversationHistory.size > 16) {
-                    vehicleConversationHistory.subList(0, vehicleConversationHistory.size - 16).clear()
-                }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "eVehicle AI command timed out", e)
-                val raw = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "timeout"}"
-                _uiState.update { it.copy(lastVehicleAiErrorRaw = raw) }
-                updateVehicleAiMessage(
-                    id = pendingAiId,
-                    text = "eVehicle AI request timed out while contacting Gemini. Please check your connection and try again.",
-                    actions = emptyList(),
-                    isStreaming = false,
-                    isError = true
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "eVehicle AI command failed", e)
-                val raw = "${e.javaClass.simpleName}: ${e.localizedMessage ?: e.toString()}"
-                _uiState.update { it.copy(lastVehicleAiErrorRaw = raw) }
-                val friendlyText = if (raw.contains("too many attempts", ignoreCase = true)) {
-                    "Firebase App Check rate-limit active on this device ($raw). Open the Diagnostics icon above for exact status & one-step reset."
-                } else {
-                    "eVehicle AI Error: ${e.localizedMessage ?: e.javaClass.simpleName}"
-                }
-                updateVehicleAiMessage(
-                    id = pendingAiId,
-                    text = friendlyText,
-                    actions = emptyList(),
-                    isStreaming = false,
-                    isError = true
-                )
-            } finally {
-                _uiState.update {
-                    it.copy(
-                        isVehicleAiBusy = false,
-                        activeVehicleAiEngineLabel = vehicleAiController.activeEngineLabel()
-                    )
-                }
-                persistCurrentVehicleChatSession()
-            }
-        }
-    }
-
-    private suspend fun executeVehicleAiToolCall(
-        call: AiToolCall,
-        pendingMessageId: String,
-        userPrompt: String,
-        context: Context?
-    ): Pair<ExecutedAction, String> {
-        return when (call.functionName) {
-            "lookupVehicleInfo" -> {
-                val rawPlate = listOfNotNull(call.registrationNumber, call.query, userPrompt)
-                    .firstNotNullOfOrNull { text ->
-                        Regex("\\b(?:[A-Za-z]{2}[\\s-]?\\d{1,2}[\\s-]?[A-Za-z]{0,3}[\\s-]?\\d{1,4}|\\d{2}[\\s-]?[Bb][Hh][\\s-]?\\d{4}[\\s-]?[A-Za-z]{1,2})\\b")
-                            .find(text)?.value
-                    } ?: call.registrationNumber.orEmpty()
-                val cleanPlate = normalizeIndianPlate(rawPlate)
-                val portalKind = when (call.vehiclePortalType?.uppercase()?.trim()) {
-                    "FASTAG", "FASTAG_NHAI" -> VehiclePortalKind.FASTAG_NHAI
-                    else -> VehiclePortalKind.entries.firstOrNull {
-                        it.name.equals(call.vehiclePortalType, ignoreCase = true)
-                    }
-                } ?: when {
-                    userPrompt.contains("challan", true) -> VehiclePortalKind.ECHALLAN
-                    userPrompt.contains("pucc", true) || userPrompt.contains("pollution", true) -> VehiclePortalKind.PUCC
-                    userPrompt.contains("virtual court", true) -> VehiclePortalKind.VIRTUAL_COURT
-                    userPrompt.contains("dl", true) || userPrompt.contains("licence", true) || userPrompt.contains("license", true) -> VehiclePortalKind.SARATHI_DL
-                    userPrompt.contains("fastag", true) -> VehiclePortalKind.FASTAG_NHAI
-                    else -> VehiclePortalKind.VAHAN_RC
-                }
-
-                if (!isValidIndianPlate(cleanPlate)) {
-                    ExecutedAction(
-                        toolName = call.functionName,
-                        label = "Vehicle Plate Needed",
-                        detail = "Enter a valid Indian registration number"
-                    ) to "Please share a valid Indian registration number (for example `HR30AB1234`, `DL01CA9999`, or `24BH1234AA`) and I will decode its RTO and fetch live traffic e-Challans, Vahan RC, PUCC, or Virtual Court status directly inside chat!"
-                } else {
-                    val decoded = VehicleReferenceCatalog.decodeIndianPlate(cleanPlate)
-                    val stNow = _uiState.value
-                    val savedVehicle = stNow.garageVehicles.firstOrNull {
-                        normalizeIndianPlate(it.registrationNumber) == cleanPlate
-                    }
-                    val liveChallans = stNow.vehicleLiveState.fetchedChallansByPlate[cleanPlate].orEmpty()
-                    val pendingChallans = liveChallans.filter { it.isPending }
-                    val pendingFine = pendingChallans.sumOf { it.fineAmountInr }
-                    val liveRc = stNow.vehicleLiveState.fetchedRcByPlate[cleanPlate]
-                    val livePucc = stNow.vehicleLiveState.fetchedPuccByPlate[cleanPlate]
-                    val nativeService = portalKind.toNativeServiceTab()
-                    val insStatus = evaluateComplianceDate(savedVehicle?.insuranceExpiryDate)
-                    val puccStatus = evaluateComplianceDate(savedVehicle?.puccValidUpto)
-
-                    val shouldTriggerInlineCaptcha = nativeService != NativeVehicleServiceTab.FASTAG
-                    val card = AiVehicleCardData(
-                        registrationNumber = cleanPlate,
-                        formattedPlate = decoded.formattedPlate,
-                        stateName = decoded.stateName,
-                        rtoCode = decoded.rtoCode,
-                        rtoOfficeName = decoded.rtoOfficeName,
-                        brandModel = liveRc?.makerModel?.takeIf { it.isNotBlank() } ?: savedVehicle?.brandModel?.takeIf { it.isNotBlank() },
-                        vehicleType = savedVehicle?.vehicleType,
-                        inGarage = savedVehicle != null,
-                        insuranceSummary = liveRc?.insuranceValidUpto?.takeIf { it.isNotBlank() }
-                            ?: if (savedVehicle != null) insStatus.summary else null,
-                        puccSummary = livePucc?.validUpto?.takeIf { it.isNotBlank() }
-                            ?: if (savedVehicle != null) puccStatus.summary else null,
-                        challanSummary = when {
-                            pendingChallans.isNotEmpty() -> "${pendingChallans.size} Pending (₹$pendingFine)"
-                            liveChallans.isNotEmpty() -> "All ${liveChallans.size} Settled"
-                            else -> savedVehicle?.challanStatus?.label
-                        },
-                        highlightedPortal = portalKind,
-                        liveChallans = liveChallans,
-                        pendingChallanCount = pendingChallans.size,
-                        totalPendingFineInr = pendingFine,
-                        liveRc = liveRc,
-                        livePucc = livePucc,
-                        pendingLiveService = if (shouldTriggerInlineCaptcha) nativeService else null
-                    )
-                    updateVehicleAiMessage(
-                        id = pendingMessageId,
-                        text = "",
-                        actions = emptyList(),
-                        isStreaming = true,
-                        isError = false,
-                        vehicleCard = card
-                    )
-                    if (shouldTriggerInlineCaptcha) {
-                        startInlineVehicleLiveFetchInAiChat(
-                            service = nativeService,
-                            plate = cleanPlate,
-                            aiMessageId = pendingMessageId
-                        )
-                    }
-                    val report = buildString {
-                        appendLine("## eVehicle Live Dossier: `${decoded.formattedPlate}`")
-                        appendLine()
-                        appendLine("| Field | Value |")
-                        appendLine("|---|---|")
-                        appendLine("| **Registration** | `${decoded.formattedPlate}` |")
-                        appendLine("| **RTO Code & Office** | **${decoded.rtoCode}** — ${decoded.rtoOfficeName} |")
-                        appendLine("| **State / Series** | ${decoded.stateName}${if (decoded.isBharatSeries) " (Bharat Series)" else ""} |")
-                        if (liveRc != null) {
-                            if (liveRc.ownerName.isNotBlank()) appendLine("| **Live RC Owner** | ${liveRc.ownerName} |")
-                            if (liveRc.makerModel.isNotBlank()) appendLine("| **Live RC Model** | ${liveRc.makerModel} (${liveRc.fuelType}) |")
-                            if (liveRc.fitnessValidUpto.isNotBlank()) appendLine("| **Fitness Valid** | ${liveRc.fitnessValidUpto} |")
-                        }
-                        if (savedVehicle != null) {
-                            appendLine("| **My Garage** | Saved (${savedVehicle.brandModel.ifBlank { savedVehicle.vehicleType.label }}) |")
-                            appendLine("| **Insurance** | ${insStatus.summary} |")
-                            appendLine("| **PUCC** | ${puccStatus.summary} |")
-                        }
-                        if (liveChallans.isNotEmpty()) {
-                            appendLine("| **Cached Live Challans** | ${pendingChallans.size} pending (Total Fine ₹$pendingFine) out of ${liveChallans.size} checked |")
-                        }
-                        appendLine()
-                        if (shouldTriggerInlineCaptcha) {
-                            append("I've loaded a **live ${nativeService.label} verification card** directly below inside this chat — enter the cleaned CAPTCHA (and last 5 Chassis/Engine digits for e-Challan/PUCC) and tap **Fetch Live Data** to pull fresh official records right here in-app!")
-                        } else {
-                            append("Tap any native control button below to inspect FASTag, e-Challan, Vahan RC, or PUCC right inside eVehicle.")
-                        }
-                    }
-                    ExecutedAction(
-                        toolName = call.functionName,
-                        label = "Live ${nativeService.label}: ${decoded.formattedPlate}",
-                        detail = "${decoded.rtoOfficeName} • Native in-app fetch"
-                    ) to report
-                }
-            }
-
-            "manageGarageVehicle" -> {
-                val action = call.vehicleAction?.uppercase()?.trim() ?: "LIST"
-                val vehicles = _uiState.value.garageVehicles
-                when (action) {
-                    "ADD", "UPDATE" -> {
-                        val cleanPlate = normalizeIndianPlate(call.registrationNumber ?: call.query.orEmpty())
-                        if (!isValidIndianPlate(cleanPlate)) {
-                            ExecutedAction(call.functionName, "Plate Required", "Provide a valid plate number") to
-                                "Please specify a valid Indian registration number (e.g. `HR30AB1234`) to save or update in **My Garage**."
-                        } else {
-                            val existing = vehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == cleanPlate }
-                            val decoded = VehicleReferenceCatalog.decodeIndianPlate(cleanPlate)
-                            val parsedType = VehicleType.entries.firstOrNull {
-                                it.name.equals(call.vehicleType, ignoreCase = true)
-                            } ?: existing?.vehicleType ?: VehicleType.CAR
-                            val parsedChallan = ChallanStatus.entries.firstOrNull {
-                                it.name.equals(call.challanStatus, ignoreCase = true)
-                            } ?: existing?.challanStatus ?: ChallanStatus.UNCHECKED
-                            val normalizedInsExpiry = call.insuranceExpiryDate?.trim()?.takeIf { it.isNotBlank() }
-                                ?.let { parseFlexibleIsoDate(it) }
-                                ?: existing?.insuranceExpiryDate
-                            val normalizedPuccExpiry = call.puccValidUpto?.trim()?.takeIf { it.isNotBlank() }
-                                ?.let { parseFlexibleIsoDate(it) }
-                                ?: existing?.puccValidUpto
-                            val updatedVehicle = (existing ?: GarageVehicle(
-                                userId = currentUserId,
-                                registrationNumber = cleanPlate,
-                                rtoCode = decoded.rtoCode,
-                                rtoOfficeName = decoded.rtoOfficeName
-                            )).copy(
-                                registrationNumber = cleanPlate,
-                                vehicleType = parsedType,
-                                brandModel = call.brandModel?.trim()?.takeIf { it.isNotBlank() }
-                                    ?: existing?.brandModel?.takeIf { it.isNotBlank() }
-                                    ?: decoded.formattedPlate,
-                                rtoCode = decoded.rtoCode,
-                                rtoOfficeName = decoded.rtoOfficeName,
-                                insuranceExpiryDate = normalizedInsExpiry,
-                                puccValidUpto = normalizedPuccExpiry,
-                                challanStatus = parsedChallan,
-                                notes = call.notes?.trim()?.takeIf { it.isNotBlank() } ?: existing?.notes
-                            )
-                            saveGarageVehicle(updatedVehicle)
-                            val card = AiVehicleCardData(
-                                registrationNumber = cleanPlate,
-                                formattedPlate = decoded.formattedPlate,
-                                stateName = decoded.stateName,
-                                rtoCode = decoded.rtoCode,
-                                rtoOfficeName = decoded.rtoOfficeName,
-                                brandModel = updatedVehicle.brandModel.takeIf { it.isNotBlank() },
-                                vehicleType = updatedVehicle.vehicleType,
-                                inGarage = true,
-                                insuranceSummary = evaluateComplianceDate(updatedVehicle.insuranceExpiryDate).summary,
-                                puccSummary = evaluateComplianceDate(updatedVehicle.puccValidUpto).summary,
-                                challanSummary = updatedVehicle.challanStatus.label
-                            )
-                            updateVehicleAiMessage(
-                                id = pendingMessageId,
-                                text = "",
-                                actions = emptyList(),
-                                isStreaming = true,
-                                isError = false,
-                                vehicleCard = card
-                            )
-                            val verb = if (existing == null) "Saved" else "Updated"
-                            ExecutedAction(
-                                toolName = call.functionName,
-                                label = "$verb in My Garage",
-                                detail = "${decoded.formattedPlate} • Cloud synced"
-                            ) to "$verb **`${decoded.formattedPlate}`** (${updatedVehicle.brandModel.ifBlank { parsedType.label }}, ${decoded.rtoOfficeName}) in **My Garage** and synced to your Firebase vault."
-                        }
-                    }
-
-                    "DELETE" -> {
-                        val targetQuery = normalizeIndianPlate(call.registrationNumber ?: call.query.orEmpty())
-                        val match = vehicles.firstOrNull {
-                            normalizeIndianPlate(it.registrationNumber) == targetQuery ||
-                                (!call.query.isNullOrBlank() && it.brandModel.contains(call.query, true))
-                        }
-                        if (match == null) {
-                            ExecutedAction(call.functionName, "Vehicle Not Found", targetQuery) to
-                                "No saved vehicle in **My Garage** matched `${call.registrationNumber ?: call.query.orEmpty()}`."
-                        } else {
-                            deleteGarageVehicle(match.id)
-                            ExecutedAction(call.functionName, "Removed from Garage", formatIndianPlate(match.registrationNumber)) to
-                                "Removed **`${formatIndianPlate(match.registrationNumber)}`** from **My Garage**."
-                        }
-                    }
-
-                    "CLEAR_CHALLANS" -> {
-                        val rawPlate = normalizeIndianPlate(call.registrationNumber.orEmpty())
-                        val requestedTokens = (call.query.orEmpty() + " " + userPrompt)
-                            .split(Regex("[,\\s;]+"))
-                            .map { it.trim().trim('#') }
-                            .filter { it.isNotBlank() }
-                        val explicitIds = call.query.orEmpty()
-                            .split(Regex("[,\\s;]+"))
-                            .map { it.trim().trim('#').lowercase() }
-                            .filter { it.isNotBlank() && it !in setOf("all", "clear", "remove", "delete", "challan", "challans", "invalid", "fake", "from", "this", "these", "those") }
-                            .toSet()
-                        val clearAll = explicitIds.isEmpty() || requestedTokens.any { it.equals("all", true) }
-
-                        val currentMap = _uiState.value.vehicleLiveState.fetchedChallansByPlate
-                        val targetPlates = when {
-                            rawPlate.isNotBlank() && currentMap.containsKey(rawPlate) -> listOf(rawPlate)
-                            rawPlate.isNotBlank() -> currentMap.keys.filter { it.equals(rawPlate, true) }
-                            else -> currentMap.keys.toList()
-                        }
-
-                        var removedCount = 0
-                        val updatedMap = currentMap.toMutableMap()
-                        val affectedPlates = mutableListOf<String>()
-                        targetPlates.forEach { plate ->
-                            val existingList = updatedMap[plate].orEmpty()
-                            val remaining = if (clearAll) {
-                                emptyList()
-                            } else {
-                                existingList.filterNot { ch ->
-                                    val normalizedCh = ch.challanNumber.trim().lowercase()
-                                    normalizedCh in explicitIds ||
-                                        explicitIds.any { token ->
-                                            normalizedCh == token || (token.length >= 4 && normalizedCh.contains(token))
-                                        }
-                                }
-                            }
-                            val diff = existingList.size - remaining.size
-                            if (diff > 0) {
-                                removedCount += diff
-                                affectedPlates += plate
-                                if (remaining.isEmpty()) {
-                                    updatedMap.remove(plate)
-                                } else {
-                                    updatedMap[plate] = remaining
-                                }
-                            }
-                        }
-
-                        if (removedCount > 0) {
-                            _uiState.update { st ->
-                                val updatedGarage = st.garageVehicles.map { gv ->
-                                    val p = normalizeIndianPlate(gv.registrationNumber)
-                                    if (p in affectedPlates) {
-                                        val rem = updatedMap[p].orEmpty()
-                                        val pendingCount = rem.count { it.isPending }
-                                        gv.copy(
-                                            challanStatus = when {
-                                                pendingCount > 0 -> ChallanStatus.PENDING
-                                                rem.isNotEmpty() -> ChallanStatus.SETTLED
-                                                else -> ChallanStatus.UNCHECKED
-                                            }
-                                        )
-                                    } else {
-                                        gv
-                                    }
-                                }
-                                st.copy(
-                                    garageVehicles = updatedGarage,
-                                    vehicleLiveState = st.vehicleLiveState.copy(
-                                        fetchedChallansByPlate = updatedMap
-                                    )
-                                )
-                            }
-                            persistVehicleLiveCacheLocked()
-                            val plateSummary = affectedPlates.joinToString(", ") { "`${formatIndianPlate(it)}`" }
-                            ExecutedAction(
-                                toolName = call.functionName,
-                                label = "Removed $removedCount Challan(s)",
-                                detail = affectedPlates.joinToString(", ") { formatIndianPlate(it) }
-                            ) to "Removed **$removedCount** cached challan entry/entries for $plateSummary and synced your eVehicle cache."
-                        } else {
-                            ExecutedAction(
-                                toolName = call.functionName,
-                                label = "No Matching Challans",
-                                detail = "Cache already clean"
-                            ) to "No matching cached challan entries were found to remove — your eVehicle challan list is already clean."
-                        }
-                    }
-
-                    else -> {
-                        val report = if (vehicles.isEmpty()) {
-                            "Your **My Garage** vault currently has no saved vehicles. Tell me a plate number (e.g., *\"Save HR30AB1234 Swift to My Garage\"*) or open **eVehicle → My Garage** to add your car or bike!"
-                        } else {
-                            buildString {
-                                val heading = if (action == "CHECK_ALERTS") "## My Garage Expiry & Compliance Alerts" else "## My Garage Vault (${vehicles.size} Vehicles)"
-                                appendLine(heading)
-                                appendLine()
-                                appendLine("| Plate | Vehicle | RTO | Insurance | PUCC | Challan |")
-                                appendLine("|---|---|---|---|---|---|")
-                                vehicles.forEach { v ->
-                                    val ins = evaluateComplianceDate(v.insuranceExpiryDate).summary
-                                    val pucc = evaluateComplianceDate(v.puccValidUpto).summary
-                                    appendLine("| `${formatIndianPlate(v.registrationNumber)}` | ${v.brandModel.ifBlank { v.vehicleType.label }} | ${v.rtoCode?.ifBlank { "-" } ?: "-"} | $ins | $pucc | ${v.challanStatus.label} |")
-                                }
-                            }
-                        }
-                        vehicles.firstOrNull()?.let { first ->
-                            val dec = VehicleReferenceCatalog.decodeIndianPlate(first.registrationNumber)
-                            updateVehicleAiMessage(
-                                id = pendingMessageId,
-                                text = "",
-                                actions = emptyList(),
-                                isStreaming = true,
-                                isError = false,
-                                vehicleCard = AiVehicleCardData(
-                                    registrationNumber = first.registrationNumber,
-                                    formattedPlate = dec.formattedPlate,
-                                    stateName = dec.stateName,
-                                    rtoCode = dec.rtoCode,
-                                    rtoOfficeName = dec.rtoOfficeName,
-                                    brandModel = first.brandModel.takeIf { it.isNotBlank() },
-                                    vehicleType = first.vehicleType,
-                                    inGarage = true,
-                                    insuranceSummary = evaluateComplianceDate(first.insuranceExpiryDate).summary,
-                                    puccSummary = evaluateComplianceDate(first.puccValidUpto).summary,
-                                    challanSummary = first.challanStatus.label
-                                )
-                            )
-                        }
-                        ExecutedAction(
-                            toolName = call.functionName,
-                            label = "My Garage (${vehicles.size})",
-                            detail = if (action == "CHECK_ALERTS") "Compliance & expiry scan" else "Synced Firebase vault"
-                        ) to report
-                    }
-                }
-            }
-
-            "openVehicleSection" -> {
-                val targetTab = VehicleTab.entries.firstOrNull {
-                    it.name.equals(call.vehicleTab, ignoreCase = true)
-                }
-                val targetTool = ActiveVehicleToolModal.entries.firstOrNull {
-                    it.name.equals(call.vehicleTool, ignoreCase = true)
-                }
-                switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO)
-                if (targetTab != null) {
-                    selectVehicleTab(targetTab)
-                }
-                if (targetTool != null) {
-                    openVehicleToolModal(targetTool)
-                }
-                val destLabel = targetTool?.name?.replace('_', ' ')?.lowercase()
-                    ?.replaceFirstChar { it.uppercase() }
-                    ?: targetTab?.label
-                    ?: "eVehicle Hub"
-                ExecutedAction(
-                    toolName = call.functionName,
-                    label = "Opened $destLabel",
-                    detail = "eVehicle workspace"
-                ) to "Opened **eVehicle → $destLabel**."
-            }
-
-            "listChatHistory" -> {
-                val q = call.query?.trim().orEmpty()
-                val sessions = _uiState.value.vehicleChatSessions.filter { s ->
-                    q.isBlank() || s.title.contains(q, true) || s.preview.contains(q, true) ||
-                        s.messages.any { it.text.contains(q, true) }
-                }
-                val report = if (sessions.isEmpty()) {
-                    if (q.isBlank()) "No previous eVehicle AI chat sessions are saved yet."
-                    else "No previous eVehicle AI chat matched \"$q\"."
-                } else {
-                    buildString {
-                        appendLine("## eVehicle AI Chat History (${sessions.size} sessions)")
-                        appendLine()
-                        appendLine("| Session | Updated | Preview |")
-                        appendLine("|---|---|---|")
-                        sessions.take(15).forEach { s ->
-                            appendLine("| **${s.title}** | ${formatEpochDateTime(s.updatedAtMillis)} | ${s.preview.take(70)} |")
-                        }
-                    }
-                }
-                ExecutedAction(call.functionName, "eVehicle History (${sessions.size})", "Independent eVehicle chats") to report
-            }
-
-            "readChatSession" -> {
-                val target = findVehicleChatSession(call.chatSessionIdOrTitle ?: call.query.orEmpty())
-                if (target == null) {
-                    ExecutedAction(call.functionName, "Chat Not Found", "No matching eVehicle chat") to
-                        "Could not find a saved eVehicle AI chat matching that description."
-                } else {
-                    val transcript = target.messages
-                        .filter { it.id != "vehicle_welcome" }
-                        .takeLast(14)
-                        .joinToString("\n") { m ->
-                            val who = if (m.isUser) "User" else "eVehicle AI"
-                            "$who: ${m.text.take(450)}"
-                        }
-                    ExecutedAction(call.functionName, "Read eVehicle Chat", target.title) to
-                        "Transcript of eVehicle AI chat \"${target.title}\" (${formatEpochDateTime(target.updatedAtMillis)}):\n$transcript"
-                }
-            }
-
-            "openChatSession" -> {
-                val target = findVehicleChatSession(call.chatSessionIdOrTitle ?: call.query.orEmpty())
-                if (target == null) {
-                    ExecutedAction(call.functionName, "Chat Not Found", "No matching eVehicle chat") to
-                        "Could not find a saved eVehicle AI chat matching that title."
-                } else {
-                    openVehicleChatSession(target.id)
-                    ExecutedAction(call.functionName, "Opened eVehicle Chat", target.title) to
-                        "Restored eVehicle AI chat **\"${target.title}\"**."
-                }
-            }
-
-            "startNewChat" -> {
-                startNewVehicleAiChat()
-                ExecutedAction(call.functionName, "Started New eVehicle Chat", "Previous chat archived") to
-                    "Saved your previous eVehicle conversation to eVehicle Chat History and started a fresh chat."
-            }
-
-            "rememberFact" -> {
-                val memContent = listOfNotNull(call.memoryContent, call.notes, call.query, call.title)
-                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-                val memTitle = call.title?.trim()?.takeIf { it.isNotBlank() }
-                    ?: memContent.take(44).ifBlank { "Saved eVehicle Fact" }
-                val cat = AiMemoryCategory.entries.firstOrNull {
-                    it.name.equals(call.memoryCategory, ignoreCase = true)
-                } ?: AiMemoryCategory.PREFERENCE
-                if (memContent.isBlank()) {
-                    ExecutedAction(call.functionName, "Memory Empty", "Specify what to remember.") to
-                        "Tell me what vehicle fact, preference, or instruction you want eVehicle AI to remember."
-                } else {
-                    addOrUpdateVehicleAiMemory(
-                        title = memTitle,
-                        content = memContent,
-                        category = cat,
-                        isPinned = call.pinned ?: false,
-                        source = "AI"
-                    )
-                    ExecutedAction(
-                        toolName = call.functionName,
-                        label = "Saved to eVehicle Memory",
-                        detail = "$memTitle (${cat.label})"
-                    ) to "Stored in **eVehicle Gemini Brain Memory**: **$memTitle** — $memContent."
-                }
-            }
-
-            "forgetMemory" -> {
-                val q = listOfNotNull(call.query, call.title, call.memoryContent)
-                    .firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-                val match = _uiState.value.vehicleAiMemories.firstOrNull {
-                    q.isNotBlank() && (it.title.contains(q, true) || it.content.contains(q, true) || it.id == q)
-                }
-                if (match == null) {
-                    ExecutedAction(call.functionName, "Memory Not Found", "No eVehicle memory matched '$q'.") to
-                        "No stored eVehicle Gemini Brain memory matched '$q'."
-                } else {
-                    deleteVehicleAiMemory(match.id)
-                    ExecutedAction(call.functionName, "eVehicle Memory Forgotten", match.title) to
-                        "Removed \"${match.title}\" from eVehicle Gemini Brain Memory."
-                }
-            }
-
-            "listMemories" -> {
-                val memories = _uiState.value.vehicleAiMemories
-                val report = if (memories.isEmpty()) {
-                    "Your **eVehicle Gemini Brain Memory Vault** is currently empty. Tell me any vehicle preference, regular RTO, insurance agent, or rule to remember!"
-                } else {
-                    buildString {
-                        appendLine("## eVehicle Gemini Brain Memory (${memories.size} saved)")
-                        appendLine()
-                        appendLine("| Memory | Category | Details | Status |")
-                        appendLine("|---|---|---|---|")
-                        memories.take(25).forEach { m ->
-                            val status = if (!m.isActive) "Paused" else if (m.isPinned) "Pinned" else "Active"
-                            appendLine("| **${m.title}** | ${m.category.label} | ${m.content} | $status |")
-                        }
-                    }
-                }
-                ExecutedAction(call.functionName, "eVehicle Memory (${memories.size})", "Isolated adaptive memories") to report
-            }
-
-            "saveAttachmentToGoogleDrive" -> {
-                val safeCtx = context ?: appContext
-                val files = lastVehicleSentAttachments
-                if (safeCtx == null || files.isEmpty()) {
-                    ExecutedAction(call.functionName, "No Attached Files", "Attach RC/insurance/challan first") to
-                        "Please attach a PDF, image, or document in eVehicle AI first, then ask me to upload it to Google Drive."
-                } else {
-                    val targetFolder = call.folderName?.trim()?.takeIf { it.isNotBlank() }
-                        ?: ("eVehicle - " + files.first().meta.displayName.substringBeforeLast('.').ifBlank { "Vehicle Docs" })
-                    runWithDriveToken(
-                        context = safeCtx,
-                        actionLabel = "Save eVehicle attachment to Google Drive",
-                        onError = { err, _ ->
-                            updateVehicleAiMessage(
-                                id = pendingMessageId,
-                                text = "Google Drive upload failed: $err",
-                                actions = emptyList(),
-                                isStreaming = false,
-                                isError = true
-                            )
-                        }
-                    ) { token ->
-                        val card = uploadAttachmentsToDriveSuspend(
-                            accessToken = token,
-                            attachments = files,
-                            folderTitle = targetFolder,
-                            aiSummaryText = lastVehicleDocumentAnalysisText,
-                            createSummaryDocx = true
-                        )
-                        _uiState.update { st ->
-                            st.copy(
-                                driveState = st.driveState.copy(
-                                    isConnected = true,
-                                    lastSyncSummary = "Saved ${card.uploadedFiles.size} file(s) to ${card.folderPath}"
-                                )
-                            )
-                        }
-                        updateVehicleAiMessage(
-                            id = pendingMessageId,
-                            text = "Uploaded ${card.uploadedFiles.size} file(s) to Google Drive folder **${card.folderPath}**.",
-                            actions = listOf(ExecutedAction(call.functionName, "Saved to Google Drive", card.folderPath)),
-                            isStreaming = false,
-                            isError = false,
-                            driveCard = card
-                        )
-                    }
-                    ExecutedAction(call.functionName, "Uploading to Drive", targetFolder) to
-                        "Uploading your eVehicle file(s) to Google Drive folder **$targetFolder**…"
-                }
-            }
-
-            // Reminders, Persona, Settings & App Scripts reuse the shared app engine seamlessly!
-            "addReminder", "listReminders", "toggleReminderComplete", "updateReminder", "deleteReminder",
-            "updateAiPersona", "toggleAppSetting", "createAppScript", "runAppScript", "toggleAppScript", "listAppScripts" -> {
-                executeAiToolCall(call, pendingMessageId, userPrompt, context)
-            }
-
-            else -> {
-                ExecutedAction(call.functionName, call.functionName, "Action acknowledged.") to
-                    "Action ${call.functionName} noted by eVehicle AI."
-            }
+            localUserDataStore?.saveAppScripts(currentUserId, updatedScripts)
         }
     }
 }
-
 

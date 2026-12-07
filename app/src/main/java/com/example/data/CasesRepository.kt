@@ -46,7 +46,6 @@ class CasesRepository(
         val path = "users/$uid/cases"
         emitAll(
             db.collection("users").document(uid).collection("cases")
-                .limit(200)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -109,7 +108,6 @@ class CasesRepository(
         val path = "users/$uid/holidays"
         emitAll(
             db.collection("users").document(uid).collection("holidays")
-                .limit(200)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -170,9 +168,7 @@ class CasesRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val payload = buildMap<String, Any> {
-                rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
-            }
+            val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
             docRef.set(payload).await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -237,12 +233,10 @@ class CasesRepository(
             val uid = requireUserId(userId)
             val validIds = caseIds.filter { it.isNotBlank() }.distinct()
             if (validIds.isEmpty()) return Result.success(0)
+            val batch = db.batch()
             val col = db.collection("users").document(uid).collection("cases")
-            validIds.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { id -> batch.delete(col.document(id)) }
-                batch.commit().await()
-            }
+            validIds.forEach { id -> batch.delete(col.document(id)) }
+            batch.commit().await()
             Result.success(validIds.size)
         } catch (e: CancellationException) {
             throw e
@@ -269,9 +263,6 @@ class CasesRepository(
                 updates["defaultState"] = prefs.defaultState?.trim()?.take(80).orEmpty()
                 updates["defaultDistrict"] = prefs.defaultDistrict?.trim()?.take(80).orEmpty()
                 updates["defaultCourtComplex"] = prefs.defaultCourtComplex?.trim()?.take(160).orEmpty()
-                prefs.customizationJson?.takeIf { it.isNotBlank() }?.take(24000)?.let {
-                    updates["customizationJson"] = it
-                }
                 docRef.update(updates).await()
             } else {
                 val rawMap: Map<String, Any?> = mapOf(
@@ -282,13 +273,10 @@ class CasesRepository(
                     "defaultCourtComplex" to prefs.defaultCourtComplex?.trim()?.takeIf { it.isNotEmpty() }?.take(160),
                     "themeMode" to parseThemeMode(prefs.themeMode).name,
                     "voiceAutoSend" to prefs.voiceAutoSend,
-                    "customizationJson" to prefs.customizationJson?.takeIf { it.isNotBlank() }?.take(24000),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                val payload = buildMap<String, Any> {
-                    rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
-                }
+                val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
                 docRef.set(payload).await()
             }
             Result.success(Unit)
@@ -335,9 +323,7 @@ class CasesRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                val payload = buildMap<String, Any> {
-                    rawMap.forEach { (k, v) -> if (v != null) put(k, v) }
-                }
+                val payload = rawMap.filterValues { it != null }.mapValues { it.value!! }
                 docRef.set(payload).await()
             }
             Result.success(Unit)
@@ -457,14 +443,9 @@ class CasesRepository(
     // --- Best-Effort Cloud Sync for Calendar Reminders & AI Chat History ---
     // (Paired with LocalUserDataStore so offline/un-deployed rules never block the user.)
 
-    private fun sanitizeFirestoreDocId(rawId: String): String =
-        rawId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(128).ifBlank {
-            java.util.UUID.randomUUID().toString().replace("-", "").take(24)
-        }
-
     suspend fun fetchRemindersFromCloud(userId: String): Result<List<CalendarReminder>> = runCatching {
         val uid = requireUserId(userId)
-        val snap = db.collection("users").document(uid).collection("reminders").limit(200).get().await()
+        val snap = db.collection("users").document(uid).collection("reminders").get().await()
         snap.documents.mapNotNull { doc ->
             val title = doc.getString("title")?.trim().orEmpty()
             val dateIso = doc.getString("dateIso")?.trim().orEmpty()
@@ -486,14 +467,11 @@ class CasesRepository(
 
     suspend fun upsertReminderInCloud(userId: String, reminder: CalendarReminder): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        val cleanId = sanitizeFirestoreDocId(reminder.id)
-        val normalizedDate = parseFlexibleIndianDateToIso(reminder.dateIso)
-            ?: java.time.LocalDate.now().toString()
-        val docRef = db.collection("users").document(uid).collection("reminders").document(cleanId)
+        val docRef = db.collection("users").document(uid).collection("reminders").document(reminder.id)
         val payload = mutableMapOf<String, Any>(
             "userId" to uid,
-            "title" to reminder.title.trim().take(200).ifBlank { "Reminder" },
-            "dateIso" to normalizedDate,
+            "title" to reminder.title.trim().take(200),
+            "dateIso" to reminder.dateIso.trim(),
             "timeText" to normalizeReminderTime24h(reminder.timeText),
             "isCompleted" to reminder.isCompleted,
             "createdAtMillis" to reminder.createdAtMillis,
@@ -507,38 +485,15 @@ class CasesRepository(
 
     suspend fun deleteReminderInCloud(userId: String, reminderId: String): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        val cleanId = sanitizeFirestoreDocId(reminderId)
-        db.collection("users").document(uid).collection("reminders").document(cleanId).delete().await()
+        db.collection("users").document(uid).collection("reminders").document(reminderId).delete().await()
         Unit
     }
 
-    suspend fun fetchChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> =
-        fetchChatSessionsFromCollection(userId, "chatSessions", "Previous AI Chat")
-
-    suspend fun upsertChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> =
-        upsertChatSessionInCollection(userId, "chatSessions", session, "AI Chat")
-
-    suspend fun deleteChatSessionInCloud(userId: String, sessionId: String): Result<Unit> =
-        deleteChatSessionInCollection(userId, "chatSessions", sessionId)
-
-    suspend fun fetchVehicleChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> =
-        fetchChatSessionsFromCollection(userId, "vehicleChatSessions", "Previous eVehicle AI Chat")
-
-    suspend fun upsertVehicleChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> =
-        upsertChatSessionInCollection(userId, "vehicleChatSessions", session, "eVehicle AI Chat")
-
-    suspend fun deleteVehicleChatSessionInCloud(userId: String, sessionId: String): Result<Unit> =
-        deleteChatSessionInCollection(userId, "vehicleChatSessions", sessionId)
-
-    private suspend fun fetchChatSessionsFromCollection(
-        userId: String,
-        collectionName: String,
-        defaultTitle: String
-    ): Result<List<AiChatSession>> = runCatching {
+    suspend fun fetchChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> = runCatching {
         val uid = requireUserId(userId)
-        val snap = db.collection("users").document(uid).collection(collectionName).limit(100).get().await()
+        val snap = db.collection("users").document(uid).collection("chatSessions").get().await()
         snap.documents.mapNotNull { doc ->
-            val title = doc.getString("title")?.trim().orEmpty().ifBlank { defaultTitle }
+            val title = doc.getString("title")?.trim().orEmpty().ifBlank { "Previous AI Chat" }
             val preview = doc.getString("preview").orEmpty()
             val messagesJson = doc.getString("messagesJson").orEmpty()
             val createdAt = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
@@ -556,19 +511,13 @@ class CasesRepository(
         }.sortedByDescending { it.updatedAtMillis }
     }
 
-    private suspend fun upsertChatSessionInCollection(
-        userId: String,
-        collectionName: String,
-        session: AiChatSession,
-        defaultTitle: String
-    ): Result<Unit> = runCatching {
+    suspend fun upsertChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        val cleanId = sanitizeFirestoreDocId(session.id)
-        val docRef = db.collection("users").document(uid).collection(collectionName).document(cleanId)
-        val serialized = serializeMessagesJson(session.messages, maxChars = 190_000)
+        val docRef = db.collection("users").document(uid).collection("chatSessions").document(session.id)
+        val serialized = serializeMessagesJson(session.messages).take(195_000)
         val payload = mapOf<String, Any>(
             "userId" to uid,
-            "title" to session.title.trim().take(160).ifBlank { defaultTitle },
+            "title" to session.title.trim().take(160).ifBlank { "AI Chat" },
             "preview" to session.preview.trim().take(240),
             "messagesJson" to serialized,
             "createdAtMillis" to session.createdAtMillis,
@@ -578,38 +527,26 @@ class CasesRepository(
         Unit
     }
 
-    private suspend fun deleteChatSessionInCollection(
-        userId: String,
-        collectionName: String,
-        sessionId: String
-    ): Result<Unit> = runCatching {
+    suspend fun deleteChatSessionInCloud(userId: String, sessionId: String): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        val cleanId = sanitizeFirestoreDocId(sessionId)
-        db.collection("users").document(uid).collection(collectionName).document(cleanId).delete().await()
+        db.collection("users").document(uid).collection("chatSessions").document(sessionId).delete().await()
         Unit
     }
 
-    private fun serializeMessagesJson(messages: List<AiChatMessage>, maxChars: Int = 190_000): String {
-        var window = messages.takeLast(60)
-        while (window.isNotEmpty()) {
-            val arr = JSONArray()
-            window.forEach { msg ->
-                arr.put(
-                    JSONObject().apply {
-                        put("id", msg.id)
-                        put("isUser", msg.isUser)
-                        put("text", msg.text.take(6_000))
-                        put("isError", msg.isError)
-                        put("timestampMillis", msg.timestampMillis)
-                    }
-                )
-            }
-            val encoded = arr.toString()
-            if (encoded.length <= maxChars) return encoded
-            // Drop oldest messages cleanly so JSON always remains 100% valid
-            window = if (window.size > 4) window.drop(2) else window.drop(1)
+    private fun serializeMessagesJson(messages: List<AiChatMessage>): String {
+        val arr = JSONArray()
+        messages.takeLast(60).forEach { msg ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", msg.id)
+                    put("isUser", msg.isUser)
+                    put("text", msg.text.take(6_000))
+                    put("isError", msg.isError)
+                    put("timestampMillis", msg.timestampMillis)
+                }
+            )
         }
-        return "[]"
+        return arr.toString()
     }
 
     private fun parseSerializedMessagesJson(raw: String, fallbackTime: Long): List<AiChatMessage> {
@@ -634,138 +571,5 @@ class CasesRepository(
                 }
             }
         }.getOrDefault(emptyList())
-    }
-
-    // --- My Garage Vehicles Cloud Sync (/users/{userId}/vehicles/{vehicleId}) ---
-
-    suspend fun fetchGarageVehiclesFromCloud(userId: String): Result<List<GarageVehicle>> {
-        val path = "users/$userId/vehicles"
-        return try {
-            val uid = requireUserId(userId)
-            val snap = db.collection("users").document(uid).collection("vehicles").limit(50).get().await()
-            val list = snap.documents.mapNotNull { doc ->
-                val regNo = normalizeIndianPlate(doc.getString("registrationNumber").orEmpty())
-                val brand = doc.getString("brandModel")?.trim().orEmpty()
-                if (regNo.length < 4 || brand.isBlank()) return@mapNotNull null
-                val created = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
-                val updated = doc.getLong("updatedAtMillis") ?: created
-                GarageVehicle(
-                    id = doc.id,
-                    userId = uid,
-                    registrationNumber = regNo,
-                    vehicleType = parseVehicleType(doc.getString("vehicleType")),
-                    brandModel = brand,
-                    ownerName = doc.getString("ownerName")?.takeIf { it.isNotBlank() },
-                    fuelType = doc.getString("fuelType")?.takeIf { it.isNotBlank() },
-                    rtoCode = doc.getString("rtoCode")?.takeIf { it.isNotBlank() },
-                    rtoOfficeName = doc.getString("rtoOfficeName")?.takeIf { it.isNotBlank() },
-                    registrationDate = doc.getString("registrationDate")?.takeIf { it.isNotBlank() },
-                    fitnessValidUpto = doc.getString("fitnessValidUpto")?.takeIf { it.isNotBlank() },
-                    insuranceExpiryDate = doc.getString("insuranceExpiryDate")?.takeIf { it.isNotBlank() },
-                    insuranceProvider = doc.getString("insuranceProvider")?.takeIf { it.isNotBlank() },
-                    insurancePolicyType = doc.getString("insurancePolicyType")?.let { parseInsurancePolicyType(it) },
-                    insurancePolicyNumber = doc.getString("insurancePolicyNumber")?.takeIf { it.isNotBlank() },
-                    puccValidUpto = doc.getString("puccValidUpto")?.takeIf { it.isNotBlank() },
-                    puccCertificateNo = doc.getString("puccCertificateNo")?.takeIf { it.isNotBlank() },
-                    challanStatus = parseChallanStatus(doc.getString("challanStatus")),
-                    lastChallanCheckedDate = doc.getString("lastChallanCheckedDate")?.takeIf { it.isNotBlank() },
-                    pendingChallanCount = (doc.getLong("pendingChallanCount") ?: 0L).toInt().coerceIn(0, 999),
-                    fastagBank = doc.getString("fastagBank")?.takeIf { it.isNotBlank() },
-                    fastagBalanceNote = doc.getString("fastagBalanceNote")?.takeIf { it.isNotBlank() },
-                    odometerKm = doc.getLong("odometerKm")?.toInt(),
-                    notes = doc.getString("notes")?.takeIf { it.isNotBlank() },
-                    documentEntries = parseVehicleDocuments(doc.getString("documentEntriesJson")),
-                    createdAtMillis = created,
-                    updatedAtMillis = updated
-                )
-            }.sortedByDescending { it.updatedAtMillis }
-            Result.success(list)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun upsertGarageVehicleInCloud(userId: String, vehicle: GarageVehicle): Result<Unit> {
-        val cleanId = vehicle.id.replace(Regex("[^a-zA-Z0-9_-]"), "").take(64).ifBlank {
-            java.util.UUID.randomUUID().toString().replace("-", "").take(24)
-        }
-        val docPath = "users/$userId/vehicles/$cleanId"
-        return try {
-            val uid = requireUserId(userId)
-            val normReg = normalizeIndianPlate(vehicle.registrationNumber)
-            require(normReg.length in 4..16 && Regex("^[A-Z0-9]{4,16}$").matches(normReg)) {
-                "Registration number must be 4-16 alphanumeric characters."
-            }
-            fun cleanIso(raw: String?): String? =
-                parseFlexibleIndianDateToIso(raw)
-
-            val payload = mutableMapOf<String, Any>(
-                "userId" to uid,
-                "registrationNumber" to normReg,
-                "vehicleType" to vehicle.vehicleType.name,
-                "brandModel" to vehicle.brandModel.trim().ifBlank { normReg }.take(120),
-                "challanStatus" to vehicle.challanStatus.name,
-                "pendingChallanCount" to vehicle.pendingChallanCount.coerceIn(0, 999),
-                "createdAtMillis" to vehicle.createdAtMillis,
-                "updatedAtMillis" to vehicle.updatedAtMillis
-            )
-            vehicle.ownerName?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { payload["ownerName"] = it }
-            vehicle.fuelType?.trim()?.takeIf { it.isNotBlank() }?.take(40)?.let { payload["fuelType"] = it }
-            vehicle.rtoCode?.trim()?.takeIf { it.isNotBlank() }?.take(12)?.let { payload["rtoCode"] = it }
-            vehicle.rtoOfficeName?.trim()?.takeIf { it.isNotBlank() }?.take(140)?.let { payload["rtoOfficeName"] = it }
-            cleanIso(vehicle.registrationDate)?.let { payload["registrationDate"] = it }
-            cleanIso(vehicle.fitnessValidUpto)?.let { payload["fitnessValidUpto"] = it }
-            cleanIso(vehicle.insuranceExpiryDate)?.let { payload["insuranceExpiryDate"] = it }
-            vehicle.insuranceProvider?.trim()?.takeIf { it.isNotBlank() }?.take(100)?.let { payload["insuranceProvider"] = it }
-            vehicle.insurancePolicyType?.let { payload["insurancePolicyType"] = it.name }
-            vehicle.insurancePolicyNumber?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { payload["insurancePolicyNumber"] = it }
-            cleanIso(vehicle.puccValidUpto)?.let { payload["puccValidUpto"] = it }
-            vehicle.puccCertificateNo?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { payload["puccCertificateNo"] = it }
-            cleanIso(vehicle.lastChallanCheckedDate)?.let { payload["lastChallanCheckedDate"] = it }
-            vehicle.fastagBank?.trim()?.takeIf { it.isNotBlank() }?.take(80)?.let { payload["fastagBank"] = it }
-            vehicle.fastagBalanceNote?.trim()?.takeIf { it.isNotBlank() }?.take(120)?.let { payload["fastagBalanceNote"] = it }
-            vehicle.odometerKm?.coerceIn(0, 9_999_999)?.let { payload["odometerKm"] = it }
-            vehicle.notes?.trim()?.takeIf { it.isNotBlank() }?.take(2000)?.let { payload["notes"] = it }
-            var docsToSerialize = vehicle.documentEntries
-            var docsJson = serializeVehicleDocuments(docsToSerialize)
-            while (docsJson.length > 15_800 && docsToSerialize.size > 1) {
-                docsToSerialize = docsToSerialize.dropLast(1)
-                docsJson = serializeVehicleDocuments(docsToSerialize)
-            }
-            if (docsJson.isNotBlank() && docsJson.length <= 16_000) {
-                payload["documentEntriesJson"] = docsJson
-            }
-
-            db.collection("users").document(uid).collection("vehicles").document(cleanId)
-                .set(payload)
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteGarageVehicleInCloud(userId: String, vehicleId: String): Result<Unit> {
-        val cleanId = vehicleId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(64)
-        if (cleanId.isBlank()) return Result.success(Unit)
-        val docPath = "users/$userId/vehicles/$cleanId"
-        return try {
-            val uid = requireUserId(userId)
-            db.collection("users").document(uid).collection("vehicles").document(cleanId)
-                .delete()
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
-            Result.failure(e)
-        }
     }
 }

@@ -27,7 +27,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,11 +36,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -73,33 +69,24 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -129,14 +116,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -150,17 +138,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.AiAgentDomain
 import com.example.data.AiAttachmentKind
 import com.example.data.AiChatAttachment
 import com.example.data.AiChatMessage
 import com.example.data.AiChatSession
 import com.example.data.AiDriveUploadCard
-import com.example.data.AiMemoryCategory
-import com.example.data.AiMemoryItem
 import com.example.data.AiOrderExplanationCard
 import com.example.data.AiPendingCaseLookup
-import com.example.data.AiVehicleCardData
 import com.example.data.AppCustomizationConfig
 import com.example.data.AppExtensionScript
 import com.example.data.AppTab
@@ -168,14 +152,11 @@ import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DriveConnectionState
+import com.example.data.DynamicUiButtonPlacement
 import com.example.data.ExecutedAction
-import com.example.data.LocalSettingsStore
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import com.example.data.NativeVehicleServiceTab
+import com.example.data.InjectedUiButton
 import com.example.data.SavedCase
 import com.example.data.ScriptTriggerEvent
-import com.example.data.VehicleLiveFetchState
-import com.example.data.VehiclePortalKind
 import com.example.drive.CLOUD_DRIVE_API_ENABLE_URL
 import com.example.drive.CLOUD_OAUTH_AUDIENCE_URL
 import com.example.drive.LocalCaseVaultManager
@@ -184,27 +165,19 @@ import com.example.network.ECourtsSessionDiagnostics
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.LegalDocumentExporter
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.AdaptiveQuickActionManager
-import com.example.ui.components.AiJudgeState
-import com.example.ui.components.AnimatedAiJudgeCommandStrip
+import com.example.ui.components.AiJudgeCommandCenterHero
 import com.example.ui.components.AnimatedAiRespondingHeader
 import com.example.ui.components.AnimatedNeuralSendLoader
-import com.example.ui.components.AppLauncherSelectionDialog
-import com.example.ui.components.CaptchaPasteSideButton
-import com.example.ui.components.ClearCaptchaDisplaySection
+import com.example.ui.components.AppLauncherManager
+import com.example.ui.components.AppSelectionDialog
+import com.example.ui.components.AudioOptionsDialog
+import com.example.ui.components.CompactAiJudgeCompanionBar
 import com.example.ui.components.InlineLegalDocumentPreviewCard
-import com.example.ui.components.InstalledLaunchableApp
 import com.example.ui.components.JudicialAiAvatarBadge
 import com.example.ui.components.JudicialAiThinkingVisualizer
 import com.example.ui.components.JudicialGoldenCrest
@@ -213,14 +186,16 @@ import com.example.ui.components.JudicialWatermarkBackdrop
 import com.example.ui.components.LegalDocumentStudioDialog
 import com.example.ui.components.PulsingLiveDot
 import com.example.ui.components.RichAiResponseContent
-import com.example.ui.components.SmartActionLauncherControl
+import com.example.ui.components.SmartActionButton
+import com.example.ui.components.SmartActionLauncherState
 import com.example.ui.components.SmartActionType
-import com.example.ui.components.SmartAudioOptionsDialog
+import com.example.ui.components.SmartMainButtonDispatch
 import com.example.ui.components.StaggeredEntranceItem
 import com.example.ui.components.animatedJudicialBorderGlow
 import com.example.ui.components.drawCourtDomeArchitecture
 import com.example.ui.components.drawHeaderCyanWave
 import com.example.ui.components.pressSpringScale
+import com.example.ui.components.rememberAiJudgeStateController
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CrimsonDocket
 import com.example.ui.theme.CyanHighlight
@@ -239,8 +214,8 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TurquoiseAccent
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -336,225 +311,122 @@ fun AiAssistantScreen(
     onOpenAiMemory: () -> Unit = {},
     onOpenAppScripts: () -> Unit = {},
     onRunAppScript: (String) -> Unit = {},
-    isFullScreen: Boolean = false,
-    onToggleFullScreen: (Boolean) -> Unit = {},
-    voiceTriggerNonce: Long = 0L,
+    injectedUiButtons: List<InjectedUiButton> = emptyList(),
+    onTriggerInjectedUiButton: (String) -> Unit = {},
+    aiPromptDraft: String = "",
+    onAiPromptDraftChange: (String) -> Unit = {},
+    smartActionState: SmartActionLauncherState = SmartActionLauncherState(),
+    onRecordSmartActionUsed: (SmartActionType) -> Unit = {},
+    onSelectSmartLauncherApp: (packageName: String, appName: String, activityName: String) -> Unit = { _, _, _ -> },
     onToggleVoiceAutoSend: (Boolean) -> Unit = {},
-    onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit = { _, _ -> },
-    onSaveVehicleFromAiCard: (String) -> Unit = {},
-    onOpenMyGarage: () -> Unit = {},
-    agentDomain: AiAgentDomain = AiAgentDomain.ECOURTS,
-    vehicleCity: String = "Palwal",
-    garageVehiclesCount: Int = 0,
-    vehicleMemories: List<AiMemoryItem> = emptyList(),
-    onSaveVehicleMemory: (id: String?, title: String, content: String, category: AiMemoryCategory, isPinned: Boolean) -> Unit = { _, _, _, _, _ -> },
-    onDeleteVehicleMemory: (String) -> Unit = {},
-    onToggleVehicleMemoryPin: (String) -> Unit = {},
-    onToggleVehicleMemoryActive: (String) -> Unit = {},
-    onClearAllVehicleMemories: () -> Unit = {},
-    vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState(),
-    onUpdateVehicleLiveLast5Chassis: (String) -> Unit = {},
-    onUpdateVehicleLiveCaptchaInput: (String) -> Unit = {},
-    onRefreshVehicleLiveCaptcha: () -> Unit = {},
-    onSubmitVehicleLiveLookup: () -> Unit = {}
+    onToggleAudioAutoRead: (Boolean) -> Unit = {},
+    onAudioSpeechRateChange: (Float) -> Unit = {},
+    onVoiceLanguageTagChange: (String) -> Unit = {}
 ) {
-    val isVehicleAi = agentDomain == AiAgentDomain.EVEHICLE
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    var inputText by rememberSaveable { mutableStateOf("") }
+    var inputText by rememberSaveable { mutableStateOf(aiPromptDraft) }
+    LaunchedEffect(aiPromptDraft) {
+        if (aiPromptDraft.isNotEmpty() && aiPromptDraft != inputText) {
+            inputText = aiPromptDraft
+        }
+    }
+    var isVoiceListeningActive by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showChatHistoryDialog by remember { mutableStateOf(false) }
-    var showVehicleMemoryDialog by remember { mutableStateOf(false) }
-    var isVoiceListening by remember { mutableStateOf(false) }
-    var showHeroJudgeStage by rememberSaveable { mutableStateOf(!isVehicleAi && messages.size <= 1) }
-    var showGreetingPulse by remember { mutableStateOf(true) }
-    var showSuccessPulse by remember { mutableStateOf(false) }
-    var prevBusyState by remember { mutableStateOf(isBusy) }
-    var showInChatSearch by rememberSaveable { mutableStateOf(false) }
-    var inChatSearchQuery by rememberSaveable { mutableStateOf("") }
-    var inChatFilter by rememberSaveable { mutableStateOf("ALL") }
-    var showQuickChipsInFullScreen by rememberSaveable { mutableStateOf(false) }
-    var activeSearchCursor by remember { mutableStateOf(0) }
-    val listState = rememberLazyListState()
-
-    // Smart Action Launcher state (restored persistently across app restarts)
-    var smartActionState by remember {
-        mutableStateOf(AdaptiveQuickActionManager.loadInitialState(context))
-    }
-    var isSmartDropdownOpen by remember { mutableStateOf(false) }
+    var isSmartActionMenuOpen by remember { mutableStateOf(false) }
     var showAudioOptionsDialog by remember { mutableStateOf(false) }
     var showAppLauncherDialog by remember { mutableStateOf(false) }
-    var installedApps by remember { mutableStateOf<List<InstalledLaunchableApp>>(emptyList()) }
-    var isLoadingApps by remember { mutableStateOf(false) }
-    var autoReadReplies by remember {
-        mutableStateOf(LocalSettingsStore(context).isAiTtsAutoReadEnabled())
-    }
-    var isSpeakingReply by remember { mutableStateOf(false) }
-    var ttsReady by remember { mutableStateOf(false) }
-    var lastAutoSpokenMsgId by remember { mutableStateOf<String?>(null) }
+    var selectedAppIconBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var lastAppLaunchMs by remember { mutableLongStateOf(0L) }
+    var isTtsReady by remember { mutableStateOf(false) }
+    var isTtsSpeaking by remember { mutableStateOf(false) }
+    var lastAutoReadMessageId by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
 
-    val ttsEngine = remember {
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                runCatching { engine?.language = Locale.getDefault() }
-                ttsReady = true
+    // Android Back always closes the Smart Action dropdown first before leaving the screen
+    BackHandler(enabled = isSmartActionMenuOpen) {
+        isSmartActionMenuOpen = false
+    }
+
+    // Load current installed app icon safely off the main thread whenever saved package changes
+    LaunchedEffect(smartActionState.selectedAppPackage) {
+        val pkg = smartActionState.selectedAppPackage
+        selectedAppIconBitmap = if (pkg.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                AppLauncherManager.loadAppIconBitmap(context, pkg)
             }
         }
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                isSpeakingReply = true
-            }
-            override fun onDone(utteranceId: String?) {
-                isSpeakingReply = false
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                isSpeakingReply = false
-            }
-        })
-        engine
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching {
-                ttsEngine.stop()
-                ttsEngine.shutdown()
+    // Manage real Android TextToSpeech lifecycle for Audio Options output
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(context) {
+        var engineRef: TextToSpeech? = null
+        engineRef = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                runCatching {
+                    engineRef?.language = Locale.getDefault()
+                    engineRef?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            isTtsSpeaking = true
+                        }
+                        override fun onDone(utteranceId: String?) {
+                            isTtsSpeaking = false
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            isTtsSpeaking = false
+                        }
+                    })
+                }
+                isTtsReady = true
             }
+        }
+        ttsEngine = engineRef
+        onDispose {
+            isTtsReady = false
+            isTtsSpeaking = false
+            runCatching {
+                engineRef?.stop()
+                engineRef?.shutdown()
+            }
+            ttsEngine = null
         }
     }
 
     fun speakTextAloud(rawText: String) {
-        val clean = rawText
-            .replace(Regex("[#*_`>|]"), " ")
+        val cleaned = rawText
+            .replace(Regex("[*#`>_~]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .take(1800)
-        if (clean.isBlank()) {
-            onVoiceError("No AI reply text available to read aloud.")
+            .take(3500)
+        if (cleaned.isBlank()) {
+            onVoiceError("No AI response text available to read aloud yet.")
             return
         }
-        if (!ttsReady) {
-            onVoiceError("Text-to-speech engine is initializing. Tap again in a moment.")
+        val engine = ttsEngine
+        if (engine == null || !isTtsReady) {
+            onVoiceError("Audio output (Text-to-Speech) is still initializing or unavailable on this device.")
             return
         }
         runCatching {
-            isSpeakingReply = true
-            ttsEngine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "ecourts_ai_reply")
+            val langTag = smartActionState.voiceLanguageTag
+            if (langTag.isNotBlank()) {
+                engine.language = Locale.forLanguageTag(langTag)
+            }
+            engine.setSpeechRate(smartActionState.audioSpeechRate.coerceIn(0.70f, 1.50f))
+            engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, "ecourts_ai_${System.currentTimeMillis()}")
         }.onFailure {
-            isSpeakingReply = false
-            onVoiceError("Could not start audio playback on this device.")
+            isTtsSpeaking = false
+            onVoiceError("Could not play audio output on this device.")
         }
     }
 
     fun stopSpeakingAloud() {
-        runCatching { ttsEngine.stop() }
-        isSpeakingReply = false
-    }
-
-    LaunchedEffect(messages.lastOrNull()?.id, messages.lastOrNull()?.isStreaming, autoReadReplies) {
-        val latest = messages.lastOrNull()
-        if (autoReadReplies && latest != null && !latest.isUser && !latest.isError &&
-            latest.id != "welcome" && latest.id != "vehicle_welcome" && !latest.isStreaming &&
-            latest.id != lastAutoSpokenMsgId && latest.text.isNotBlank()
-        ) {
-            lastAutoSpokenMsgId = latest.id
-            speakTextAloud(latest.text)
-        }
-    }
-
-    LaunchedEffect(showAppLauncherDialog) {
-        if (showAppLauncherDialog) {
-            isLoadingApps = true
-            installedApps = AdaptiveQuickActionManager.loadLaunchableApps(context)
-            isLoadingApps = false
-        }
-    }
-
-    BackHandler(enabled = isSmartDropdownOpen) {
-        isSmartDropdownOpen = false
-    }
-
-    BackHandler(enabled = isFullScreen && !isSmartDropdownOpen) {
-        onToggleFullScreen(false)
-    }
-
-    LaunchedEffect(Unit) {
-        delay(2400L)
-        showGreetingPulse = false
-    }
-
-    LaunchedEffect(isBusy, lastAiErrorRaw) {
-        if (prevBusyState && !isBusy && lastAiErrorRaw == null && messages.isNotEmpty()) {
-            showSuccessPulse = true
-            delay(2000L)
-            showSuccessPulse = false
-        }
-        prevBusyState = isBusy
-    }
-
-    val aiJudgeState = remember(
-        showGreetingPulse,
-        isVoiceListening,
-        inputText,
-        pendingLookup,
-        isBusy,
-        messages.lastOrNull()?.isStreaming,
-        lastAiErrorRaw,
-        showSuccessPulse
-    ) {
-        when {
-            isVoiceListening -> AiJudgeState.LISTENING
-            pendingLookup != null -> AiJudgeState.SEARCHING
-            messages.lastOrNull()?.isStreaming == true -> AiJudgeState.RESPONDING
-            isBusy -> AiJudgeState.THINKING
-            lastAiErrorRaw != null -> AiJudgeState.ERROR
-            showSuccessPulse -> AiJudgeState.SUCCESS
-            inputText.isNotBlank() -> AiJudgeState.LISTENING
-            showGreetingPulse -> AiJudgeState.GREETING
-            else -> AiJudgeState.IDLE
-        }
-    }
-
-    val filteredMessages = remember(messages, showInChatSearch, inChatSearchQuery, inChatFilter) {
-        if (!showInChatSearch && inChatSearchQuery.isBlank() && inChatFilter == "ALL") {
-            messages
-        } else {
-            val q = inChatSearchQuery.trim()
-            messages.filter { msg ->
-                val passesFilter = when (inChatFilter) {
-                    "AI" -> !msg.isUser
-                    "USER" -> msg.isUser
-                    "CASES" -> msg.orderCard != null ||
-                        msg.searchResultsCard != null ||
-                        msg.driveCard != null ||
-                        msg.vehicleCard != null ||
-                        !msg.pendingCnrLookupCnr.isNullOrBlank() ||
-                        msg.actions.isNotEmpty()
-                    else -> true
-                }
-                if (!passesFilter) return@filter false
-                if (q.isBlank()) return@filter true
-                msg.text.contains(q, ignoreCase = true) ||
-                    msg.orderCard?.caseTitle?.contains(q, ignoreCase = true) == true ||
-                    msg.orderCard?.cnrNumber?.contains(q, ignoreCase = true) == true ||
-                    msg.vehicleCard?.registrationNumber?.contains(q, ignoreCase = true) == true ||
-                    msg.vehicleCard?.rtoOfficeName?.contains(q, ignoreCase = true) == true ||
-                    msg.vehicleCard?.rtoCode?.contains(q, ignoreCase = true) == true ||
-                    msg.searchResultsCard?.summaryText?.contains(q, ignoreCase = true) == true ||
-                    msg.searchResultsCard?.modeTitle?.contains(q, ignoreCase = true) == true ||
-                    msg.actions.any {
-                        it.label.contains(q, ignoreCase = true) || it.detail.contains(q, ignoreCase = true)
-                    }
-            }
-        }
-    }
-
-    LaunchedEffect(filteredMessages.size, inChatSearchQuery, inChatFilter) {
-        if (activeSearchCursor >= filteredMessages.size) {
-            activeSearchCursor = (filteredMessages.size - 1).coerceAtLeast(0)
-        }
+        runCatching { ttsEngine?.stop() }
+        isTtsSpeaking = false
     }
 
     val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -562,156 +434,87 @@ fun AiAssistantScreen(
     val jurisdictionLabel = listOf(currentState, currentDistrict).filter { it.isNotBlank() }.joinToString(", ")
         .ifBlank { "Syncing live…" }
 
-    val quickCommands = if (isVehicleAi) {
-        listOf(
-            QuickCommand(
-                label = "My Garage Brief",
-                prompt = "Give me a complete compliance & expiry brief of all vehicles in My Garage with insurance, PUCC, and challan alerts",
-                icon = Icons.Filled.DirectionsCar,
-                iconTint = Color(0xFF1F54DD)
-            ),
-            QuickCommand(
-                label = "Decode Plate",
-                prompt = "Decode Indian vehicle registration number and open official RC/Challan/PUCC checks for ",
-                icon = Icons.Filled.Search,
-                iconTint = RoyalBlue
-            ),
-            QuickCommand(
-                label = "Check Challan",
-                prompt = "Check traffic e-Challan & Virtual Court options for vehicle plate ",
-                icon = Icons.Filled.ReceiptLong,
-                iconTint = ErrorRed
-            ),
-            QuickCommand(
-                label = "Expiry Alerts",
-                prompt = "Check all upcoming or expired insurance and PUCC dates in My Garage",
-                icon = Icons.Filled.NotificationsActive,
-                iconTint = Color(0xFFF5A623)
-            ),
-            QuickCommand(
-                label = "Sale Agreement DOCX",
-                prompt = "Draft a complete Indian Vehicle Sale Agreement & Delivery Note (Form 29/30 checklist) ready for DOCX/PDF export",
-                icon = Icons.Filled.Description,
-                iconTint = Color(0xFF6B4FE0)
-            ),
-            QuickCommand(
-                label = "Challan Contest Draft",
-                prompt = "Draft a formal application to contest a wrong traffic e-Challan before Virtual Traffic Court / Lok Adalat under the Motor Vehicles Act",
-                icon = Icons.Filled.Gavel,
-                iconTint = DeepJudicialNavy
-            ),
-            QuickCommand(
-                label = "Insurance Claim",
-                prompt = "Explain step-by-step cashless motor insurance claim & surveyor checklist in India (IDV, NCB, Zero-Dep)",
-                icon = Icons.Filled.Shield,
-                iconTint = SuccessGreen
-            ),
-            QuickCommand(
-                label = "RTO & MV Act",
-                prompt = "Explain RTO RC ownership transfer & hypothecation removal procedure (Form 29, 30, 35) in $vehicleCity",
-                icon = Icons.Filled.VerifiedUser,
-                iconTint = TurquoiseAccent
-            ),
-            QuickCommand(
-                label = "Add Reminder",
-                prompt = "Add a reminder for $todayIso at 10:00 AM to renew vehicle insurance / PUCC for ",
-                icon = Icons.Filled.Today,
-                iconTint = ElectricBlue
-            ),
-            QuickCommand(
-                label = "Chat History",
-                prompt = "Show my previous eVehicle AI chats and summarize what we discussed",
-                icon = Icons.Filled.History,
-                iconTint = RoyalBlue
-            )
+    val quickCommands = listOf(
+        QuickCommand(
+            label = "Today's Brief",
+            prompt = "Give me my Morning Court Docket Brief for $todayIso with today's hearings, pending reminders, and urgent preparation steps",
+            icon = Icons.Filled.Today,
+            iconTint = Color(0xFFF5A623)
+        ),
+        QuickCommand(
+            label = "Order by CNR",
+            prompt = "Get the latest court order copy and explain it for CNR ",
+            icon = Icons.AutoMirrored.Filled.TrendingUp,
+            iconTint = Color(0xFFE69A1A)
+        ),
+        QuickCommand(
+            label = "Search by Party",
+            prompt = "Find case details and latest order for party name ",
+            icon = Icons.Filled.Search,
+            iconTint = RoyalBlue
+        ),
+        QuickCommand(
+            label = "Save to Drive",
+            prompt = "Make a DOCX with case details and latest order and save it to Google Drive in the case title folder",
+            icon = Icons.Filled.CalendarMonth,
+            iconTint = Color(0xFF6B4FE0)
+        ),
+        QuickCommand(
+            label = "Cases on Date",
+            prompt = "Tell me total number of cases on $todayIso",
+            icon = Icons.Filled.Today,
+            iconTint = ElectricBlue
+        ),
+        QuickCommand(
+            label = "Mark Holiday",
+            prompt = "Mark holiday on calendar for ${LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)} with reason ",
+            icon = Icons.Filled.EventBusy,
+            iconTint = ErrorRed
+        ),
+        QuickCommand(
+            label = "Search by FIR",
+            prompt = "Find case details and order for FIR number ",
+            icon = Icons.Filled.Shield,
+            iconTint = RoyalBlue
+        ),
+        QuickCommand(
+            label = "Today's Hearings",
+            prompt = "Show my cases scheduled for today ($todayIso) and open the calendar",
+            icon = Icons.Filled.Today,
+            iconTint = SuccessGreen
+        ),
+        QuickCommand(
+            label = "Prepare Civil Cause List",
+            prompt = "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim(),
+            icon = Icons.Filled.Description,
+            iconTint = DeepJudicialNavy
+        ),
+        QuickCommand(
+            label = "Add Reminder",
+            prompt = "Add a reminder for $todayIso at 10:00 AM to ",
+            icon = Icons.Filled.NotificationsActive,
+            iconTint = TurquoiseAccent
+        ),
+        QuickCommand(
+            label = "Chat History",
+            prompt = "Show my previous AI chats and summarize what we discussed",
+            icon = Icons.Filled.History,
+            iconTint = RoyalBlue
+        ),
+        QuickCommand(
+            label = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
+            prompt = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
+            icon = Icons.Filled.SwapHoriz,
+            iconTint = TurquoiseAccent
         )
-    } else {
-        listOf(
-            QuickCommand(
-                label = "Today's Brief",
-                prompt = "Give me my Morning Court Docket Brief for $todayIso with today's hearings, pending reminders, and urgent preparation steps",
-                icon = Icons.Filled.Today,
-                iconTint = Color(0xFFF5A623)
-            ),
-            QuickCommand(
-                label = "Order by CNR",
-                prompt = "Get the latest court order copy and explain it for CNR ",
-                icon = Icons.AutoMirrored.Filled.TrendingUp,
-                iconTint = Color(0xFFE69A1A)
-            ),
-            QuickCommand(
-                label = "Search by Party",
-                prompt = "Find case details and latest order for party name ",
-                icon = Icons.Filled.Search,
-                iconTint = RoyalBlue
-            ),
-            QuickCommand(
-                label = "Save to Drive",
-                prompt = "Make a DOCX with case details and latest order and save it to Google Drive in the case title folder",
-                icon = Icons.Filled.CalendarMonth,
-                iconTint = Color(0xFF6B4FE0)
-            ),
-            QuickCommand(
-                label = "Cases on Date",
-                prompt = "Tell me total number of cases on $todayIso",
-                icon = Icons.Filled.Today,
-                iconTint = ElectricBlue
-            ),
-            QuickCommand(
-                label = "Mark Holiday",
-                prompt = "Mark holiday on calendar for ${LocalDate.now().plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)} with reason ",
-                icon = Icons.Filled.EventBusy,
-                iconTint = ErrorRed
-            ),
-            QuickCommand(
-                label = "Search by FIR",
-                prompt = "Find case details and order for FIR number ",
-                icon = Icons.Filled.Shield,
-                iconTint = RoyalBlue
-            ),
-            QuickCommand(
-                label = "Today's Hearings",
-                prompt = "Show my cases scheduled for today ($todayIso) and open the calendar",
-                icon = Icons.Filled.Today,
-                iconTint = SuccessGreen
-            ),
-            QuickCommand(
-                label = "Prepare Civil Cause List",
-                prompt = "Prepare today's live civil cause list for ${currentState.ifBlank { "current state" }} ${currentDistrict.ifBlank { "" }}".trim(),
-                icon = Icons.Filled.Description,
-                iconTint = DeepJudicialNavy
-            ),
-            QuickCommand(
-                label = "Add Reminder",
-                prompt = "Add a reminder for $todayIso at 10:00 AM to ",
-                icon = Icons.Filled.NotificationsActive,
-                iconTint = TurquoiseAccent
-            ),
-            QuickCommand(
-                label = "Chat History",
-                prompt = "Show my previous AI chats and summarize what we discussed",
-                icon = Icons.Filled.History,
-                iconTint = RoyalBlue
-            ),
-            QuickCommand(
-                label = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
-                prompt = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
-                icon = Icons.Filled.SwapHoriz,
-                iconTint = TurquoiseAccent
-            )
-        )
-    }
+    )
 
-    val prefillChipLabels = if (isVehicleAi) {
-        setOf("Decode Plate", "Check Challan", "Add Reminder")
-    } else {
-        setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday", "Add Reminder")
-    }
+    val prefillChipLabels = setOf("Order by CNR", "Search by Party", "Search by FIR", "Mark Holiday", "Add Reminder")
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        isVoiceListening = false
+        isVoiceListeningActive = false
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -727,33 +530,134 @@ fun AiAssistantScreen(
         }
     }
 
-    LaunchedEffect(voiceTriggerNonce) {
-        if (voiceTriggerNonce > 0L && !isBusy) {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(
-                    RecognizerIntent.EXTRA_PROMPT,
-                    if (isVehicleAi) "Speak your eVehicle AI command…" else "Speak your eCourts AI command…"
-                )
-            }
-            try {
-                isVoiceListening = true
-                voiceLauncher.launch(intent)
-            } catch (_: Exception) {
-                isVoiceListening = false
-                onVoiceError("Voice recognition is unavailable on this device.")
-            }
+    var studioDocumentState by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+
+    // Event-driven AI Judge state controller bound directly to real app events
+    val lastMsg = messages.lastOrNull()
+    val lastAiMsg = messages.lastOrNull { !it.isUser && it.id != "welcome" }
+    val isLastThinkingPlaceholder = lastMsg != null && !lastMsg.isUser && lastMsg.isStreaming && (
+        lastMsg.text.isBlank() ||
+            lastMsg.text.startsWith("Drafting your") ||
+            lastMsg.text.startsWith("Loading official") ||
+            lastMsg.text.startsWith("Reading court order") ||
+            lastMsg.text.startsWith("Executing") ||
+            lastMsg.text.startsWith("Analyzing ") ||
+            lastMsg.text.startsWith("Fetching ")
+        )
+    val lastUserPromptLower = messages.lastOrNull { it.isUser }?.text?.lowercase().orEmpty()
+    val isSearchContextActive = pendingLookup != null || (
+        isBusy && (
+            lastUserPromptLower.contains("search") ||
+                lastUserPromptLower.contains("find") ||
+                lastUserPromptLower.contains("cause list") ||
+                lastUserPromptLower.contains("order") ||
+                lastUserPromptLower.contains("status") ||
+                lastUserPromptLower.contains("cnr") ||
+                lastUserPromptLower.contains("section") ||
+                lastUserPromptLower.contains("bns") ||
+                lastUserPromptLower.contains("ipc")
+            )
+        )
+    val latestActionSuccessKey = remember(lastAiMsg?.id, lastAiMsg?.actions?.size, lastAiMsg?.isStreaming) {
+        if (lastAiMsg != null && !lastAiMsg.isStreaming && !lastAiMsg.isError && lastAiMsg.actions.isNotEmpty()) {
+            "${lastAiMsg.id}_${lastAiMsg.actions.size}"
+        } else null
+    }
+    val latestResponseKey = remember(lastAiMsg?.id, lastAiMsg?.isStreaming) {
+        if (lastAiMsg != null && !lastAiMsg.isStreaming && !lastAiMsg.isError && lastAiMsg.text.isNotBlank()) {
+            lastAiMsg.id
+        } else null
+    }
+    // Auto-read completed AI responses aloud when user explicitly enabled Auto-Read in Audio Options
+    LaunchedEffect(latestResponseKey, smartActionState.audioAutoReadEnabled, isTtsReady) {
+        val msg = lastAiMsg
+        if (smartActionState.audioAutoReadEnabled &&
+            isTtsReady &&
+            msg != null &&
+            latestResponseKey != null &&
+            latestResponseKey != lastAutoReadMessageId
+        ) {
+            lastAutoReadMessageId = latestResponseKey
+            speakTextAloud(msg.text)
         }
     }
 
-    var studioDocumentState by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+    fun launchVoiceCommandIntent() {
+        val langTag = smartActionState.voiceLanguageTag
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                if (langTag.isNotBlank()) langTag else Locale.getDefault().toLanguageTag()
+            )
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your eCourts AI command…")
+        }
+        try {
+            isVoiceListeningActive = true
+            onRecordSmartActionUsed(SmartActionType.AUDIO)
+            voiceLauncher.launch(intent)
+        } catch (_: Exception) {
+            isVoiceListeningActive = false
+            onVoiceError("Voice recognition is unavailable on this device.")
+        }
+    }
+
+    fun triggerAttachmentPicker() {
+        if (isLoadingAttachments) return
+        if (pendingAttachments.size >= 3) {
+            onVoiceError("Maximum 3 attachments per message reached.")
+            return
+        }
+        onRecordSmartActionUsed(SmartActionType.ATTACHMENT)
+        onPickAttachments()
+    }
+
+    fun triggerSavedAppLaunch() {
+        val now = System.currentTimeMillis()
+        if (AdaptiveQuickActionManager.isLaunchDebounced(now, lastAppLaunchMs)) return
+        val pkg = smartActionState.selectedAppPackage
+        val label = smartActionState.selectedAppLabel
+        val activity = smartActionState.selectedAppActivity
+        if (pkg.isBlank() || !AppLauncherManager.isAppLaunchable(context, pkg)) {
+            onVoiceError(
+                if (label.isNotBlank()) {
+                    "$label is no longer installed. Please select another app."
+                } else {
+                    "Select an app to launch."
+                }
+            )
+            showAppLauncherDialog = true
+            return
+        }
+        lastAppLaunchMs = now
+        AppLauncherManager.launchApp(context, pkg, label, activity)
+            .onSuccess {
+                onRecordSmartActionUsed(SmartActionType.APP_LAUNCHER)
+            }
+            .onFailure { err ->
+                onVoiceError(err.message ?: "Unable to launch $label.")
+                showAppLauncherDialog = true
+            }
+    }
+
+    val judgeController = rememberAiJudgeStateController(
+        isBusy = isBusy,
+        isStreaming = lastMsg?.isStreaming == true && !isLastThinkingPlaceholder,
+        isThinkingPlaceholder = isLastThinkingPlaceholder,
+        isSearching = isSearchContextActive,
+        isTyping = inputText.isNotBlank(),
+        isVoiceActive = isVoiceListeningActive,
+        hasLatestError = lastAiMsg?.isError == true,
+        latestActionSuccessKey = latestActionSuccessKey,
+        latestResponseKey = latestResponseKey
+    )
+    val isFreshHomeHero = messages.size <= 1 && pendingLookup == null && !isBusy
 
     LaunchedEffect(
-        filteredMessages.size,
+        messages.size,
         messages.lastOrNull()?.text?.length,
         messages.lastOrNull()?.isStreaming,
         messages.lastOrNull()?.searchResultsCard != null,
@@ -761,370 +665,66 @@ fun AiAssistantScreen(
         isBusy,
         pendingLookup?.messageId,
         pendingLookup?.step,
-        captchaBitmap != null,
-        showInChatSearch
+        captchaBitmap != null
     ) {
-        if (!showInChatSearch) {
-            val totalItems = filteredMessages.size + if (pendingLookup != null) 1 else 0
-            if (totalItems > 0) {
-                listState.animateScrollToItem(totalItems - 1)
-            }
+        val totalItems = messages.size + if (pendingLookup != null) 1 else 0
+        if (totalItems > 0) {
+            listState.animateScrollToItem(totalItems - 1)
         }
     }
 
     val ecColors = LocalECourtsColors.current
-    val activeSession = chatSessions.firstOrNull { it.id == activeChatSessionId }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        if (isFullScreen) {
-            // Ultra-Compact Full-Screen AI Chat Top Header (gives 90%+ vertical space to chat)
-            Surface(
-                color = DeepJudicialNavy,
-                shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                if (isVehicleAi) {
-                                    listOf(Color(0xFF0B245C), Color(0xFF1646C2), Color(0xFF0D6E96))
-                                } else {
-                                    listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
-                                }
-                            )
-                        )
-                        .statusBarsPadding()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        IconButton(
-                            onClick = { onToggleFullScreen(false) },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("ai_exit_fullscreen_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.FullscreenExit,
-                                contentDescription = "Exit Full-Screen AI Chat",
-                                tint = CyanHighlight,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            val defaultFsTitle = if (isVehicleAi) "eVehicle AI • Full Screen" else "AI Chat • Full Screen"
-                            Text(
-                                text = activeSession?.title?.ifBlank { defaultFsTitle } ?: defaultFsTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = PureWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                PulsingLiveDot(
-                                    color = if (isBusy) CyanHighlight else Color(0xFF2CE88D),
-                                    size = 6.dp
-                                )
-                                Text(
-                                    text = "${aiJudgeState.badge} • ${messages.size} msg${if (messages.size == 1) "" else "s"} • ${if (isVehicleAi) vehicleCity else courtTier.label}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PureWhite.copy(alpha = 0.80f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        // Toggle In-Chat Search & Filter Bar
-                        IconButton(
-                            onClick = {
-                                showInChatSearch = !showInChatSearch
-                                if (!showInChatSearch) {
-                                    inChatSearchQuery = ""
-                                    inChatFilter = "ALL"
-                                }
-                            },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("ai_fullscreen_search_toggle")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search & Filter Chat",
-                                tint = if (showInChatSearch) CyanHighlight else PureWhite.copy(alpha = 0.90f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        // Toggle Quick Command Chips in Full Screen
-                        IconButton(
-                            onClick = { showQuickChipsInFullScreen = !showQuickChipsInFullScreen },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("ai_fullscreen_quick_chips_toggle")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bolt,
-                                contentDescription = "Toggle Quick Actions",
-                                tint = if (showQuickChipsInFullScreen) CyanHighlight else PureWhite.copy(alpha = 0.88f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        if (appConfig.showAiHistoryControls) {
-                            // Chat History shortcut
-                            IconButton(
-                                onClick = { showChatHistoryDialog = true },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("ai_fullscreen_history_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.History,
-                                    contentDescription = "Chat History",
-                                    tint = PureWhite.copy(alpha = 0.90f),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-
-                            // New Chat shortcut
-                            IconButton(
-                                onClick = onStartNewChat,
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("ai_fullscreen_new_chat_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AddComment,
-                                    contentDescription = "Start New Chat",
-                                    tint = if (!isBusy) PureWhite else PureWhite.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Collapsible In-Chat Search & Filter Bar inside Full-Screen Mode
-                    AnimatedVisibility(visible = showInChatSearch) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFF061942))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = inChatSearchQuery,
-                                    onValueChange = {
-                                        inChatSearchQuery = it
-                                        activeSearchCursor = 0
-                                    },
-                                    placeholder = {
-                                        Text(
-                                            text = if (isVehicleAi) {
-                                                "Search eVehicle chats, plates, RTOs, challans…"
-                                            } else {
-                                                "Search chat messages, CNRs, sections, orders…"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = PureWhite.copy(alpha = 0.65f)
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.Search,
-                                            contentDescription = null,
-                                            tint = CyanHighlight,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        if (inChatSearchQuery.isNotBlank()) {
-                                            IconButton(
-                                                onClick = { inChatSearchQuery = "" },
-                                                modifier = Modifier.size(28.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Close,
-                                                    contentDescription = "Clear search",
-                                                    tint = PureWhite.copy(alpha = 0.8f),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(color = PureWhite),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = Color(0xFF0C2760),
-                                        unfocusedContainerColor = Color(0xFF0C2760),
-                                        focusedBorderColor = CyanHighlight,
-                                        unfocusedBorderColor = CyanHighlight.copy(alpha = 0.40f),
-                                        cursorColor = CyanHighlight
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("ai_fullscreen_search_input")
-                                )
-
-                                if (filteredMessages.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = {
-                                            val prevIdx = (activeSearchCursor - 1).coerceAtLeast(0)
-                                            activeSearchCursor = prevIdx
-                                            coroutineScope.launch { listState.animateScrollToItem(prevIdx) }
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.KeyboardArrowUp,
-                                            contentDescription = "Previous Match",
-                                            tint = CyanHighlight
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val nextIdx = (activeSearchCursor + 1).coerceAtMost(filteredMessages.lastIndex)
-                                            activeSearchCursor = nextIdx
-                                            coroutineScope.launch { listState.animateScrollToItem(nextIdx) }
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.KeyboardArrowDown,
-                                            contentDescription = "Next Match",
-                                            tint = CyanHighlight
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Corresponding search filter options row
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                val filterOptions = listOf(
-                                    "ALL" to "All",
-                                    "AI" to "AI Replies",
-                                    "USER" to "My Prompts",
-                                    "CASES" to if (isVehicleAi) "Vehicles" else "Cases/Orders"
-                                )
-                                LazyRow(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    items(filterOptions) { (key, label) ->
-                                        val selected = inChatFilter == key
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (selected) CyanHighlight else Color(0xFF0D2E6B),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (selected) CyanHighlight else PureWhite.copy(alpha = 0.25f)
-                                            ),
-                                            modifier = Modifier
-                                                .clickable {
-                                                    inChatFilter = key
-                                                    activeSearchCursor = 0
-                                                }
-                                                .testTag("ai_search_filter_$key")
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (selected) DeepJudicialNavy else PureWhite,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = "${filteredMessages.size}/${messages.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CyanHighlight
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = CyanHighlight.copy(alpha = 0.35f), thickness = 1.dp)
-                }
-            }
-        } else {
         // Judicial AI Command Center Banner (seamless continuation of ECourtsTopBar)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .clipToBounds()
                 .background(
                     Brush.linearGradient(
-                        colors = if (isVehicleAi) {
-                            listOf(Color(0xFF0B245C), Color(0xFF1646C2), Color(0xFF0D6E96))
-                        } else {
-                            listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
-                        }
+                        colors = listOf(DeepJudicialNavy, PremiumNavy, Color(0xFF0A2E75))
                     )
                 )
         ) {
-            Canvas(modifier = Modifier.matchParentSize()) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clipToBounds()
+            ) {
                 val w = size.width
                 val h = size.height
+                if (w <= 2f || h <= 2f) return@Canvas
+                val glowRadius = (w * 0.42f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(ElectricBlue.copy(alpha = 0.28f), Color.Transparent),
                         center = Offset(w * 0.80f, h * 0.45f),
-                        radius = w * 0.42f
+                        radius = glowRadius
                     ),
-                    radius = w * 0.42f,
+                    radius = glowRadius,
                     center = Offset(w * 0.80f, h * 0.45f)
                 )
-                if (!isVehicleAi) {
-                    drawCourtDomeArchitecture(
-                        originX = w * 0.56f,
-                        baseY = h - 10.dp.toPx(),
-                        archWidth = w * 0.46f,
-                        archHeight = h * 0.84f,
-                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.30f),
-                        accentColor = Color(0xFFB5E4FF).copy(alpha = 0.48f),
-                        windowColor = DeepJudicialNavy.copy(alpha = 0.60f)
-                    )
-                }
+                drawCourtDomeArchitecture(
+                    originX = w * 0.56f,
+                    baseY = h - 10.dp.toPx(),
+                    archWidth = w * 0.46f,
+                    archHeight = h * 0.84f,
+                    primaryColor = Color(0xFF42A5F5).copy(alpha = 0.30f),
+                    accentColor = Color(0xFFB5E4FF).copy(alpha = 0.48f),
+                    windowColor = DeepJudicialNavy.copy(alpha = 0.60f)
+                )
                 drawHeaderCyanWave(w, h)
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (isVehicleAi) Modifier.statusBarsPadding() else Modifier)
-                    .padding(start = 16.dp, end = 12.dp, top = if (isVehicleAi) 10.dp else 6.dp, bottom = 20.dp),
+                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -1137,25 +737,7 @@ fun AiAssistantScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (isVehicleAi) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(PureWhite.copy(alpha = 0.16f))
-                                    .border(1.2.dp, CyanHighlight.copy(alpha = 0.72f), RoundedCornerShape(14.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DirectionsCar,
-                                    contentDescription = "eVehicle AI",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        } else {
-                            JudicialGoldenCrest(size = 44.dp)
-                        }
+                        JudicialGoldenCrest(size = 44.dp)
                         Box(
                             modifier = Modifier
                                 .width(1.2.dp)
@@ -1164,7 +746,7 @@ fun AiAssistantScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isVehicleAi) "eVehicle AI" else "AI Command Center",
+                                text = "AI Command Center",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = PureWhite,
@@ -1172,11 +754,7 @@ fun AiAssistantScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isVehicleAi) {
-                                    "Unrestricted Gemini Brain • $vehicleCity"
-                                } else {
-                                    "${courtTier.label} • $jurisdictionLabel"
-                                },
+                                text = "${courtTier.label} • $jurisdictionLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PureWhite.copy(alpha = 0.88f),
                                 maxLines = 1,
@@ -1187,29 +765,8 @@ fun AiAssistantScreen(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // 1-Tap Full-Screen AI Chat button in header
-                        if (appConfig.showAiFullScreenButton) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0D2E6B).copy(alpha = 0.90f))
-                                    .border(1.dp, CyanHighlight.copy(alpha = 0.78f), CircleShape)
-                                    .clickable { onToggleFullScreen(true) }
-                                    .testTag("ai_enter_fullscreen_header_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Fullscreen,
-                                    contentDescription = "Open Full-Screen AI Chat",
-                                    tint = CyanHighlight,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
                         val hasDiagError = lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null
                         Box(
                             modifier = Modifier
@@ -1234,13 +791,11 @@ fun AiAssistantScreen(
                             border = BorderStroke(1.2.dp, Color(0xFF2CD889)),
                             modifier = Modifier
                                 .pressSpringScale(0.95f)
-                                .clickable {
-                                    if (isVehicleAi) onOpenMyGarage() else onNavigateToTab(AppTab.MY_CASES)
-                                }
+                                .clickable { onNavigateToTab(AppTab.MY_CASES) }
                                 .testTag("ai_today_hearings_pill")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -1249,11 +804,7 @@ fun AiAssistantScreen(
                                     size = 7.dp
                                 )
                                 Text(
-                                    text = if (isVehicleAi) {
-                                        if (garageVehiclesCount > 0) "$garageVehiclesCount Garage" else "Garage"
-                                    } else {
-                                        if (todaysCount > 0) "$todaysCount Today" else "Today"
-                                    },
+                                    text = if (todaysCount > 0) "$todaysCount Today" else "Today",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF56F5AB)
@@ -1264,169 +815,152 @@ fun AiAssistantScreen(
                 }
 
                 // Chat History & New Chat action bar inside the Judicial AI banner
-                if (appConfig.showAiHistoryControls) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                val activeSession = chatSessions.firstOrNull { it.id == activeChatSessionId }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0D2E6B).copy(alpha = 0.82f),
+                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pressSpringScale(0.97f)
+                            .clickable { showChatHistoryDialog = true }
+                            .testTag("ai_chat_history_button")
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0D2E6B).copy(alpha = 0.82f),
-                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .pressSpringScale(0.97f)
-                                .clickable { showChatHistoryDialog = true }
-                                .testTag("ai_chat_history_button")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.History,
-                                    contentDescription = "Open AI Chat History",
-                                    tint = CyanHighlight,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = if (activeSession != null) {
-                                        "History (${chatSessions.size}) • ${activeSession.title}"
-                                    } else {
-                                        "Chat History (${chatSessions.size})"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PureWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = "Open AI Chat History",
+                                tint = CyanHighlight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (activeSession != null) {
+                                    "History (${chatSessions.size}) • ${activeSession.title}"
+                                } else {
+                                    "Chat History (${chatSessions.size})"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
+                    }
 
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = ElectricBlue.copy(alpha = 0.24f),
-                            border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
-                            modifier = Modifier
-                                .pressSpringScale(0.95f, enabled = !isBusy)
-                                .clickable(enabled = !isBusy, onClick = onStartNewChat)
-                                .testTag("ai_new_chat_button")
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ElectricBlue.copy(alpha = 0.24f),
+                        border = BorderStroke(1.dp, CyanHighlight.copy(alpha = 0.72f)),
+                        modifier = Modifier
+                            .pressSpringScale(0.95f, enabled = !isBusy)
+                            .clickable(enabled = !isBusy, onClick = onStartNewChat)
+                            .testTag("ai_new_chat_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AddComment,
-                                    contentDescription = "Start New AI Chat",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "New",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = PureWhite,
-                                    maxLines = 1
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.AddComment,
+                                contentDescription = "Start New AI Chat",
+                                tint = PureWhite,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "New",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = PureWhite,
+                                maxLines = 1
+                            )
                         }
+                    }
 
-                        // Gemini Brain Memory Pill
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (appConfig.adaptiveMemoryEnabled) BurnishedGold.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier
-                                .pressSpringScale(0.94f)
-                                .clickable {
-                                    if (isVehicleAi) showVehicleMemoryDialog = true else onOpenAiMemory()
-                                }
-                                .testTag("ai_memory_pill_button")
+                    // Gemini Brain Memory Pill
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (appConfig.adaptiveMemoryEnabled) BurnishedGold.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .pressSpringScale(0.94f)
+                            .clickable(onClick = onOpenAiMemory)
+                            .testTag("ai_memory_pill_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Psychology,
-                                    contentDescription = "Gemini Brain Memory",
-                                    tint = if (appConfig.adaptiveMemoryEnabled) BurnishedGold else PureWhite.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "$aiMemoriesCount",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = PureWhite
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Psychology,
+                                contentDescription = "Gemini Brain Memory",
+                                tint = if (appConfig.adaptiveMemoryEnabled) BurnishedGold else PureWhite.copy(alpha = 0.6f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "$aiMemoriesCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PureWhite
+                            )
                         }
+                    }
 
-                        // Chrome-Style App Scripts Pill
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (appConfig.appScriptsEngineEnabled) CyanHighlight.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier
-                                .pressSpringScale(0.94f)
-                                .clickable(onClick = onOpenAppScripts)
-                                .testTag("ai_scripts_pill_button")
+                    // Chrome-Style App Scripts Pill
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF0D2E6B).copy(alpha = 0.88f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (appConfig.appScriptsEngineEnabled) CyanHighlight.copy(alpha = 0.85f) else PureWhite.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .pressSpringScale(0.94f)
+                            .clickable(onClick = onOpenAppScripts)
+                            .testTag("ai_scripts_pill_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Extension,
-                                    contentDescription = "App Scripts & Extensions",
-                                    tint = if (appConfig.appScriptsEngineEnabled) CyanHighlight else PureWhite.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "${quickActionScripts.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = PureWhite
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Extension,
+                                contentDescription = "App Scripts & Extensions",
+                                tint = if (appConfig.appScriptsEngineEnabled) CyanHighlight else PureWhite.copy(alpha = 0.6f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "${quickActionScripts.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = PureWhite
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Animated AI Judge Interactive Command Strip & Expandable Hero Stage (eCourts AI only)
-        if (!isVehicleAi && appConfig.showAiJudgeBanner) {
-            AnimatedAiJudgeCommandStrip(
-                state = aiJudgeState,
-                animationsEnabled = appConfig.judicialAnimationsEnabled,
-                showHeroStage = showHeroJudgeStage,
-                onToggleHeroStage = { showHeroJudgeStage = !showHeroJudgeStage },
-                onEnterFullScreen = { onToggleFullScreen(true) },
-                showFullScreenButton = appConfig.showAiFullScreenButton
-            )
-        }
-        }
-
         if (showChatHistoryDialog) {
             AiChatHistoryDialog(
                 sessions = chatSessions,
                 activeSessionId = activeChatSessionId,
-                isVehicleAi = isVehicleAi,
                 onDismiss = { showChatHistoryDialog = false },
                 onStartNewChat = {
                     showChatHistoryDialog = false
@@ -1441,18 +975,6 @@ fun AiAssistantScreen(
                     onAskAiAboutChatSession(session)
                 },
                 onDeleteSession = onDeleteChatSession
-            )
-        }
-
-        if (showVehicleMemoryDialog && isVehicleAi) {
-            VehicleAiMemoryManagerDialog(
-                memories = vehicleMemories,
-                onDismiss = { showVehicleMemoryDialog = false },
-                onSaveMemory = onSaveVehicleMemory,
-                onDeleteMemory = onDeleteVehicleMemory,
-                onTogglePin = onToggleVehicleMemoryPin,
-                onToggleActive = onToggleVehicleMemoryActive,
-                onClearAll = onClearAllVehicleMemories
             )
         }
 
@@ -1590,120 +1112,46 @@ fun AiAssistantScreen(
             )
         }
 
-        // Chat Stream + Quick Action Chips layered seamlessly beneath AI Judge Hero or Judicial Watermark
-        val isWelcomeHeroActive = !isFullScreen && showHeroJudgeStage &&
-            messages.size <= 1 && pendingLookup == null && !showInChatSearch
+        // Full-Screen Animated AI Judge Hero + Seamless Chat Stream & Quick Actions
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .then(
-                    if (isWelcomeHeroActive) {
-                        Modifier.background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFF071E50),
-                                    Color(0xFF0A2B6F),
-                                    Color(0xFF061B4A)
-                                )
-                            )
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
+                .clipToBounds()
         ) {
-            if (isWelcomeHeroActive) {
-                // Soft ambient electric-blue glow flowing directly from AI Judge into the Welcome Card
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                ElectricBlue.copy(alpha = 0.24f),
-                                CyanHighlight.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.25f, size.height * 0.36f),
-                            radius = size.width * 0.65f
-                        ),
-                        radius = size.width * 0.65f,
-                        center = Offset(size.width * 0.25f, size.height * 0.36f)
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                CyanHighlight.copy(alpha = 0.16f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.28f),
-                            radius = size.width * 0.50f
-                        ),
-                        radius = size.width * 0.50f,
-                        center = Offset(size.width * 0.85f, size.height * 0.28f)
-                    )
-                }
-            } else {
-                JudicialWatermarkBackdrop(
-                    showChakra = true,
-                    showCourtDome = true,
-                    showBottomWave = true
-                )
-            }
+            AiJudgeCommandCenterHero(
+                controller = judgeController,
+                animationsEnabled = appConfig.judicialAnimationsEnabled,
+                isHeroFullMode = isFreshHomeHero,
+                onTapJudge = {
+                    if (isFreshHomeHero) {
+                        judgeController.transitionTo(
+                            com.example.ui.components.AiJudgeAnimationState.GREETING,
+                            "Welcome! Ask any legal or eCourts question below."
+                        )
+                    }
+                },
+                modifier = Modifier.matchParentSize()
+            )
 
             Column(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        start = if (isFullScreen) 10.dp else 14.dp,
-                        end = if (isFullScreen) 10.dp else 14.dp,
-                        top = if (isWelcomeHeroActive) 6.dp else if (isFullScreen) 10.dp else 14.dp,
-                        bottom = if (isWelcomeHeroActive) 8.dp else 22.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    if (showInChatSearch && filteredMessages.isEmpty()) {
-                        item(key = "in_chat_search_empty") {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, ecColors.cardBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 20.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Search,
-                                        contentDescription = null,
-                                        tint = RoyalBlue,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Text(
-                                        text = "No matching messages in this chat",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            inChatSearchQuery = ""
-                                            inChatFilter = "ALL"
-                                        }
-                                    ) {
-                                        Text("Reset Search & Filters")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    items(filteredMessages, key = { it.id }) { msg ->
+                if (isFreshHomeHero) {
+                    // Preserve unobstructed full-screen AI Judge + Courthouse hero composition
+                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    CompactAiJudgeCompanionBar(
+                        controller = judgeController,
+                        animationsEnabled = appConfig.judicialAnimationsEnabled
+                    )
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                    items(messages, key = { it.id }) { msg ->
                         StaggeredEntranceItem(
                             index = 0,
                             key = msg.id,
@@ -1768,21 +1216,7 @@ fun AiAssistantScreen(
                                     studioDocumentState = Triple(msgId, fullText, startEdit)
                                 },
                                 onNotify = onVoiceError,
-                                appConfig = appConfig,
-                                isFullScreen = isFullScreen,
-                                onWelcomeArrowClick = {
-                                    showHeroJudgeStage = false
-                                    if (isVehicleAi) onOpenMyGarage() else onNavigateToTab(AppTab.CASE_STATUS)
-                                },
-                                onOpenVehiclePortal = onOpenVehiclePortal,
-                                onSaveVehicleFromAiCard = onSaveVehicleFromAiCard,
-                                onOpenMyGarage = onOpenMyGarage,
-                                isVehicleAi = isVehicleAi,
-                                vehicleLiveState = vehicleLiveState,
-                                onUpdateVehicleLiveLast5Chassis = onUpdateVehicleLiveLast5Chassis,
-                                onUpdateVehicleLiveCaptchaInput = onUpdateVehicleLiveCaptchaInput,
-                                onRefreshVehicleLiveCaptcha = onRefreshVehicleLiveCaptcha,
-                                onSubmitVehicleLiveLookup = onSubmitVehicleLiveLookup
+                                appConfig = appConfig
                             )
                         }
                     }
@@ -1837,10 +1271,10 @@ fun AiAssistantScreen(
                         }
                     }
                 }
+                }
 
-                // Quick Action & Extension Script Chips Row (always collapsible in Full-Screen mode to maximize chat area)
-                val showQuickRow = appConfig.quickActionChipsEnabled && (!isFullScreen || showQuickChipsInFullScreen)
-                if (showQuickRow) {
+                // Quick Action & Extension Script Chips Row (immediately ABOVE the AI search/input bar)
+                if (appConfig.quickActionChipsEnabled) {
                     val manualScripts = remember(quickActionScripts, appConfig.appScriptsEngineEnabled) {
                         if (appConfig.appScriptsEngineEnabled) {
                             quickActionScripts.filter {
@@ -1848,44 +1282,71 @@ fun AiAssistantScreen(
                             }
                         } else emptyList()
                     }
+                    val aiQuickInjectedButtons = remember(injectedUiButtons, appConfig.appScriptsEngineEnabled) {
+                        if (appConfig.appScriptsEngineEnabled) {
+                            injectedUiButtons.filter { it.placement == DynamicUiButtonPlacement.AI_QUICK_BAR }
+                        } else emptyList()
+                    }
                     LazyRow(
-                        contentPadding = PaddingValues(
-                            horizontal = 14.dp,
-                            vertical = if (isWelcomeHeroActive) 10.dp else 10.dp
-                        ),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(manualScripts, key = { "script_${it.id}" }) { script ->
+                        items(aiQuickInjectedButtons, key = { "ui_btn_${it.id}" }) { btn ->
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = Color(0xFF0A235C).copy(alpha = 0.90f),
-                                border = BorderStroke(
-                                    1.15.dp,
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            CyanHighlight.copy(alpha = 0.80f),
-                                            ElectricBlue.copy(alpha = 0.45f),
-                                            CyanHighlight.copy(alpha = 0.72f)
-                                        )
-                                    )
-                                ),
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color(0xE0061C4D),
+                                border = BorderStroke(1.2.dp, BurnishedGold.copy(alpha = 0.85f)),
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
-                                    .pressSpringScale(0.95f, enabled = !isBusy)
+                                    .pressSpringScale(0.94f, enabled = !isBusy)
+                                    .clickable(enabled = !isBusy) { onTriggerInjectedUiButton(btn.id) }
+                                    .testTag("injected_ai_btn_${btn.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Extension,
+                                        contentDescription = null,
+                                        tint = BurnishedGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = btn.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        items(manualScripts, key = { "script_${it.id}" }) { script ->
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color(0xE0061B4A),
+                                border = BorderStroke(1.2.dp, CyanHighlight.copy(alpha = 0.85f)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .pressSpringScale(0.94f, enabled = !isBusy)
                                     .clickable(enabled = !isBusy) { onRunAppScript(script.id) }
                                     .testTag("quick_script_chip_${script.id}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Bolt,
                                         contentDescription = null,
-                                        tint = CyanHighlight,
-                                        modifier = Modifier.size(17.dp)
+                                        tint = BurnishedGold,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = script.name,
@@ -1895,32 +1356,22 @@ fun AiAssistantScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                        contentDescription = null,
-                                        tint = CyanHighlight,
-                                        modifier = Modifier.size(16.dp)
-                                    )
                                 }
                             }
                         }
 
-                        itemsIndexed(quickCommands, key = { idx, cmd -> "${idx}_${cmd.label}" }) { idx, cmd ->
+                        itemsIndexed(quickCommands, key = { _, cmd -> cmd.label }) { idx, cmd ->
                             StaggeredEntranceItem(
                                 index = idx,
                                 key = "chip_${cmd.label}",
                                 slideDistancePx = if (appConfig.judicialAnimationsEnabled) 14f else 0f
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (isWelcomeHeroActive) {
-                                        Color(0xFF0B2763).copy(alpha = 0.84f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surface
-                                    },
+                                    shape = RoundedCornerShape(if (isFreshHomeHero) 22.dp else 16.dp),
+                                    color = if (isFreshHomeHero) Color(0xCC061B4A) else MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(
-                                        1.dp,
-                                        if (isWelcomeHeroActive) CyanHighlight.copy(alpha = 0.55f) else ecColors.cardBorder
+                                        width = 1.dp,
+                                        color = if (isFreshHomeHero) CyanHighlight.copy(alpha = 0.65f) else ecColors.cardBorder
                                     ),
                                     shadowElevation = 3.dp,
                                     modifier = Modifier
@@ -1928,6 +1379,7 @@ fun AiAssistantScreen(
                                         .clickable(enabled = !isBusy) {
                                             if (cmd.label in prefillChipLabels) {
                                                 inputText = cmd.prompt
+                                                onAiPromptDraftChange(cmd.prompt)
                                             } else {
                                                 onSendPrompt(cmd.prompt)
                                             }
@@ -1935,21 +1387,21 @@ fun AiAssistantScreen(
                                         .testTag("quick_chip_${cmd.label.lowercase().replace(' ', '_')}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
                                             imageVector = cmd.icon,
                                             contentDescription = null,
-                                            tint = if (isWelcomeHeroActive) CyanHighlight else cmd.iconTint,
-                                            modifier = Modifier.size(17.dp)
+                                            tint = if (isFreshHomeHero) CyanHighlight else cmd.iconTint,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         Text(
                                             text = cmd.label,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (isWelcomeHeroActive) PureWhite else MaterialTheme.colorScheme.onSurface
+                                            color = if (isFreshHomeHero) PureWhite else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -1957,305 +1409,302 @@ fun AiAssistantScreen(
                         }
                     }
                 }
-            }
-        }
 
-        // Pending File Attachment Preview Tray (PDF, Images, Excel, Word)
-        AnimatedVisibility(visible = pendingAttachments.isNotEmpty() || isLoadingAttachments) {
-            Surface(
-                color = ecColors.iceSurface,
-                border = BorderStroke(0.5.dp, ecColors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (isLoadingAttachments) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = RoyalBlue
-                        )
-                        Text(
-                            text = "Reading file…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        items(pendingAttachments, key = { it.id }) { att ->
-                            AttachmentPreviewChip(
-                                attachment = att,
-                                onRemove = { onRemoveAttachment(att.id) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottom Composer Bar: [ SMART ACTION LAUNCHER ] [ AI PROMPT INPUT ] [ SEND BUTTON ]
-        val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
-        val attachEnabled = !isBusy && !isLoadingAttachments && pendingAttachments.size < 3
-
-        fun triggerVoiceRecognition() {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(
-                    RecognizerIntent.EXTRA_PROMPT,
-                    if (isVehicleAi) "Speak your eVehicle AI command…" else "Speak your eCourts AI command…"
-                )
-            }
-            try {
-                isVoiceListening = true
-                voiceLauncher.launch(intent)
-            } catch (_: Exception) {
-                isVoiceListening = false
-                onVoiceError("Voice recognition is unavailable on this device.")
-            }
-        }
-
-        fun runAttachmentSmartAction() {
-            isSmartDropdownOpen = false
-            if (!attachEnabled) {
-                onVoiceError("Up to 3 attachments are allowed per message.")
-                return
-            }
-            AdaptiveQuickActionManager.persistLastAction(context, SmartActionType.ATTACHMENT)
-            smartActionState = smartActionState.copy(activeAction = SmartActionType.ATTACHMENT)
-            onPickAttachments()
-        }
-
-        fun runAudioOptionsSmartAction() {
-            isSmartDropdownOpen = false
-            AdaptiveQuickActionManager.persistLastAction(context, SmartActionType.AUDIO)
-            smartActionState = smartActionState.copy(activeAction = SmartActionType.AUDIO)
-            showAudioOptionsDialog = true
-        }
-
-        fun launchSavedAppOrPick() {
-            isSmartDropdownOpen = false
-            val pkg = smartActionState.selectedAppPackage
-            val name = smartActionState.selectedAppName
-            if (pkg.isBlank()) {
-                showAppLauncherDialog = true
-                return
-            }
-            when (val outcome = AdaptiveQuickActionManager.launchSelectedApp(context, pkg, name)) {
-                is AdaptiveQuickActionManager.AppLaunchOutcome.Launched -> {
-                    AdaptiveQuickActionManager.persistLastAction(context, SmartActionType.APP_LAUNCHER)
-                    smartActionState = smartActionState.copy(activeAction = SmartActionType.APP_LAUNCHER)
-                }
-                is AdaptiveQuickActionManager.AppLaunchOutcome.Debounced -> Unit
-                is AdaptiveQuickActionManager.AppLaunchOutcome.NotInstalled -> {
-                    onVoiceError(outcome.message)
-                    showAppLauncherDialog = true
-                }
-                is AdaptiveQuickActionManager.AppLaunchOutcome.Failed -> {
-                    onVoiceError(outcome.message)
-                }
-            }
-        }
-
-        Surface(
-            color = if (ecColors.isDark) MaterialTheme.colorScheme.surface else Color(0xFFF3F8FF),
-            shadowElevation = 6.dp,
-            border = BorderStroke(0.8.dp, ecColors.cardBorderSoft),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (isFullScreen) Modifier.navigationBarsPadding() else Modifier)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SmartActionLauncherControl(
-                    state = smartActionState,
-                    isDropdownOpen = isSmartDropdownOpen,
-                    enabled = true,
-                    isBusy = isBusy,
-                    attachEnabled = attachEnabled,
-                    onToggleDropdown = { isSmartDropdownOpen = !isSmartDropdownOpen },
-                    onDismissDropdown = { isSmartDropdownOpen = false },
-                    onExecutePrimaryAction = {
-                        when (smartActionState.activeAction) {
-                            SmartActionType.NONE -> isSmartDropdownOpen = true
-                            SmartActionType.ATTACHMENT -> runAttachmentSmartAction()
-                            SmartActionType.AUDIO -> runAudioOptionsSmartAction()
-                            SmartActionType.APP_LAUNCHER -> launchSavedAppOrPick()
-                        }
-                    },
-                    onSelectAttachment = { runAttachmentSmartAction() },
-                    onSelectAudioOptions = { runAudioOptionsSmartAction() },
-                    onSelectAppLauncher = {
-                        isSmartDropdownOpen = false
-                        showAppLauncherDialog = true
-                    }
-                )
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(26.dp))
-                        .animatedJudicialBorderGlow(
-                            active = isBusy,
-                            cornerRadius = 26.dp,
-                            strokeWidth = 2.dp
-                        )
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        enabled = !isBusy,
-                        placeholder = {
-                            val isVehicleAgent = agentDomain == AiAgentDomain.EVEHICLE
-                            Text(
-                                text = when {
-                                    isBusy -> if (isVehicleAgent) "eVehicle AI is thinking…" else "AI is thinking…"
-                                    pendingAttachments.isNotEmpty() -> if (isVehicleAgent) {
-                                        "Ask eVehicle AI about attached file(s)…"
-                                    } else {
-                                        "Ask AI about attached file(s)…"
-                                    }
-                                    isVehicleAgent -> "Ask eVehicle AI about RC, challans, PUCC…"
-                                    else -> stringResource(R.string.ai_placeholder)
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        singleLine = false,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(26.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (canSend) {
-                                    val textToSend = inputText
-                                    inputText = ""
-                                    onSendPrompt(textToSend)
-                                }
-                            }
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            disabledContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = if (isBusy) Color.Transparent else RoyalBlue,
-                            unfocusedBorderColor = if (isBusy) Color.Transparent else ecColors.cardBorder,
-                            disabledBorderColor = Color.Transparent
-                        ),
+                // Pending File Attachment Preview Tray (PDF, Images, Excel, Word)
+                AnimatedVisibility(visible = pendingAttachments.isNotEmpty() || isLoadingAttachments) {
+                    Surface(
+                        color = if (ecColors.isDark) Color(0xE8091F4B) else Color(0xF0EBF5FF),
+                        border = BorderStroke(0.8.dp, CyanHighlight.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("ai_command_input")
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .pressSpringScale(0.92f, enabled = canSend)
-                        .shadow(if (canSend || isBusy) 5.dp else 1.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                isBusy -> Brush.linearGradient(listOf(DeepJudicialNavy, RoyalBlue, ElectricBlue))
-                                canSend -> Brush.linearGradient(listOf(ElectricBlue, RoyalBlue, Color(0xFF0642A8)))
-                                else -> Brush.linearGradient(
-                                    listOf(
-                                        RoyalBlue.copy(alpha = 0.45f),
-                                        DeepJudicialNavy.copy(alpha = 0.45f)
-                                    )
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isLoadingAttachments) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = CyanHighlight
+                                )
+                                Text(
+                                    text = "Reading file…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
                                 )
                             }
-                        )
-                        .clickable(enabled = canSend) {
-                            val textToSend = inputText
-                            inputText = ""
-                            onSendPrompt(textToSend)
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(pendingAttachments, key = { it.id }) { att ->
+                                    AttachmentPreviewChip(
+                                        attachment = att,
+                                        onRemove = { onRemoveAttachment(att.id) }
+                                    )
+                                }
+                            }
                         }
-                        .testTag("ai_send_button"),
-                    contentAlignment = Alignment.Center
+                    }
+                }
+
+                // Adaptive AI Input Bar: [ SMART ACTION DROPDOWN ] [ AI PROMPT INPUT ] [ SEND BUTTON ]
+                // Positioned directly below Quick Action Chips and immediately above Bottom Navigation.
+                val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isBusy
+                val inputBarShape = RoundedCornerShape(28.dp)
+                Surface(
+                    shape = inputBarShape,
+                    color = if (ecColors.isDark) Color(0xE60B2457) else Color(0xD9D4F1FF),
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.3.dp, CyanHighlight.copy(alpha = if (ecColors.isDark) 0.65f else 0.85f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = inputBarShape,
+                            ambientColor = CyanHighlight.copy(alpha = 0.45f),
+                            spotColor = CyanHighlight.copy(alpha = 0.55f),
+                            clip = false
+                        )
+                        .testTag("ai_adaptive_input_bar")
                 ) {
-                    AnimatedContent(
-                        targetState = isBusy,
-                        transitionSpec = {
-                            (scaleIn(initialScale = 0.72f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
-                                (scaleOut(targetScale = 0.72f, animationSpec = tween(160)) + fadeOut(tween(160)))
-                        },
-                        label = "send_button_morph"
-                    ) { busy ->
-                        if (busy) {
-                            AnimatedNeuralSendLoader(size = 24.dp)
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send AI Command",
-                                tint = PureWhite,
-                                modifier = Modifier.size(21.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SmartActionButton(
+                            state = smartActionState,
+                            selectedAppIcon = selectedAppIconBitmap,
+                            isMenuOpen = isSmartActionMenuOpen,
+                            enabled = !isBusy,
+                            isLoading = isLoadingAttachments,
+                            onMainActionClick = {
+                                val isInstalled = smartActionState.selectedAppPackage.isNotBlank() &&
+                                    AppLauncherManager.isAppLaunchable(context, smartActionState.selectedAppPackage)
+                                when (AdaptiveQuickActionManager.resolveMainTapDispatch(smartActionState, isInstalled)) {
+                                    SmartMainButtonDispatch.OPEN_DROPDOWN -> {
+                                        isSmartActionMenuOpen = true
+                                    }
+                                    SmartMainButtonDispatch.OPEN_ATTACHMENT_PICKER -> {
+                                        isSmartActionMenuOpen = false
+                                        triggerAttachmentPicker()
+                                    }
+                                    SmartMainButtonDispatch.OPEN_AUDIO_OPTIONS -> {
+                                        isSmartActionMenuOpen = false
+                                        onRecordSmartActionUsed(SmartActionType.AUDIO)
+                                        showAudioOptionsDialog = true
+                                    }
+                                    SmartMainButtonDispatch.LAUNCH_SAVED_APP -> {
+                                        isSmartActionMenuOpen = false
+                                        triggerSavedAppLaunch()
+                                    }
+                                    SmartMainButtonDispatch.OPEN_APP_PICKER_MISSING_APP -> {
+                                        isSmartActionMenuOpen = false
+                                        if (smartActionState.selectedAppLabel.isNotBlank()) {
+                                            onVoiceError("${smartActionState.selectedAppLabel} is no longer installed. Please choose an app.")
+                                        }
+                                        showAppLauncherDialog = true
+                                    }
+                                }
+                            },
+                            onChevronClick = {
+                                isSmartActionMenuOpen = !isSmartActionMenuOpen
+                            },
+                            onDismissMenu = {
+                                isSmartActionMenuOpen = false
+                            },
+                            onSelectAttachment = {
+                                isSmartActionMenuOpen = false
+                                triggerAttachmentPicker()
+                            },
+                            onSelectAudioOptions = {
+                                isSmartActionMenuOpen = false
+                                onRecordSmartActionUsed(SmartActionType.AUDIO)
+                                showAudioOptionsDialog = true
+                            },
+                            onSelectAppLauncher = {
+                                isSmartActionMenuOpen = false
+                                showAppLauncherDialog = true
+                            }
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(24.dp))
+                                .animatedJudicialBorderGlow(
+                                    active = isBusy,
+                                    cornerRadius = 24.dp,
+                                    strokeWidth = 2.dp
+                                )
+                        ) {
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = {
+                                    inputText = it
+                                    onAiPromptDraftChange(it)
+                                },
+                                enabled = !isBusy,
+                                placeholder = {
+                                    Text(
+                                        text = if (isBusy) {
+                                            "AI is thinking…"
+                                        } else if (pendingAttachments.isNotEmpty()) {
+                                            "Ask AI about attached file(s)…"
+                                        } else {
+                                            stringResource(R.string.ai_placeholder)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                singleLine = false,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(24.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (canSend) {
+                                            val textToSend = inputText
+                                            inputText = ""
+                                            onAiPromptDraftChange("")
+                                            onSendPrompt(textToSend)
+                                        }
+                                    }
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = if (ecColors.isDark) MaterialTheme.colorScheme.surface else PureWhite,
+                                    unfocusedContainerColor = if (ecColors.isDark) MaterialTheme.colorScheme.surface else PureWhite,
+                                    disabledContainerColor = if (ecColors.isDark) MaterialTheme.colorScheme.surface else PureWhite,
+                                    focusedBorderColor = if (isBusy) Color.Transparent else RoyalBlue,
+                                    unfocusedBorderColor = if (isBusy) Color.Transparent else Color.Transparent,
+                                    disabledBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("ai_command_input")
                             )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .pressSpringScale(0.92f, enabled = canSend)
+                                .shadow(if (canSend || isBusy) 6.dp else 2.dp, CircleShape, clip = false)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        isBusy -> Brush.linearGradient(listOf(DeepJudicialNavy, RoyalBlue, ElectricBlue))
+                                        canSend -> Brush.linearGradient(listOf(ElectricBlue, RoyalBlue, Color(0xFF0642A8)))
+                                        else -> Brush.linearGradient(
+                                            listOf(
+                                                ElectricBlue.copy(alpha = 0.85f),
+                                                RoyalBlue.copy(alpha = 0.85f)
+                                            )
+                                        )
+                                    }
+                                )
+                                .clickable(enabled = canSend) {
+                                    val textToSend = inputText
+                                    inputText = ""
+                                    onAiPromptDraftChange("")
+                                    onSendPrompt(textToSend)
+                                }
+                                .testTag("ai_send_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedContent(
+                                targetState = isBusy,
+                                transitionSpec = {
+                                    (scaleIn(initialScale = 0.72f, animationSpec = tween(220)) + fadeIn(tween(220))) togetherWith
+                                        (scaleOut(targetScale = 0.72f, animationSpec = tween(160)) + fadeOut(tween(160)))
+                                },
+                                label = "send_button_morph"
+                            ) { busy ->
+                                if (busy) {
+                                    AnimatedNeuralSendLoader(size = 24.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Send AI Command",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
+        // Audio Options Dialog (Voice Input + Real Android TTS Audio Output)
         if (showAudioOptionsDialog) {
-            val latestAiReply = messages.lastOrNull { !it.isUser && !it.isError && it.text.isNotBlank() }?.text.orEmpty()
-            SmartAudioOptionsDialog(
+            AudioOptionsDialog(
                 voiceAutoSend = voiceAutoSend,
-                isSpeakingReply = isSpeakingReply,
-                autoReadReplies = autoReadReplies,
-                hasLatestAiReply = latestAiReply.isNotBlank(),
-                onDismiss = { showAudioOptionsDialog = false },
-                onStartVoiceInput = { triggerVoiceRecognition() },
+                audioAutoReadEnabled = smartActionState.audioAutoReadEnabled,
+                audioSpeechRate = smartActionState.audioSpeechRate,
+                voiceLanguageTag = smartActionState.voiceLanguageTag,
+                isSpeaking = isTtsSpeaking,
+                hasReadableAiReply = !lastAiMsg?.text.isNullOrBlank(),
                 onToggleVoiceAutoSend = onToggleVoiceAutoSend,
-                onReadLatestReply = { speakTextAloud(latestAiReply) },
+                onToggleAudioAutoRead = onToggleAudioAutoRead,
+                onSpeechRateChange = onAudioSpeechRateChange,
+                onVoiceLanguageChange = onVoiceLanguageTagChange,
+                onStartVoiceInput = { launchVoiceCommandIntent() },
+                onReadLatestReply = { speakTextAloud(lastAiMsg?.text.orEmpty()) },
+                onTestAudioOutput = {
+                    speakTextAloud("eCourts AI audio output is ready.")
+                },
                 onStopSpeaking = { stopSpeakingAloud() },
-                onToggleAutoReadReplies = { enabled ->
-                    autoReadReplies = enabled
-                    LocalSettingsStore(context).setAiTtsAutoReadEnabled(enabled)
-                }
+                onDismiss = { showAudioOptionsDialog = false }
             )
         }
 
+        // Installed Android App Launcher Selection Dialog
         if (showAppLauncherDialog) {
-            AppLauncherSelectionDialog(
+            AppSelectionDialog(
+                context = context,
                 currentPackage = smartActionState.selectedAppPackage,
-                currentAppName = smartActionState.selectedAppName,
-                currentAppIcon = smartActionState.selectedAppIcon,
-                installedApps = installedApps,
-                isLoadingApps = isLoadingApps,
-                onDismiss = { showAppLauncherDialog = false },
-                onSelectApp = { app, _ ->
-                    AdaptiveQuickActionManager.persistSelectedApp(context, app.packageName, app.appName)
-                    smartActionState = smartActionState.copy(
-                        activeAction = SmartActionType.APP_LAUNCHER,
-                        selectedAppPackage = app.packageName,
-                        selectedAppName = app.appName,
-                        selectedAppIcon = app.iconBitmap ?: AdaptiveQuickActionManager.loadAppIconSafe(context, app.packageName)
-                    )
+                currentLabel = smartActionState.selectedAppLabel,
+                currentIcon = selectedAppIconBitmap,
+                onSelectApp = { entry, launchImmediately ->
+                    onSelectSmartLauncherApp(entry.packageName, entry.appName, entry.activityName)
+                    selectedAppIconBitmap = entry.iconBitmap
                     showAppLauncherDialog = false
-                    onVoiceError("${app.appName} saved to Smart Action Launcher. Tap the icon anytime to launch.")
+                    if (launchImmediately) {
+                        val now = System.currentTimeMillis()
+                        if (!AdaptiveQuickActionManager.isLaunchDebounced(now, lastAppLaunchMs)) {
+                            lastAppLaunchMs = now
+                            AppLauncherManager.launchApp(
+                                context = context,
+                                packageName = entry.packageName,
+                                displayName = entry.appName,
+                                activityName = entry.activityName
+                            ).onFailure { err ->
+                                onVoiceError(err.message ?: "Unable to launch ${entry.appName}.")
+                            }
+                        }
+                    } else {
+                        onVoiceError("Saved ${entry.appName} as your Smart App Launcher shortcut.")
+                    }
                 },
                 onLaunchCurrentApp = {
                     showAppLauncherDialog = false
-                    launchSavedAppOrPick()
-                }
+                    triggerSavedAppLaunch()
+                },
+                onDismiss = { showAppLauncherDialog = false }
             )
         }
 
@@ -2328,33 +1777,17 @@ private fun ChatBubbleItem(
     onRetryPendingDriveUpload: (String) -> Unit,
     onOpenDocumentStudio: (messageId: String, fullText: String, startInEditMode: Boolean) -> Unit,
     onNotify: (String) -> Unit,
-    appConfig: AppCustomizationConfig = AppCustomizationConfig(),
-    isFullScreen: Boolean = false,
-    onWelcomeArrowClick: () -> Unit = {},
-    onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit = { _, _ -> },
-    onSaveVehicleFromAiCard: (String) -> Unit = {},
-    onOpenMyGarage: () -> Unit = {},
-    isVehicleAi: Boolean = false,
-    vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState(),
-    onUpdateVehicleLiveLast5Chassis: (String) -> Unit = {},
-    onUpdateVehicleLiveCaptchaInput: (String) -> Unit = {},
-    onRefreshVehicleLiveCaptcha: () -> Unit = {},
-    onSubmitVehicleLiveLookup: () -> Unit = {}
+    appConfig: AppCustomizationConfig = AppCustomizationConfig()
 ) {
     val context = LocalContext.current
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
-    val isWelcomeMsg = message.id == "welcome" || message.id == "vehicle_welcome"
 
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = alignment
     ) {
         Column(
-            modifier = if ((isFullScreen && !message.isUser) || isWelcomeMsg) {
-                Modifier.fillMaxWidth()
-            } else {
-                Modifier.widthIn(max = 356.dp)
-            },
+            modifier = Modifier.widthIn(max = 350.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Executed App Function Cards (respects Settings toggle)
@@ -2409,20 +1842,93 @@ private fun ChatBubbleItem(
                 }
             }
 
-            // Message Bubble (translucent dark navy frosted glass Welcome Card integrated into AI homepage)
+            // Message Bubble (special floating hero Welcome Card for initial welcome message)
             val ecColorsBubble = LocalECourtsColors.current
-            if (isWelcomeMsg && !message.isUser && !message.isError) {
-                val welcomeTitle = if (isVehicleAi) "Welcome to eVehicle AI" else "Welcome to eCourts AI"
-                val welcomeDescription = if (isVehicleAi) {
-                    "Your separate, unrestricted Gemini Brain for Indian Vehicles, RTO, Challans, Insurance, PUCC & My Garage. Decode plates, analyze RC/policy attachments, draft Form 29/30 or challan contests in DOCX/PDF, or ask anything."
-                } else {
-                    "Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive, manage custom calendar."
+            if (message.id == "welcome" && !message.isUser && !message.isError) {
+                val welcomeBody = message.text
+                    .removePrefix("Welcome to eCourts AI.")
+                    .removePrefix("Welcome to eCourts AI")
+                    .trim()
+                    .ifBlank { message.text }
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, ecColorsBubble.cardBorder),
+                    shadowElevation = 5.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        // Flowing blue bottom wave accent inside Welcome card
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val lightWave = Path().apply {
+                                moveTo(0f, h * 0.72f)
+                                cubicTo(w * 0.28f, h * 0.96f, w * 0.72f, h * 0.92f, w, h * 0.68f)
+                                lineTo(w, h)
+                                lineTo(0f, h)
+                                close()
+                            }
+                            drawPath(
+                                path = lightWave,
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        ElectricBlue.copy(alpha = 0.22f),
+                                        CyanHighlight.copy(alpha = 0.16f),
+                                        ElectricBlue.copy(alpha = 0.28f)
+                                    )
+                                )
+                            )
+                            val deepWave = Path().apply {
+                                moveTo(0f, h * 0.84f)
+                                cubicTo(w * 0.26f, h * 1.04f, w * 0.70f, h * 0.94f, w, h * 0.80f)
+                                lineTo(w, h)
+                                lineTo(0f, h)
+                                close()
+                            }
+                            drawPath(
+                                path = deepWave,
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(RoyalBlue, ElectricBlue, RoyalBlue)
+                                )
+                            )
+                        }
+
+                        // Translucent judicial scales corner accent
+                        JudicialScalesCornerAccent(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 6.dp, bottom = 14.dp)
+                                .size(66.dp)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            JudicialAiAvatarBadge(size = 62.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Welcome to eCourts AI",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (ecColorsBubble.isDark) PureWhite else DeepJudicialNavy
+                                )
+                                Text(
+                                    text = welcomeBody,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
                 }
-                WelcomeGlassHeroCard(
-                    title = welcomeTitle,
-                    description = welcomeDescription,
-                    onArrowClick = onWelcomeArrowClick
-                )
             } else {
                 val isStreamingAiBubble = !message.isUser && !message.isError && message.isStreaming
                 val isThinkingPlaceholder = isStreamingAiBubble && (
@@ -2582,19 +2088,17 @@ private fun ChatBubbleItem(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                             )
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
                                     onClick = { onOpenDocumentStudio(message.id, message.text, false) },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.45f)),
                                     modifier = Modifier
-                                        .heightIn(min = 36.dp)
+                                        .height(36.dp)
                                         .pressSpringScale(0.95f)
                                         .testTag("ai_view_full_document_button")
                                 ) {
@@ -2609,9 +2113,7 @@ private fun ChatBubbleItem(
                                         text = "View / Edit",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = RoyalBlue,
-                                        maxLines = 1,
-                                        softWrap = false
+                                        color = RoyalBlue
                                     )
                                 }
                                 TextButton(
@@ -2620,8 +2122,8 @@ private fun ChatBubbleItem(
                                         cm?.setPrimaryClip(ClipData.newPlainText("eCourts AI Draft", message.text))
                                         onNotify("Copied full text to clipboard.")
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 36.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(36.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
@@ -2629,7 +2131,7 @@ private fun ChatBubbleItem(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                    Text("Copy", style = MaterialTheme.typography.labelSmall)
                                 }
                                 TextButton(
                                     onClick = {
@@ -2644,8 +2146,8 @@ private fun ChatBubbleItem(
                                             onNotify("Unable to open share sheet.")
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 36.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(36.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Share,
@@ -2653,7 +2155,7 @@ private fun ChatBubbleItem(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Share", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                    Text("Share", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -2768,481 +2270,6 @@ private fun ChatBubbleItem(
                     onRetryPendingDriveUpload = onRetryPendingDriveUpload,
                     onNotify = onNotify
                 )
-            }
-
-            // Dual-Domain eVehicle Native Live Data & Inline CAPTCHA Card
-            val vehicleCard = message.vehicleCard
-            if (vehicleCard != null) {
-                InlineVehicleActionCard(
-                    messageId = message.id,
-                    card = vehicleCard,
-                    vehicleLiveState = vehicleLiveState,
-                    onUpdateVehicleLiveLast5Chassis = onUpdateVehicleLiveLast5Chassis,
-                    onUpdateVehicleLiveCaptchaInput = onUpdateVehicleLiveCaptchaInput,
-                    onRefreshVehicleLiveCaptcha = onRefreshVehicleLiveCaptcha,
-                    onSubmitVehicleLiveLookup = onSubmitVehicleLiveLookup,
-                    onOpenVehiclePortal = onOpenVehiclePortal,
-                    onSaveVehicle = onSaveVehicleFromAiCard,
-                    onOpenMyGarage = onOpenMyGarage
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlineVehicleActionCard(
-    messageId: String,
-    card: AiVehicleCardData,
-    vehicleLiveState: VehicleLiveFetchState,
-    onUpdateVehicleLiveLast5Chassis: (String) -> Unit,
-    onUpdateVehicleLiveCaptchaInput: (String) -> Unit,
-    onRefreshVehicleLiveCaptcha: () -> Unit,
-    onSubmitVehicleLiveLookup: () -> Unit,
-    onOpenVehiclePortal: (VehiclePortalKind, String?) -> Unit,
-    onSaveVehicle: (String) -> Unit,
-    onOpenMyGarage: () -> Unit
-) {
-    val ecColors = LocalECourtsColors.current
-    val mobilityBlue = Color(0xFF1F54DD)
-    val livePendingForThisCard = vehicleLiveState.aiPendingLookupMessageId == messageId
-    val normalizedPlate = card.registrationNumber.uppercase().replace(Regex("[^A-Z0-9]"), "")
-    val effectiveChallans = vehicleLiveState.fetchedChallansByPlate[normalizedPlate]
-        ?.takeIf { it.isNotEmpty() }
-        ?: card.liveChallans
-    val effectiveRc = vehicleLiveState.fetchedRcByPlate[normalizedPlate] ?: card.liveRc
-    val effectivePucc = vehicleLiveState.fetchedPuccByPlate[normalizedPlate] ?: card.livePucc
-    val pendingChallans = effectiveChallans.filter { it.isPending }
-    val totalPendingFine = pendingChallans.sumOf { it.fineAmountInr }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.2.dp, mobilityBlue.copy(alpha = 0.45f)),
-        shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = mobilityBlue.copy(alpha = 0.12f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DirectionsCar,
-                        contentDescription = null,
-                        tint = mobilityBlue,
-                        modifier = Modifier
-                            .padding(8.dp)
-                            .size(20.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = card.formattedPlate,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (card.inGarage) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFF15803D).copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "IN GARAGE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF15803D),
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = buildString {
-                            append(card.rtoOfficeName)
-                            if (card.rtoCode.isNotBlank()) append(" (${card.rtoCode})")
-                            if (card.stateName.isNotBlank()) append(" • ${card.stateName}")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Live Fetched RC / Garage Summary Block
-            val hasRcOrGarageInfo = !card.brandModel.isNullOrBlank() ||
-                card.insuranceSummary != null ||
-                card.puccSummary != null ||
-                effectiveRc != null ||
-                effectivePucc != null
-            if (hasRcOrGarageInfo) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ecColors.iceSurface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        val modelText = effectiveRc?.makerModel?.takeIf { it.isNotBlank() } ?: card.brandModel
-                        if (!modelText.isNullOrBlank()) {
-                            Text(
-                                text = "Vehicle: $modelText",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        effectiveRc?.ownerName?.takeIf { it.isNotBlank() }?.let {
-                            Text(
-                                text = "Owner: $it${effectiveRc.fuelType.takeIf { f -> f.isNotBlank() }?.let { f -> " • $f" } ?: ""}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val insuranceText = effectiveRc?.insuranceValidUpto?.takeIf { it.isNotBlank() }
-                            ?.let { "Valid upto $it${effectiveRc.insuranceCompany.takeIf { c -> c.isNotBlank() }?.let { c -> " ($c)" } ?: ""}" }
-                            ?: card.insuranceSummary
-                        insuranceText?.let {
-                            Text(
-                                text = "Insurance: $it",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val puccText = effectivePucc?.validUpto?.takeIf { it.isNotBlank() }
-                            ?.let { "Valid upto $it (${effectivePucc.status.ifBlank { "VALID" }})" }
-                            ?: effectiveRc?.puccValidUpto?.takeIf { it.isNotBlank() }
-                            ?: card.puccSummary
-                        puccText?.let {
-                            Text(
-                                text = "PUCC: $it",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Live Fetched Challans Summary inside AI Chat Card
-            if (effectiveChallans.isNotEmpty()) {
-                val hasPending = pendingChallans.isNotEmpty()
-                val challanAccent = if (hasPending) Color(0xFFB45309) else Color(0xFF15803D)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = challanAccent.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, challanAccent.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (hasPending) {
-                                    "${pendingChallans.size} Pending Challan(s)"
-                                } else {
-                                    "All ${effectiveChallans.size} Challan(s) Settled"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = challanAccent
-                            )
-                            if (totalPendingFine > 0) {
-                                Text(
-                                    text = "₹$totalPendingFine Due",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFFDC2626)
-                                )
-                            }
-                        }
-                        effectiveChallans.take(4).forEach { ch ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = ch.challanNumber.ifBlank { "Traffic Challan" },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = listOf(ch.offence, ch.challanDate, ch.place)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" • ")
-                                            .ifBlank { ch.sourcePortal },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(horizontalAlignment = Alignment.End) {
-                                    if (ch.fineAmountInr > 0) {
-                                        Text(
-                                            text = "₹${ch.fineAmountInr}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (ch.isPending) Color(0xFFDC2626) else Color(0xFF15803D)
-                                        )
-                                    }
-                                    Text(
-                                        text = ch.status.ifBlank { if (ch.isPending) "PENDING" else "PAID" },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (ch.isPending) Color(0xFFB45309) else Color(0xFF15803D)
-                                    )
-                                }
-                            }
-                        }
-                        if (effectiveChallans.size > 4) {
-                            Text(
-                                text = "+${effectiveChallans.size - 4} more challan(s) — tap e-Challan to view all in-app",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Inline Native Live Verification & Auto-Cleaned CAPTCHA inside AI Chat
-            if (livePendingForThisCard) {
-                val activeSvc = vehicleLiveState.activeService
-                val needsLast5 = activeSvc == NativeVehicleServiceTab.ECHALLAN ||
-                    activeSvc == NativeVehicleServiceTab.PUCC
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = mobilityBlue.copy(alpha = 0.06f),
-                    border = BorderStroke(1.2.dp, mobilityBlue.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = null,
-                                tint = mobilityBlue,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Live ${activeSvc.label} Verification (100% In-App)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = mobilityBlue
-                            )
-                        }
-
-                        if (needsLast5) {
-                            OutlinedTextField(
-                                value = vehicleLiveState.last5ChassisOrEngine,
-                                onValueChange = { raw ->
-                                    val clean = raw.uppercase().filter { it.isLetterOrDigit() }.take(5)
-                                    onUpdateVehicleLiveLast5Chassis(clean)
-                                },
-                                label = { Text("Last 5 Digits of Chassis or Engine No.*") },
-                                placeholder = { Text("e.g. 48291 (saved for this vehicle)") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        ClearCaptchaDisplaySection(
-                            captchaBitmap = vehicleLiveState.captchaBitmap,
-                            isLoading = vehicleLiveState.isCaptchaLoading,
-                            loadingMessage = "Loading live ${activeSvc.label} CAPTCHA…",
-                            emptyMessage = "Tap refresh to load live CAPTCHA",
-                            onRefreshCaptcha = onRefreshVehicleLiveCaptcha,
-                            refreshEnabled = !vehicleLiveState.isSubmitting
-                        )
-
-                        if (vehicleLiveState.captchaBitmap != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = vehicleLiveState.captchaInput,
-                                    onValueChange = onUpdateVehicleLiveCaptchaInput,
-                                    label = { Text("Enter CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                CaptchaPasteSideButton(
-                                    onPasteText = onUpdateVehicleLiveCaptchaInput,
-                                    enabled = !vehicleLiveState.isSubmitting,
-                                    testTagName = "evehicle_ai_captcha_paste_button"
-                                )
-                            }
-                        }
-
-                        vehicleLiveState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFDC2626),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        vehicleLiveState.portalNote?.takeIf { it.isNotBlank() }?.let { note ->
-                            Text(
-                                text = note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        vehicleLiveState.statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF15803D),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        val canSubmit = !vehicleLiveState.isSubmitting &&
-                            !vehicleLiveState.isCaptchaLoading &&
-                            vehicleLiveState.captchaInput.isNotBlank() &&
-                            (!needsLast5 || vehicleLiveState.last5ChassisOrEngine.length >= 5)
-
-                        Button(
-                            onClick = onSubmitVehicleLiveLookup,
-                            enabled = canSubmit,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = mobilityBlue),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (vehicleLiveState.isSubmitting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = PureWhite,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Fetching Live ${activeSvc.label}…", style = MaterialTheme.typography.labelMedium)
-                            } else {
-                                Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Fetch Live ${activeSvc.label} Now", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { onOpenVehiclePortal(VehiclePortalKind.ECHALLAN, card.registrationNumber) },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309)),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 38.dp)
-                ) {
-                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Live e-Challan", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                }
-                Button(
-                    onClick = { onOpenVehiclePortal(VehiclePortalKind.VAHAN_RC, card.registrationNumber) },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = mobilityBlue),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 38.dp)
-                ) {
-                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Live Vahan RC", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { onOpenVehiclePortal(VehiclePortalKind.PUCC, card.registrationNumber) },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Live PUCC", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = { onOpenVehiclePortal(VehiclePortalKind.VIRTUAL_COURT, card.registrationNumber) },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Virtual Court", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (!card.inGarage) {
-                    OutlinedButton(
-                        onClick = { onSaveVehicle(card.registrationNumber) },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Save to Garage", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                OutlinedButton(
-                    onClick = onOpenMyGarage,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Open My Garage", style = MaterialTheme.typography.labelSmall)
-                }
             }
         }
     }
@@ -3886,10 +2913,7 @@ private fun OrderCopyExplanationCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    itemsIndexed(
-                        card.allOrders,
-                        key = { idx, item -> "${card.cnrNumber}_${item.orderNumber}_${item.orderDate}_$idx" }
-                    ) { _, item ->
+                    items(card.allOrders, key = { "${card.cnrNumber}_${it.orderNumber}" }) { item ->
                         val isCurrent = item.orderNumber == card.orderNumber
                         FilterChip(
                             selected = isCurrent,
@@ -3940,7 +2964,6 @@ private fun DiagnosticRow(label: String, value: String) {
 private fun AiChatHistoryDialog(
     sessions: List<AiChatSession>,
     activeSessionId: String,
-    isVehicleAi: Boolean = false,
     onDismiss: () -> Unit,
     onStartNewChat: () -> Unit,
     onOpenSession: (String) -> Unit,
@@ -4019,7 +3042,7 @@ private fun AiChatHistoryDialog(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isVehicleAi) "eVehicle AI Chat History" else "AI Chat History",
+                                    text = "AI Chat History",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = PureWhite
@@ -4157,11 +3180,7 @@ private fun AiChatHistoryDialog(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = if (sessions.isEmpty()) {
-                                if (isVehicleAi) {
-                                    "Every conversation with eVehicle AI is saved separately here (isolated from eCourts AI) so you can reopen it or ask eVehicle AI about anything discussed earlier."
-                                } else {
-                                    "Every conversation with eCourts AI is automatically saved here so you can reopen it or ask the AI about anything discussed earlier."
-                                }
+                                "Every conversation with eCourts AI is automatically saved here so you can reopen it or ask the AI about anything discussed earlier."
                             } else {
                                 "Try another keyword or clear your search filter."
                             },
@@ -4273,9 +3292,9 @@ private fun AiChatHistoryDialog(
                                         OutlinedButton(
                                             onClick = { onOpenSession(session.id) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             border = BorderStroke(1.dp, ecColors.cardBorder),
-                                            modifier = Modifier.heightIn(min = 36.dp)
+                                            modifier = Modifier.height(34.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.OpenInNew,
@@ -4288,23 +3307,21 @@ private fun AiChatHistoryDialog(
                                                 text = if (isActive) "Viewing" else "Open",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = RoyalBlue,
-                                                maxLines = 1,
-                                                softWrap = false
+                                                color = RoyalBlue
                                             )
                                         }
 
                                         Button(
                                             onClick = { onAskAiAboutSession(session) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = DeepJudicialNavy,
                                                 contentColor = PureWhite
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .heightIn(min = 36.dp)
+                                                .height(34.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.AutoAwesome,
@@ -4318,7 +3335,6 @@ private fun AiChatHistoryDialog(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
-                                                softWrap = false,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
@@ -4346,581 +3362,3 @@ private fun AiChatHistoryDialog(
         }
     }
 }
-
-@Composable
-private fun WelcomeGlassHeroCard(
-    title: String = "Welcome to eCourts AI",
-    description: String,
-    onArrowClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val cardShape = RoundedCornerShape(22.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 10.dp,
-                shape = cardShape,
-                ambientColor = CyanHighlight.copy(alpha = 0.35f),
-                spotColor = ElectricBlue.copy(alpha = 0.45f)
-            )
-            .clip(cardShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF103F9F).copy(alpha = 0.74f),
-                        Color(0xFF0A2A70).copy(alpha = 0.88f),
-                        Color(0xFF0C368B).copy(alpha = 0.82f)
-                    )
-                )
-            )
-            .border(
-                width = 1.25.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        CyanHighlight.copy(alpha = 0.85f),
-                        ElectricBlue.copy(alpha = 0.52f),
-                        CyanHighlight.copy(alpha = 0.72f)
-                    )
-                ),
-                shape = cardShape
-            )
-            .testTag("welcome_glass_hero_card")
-    ) {
-        // Subtle frosted glass ambient sheen (no harsh neon clutter)
-        Canvas(modifier = Modifier.matchParentSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        CyanHighlight.copy(alpha = 0.22f),
-                        ElectricBlue.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.14f, size.height * 0.46f),
-                    radius = size.width * 0.38f
-                ),
-                radius = size.width * 0.38f,
-                center = Offset(size.width * 0.14f, size.height * 0.46f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        CyanHighlight.copy(alpha = 0.14f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.94f, size.height * 0.50f),
-                    radius = size.width * 0.28f
-                ),
-                radius = size.width * 0.28f,
-                center = Offset(size.width * 0.94f, size.height * 0.50f)
-            )
-            // Soft top glass edge highlight
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        PureWhite.copy(alpha = 0.30f),
-                        CyanHighlight.copy(alpha = 0.35f),
-                        Color.Transparent
-                    )
-                ),
-                start = Offset(size.width * 0.08f, 1.5f),
-                end = Offset(size.width * 0.92f, 1.5f),
-                strokeWidth = 1.5f
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 13.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            WelcomeLegalDocumentIllustration(size = 64.dp)
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.5.sp,
-                        lineHeight = 22.sp,
-                        letterSpacing = (-0.2).sp
-                    ),
-                    fontWeight = FontWeight.ExtraBold,
-                    color = PureWhite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.5.sp
-                    ),
-                    color = Color(0xFFDDEEFF)
-                )
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = Color(0xFF0A2B6E).copy(alpha = 0.76f),
-                border = BorderStroke(1.35.dp, CyanHighlight.copy(alpha = 0.88f)),
-                shadowElevation = 3.dp,
-                modifier = Modifier
-                    .size(36.dp)
-                    .pressSpringScale(0.92f)
-                    .clickable(onClick = onArrowClick)
-                    .testTag("welcome_card_arrow_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Explore Indian Courts",
-                        tint = PureWhite,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WelcomeLegalDocumentIllustration(
-    size: Dp,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val cx = w / 2f
-        val cy = h / 2f
-
-        // Soft cyan aura behind the legal document
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    CyanHighlight.copy(alpha = 0.42f),
-                    ElectricBlue.copy(alpha = 0.16f),
-                    Color.Transparent
-                ),
-                center = Offset(cx, cy),
-                radius = w * 0.56f
-            ),
-            radius = w * 0.56f,
-            center = Offset(cx, cy)
-        )
-
-        // Back stacked legal page (translucent electric blue)
-        rotate(degrees = -11f, pivot = Offset(cx, cy)) {
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF2E7CFF).copy(alpha = 0.72f),
-                        Color(0xFF1549B8).copy(alpha = 0.82f)
-                    )
-                ),
-                topLeft = Offset(w * 0.12f, h * 0.14f),
-                size = Size(w * 0.64f, h * 0.74f),
-                cornerRadius = CornerRadius(w * 0.10f, w * 0.10f)
-            )
-        }
-
-        // Front legal document page (crisp frosted ice-white with folded corner)
-        rotate(degrees = -4f, pivot = Offset(cx, cy)) {
-            val left = w * 0.20f
-            val top = h * 0.10f
-            val docW = w * 0.62f
-            val docH = h * 0.74f
-            val fold = w * 0.15f
-            val docRight = left + docW
-            val docBottom = top + docH
-
-            val pagePath = Path().apply {
-                moveTo(left + w * 0.08f, top)
-                lineTo(docRight - fold, top)
-                lineTo(docRight, top + fold)
-                lineTo(docRight, docBottom - w * 0.08f)
-                quadraticTo(docRight, docBottom, docRight - w * 0.08f, docBottom)
-                lineTo(left + w * 0.08f, docBottom)
-                quadraticTo(left, docBottom, left, docBottom - w * 0.08f)
-                lineTo(left, top + w * 0.08f)
-                quadraticTo(left, top, left + w * 0.08f, top)
-                close()
-            }
-            drawPath(
-                path = pagePath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        PureWhite,
-                        Color(0xFFE7F3FF),
-                        Color(0xFFD2E9FF)
-                    )
-                )
-            )
-            drawPath(
-                path = pagePath,
-                color = CyanHighlight.copy(alpha = 0.55f),
-                style = Stroke(width = 1.4f)
-            )
-
-            // Folded top-right corner flap
-            val flapPath = Path().apply {
-                moveTo(docRight - fold, top)
-                lineTo(docRight - fold, top + fold)
-                lineTo(docRight, top + fold)
-                close()
-            }
-            drawPath(path = flapPath, color = Color(0xFFB5D8FF))
-
-            // Scales of Justice emblem inside the document
-            val scaleCx = left + docW * 0.48f
-            val scaleTop = top + docH * 0.22f
-            val scaleBottom = top + docH * 0.62f
-            val beamY = top + docH * 0.31f
-            val halfBeam = docW * 0.28f
-            val scaleColor = Color(0xFF0E4CC9)
-            val strokeW = (w * 0.036f).coerceAtLeast(1.8f)
-
-            // Central pillar + finial + pedestal base
-            drawCircle(
-                color = scaleColor,
-                radius = strokeW * 0.9f,
-                center = Offset(scaleCx, scaleTop)
-            )
-            drawLine(
-                color = scaleColor,
-                start = Offset(scaleCx, scaleTop),
-                end = Offset(scaleCx, scaleBottom),
-                strokeWidth = strokeW,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = scaleColor,
-                start = Offset(scaleCx - docW * 0.16f, scaleBottom),
-                end = Offset(scaleCx + docW * 0.16f, scaleBottom),
-                strokeWidth = strokeW * 1.15f,
-                cap = StrokeCap.Round
-            )
-
-            // Horizontal beam
-            drawLine(
-                color = scaleColor,
-                start = Offset(scaleCx - halfBeam, beamY),
-                end = Offset(scaleCx + halfBeam, beamY),
-                strokeWidth = strokeW,
-                cap = StrokeCap.Round
-            )
-
-            // Left & right hanging chains and scale pans
-            val panY = beamY + docH * 0.18f
-            val panHalf = docW * 0.12f
-            for (side in listOf(-1f, 1f)) {
-                val anchorX = scaleCx + side * halfBeam
-                drawLine(
-                    color = scaleColor,
-                    start = Offset(anchorX, beamY),
-                    end = Offset(anchorX - panHalf * 0.85f, panY),
-                    strokeWidth = strokeW * 0.65f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = scaleColor,
-                    start = Offset(anchorX, beamY),
-                    end = Offset(anchorX + panHalf * 0.85f, panY),
-                    strokeWidth = strokeW * 0.65f,
-                    cap = StrokeCap.Round
-                )
-                val panPath = Path().apply {
-                    moveTo(anchorX - panHalf, panY)
-                    quadraticTo(anchorX, panY + docH * 0.10f, anchorX + panHalf, panY)
-                    close()
-                }
-                drawPath(path = panPath, color = scaleColor)
-            }
-
-            // Clean document lines below scales
-            val lineStart = left + docW * 0.16f
-            val line1Y = top + docH * 0.74f
-            val line2Y = top + docH * 0.84f
-            drawLine(
-                color = Color(0xFF4F8DFF).copy(alpha = 0.62f),
-                start = Offset(lineStart, line1Y),
-                end = Offset(left + docW * 0.82f, line1Y),
-                strokeWidth = strokeW * 0.9f,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = Color(0xFF4F8DFF).copy(alpha = 0.45f),
-                start = Offset(lineStart, line2Y),
-                end = Offset(left + docW * 0.60f, line2Y),
-                strokeWidth = strokeW * 0.9f,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Official cyan seal badge at bottom-right of document
-        val sealCenter = Offset(w * 0.76f, h * 0.72f)
-        val sealRadius = w * 0.16f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    CyanHighlight,
-                    ElectricBlue
-                ),
-                center = sealCenter,
-                radius = sealRadius
-            ),
-            radius = sealRadius,
-            center = sealCenter
-        )
-        drawCircle(
-            color = PureWhite.copy(alpha = 0.75f),
-            radius = sealRadius,
-            center = sealCenter,
-            style = Stroke(width = 1.4f)
-        )
-        // Small inner sparkle dot on seal
-        drawCircle(
-            color = PureWhite,
-            radius = sealRadius * 0.28f,
-            center = sealCenter
-        )
-    }
-}
-
-@Composable
-private fun VehicleAiMemoryManagerDialog(
-    memories: List<AiMemoryItem>,
-    onDismiss: () -> Unit,
-    onSaveMemory: (id: String?, title: String, content: String, category: AiMemoryCategory, isPinned: Boolean) -> Unit,
-    onDeleteMemory: (String) -> Unit,
-    onTogglePin: (String) -> Unit,
-    onToggleActive: (String) -> Unit,
-    onClearAll: () -> Unit
-) {
-    val ecColors = LocalECourtsColors.current
-    var titleInput by rememberSaveable { mutableStateOf("") }
-    var contentInput by rememberSaveable { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(AiMemoryCategory.PREFERENCE) }
-    var pinNew by remember { mutableStateOf(false) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, ecColors.cardBorder),
-            elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .height(620.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF0B245C), Color(0xFF1646C2), Color(0xFF0D6E96))
-                            )
-                        )
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Psychology,
-                                contentDescription = null,
-                                tint = BurnishedGold,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "eVehicle AI Memory Vault",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = PureWhite
-                                )
-                                Text(
-                                    text = "${memories.count { it.isActive }} active • isolated from eCourts AI",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = PureWhite.copy(alpha = 0.82f)
-                                )
-                            }
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = PureWhite)
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = titleInput,
-                        onValueChange = { titleInput = it },
-                        label = { Text("Memory Title (e.g. Regular RTO / Insurer)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    OutlinedTextField(
-                        value = contentInput,
-                        onValueChange = { contentInput = it },
-                        label = { Text("Fact or preference for eVehicle AI to remember") },
-                        minLines = 2,
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = pinNew,
-                                onClick = { pinNew = !pinNew },
-                                label = { Text("Pin") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(14.dp))
-                                }
-                            )
-                            if (memories.isNotEmpty()) {
-                                TextButton(onClick = onClearAll) {
-                                    Text("Clear All", color = ErrorRed, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                if (contentInput.isNotBlank()) {
-                                    onSaveMemory(null, titleInput.trim(), contentInput.trim(), selectedCategory, pinNew)
-                                    titleInput = ""
-                                    contentInput = ""
-                                    pinNew = false
-                                }
-                            },
-                            enabled = contentInput.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Save")
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = ecColors.cardBorder)
-
-                if (memories.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No eVehicle AI memories saved yet. Add facts above or simply tell eVehicle AI \"Remember that my regular service center is...\" in chat.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        items(memories, key = { it.id }) { mem ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (mem.isActive) ecColors.iceSurface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                border = BorderStroke(1.dp, if (mem.isPinned) BurnishedGold else ecColors.cardBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = mem.title,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = mem.content,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onTogglePin(mem.id) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Star,
-                                            contentDescription = "Pin",
-                                            tint = if (mem.isPinned) BurnishedGold else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onToggleActive(mem.id) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = "Toggle Active",
-                                            tint = if (mem.isActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onDeleteMemory(mem.id) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = "Delete",
-                                            tint = ErrorRed,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-

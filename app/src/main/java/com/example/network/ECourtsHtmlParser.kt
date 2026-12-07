@@ -51,7 +51,17 @@ object ECourtsHtmlParser {
         val withNewlines = raw
             .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("""</p>|</div>|</tr>|</li>""", RegexOption.IGNORE_CASE), "\n")
-        val decoded = Html.fromHtml(withNewlines, Html.FROM_HTML_MODE_LEGACY).toString()
+        val decoded = runCatching {
+            Html.fromHtml(withNewlines, Html.FROM_HTML_MODE_LEGACY)?.toString()
+        }.getOrNull() ?: withNewlines
+            .replace(Regex("""<[^>]+>"""), " ")
+            .replace("&nbsp;", " ", ignoreCase = true)
+            .replace("&amp;", "&", ignoreCase = true)
+            .replace("&lt;", "<", ignoreCase = true)
+            .replace("&gt;", ">", ignoreCase = true)
+            .replace("&quot;", "\"", ignoreCase = true)
+            .replace("&#39;", "'")
+            .replace("&apos;", "'", ignoreCase = true)
         return decoded
             .replace('\u00A0', ' ')
             .lines()
@@ -506,40 +516,21 @@ object ECourtsHtmlParser {
         fallbackCaseNumber: String = "",
         fallbackCnr: String = ""
     ): CaseHistoryRecord {
-        // Extract Court Establishment heading (skip generic section/modal titles)
-        val ignoredHeadings = setOf(
-            "case details",
-            "case status",
-            "case history",
-            "petitioner and advocate",
-            "respondent and advocate",
-            "acts",
-            "fir details",
-            "history of case hearing",
-            "interim orders",
-            "final orders / judgements",
-            "cnr number",
-            "search by cnr",
-            "ecourts services",
-            "error",
-            "alert",
-            "warning",
-            "please wait"
-        )
-        val headingMatch = Regex("""<h[1234][^>]*>(.*?)</h[1234]>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        // Extract Court Establishment heading
+        val headingMatch = Regex("""<h[234][^>]*>(.*?)</h[234]>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             .findAll(html)
             .map { unescapeInline(it.groupValues[1]) }
             .firstOrNull { h ->
-                h.length in 5..150 &&
-                    h.lowercase() !in ignoredHeadings &&
-                    !h.contains("record not found", ignoreCase = true) &&
-                    !h.contains("does not exist", ignoreCase = true) &&
-                    !h.contains("invalid captcha", ignoreCase = true)
+                h.length in 5..140 &&
+                    !h.equals("Case Details", true) &&
+                    !h.equals("Case Status", true) &&
+                    !h.equals("Petitioner and Advocate", true)
             }
         val fallbackCourt = listOf(courtComplex, district, state)
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .joinToString(", ")
+            .ifBlank { tier.label }
         val courtEstablishment = headingMatch ?: fallbackCourt
 
         // Parse all key-value rows across Case Details, Case Status, and FIR Details tables
@@ -647,6 +638,46 @@ object ECourtsHtmlParser {
             transfers = transferEntries,
             processes = processEntries
         )
+    }
+
+    /**
+     * Returns true only if [record] contains at least one real piece of case data extracted
+     * from [html], preventing empty/CAPTCHA/error HTML responses from silently displaying as a
+     * placeholder "Petitioner Vs Respondent" record.
+     */
+    fun hasMeaningfulCaseHistory(
+        html: String,
+        record: CaseHistoryRecord,
+        fallbackCaseNumber: String = ""
+    ): Boolean {
+        if (html.isBlank()) return false
+        val hasRealPetitioner = record.petitioners.any { (name, _) ->
+            name.isNotBlank() && !name.equals("Petitioner", ignoreCase = true)
+        }
+        val hasRealRespondent = record.respondents.any { (name, _) ->
+            name.isNotBlank() && !name.equals("Respondent", ignoreCase = true)
+        }
+        val hasRealDates = listOf(
+            record.filingDate,
+            record.registrationDate,
+            record.firstHearingDate,
+            record.nextHearingDate
+        ).any { it.isNotBlank() && it != "-" }
+        val hasStructuredSections = record.history.isNotEmpty() ||
+            record.interimOrders.isNotEmpty() ||
+            record.acts.isNotEmpty() ||
+            record.firDetails != null ||
+            record.transfers.isNotEmpty() ||
+            record.processes.isNotEmpty()
+        val hasParsedNumbers = fallbackCaseNumber.isNotBlank() && (
+            (record.filingNumber.isNotBlank() && !record.filingNumber.equals(fallbackCaseNumber, ignoreCase = true)) ||
+                (record.registrationNumber.isNotBlank() && !record.registrationNumber.equals(fallbackCaseNumber, ignoreCase = true)) ||
+                (record.caseType.isNotBlank() && !record.caseType.equals(fallbackCaseNumber.substringBefore("/").trim(), ignoreCase = true))
+            )
+        val hasNonDefaultStage = record.caseStage.isNotBlank() &&
+            !record.caseStage.equals("Pending", ignoreCase = true)
+        return hasRealPetitioner || hasRealRespondent || hasRealDates ||
+            hasStructuredSections || hasParsedNumbers || hasNonDefaultStage
     }
 
     private data class ParsedHtmlCell(
@@ -1263,116 +1294,5 @@ object ECourtsHtmlParser {
             val all = lines.joinToString("\n")
             Triple(lines.first(), lines.drop(1).joinToString(", "), all)
         }
-    }
-
-    /**
-     * Normalizes an Indian eCourts 16-character CNR (`^[A-Z]{4}[0-9]{12}$`).
-     * Automatically repairs common OCR / voice / typing lookalikes in the 12-digit numeric tail
-     * (e.g., `HRPLO10020272025` -> `HRPL010020272025` where `O` was typed instead of `0`).
-     */
-    fun normalizeIndianCnr(raw: String): String {
-        val stripped = raw.uppercase().filter { it.isLetterOrDigit() }
-        if (stripped.length != 16) return stripped.take(16)
-        val prefix = stripped.substring(0, 4)
-        if (!prefix.all { it in 'A'..'Z' }) return stripped
-        val tail = buildString(12) {
-            for (ch in stripped.substring(4, 16)) {
-                append(
-                    when (ch) {
-                        'O', 'Q', 'D' -> '0'
-                        'I', 'L' -> '1'
-                        'S' -> '5'
-                        'B' -> '8'
-                        else -> ch
-                    }
-                )
-            }
-        }
-        return prefix + tail
-    }
-
-    fun isValidIndianCnr(cnr: String): Boolean {
-        val normalized = normalizeIndianCnr(cnr)
-        return normalized.length == 16 &&
-            normalized.substring(0, 4).all { it in 'A'..'Z' } &&
-            normalized.substring(4, 16).all { it in '0'..'9' }
-    }
-
-    /**
-     * Detects explicit eCourts error / rejection / not-found HTML snippets so they are never
-     * mistaken for a valid Case History page.
-     */
-    fun extractServerErrorFromHtml(html: String): String? {
-        val plain = unescapeInline(html).trim()
-        val lower = plain.lowercase()
-        val hasRealCaseMarkers = html.contains("Case Details", ignoreCase = true) &&
-            (html.contains("Filing Number", ignoreCase = true) ||
-                html.contains("Registration Number", ignoreCase = true) ||
-                html.contains("First Hearing Date", ignoreCase = true) ||
-                html.contains("Petitioner and Advocate", ignoreCase = true))
-        if (hasRealCaseMarkers) return null
-
-        return when {
-            "invalid captcha" in lower ||
-                "captcha does not match" in lower ||
-                "captcha code does not match" in lower ||
-                "wrong captcha" in lower ||
-                "please enter valid captcha" in lower ||
-                "enter valid captcha" in lower ->
-                "Invalid CAPTCHA code. Please enter the refreshed CAPTCHA and try again."
-
-            "invalid request" in lower || "session expired" in lower ->
-                "eCourts session expired. Please enter the refreshed CAPTCHA and try again."
-
-            "enter valid 16" in lower || "valid 16 digit" in lower || "invalid cnr" in lower ->
-                "Invalid 16-character CNR format. Official eCourts CNRs have 4 letters + 12 digits (e.g. HRPL010020272025)."
-
-            "this case code does not" in lower ||
-                "case code does not exist" in lower ||
-                "cnr does not exist" in lower ->
-                "No case found matching this CNR number on official eCourts. Please double-check all 16 characters."
-
-            "record not found" in lower || "no record found" in lower || "no records found" in lower ->
-                "No case record found on official eCourts for this CNR number."
-
-            else -> null
-        }
-    }
-
-    /**
-     * Verifies that a parsed [CaseHistoryRecord] came from real eCourts case HTML rather than
-     * an empty string, CAPTCHA fragment, or error alert that filled every field with placeholders.
-     */
-    fun hasMeaningfulCaseHistory(
-        record: CaseHistoryRecord,
-        rawHtml: String,
-        fallbackCnr: String
-    ): Boolean {
-        val normFallback = fallbackCnr.trim().uppercase()
-        val hasRealCaseType = record.caseType.isNotBlank() &&
-            !record.caseType.equals(normFallback, ignoreCase = true) &&
-            record.caseType != "-"
-        val hasRealFiling = record.filingDate.isNotBlank() && record.filingDate != "-"
-        val hasRealReg = record.registrationDate.isNotBlank() && record.registrationDate != "-"
-        val hasRealDates = (record.firstHearingDate.isNotBlank() && record.firstHearingDate != "-") ||
-            (record.nextHearingDate.isNotBlank() && record.nextHearingDate != "-")
-        val hasRealParties = record.petitioners.any {
-            it.first.isNotBlank() && !it.first.equals("Petitioner", ignoreCase = true)
-        } || record.respondents.any {
-            it.first.isNotBlank() && !it.first.equals("Respondent", ignoreCase = true)
-        }
-        val hasRealTables = record.history.isNotEmpty() ||
-            record.interimOrders.isNotEmpty() ||
-            record.acts.isNotEmpty() ||
-            record.firDetails != null ||
-            record.transfers.isNotEmpty() ||
-            record.processes.isNotEmpty()
-        val hasHtmlCaseStructure = rawHtml.contains("Case Details", ignoreCase = true) &&
-            (rawHtml.contains("Filing Number", ignoreCase = true) ||
-                rawHtml.contains("Registration Number", ignoreCase = true) ||
-                rawHtml.contains("Petitioner and Advocate", ignoreCase = true))
-
-        return hasRealCaseType || hasRealFiling || hasRealReg || hasRealDates ||
-            hasRealParties || hasRealTables || hasHtmlCaseStructure
     }
 }

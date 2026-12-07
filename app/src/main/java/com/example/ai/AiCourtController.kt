@@ -21,7 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -33,250 +32,16 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 
 private const val TAG = "AiCourtController"
-private const val PRIMARY_TIMEOUT_MS = 22_000L
-private const val FALLBACK_TIMEOUT_MS = 32_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val DIRECT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 private const val DIRECT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
-private const val FIREBASE_PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val DIRECT_FALLBACK_MODEL = "gemini-3.8-flash"
+private const val FIREBASE_PRIMARY_MODEL = "gemini-3.5-flash-lite"
+private const val FIREBASE_FALLBACK_MODEL = "gemini-4-hydrogen"
 
-internal val DEFAULT_DIRECT_MODEL_WATERFALL = listOf(
-    "gemini-3.5-flash-lite",
-    "gemini-4-hydrogen",
-    "gemini-3.5-flash",
-    "gemini-3.1-flash-lite-preview",
-    "gemini-3.1-flash-lite",
-    "gemini-3-flash-preview"
-)
-
-private val FIREBASE_MODEL_WATERFALL: List<Pair<String, ThinkingLevel?>> = listOf(
-    "gemini-4-hydrogen" to ThinkingLevel.LOW,
-    "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
-    "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL
-)
-
-/**
- * Shared live model resolver for Personal Gemini API Keys (used by both eCourts AI & eVehicle AI).
- * Queries `GET /v1beta/models` on-demand if a candidate returns 404, caches the exact active
- * `generateContent` Gemini models available to the user's key, remembers the last healthy model,
- * skips 404 models permanently for that key, and retries only genuine live models on 503/429 spikes.
- */
-internal object DirectGeminiModelResolver {
-    @Volatile
-    private var cachedKeyHash: Int = 0
-
-    @Volatile
-    private var discoveredModels: List<String> = emptyList()
-
-    @Volatile
-    private var lastWorkingModel: String? = null
-
-    private val notFoundModels = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-
-    private fun ensureKeyContext(apiKey: String) {
-        val h = apiKey.trim().hashCode()
-        if (h != cachedKeyHash) {
-            cachedKeyHash = h
-            discoveredModels = emptyList()
-            lastWorkingModel = null
-            notFoundModels.clear()
-        }
-    }
-
-    fun activeModelLabel(): String = lastWorkingModel ?: DIRECT_PRIMARY_MODEL
-
-    fun isModelNotFoundError(err: Throwable): Boolean {
-        val msg = err.message.orEmpty().lowercase()
-        return "http 404" in msg ||
-            "not_found" in msg ||
-            "is not found" in msg ||
-            "no longer available" in msg ||
-            "not supported for generatecontent" in msg
-    }
-
-    fun isAuthFailure(err: Throwable): Boolean {
-        val msg = err.message.orEmpty().lowercase()
-        return "api_key_invalid" in msg ||
-            "api key not valid" in msg ||
-            "api key expired" in msg ||
-            "permission_denied" in msg ||
-            "http 401" in msg ||
-            "http 403" in msg
-    }
-
-    fun isOverloadOrTransient(err: Throwable): Boolean {
-        if (err is TimeoutCancellationException) return true
-        val msg = err.message.orEmpty().lowercase()
-        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
-            TRANSIENT_SERVER_ERROR_PHRASES.any { it in msg }
-    }
-
-    private fun scoreModelForChat(id: String): Int {
-        val lower = id.lowercase()
-        return when {
-            lower == "gemini-4-hydrogen" -> 110
-            lower == "gemini-3.5-flash" -> 105
-            lower == "gemini-3.5-flash-lite" -> 100
-            lower == "gemini-3.8-flash" -> 98
-            lower.startsWith("gemini-3.5-flash") -> 95
-            lower.startsWith("gemini-3.1-flash-lite") -> 90
-            lower.startsWith("gemini-3-flash") -> 88
-            lower.contains("flash-lite") -> 82
-            lower.contains("flash") -> 78
-            lower == "gemini-4-neon" -> 68
-            lower.contains("pro") -> 60
-            else -> 40
-        }
-    }
-
-    private suspend fun discoverLiveModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
-        val endpoint = "$DIRECT_GEMINI_BASE?pageSize=100"
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 10_000
-            setRequestProperty("x-goog-api-key", apiKey.trim())
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) return@withContext emptyList()
-            val body = conn.inputStream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val modelsArr = JSONObject(body).optJSONArray("models") ?: return@withContext emptyList()
-            val excludedFragments = listOf(
-                "embedding", "imagen", "veo", "tts", "audio", "live", "transcribe",
-                "lyria", "robotics", "aqa", "computer-use", "deep-research", "decision",
-                "-image", "gemma-", "gemini-1.0", "gemini-1.5", "gemini-2.0", "gemini-2.5",
-                "thinking-exp", "learnlm"
-            )
-            val candidates = mutableListOf<String>()
-            for (i in 0 until modelsArr.length()) {
-                val obj = modelsArr.optJSONObject(i) ?: continue
-                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
-                var supportsGenerate = false
-                for (m in 0 until methods.length()) {
-                    if (methods.optString(m) == "generateContent") {
-                        supportsGenerate = true
-                        break
-                    }
-                }
-                if (!supportsGenerate) continue
-                val id = obj.optString("name").removePrefix("models/").trim()
-                val lower = id.lowercase()
-                if (!lower.startsWith("gemini-")) continue
-                if (lower == "gemini-pro") continue
-                if (excludedFragments.any { it in lower }) continue
-                candidates += id
-            }
-            candidates.distinct().sortedByDescending { scoreModelForChat(it) }
-        } catch (e: Exception) {
-            Log.w(TAG, "Dynamic Gemini model discovery skipped: ${e.message}")
-            emptyList()
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    suspend fun executeWithResilientFallback(
-        apiKey: String,
-        primaryTimeoutMs: Long,
-        fallbackTimeoutMs: Long,
-        extraTimeoutMs: Long = 0L,
-        callModel: suspend (modelName: String) -> String
-    ): Pair<String, String> {
-        ensureKeyContext(apiKey)
-
-        val tried = LinkedHashSet<String>()
-        val overloadCandidates = LinkedHashSet<String>()
-        var lastOverloadError: Exception? = null
-        var lastError: Exception? = null
-        var didDiscoverThisCall = false
-
-        suspend fun tryBatch(models: List<String>, isPrimaryBatch: Boolean): Pair<String, String>? {
-            for ((idx, modelName) in models.withIndex()) {
-                if (!tried.add(modelName)) continue
-                if (modelName in notFoundModels) continue
-                val timeoutMs = (if (isPrimaryBatch && idx == 0) primaryTimeoutMs else fallbackTimeoutMs) + extraTimeoutMs
-                try {
-                    val result = withTimeout(timeoutMs) { callModel(modelName) }
-                    lastWorkingModel = modelName
-                    return modelName to result
-                } catch (e: TimeoutCancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    lastOverloadError = e
-                    lastError = e
-                    overloadCandidates.add(modelName)
-                    Log.w(TAG, "Direct Gemini model $modelName timed out; rotating fallback")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (isAuthFailure(e)) throw e
-                    lastError = e
-                    if (isModelNotFoundError(e)) {
-                        notFoundModels.add(modelName)
-                        if (lastWorkingModel == modelName) lastWorkingModel = null
-                        Log.w(TAG, "Direct Gemini model $modelName unavailable (404); skipping for this key")
-                    } else if (isOverloadOrTransient(e)) {
-                        lastOverloadError = e
-                        overloadCandidates.add(modelName)
-                        Log.w(TAG, "Direct Gemini model $modelName overloaded (${e.message}); trying next live model")
-                    } else {
-                        Log.w(TAG, "Direct Gemini model $modelName failed (${e.message}); trying next model")
-                    }
-                }
-            }
-            return null
-        }
-
-        // Pass 1: sticky healthy model -> previously discovered live models -> default waterfall
-        val initialBatch = buildList {
-            lastWorkingModel?.let { add(it) }
-            addAll(discoveredModels)
-            addAll(DEFAULT_DIRECT_MODEL_WATERFALL)
-        }.distinct().filterNot { it in notFoundModels }
-
-        tryBatch(initialBatch, isPrimaryBatch = true)?.let { return it }
-
-        // Pass 2: if we haven't dynamically discovered live models for this key yet, query /v1beta/models
-        if (discoveredModels.isEmpty() && !didDiscoverThisCall) {
-            didDiscoverThisCall = true
-            val live = discoverLiveModels(apiKey)
-            if (live.isNotEmpty()) {
-                discoveredModels = live
-                Log.i(TAG, "Discovered live Gemini models for personal key: ${live.take(8).joinToString()}")
-                val newlyDiscovered = live.filterNot { it in tried || it in notFoundModels }
-                tryBatch(newlyDiscovered, isPrimaryBatch = false)?.let { return it }
-            }
-        }
-
-        // Pass 3: exponential backoff retries ONLY against models that actually exist (503/429/timeout)
-        if (overloadCandidates.isNotEmpty()) {
-            val retryDelays = listOf(1_200L, 2_400L)
-            for (waitMs in retryDelays) {
-                delay(waitMs)
-                for (retryModel in overloadCandidates.take(4)) {
-                    try {
-                        val result = withTimeout(fallbackTimeoutMs + extraTimeoutMs) { callModel(retryModel) }
-                        lastWorkingModel = retryModel
-                        return retryModel to result
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (isAuthFailure(e)) throw e
-                        if (isOverloadOrTransient(e)) lastOverloadError = e
-                        lastError = e
-                        Log.w(TAG, "Backoff retry on $retryModel failed (${e.message})")
-                    }
-                }
-            }
-        }
-
-        throw lastOverloadError
-            ?: lastError
-            ?: IOException("Gemini AI models are temporarily experiencing high demand. Please retry in a few seconds.")
-    }
-}
-
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:401|403)\\b")
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -350,18 +115,7 @@ data class AiToolCall(
     val triggerEvent: String? = null,
     val actionType: String? = null,
     val actionParam1: String? = null,
-    val actionParam2: String? = null,
-    // v4.1 Dual-Domain Vehicle Info & My Garage parameters
-    val registrationNumber: String? = null,
-    val vehiclePortalType: String? = null,
-    val vehicleAction: String? = null,
-    val brandModel: String? = null,
-    val vehicleType: String? = null,
-    val insuranceExpiryDate: String? = null,
-    val puccValidUpto: String? = null,
-    val challanStatus: String? = null,
-    val vehicleTab: String? = null,
-    val vehicleTool: String? = null
+    val actionParam2: String? = null
 )
 
 data class AiCommandPlan(
@@ -373,15 +127,12 @@ class AiCourtController(
     private val personalApiKeyProvider: () -> String? = { null }
 ) {
 
-    @Volatile
-    private var lastWorkingFirebaseModel: String? = null
-
     fun activeEngineLabel(): String {
         val key = personalApiKeyProvider()?.trim().orEmpty()
         return if (key.isNotBlank()) {
-            "Personal Gemini API Key (${DirectGeminiModelResolver.activeModelLabel()})"
+            "Personal Gemini API Key ($DIRECT_PRIMARY_MODEL)"
         } else {
-            "Firebase AI Logic (${lastWorkingFirebaseModel ?: FIREBASE_PRIMARY_MODEL})"
+            "Firebase AI Logic ($FIREBASE_PRIMARY_MODEL)"
         }
     }
 
@@ -426,10 +177,7 @@ class AiCourtController(
         "createAppScript",
         "runAppScript",
         "toggleAppScript",
-        "listAppScripts",
-        "lookupVehicleInfo",
-        "manageGarageVehicle",
-        "openVehicleSection"
+        "listAppScripts"
     )
 
     private val plannerSystemPromptText = """
@@ -486,15 +234,10 @@ class AiCourtController(
         39. runAppScript(query): Execute an installed App Extension Script by name or ID right now.
         40. toggleAppScript(query, enabled): Enable or disable an installed App Extension Script.
         41. listAppScripts(): List all installed App Extension Scripts and their trigger events.
-        42. lookupVehicleInfo(registrationNumber, vehiclePortalType?): SIMULTANEOUS DUAL-DOMAIN VEHICLE TOOL right inside AI chat! Decode any Indian vehicle plate (standard e.g. HR30AB1234 or BH-series e.g. 24BH1234AA) with instant RTO office, district, state, Garage compliance check, and live official Parivahan Vahan RC / MoRTH e-Challan / PUCC / Sarathi DL / Virtual Traffic Court / FASTag portal actions. Use `vehiclePortalType` in: VAHAN_RC, ECHALLAN, PUCC, SARATHI_DL, VIRTUAL_COURT, FASTAG.
-        43. manageGarageVehicle(vehicleAction, registrationNumber?, brandModel?, vehicleType?, insuranceExpiryDate?, puccValidUpto?, challanStatus?, notes?): Manage the user's cloud-synced My Garage vault right from AI chat! `vehicleAction` in: LIST, ADD, UPDATE, DELETE, CHECK_ALERTS. Always call this when the user asks to list their garage vehicles, check expiring insurance/PUCC alerts, or save/update/remove a car/bike/scooter in My Garage.
-        44. openVehicleSection(vehicleTab?, vehicleTool?): Switch workspace to the eVehicle hub (`vehicleTab`: HOME, INSURANCE, MY_GARAGE, SERVICES) or launch a built-in eVehicle utility (`vehicleTool`: DRIVING_EXAM, ROAD_SIGNS, TRAFFIC_PENALTIES, RTO_DIRECTORY, RESALE_ESTIMATOR, FUEL_PRICES, CITY_PICKER, PROFILE).
 
         Rules:
-        - SIMULTANEOUS DUAL-DOMAIN POWER: You can seamlessly combine eCourts AND eVehicle tools in the SAME conversation or even the SAME turn (e.g., check a traffic challan or vehicle RC in `lookupVehicleInfo` AND search/check a Virtual Court or MACT case via `lookupCaseAndOrderInChat`, or inspect `[MY GARAGE VEHICLES]` alongside `[SAVED CASES]`!).
         - ADAPT TO MEMORY & PERSONA: Always read `[GEMINI BRAIN ADAPTIVE MEMORY]`, `[ACTIVE AI PERSONA]`, and `[ACTIVE PROMPT HOOK SCRIPTS]` in `[LIVE APP CONTEXT]` and obey every active preference, persona style, and prompt hook automatically!
         - Always prefer `lookupCaseAndOrderInChat` over `searchCaseStatus` for live case lookups not found in My Cases. Stay in AI chat (do NOT call `navigateToTab`).
-        - Always prefer `lookupVehicleInfo` or `manageGarageVehicle` when the user mentions an Indian vehicle registration number (e.g., `HR30AB1234`, `DL01CA9999`, `MH12DE1433`, `24BH1234AA`), asks about RC details, traffic challans, PUCC, vehicle insurance expiry, or My Garage — stay in AI chat unless the user explicitly asks to open the eVehicle screen!
         - CRITICAL: In `lookupCaseAndOrderInChat`, ONLY set `state`, `district`, or `courtComplex` if the user explicitly mentioned a state, district, city, or court name in their current message.
         - Whenever the user tells you to remember anything ("remember that...", "save my preference...", "my advocate name is...", "always reply in Hindi/English..."), ALWAYS call `rememberFact` immediately!
         - Whenever the user asks to create a script, extension, automation, or custom event trigger inside the app, ALWAYS call `createAppScript` immediately!
@@ -502,9 +245,9 @@ class AiCourtController(
         - ONLY call `saveCaseToGoogleDrive` or `renameDriveFolder` when the user explicitly asks to save/upload to **Google Drive**. When the user asks to create/make a `.docx` or `.pdf` of a legal application, leave `toolCalls` empty and output the complete court-ready document in `assistantMessage`—the app natively builds a live DOCX & PDF preview, editable studio, and download buttons right inside chat!
         - NEVER say you cannot create or generate DOCX or PDF files—this app includes a native DOCX & PDF Document Engine right below your reply!
         - Keep `assistantMessage` concise (2-3 sentences) ONLY when invoking app toolCalls.
-        - RICH FORMATTING & TABLES: Whenever presenting structured comparisons, case lists, vehicle lists, hearing schedules, reminders, holidays, timelines, or multi-item summaries, ALWAYS format data using clean Markdown tables (`| Column 1 | Column 2 |`), clear `##` headings, `**bold**` key terms, inline `` `CNR/Section/Plate` `` highlights, and `Note:` callouts.
+        - RICH FORMATTING & TABLES: Whenever presenting structured comparisons, case lists, hearing schedules, reminders, holidays, timelines, or multi-item summaries, ALWAYS format data using clean Markdown tables (`| Column 1 | Column 2 |`), clear `##` headings, `**bold**` key terms, inline `` `CNR/Section` `` highlights, and `Note:` callouts.
         - CRITICAL FOR LEGAL DRAFTING & DETAILED QUESTIONS: When `toolCalls` is empty and the user asks to draft/write/create ANY legal document OR asks ANY detailed legal or general knowledge question, output the COMPLETE, FULL, high-value response directly inside `assistantMessage`—never stop at a stub!
-        - Never invent fake cases, fake vehicle owner names, fake challan amounts, fake reminders, fake past chats, fake judge names, or fake database IDs; only reference real data from the live context provided.
+        - Never invent fake cases, fake reminders, fake past chats, fake judge names, or fake database IDs; only reference real data from the live context provided.
         - Use ISO dates (YYYY-MM-DD) computed relative to the Current Date in the live context.
     """.trimIndent()
 
@@ -710,35 +453,7 @@ class AiCourtController(
                 description = "Action executed when the extension script triggers."
             ),
             "actionParam1" to Schema.string(description = "Primary parameter for the script action (e.g. AI prompt, reminder title, tab name, setting key, or alert text)."),
-            "actionParam2" to Schema.string(description = "Optional secondary parameter for the script action (e.g. reminder date/offset or true/false)."),
-            "registrationNumber" to Schema.string(description = "Indian vehicle registration number e.g. HR30AB1234, DL01CA9999, or 24BH1234AA."),
-            "vehiclePortalType" to Schema.enumeration(
-                values = listOf("VAHAN_RC", "ECHALLAN", "PUCC", "SARATHI_DL", "VIRTUAL_COURT", "FASTAG"),
-                description = "Official Indian MoRTH/Vehicle government portal type."
-            ),
-            "vehicleAction" to Schema.enumeration(
-                values = listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS"),
-                description = "Garage management action."
-            ),
-            "brandModel" to Schema.string(description = "Vehicle brand and model e.g. Maruti Swift ZXi or Royal Enfield Classic 350."),
-            "vehicleType" to Schema.enumeration(
-                values = listOf("CAR", "BIKE", "SCOOTER", "COMMERCIAL"),
-                description = "Vehicle category."
-            ),
-            "insuranceExpiryDate" to Schema.string(description = "Vehicle insurance expiry ISO date YYYY-MM-DD."),
-            "puccValidUpto" to Schema.string(description = "Vehicle PUCC validity ISO date YYYY-MM-DD."),
-            "challanStatus" to Schema.enumeration(
-                values = listOf("SETTLED", "PENDING", "UNCHECKED"),
-                description = "Vehicle traffic challan status."
-            ),
-            "vehicleTab" to Schema.enumeration(
-                values = listOf("HOME", "INSURANCE", "MY_GARAGE", "SERVICES"),
-                description = "eVehicle bottom tab to open."
-            ),
-            "vehicleTool" to Schema.enumeration(
-                values = listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "FUEL_PRICES", "CITY_PICKER", "PROFILE"),
-                description = "Built-in eVehicle utility modal to open."
-            )
+            "actionParam2" to Schema.string(description = "Optional secondary parameter for the script action (e.g. reminder date/offset or true/false).")
         ),
         optionalProperties = listOf(
             "courtTier", "tab", "myCasesSubView", "groupBy", "searchMode", "query",
@@ -751,9 +466,7 @@ class AiCourtController(
             "newFolderName", "fileName", "includeOrderPdf", "createSummaryDocx",
             "time", "reminderIdOrTitle", "completed", "completedFilter", "chatSessionIdOrTitle",
             "memoryContent", "memoryCategory", "pinned", "personaStyle", "settingKey", "enabled",
-            "scriptDescription", "triggerEvent", "actionType", "actionParam1", "actionParam2",
-            "registrationNumber", "vehiclePortalType", "vehicleAction", "brandModel", "vehicleType",
-            "insuranceExpiryDate", "puccValidUpto", "challanStatus", "vehicleTab", "vehicleTool"
+            "scriptDescription", "triggerEvent", "actionType", "actionParam1", "actionParam2"
         )
     )
 
@@ -775,204 +488,144 @@ class AiCourtController(
     private val orderExplainerSystemInstruction: Content = content { text(orderExplainerSystemPromptText) }
     private val documentAnalyzerSystemInstruction: Content = content { text(documentAnalyzerSystemPromptText) }
 
-    private fun plannerConfig(level: ThinkingLevel?) = generationConfig {
+    private fun plannerConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = commandPlanSchema
         maxOutputTokens = 8192
-        if (level != null) {
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
-            }
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
         }
     }
 
-    private val plannerModels: List<Pair<String, GenerativeModel>> by lazy {
-        FIREBASE_MODEL_WATERFALL.map { (name, level) ->
-            name to Firebase.ai.generativeModel(
-                modelName = name,
-                generationConfig = plannerConfig(level),
-                systemInstruction = plannerSystemInstruction
-            )
-        }
+    private val primaryPlannerModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FIREBASE_PRIMARY_MODEL,
+            generationConfig = plannerConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = plannerSystemInstruction
+        )
     }
 
-    private fun createSummarizerModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
+    private val fallbackPlannerModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FIREBASE_FALLBACK_MODEL,
+            generationConfig = plannerConfig(ThinkingLevel.LOW),
+            systemInstruction = plannerSystemInstruction
+        )
+    }
+
+    private fun createSummarizerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
-                if (level != null) {
-                    thinkingConfig = thinkingConfig {
-                        thinkingLevel = level
-                    }
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
                 }
             },
             systemInstruction = summarizerSystemInstruction
         )
 
-    private val summarizerModels: List<Pair<String, GenerativeModel>> by lazy {
-        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createSummarizerModel(name, level) }
+    private val primarySummarizerModel: GenerativeModel by lazy {
+        createSummarizerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
     }
 
-    private fun createLegalDrafterModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
+    private val fallbackSummarizerModel: GenerativeModel by lazy {
+        createSummarizerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
+    }
+
+    private fun createLegalDrafterModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = 8192
-                if (level != null) {
-                    thinkingConfig = thinkingConfig {
-                        thinkingLevel = level
-                    }
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
                 }
             },
             systemInstruction = legalDrafterSystemInstruction
         )
 
-    private val legalDrafterModels: List<Pair<String, GenerativeModel>> by lazy {
-        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createLegalDrafterModel(name, level) }
+    private val primaryLegalDrafterModel: GenerativeModel by lazy {
+        createLegalDrafterModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
     }
 
-    private fun createOrderExplainerModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
+    private val fallbackLegalDrafterModel: GenerativeModel by lazy {
+        createLegalDrafterModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
+    }
+
+    private fun createOrderExplainerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = 4096
-                if (level != null) {
-                    thinkingConfig = thinkingConfig {
-                        thinkingLevel = level
-                    }
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
                 }
             },
             systemInstruction = orderExplainerSystemInstruction
         )
 
-    private val orderExplainerModels: List<Pair<String, GenerativeModel>> by lazy {
-        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createOrderExplainerModel(name, level) }
+    private val primaryOrderExplainerModel: GenerativeModel by lazy {
+        createOrderExplainerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
     }
 
-    private fun createDocumentAnalyzerModel(modelName: String, level: ThinkingLevel?): GenerativeModel =
+    private val fallbackOrderExplainerModel: GenerativeModel by lazy {
+        createOrderExplainerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
+    }
+
+    private fun createDocumentAnalyzerModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 maxOutputTokens = 4096
-                if (level != null) {
-                    thinkingConfig = thinkingConfig {
-                        thinkingLevel = level
-                    }
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
                 }
             },
             systemInstruction = documentAnalyzerSystemInstruction
         )
 
-    private val documentAnalyzerModels: List<Pair<String, GenerativeModel>> by lazy {
-        FIREBASE_MODEL_WATERFALL.map { (name, level) -> name to createDocumentAnalyzerModel(name, level) }
+    private val primaryDocumentAnalyzerModel: GenerativeModel by lazy {
+        createDocumentAnalyzerModel(FIREBASE_PRIMARY_MODEL, ThinkingLevel.MINIMAL)
     }
 
-    private fun isDirectAuthFailure(e: Exception): Boolean {
-        val msg = e.message.orEmpty().lowercase()
-        return "api_key_invalid" in msg ||
-            "api key not valid" in msg ||
-            "api key expired" in msg ||
-            "permission_denied" in msg ||
-            "http 401" in msg ||
-            "http 403" in msg
+    private val fallbackDocumentAnalyzerModel: GenerativeModel by lazy {
+        createDocumentAnalyzerModel(FIREBASE_FALLBACK_MODEL, ThinkingLevel.LOW)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) {
             return true
         }
-        val message = e.message.orEmpty().lowercase()
-        if ("app check" in message || "appcheck" in message || "too many attempts" in message ||
-            NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)
-        ) {
-            return false
-        }
-        if (e is ServerException || e is IOException) {
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || "appcheck" in message || "too many attempts" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                "not found" in message ||
-                "404" in message ||
-                "not supported" in message ||
                 TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
         }
-        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-            TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-    }
-
-    private fun orderedFirebaseModels(
-        models: List<Pair<String, GenerativeModel>>
-    ): List<Pair<String, GenerativeModel>> {
-        val sticky = lastWorkingFirebaseModel ?: return models
-        val preferred = models.filter { it.first == sticky }
-        val rest = models.filterNot { it.first == sticky }
-        return preferred + rest
+        return false
     }
 
     private suspend fun <T> runWithFallback(
-        models: List<Pair<String, GenerativeModel>>,
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T
     ): T {
-        val ordered = orderedFirebaseModels(models)
-        var lastError: Exception? = null
-        var sawTransient = false
-        ordered.forEachIndexed { idx, (name, model) ->
-            val timeoutMs = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
-            try {
-                val res = withTimeout(timeoutMs) { block(model) }
-                lastWorkingFirebaseModel = name
-                return res
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                lastError = e
-                sawTransient = true
-                Log.w(TAG, "Firebase model $name timed out; trying next fallback", e)
-            } catch (e: CancellationException) {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
                 throw e
-            } catch (e: Exception) {
-                if (!isTransientAiFailure(e)) {
-                    throw e
-                }
-                lastError = e
-                sawTransient = true
-                Log.w(TAG, "Firebase model $name hit transient/model error (${e.message}); trying next fallback")
             }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        if (sawTransient) {
-            delay(1_200L)
-            for ((name, model) in ordered) {
-                try {
-                    val res = withTimeout(FALLBACK_TIMEOUT_MS) { block(model) }
-                    lastWorkingFirebaseModel = name
-                    return res
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastError = e
-                    Log.w(TAG, "Firebase backoff retry on $name failed (${e.message})")
-                }
-            }
-        }
-        throw lastError ?: IOException("All Gemini models are temporarily busy. Please try again in a moment.")
-    }
-
-    private suspend fun callDirectWithResilientFallback(
-        apiKey: String,
-        systemInstructionText: String,
-        contentsArray: JSONArray,
-        jsonResponseSchema: JSONObject?,
-        extraTimeoutMs: Long = 0L
-    ): Pair<String, String> = DirectGeminiModelResolver.executeWithResilientFallback(
-        apiKey = apiKey,
-        primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-        fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
-        extraTimeoutMs = extraTimeoutMs
-    ) { modelName ->
-        callDirectGeminiApi(
-            apiKey = apiKey,
-            modelName = modelName,
-            systemInstructionText = systemInstructionText,
-            contentsArray = contentsArray,
-            jsonResponseSchema = jsonResponseSchema
-        )
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     suspend fun planActions(
@@ -996,7 +649,7 @@ class AiCourtController(
                 recentHistory = recentHistory
             )
         } else {
-            runWithFallback(plannerModels) { model ->
+            runWithFallback(primaryPlannerModel, fallbackPlannerModel) { model ->
                 val chat = model.startChat(history = recentHistory)
                 val buffer = StringBuilder()
                 chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -1038,7 +691,7 @@ class AiCourtController(
             return text
         }
 
-        return runWithFallback(summarizerModels) { model ->
+        return runWithFallback(primarySummarizerModel, fallbackSummarizerModel) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
@@ -1085,7 +738,7 @@ class AiCourtController(
             return text
         }
 
-        return runWithFallback(legalDrafterModels) { model ->
+        return runWithFallback(primaryLegalDrafterModel, fallbackLegalDrafterModel) { model ->
             val chat = model.startChat(history = recentHistory.takeLast(8))
             val accumulated = StringBuilder()
             chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -1122,18 +775,39 @@ class AiCourtController(
                 .put("parts", JSONArray().put(JSONObject().put("text", fullPrompt)))
         )
 
-        return callDirectWithResilientFallback(
-            apiKey = apiKey,
-            systemInstructionText = legalDrafterSystemPromptText,
-            contentsArray = contentsArray,
-            jsonResponseSchema = null
-        ).second
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = legalDrafterSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+                throw e
+            }
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = legalDrafterSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        }
     }
 
     /**
      * Explains an official downloaded court order PDF (or rendered order sheet) in simple English
-     * with legal terms explained. Supports both Personal Gemini API Key and Firebase AI Logic
-     * with automatic multi-model fallback using multimodal PDF page bitmaps.
+     * with legal terms explained. Supports both Personal Gemini API Key and Firebase AI Logic on
+     * `gemini-3.5-flash-lite` using multimodal PDF page bitmaps.
      */
     suspend fun explainCourtOrderFromImages(
         pageBitmaps: List<Bitmap>,
@@ -1177,7 +851,7 @@ class AiCourtController(
             text(promptText)
         }
 
-        return runWithFallback(orderExplainerModels) { model ->
+        return runWithFallback(primaryOrderExplainerModel, fallbackOrderExplainerModel) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(multimodalContent).collect { chunk ->
                 val delta = chunk.text
@@ -1217,13 +891,34 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", parts)
         )
-        return callDirectWithResilientFallback(
-            apiKey = apiKey,
-            systemInstructionText = orderExplainerSystemPromptText,
-            contentsArray = contentsArray,
-            jsonResponseSchema = null,
-            extraTimeoutMs = 10_000L
-        ).second
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS + 10_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = orderExplainerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+                throw e
+            }
+            Log.w(TAG, "Direct order explainer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
+            withTimeout(FALLBACK_TIMEOUT_MS + 10_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = orderExplainerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        }
     }
 
     /**
@@ -1289,7 +984,7 @@ class AiCourtController(
             text(finalPromptText)
         }
 
-        return runWithFallback(documentAnalyzerModels) { model ->
+        return runWithFallback(primaryDocumentAnalyzerModel, fallbackDocumentAnalyzerModel) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(multimodalContent).collect { chunk ->
                 val delta = chunk.text
@@ -1329,24 +1024,46 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", parts)
         )
-        return callDirectWithResilientFallback(
-            apiKey = apiKey,
-            systemInstructionText = documentAnalyzerSystemPromptText,
-            contentsArray = contentsArray,
-            jsonResponseSchema = null,
-            extraTimeoutMs = 12_000L
-        ).second
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS + 12_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = documentAnalyzerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+                throw e
+            }
+            Log.w(TAG, "Direct document analyzer primary failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
+            withTimeout(FALLBACK_TIMEOUT_MS + 12_000L) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = documentAnalyzerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        }
     }
 
     /**
      * On-demand connection check triggered only when the user taps "Test AI Connection"
-     * in Settings or Diagnostics. Uses the same resilient multi-model waterfall as live chat.
+     * in Settings or Diagnostics. Never invoked automatically.
      */
     suspend fun testConnection(): Result<String> = runCatching {
         val personalKey = personalApiKeyProvider()?.trim().orEmpty()
         if (personalKey.isNotBlank()) {
-            val (modelUsed, reply) = callDirectWithResilientFallback(
+            val reply = callDirectGeminiApi(
                 apiKey = personalKey,
+                modelName = DIRECT_PRIMARY_MODEL,
                 systemInstructionText = "Reply briefly with OK.",
                 contentsArray = JSONArray().put(
                     JSONObject()
@@ -1355,13 +1072,13 @@ class AiCourtController(
                 ),
                 jsonResponseSchema = null
             )
-            "Connected via Personal Gemini API Key ($modelUsed): ${reply.take(60)}"
+            "Connected via Personal Gemini API Key ($DIRECT_PRIMARY_MODEL): ${reply.take(60)}"
         } else {
-            val text = runWithFallback(summarizerModels) { model ->
-                val response = model.generateContent("Reply with OK.")
-                response.text.orEmpty().trim().ifBlank { "OK" }
+            val response = withTimeout(PRIMARY_TIMEOUT_MS) {
+                primarySummarizerModel.generateContent("Reply with OK.")
             }
-            "Connected via Firebase AI Logic (${lastWorkingFirebaseModel ?: FIREBASE_PRIMARY_MODEL}): ${text.take(60)}"
+            val text = response.text.orEmpty().trim().ifBlank { "OK" }
+            "Connected via Firebase AI Logic ($FIREBASE_PRIMARY_MODEL): ${text.take(60)}"
         }
     }
 
@@ -1389,12 +1106,34 @@ class AiCourtController(
         )
 
         val schemaJson = buildDirectCommandPlanSchemaJson()
-        return callDirectWithResilientFallback(
-            apiKey = apiKey,
-            systemInstructionText = plannerSystemPromptText,
-            contentsArray = contentsArray,
-            jsonResponseSchema = schemaJson
-        ).second
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = plannerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = schemaJson
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("api key" in msg || "401" in msg || "403" in msg || "invalid" in msg) {
+                throw e
+            }
+            Log.w(TAG, "Direct primary model failed (${e.message}); trying $DIRECT_FALLBACK_MODEL")
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = plannerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = schemaJson
+                )
+            }
+        }
     }
 
     private suspend fun summarizeWithPersonalApiKey(apiKey: String, prompt: String): String {
@@ -1403,12 +1142,29 @@ class AiCourtController(
                 .put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
         )
-        return callDirectWithResilientFallback(
-            apiKey = apiKey,
-            systemInstructionText = summarizerSystemPromptText,
-            contentsArray = contentsArray,
-            jsonResponseSchema = null
-        ).second
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_PRIMARY_MODEL,
+                    systemInstructionText = summarizerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                callDirectGeminiApi(
+                    apiKey = apiKey,
+                    modelName = DIRECT_FALLBACK_MODEL,
+                    systemInstructionText = summarizerSystemPromptText,
+                    contentsArray = contentsArray,
+                    jsonResponseSchema = null
+                )
+            }
+        }
     }
 
     private suspend fun callDirectGeminiApi(
@@ -1437,7 +1193,7 @@ class AiCourtController(
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 15_000
+            connectTimeout = 18_000
             readTimeout = 28_000
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             setRequestProperty("x-goog-api-key", apiKey)
@@ -1456,7 +1212,7 @@ class AiCourtController(
                 val parsedErr = runCatching {
                     JSONObject(responseText).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty()
-                throw IOException("Gemini API HTTP $code ($modelName): ${parsedErr.ifBlank { responseText.take(220) }}")
+                throw IOException(parsedErr.ifBlank { "Gemini API returned HTTP $code" })
             }
 
             val root = JSONObject(responseText)
@@ -1584,16 +1340,6 @@ class AiCourtController(
             )
             put("actionParam1", stringSchema("Primary action parameter."))
             put("actionParam2", stringSchema("Optional secondary action parameter."))
-            put("registrationNumber", stringSchema("Indian vehicle registration number e.g. HR30AB1234 or 24BH1234AA."))
-            put("vehiclePortalType", enumSchema(listOf("VAHAN_RC", "ECHALLAN", "PUCC", "SARATHI_DL", "VIRTUAL_COURT", "FASTAG"), "Official Vehicle portal type."))
-            put("vehicleAction", enumSchema(listOf("LIST", "ADD", "UPDATE", "DELETE", "CHECK_ALERTS"), "My Garage vault action."))
-            put("brandModel", stringSchema("Vehicle brand and model e.g. Hyundai Creta SX."))
-            put("vehicleType", enumSchema(listOf("CAR", "BIKE", "SCOOTER", "COMMERCIAL"), "Vehicle category."))
-            put("insuranceExpiryDate", stringSchema("Insurance expiry ISO date YYYY-MM-DD."))
-            put("puccValidUpto", stringSchema("PUCC validity ISO date YYYY-MM-DD."))
-            put("challanStatus", enumSchema(listOf("SETTLED", "PENDING", "UNCHECKED"), "Challan status."))
-            put("vehicleTab", enumSchema(listOf("HOME", "INSURANCE", "MY_GARAGE", "SERVICES"), "eVehicle bottom tab."))
-            put("vehicleTool", enumSchema(listOf("DRIVING_EXAM", "ROAD_SIGNS", "TRAFFIC_PENALTIES", "RTO_DIRECTORY", "RESALE_ESTIMATOR", "FUEL_PRICES", "CITY_PICKER", "PROFILE"), "eVehicle utility modal."))
         }
 
         val toolItemSchema = JSONObject()
@@ -1627,18 +1373,7 @@ class AiCourtController(
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
-        val startIdx = cleaned.indexOf('{')
-        val endIdx = cleaned.lastIndexOf('}')
-        val jsonCandidate = if (startIdx >= 0 && endIdx > startIdx) {
-            cleaned.substring(startIdx, endIdx + 1)
-        } else {
-            cleaned
-        }
-        val json = runCatching { JSONObject(jsonCandidate) }.getOrNull()
-            ?: return AiCommandPlan(
-                assistantMessage = cleaned.ifBlank { "Done." },
-                toolCalls = emptyList()
-            )
+        val json = JSONObject(cleaned)
         val message = json.optString("assistantMessage", "Done.")
         val callsArr = json.optJSONArray("toolCalls")
         val calls = mutableListOf<AiToolCall>()
@@ -1708,17 +1443,7 @@ class AiCourtController(
                         triggerEvent = obj.optString("triggerEvent").takeIf { it.isNotBlank() },
                         actionType = obj.optString("actionType").takeIf { it.isNotBlank() },
                         actionParam1 = obj.optString("actionParam1").takeIf { it.isNotBlank() },
-                        actionParam2 = obj.optString("actionParam2").takeIf { it.isNotBlank() },
-                        registrationNumber = obj.optString("registrationNumber").takeIf { it.isNotBlank() },
-                        vehiclePortalType = obj.optString("vehiclePortalType").takeIf { it.isNotBlank() },
-                        vehicleAction = obj.optString("vehicleAction").takeIf { it.isNotBlank() },
-                        brandModel = obj.optString("brandModel").takeIf { it.isNotBlank() },
-                        vehicleType = obj.optString("vehicleType").takeIf { it.isNotBlank() },
-                        insuranceExpiryDate = obj.optString("insuranceExpiryDate").takeIf { it.isNotBlank() },
-                        puccValidUpto = obj.optString("puccValidUpto").takeIf { it.isNotBlank() },
-                        challanStatus = obj.optString("challanStatus").takeIf { it.isNotBlank() },
-                        vehicleTab = obj.optString("vehicleTab").takeIf { it.isNotBlank() },
-                        vehicleTool = obj.optString("vehicleTool").takeIf { it.isNotBlank() }
+                        actionParam2 = obj.optString("actionParam2").takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -1727,52 +1452,40 @@ class AiCourtController(
     }
 
     /**
-     * Generates a Chrome-extension-style AppExtensionScript JSON from a plain-English user request.
+     * Generates a Chrome-extension-style AppExtensionScript JSON (Engine 2.0 / Schema v2) from a plain-English user request.
      */
     suspend fun generateAppScriptJson(
         userGoal: String,
         liveContextSummary: String
     ): String {
         val promptText = """
-            Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts Engine.
+            Convert the user's automation idea into ONE valid JSON object for the eCourts AI App Scripts & Extensions Engine 2.0 (Schema v2).
+            SECURITY RULE: Never create actions that attempt to read, OCR, or populate CAPTCHA images or CAPTCHA input fields. Local OCR works on the active app screen (SCREEN_VIEW — with CAPTCHA regions automatically masked) and authorized user-attached legal document images.
             Return ONLY raw JSON (no markdown fences, no commentary) matching this exact schema:
             {
+              "schemaVersion": 2,
               "name": "Short Extension Name",
               "description": "1-sentence description",
-              "trigger": "MANUAL_QUICK_BUTTON | ON_APP_LAUNCH | ON_TAB_SWITCH | ON_SCREEN_DATA_CHANGED | ON_SEARCH_RESULTS_LOADED | ON_CASE_OPENED | ON_BEFORE_AI_PROMPT | ON_AFTER_AI_RESPONSE | ON_CASE_SAVED | ON_CAUSE_LIST_LOADED | ON_CIVIL_CRIMINAL_SWITCH | ON_INTERVAL_TIMER | CUSTOM_RULE_MATCH",
-              "triggerCondition": {
-                "targetScreen": "ALL_SCREENS | AI | CASE_STATUS | CAUSE_LIST | MY_CASES | CASE_HISTORY",
-                "textContains": "",
-                "regexPattern": "",
-                "fieldPath": "",
-                "fieldEquals": "",
-                "intervalSeconds": 0,
-                "cooldownSeconds": 10
-              },
-              "customCode": "Optional JavaScript code using screen.getState(), screen.getText(), screen.getElements(), screen.select(selector), screen.findText(regex), ui.addButton({id,label,icon,screen,slot,color,code}), ui.removeButton(id), ui.toast(msg), ui.showResult(title,text), clipboard.copy(text), app.navigate(tab), app.askAi(prompt), app.createReminder(title,date,time), app.remember(title,content), storage.get/set, console.log",
-              "uiButtons": [
-                {
-                  "id": "btn_unique_id",
-                  "label": "Short Button Label",
-                  "iconTag": "bolt | copy | search | alarm | star | code | radar | eye | brief",
-                  "targetScreen": "ALL_SCREENS | AI | CASE_STATUS | CAUSE_LIST | MY_CASES | CASE_HISTORY",
-                  "slot": "TOP_RIBBON | FLOATING_BAR",
-                  "accentHex": "#1D4ED8",
-                  "onClickCode": ""
-                }
-              ],
+              "trigger": "MANUAL_QUICK_BUTTON | ON_APP_LAUNCH | ON_TAB_CHANGED | ON_SCREEN_CHANGED | ON_CASE_SAVED | ON_CASE_UPDATED | ON_CAUSE_LIST_LOADED | ON_CAUSE_LIST_REFRESHED | ON_SEARCH_STARTED | ON_SEARCH_COMPLETED | ON_SEARCH_FAILED | ON_INPUT_CHANGED | ON_AI_PROMPT | ON_AI_RESPONSE | ON_NETWORK_STATUS_CHANGED | ON_TEXT_MATCH_ON_SCREEN | ON_CIVIL_CRIMINAL_SWITCH | ON_TIMER_INTERVAL",
+              "conditionExpression": "optional condition filter, e.g. screen contains 'Bail' OR tab == 'CAUSE_LIST' OR saved_count > 0",
+              "permissions": ["SCREEN_READ", "IMAGE_READ", "OCR_PROCESS", "APP_INPUT_WRITE", "NOTIFICATION_DISPLAY", "CASE_DATA_READ", "REMINDER_CREATE", "AI_REQUEST", "NETWORK_STATUS_READ"],
+              "configuration": { "timeoutMs": 15000, "maxRetries": 0, "retryDelayMs": 500, "priority": 50 },
+              "dependencies": [],
+              "customCode": "optional multi-line sandboxed script DSL using: let x = screen.select(\"CNR_NUMBERS\" | \"CASE_NUMBERS\" | \"NEXT_DATES\" | \"PARTIES\" | \"CAUSE_LIST_ROWS\" | \"LATEST_AI_REPLY\" | \"ALL_TEXT\" | \"REGEX:...\"); let s = screen.ocr(); let t = ocr.scan(\"SCREEN_VIEW\" | \"LATEST_ATTACHMENT\"); let c = clipboard.read(); clipboard.copy(x, \"Label\"); input.paste(\"AI_PROMPT\" | \"CASE_STATUS_QUERY\" | \"CNR_INPUT\" | \"PARTY_NAME\" | \"FIR_NUMBER\" | \"CAUSE_LIST_SEARCH\" | \"MY_CASES_SEARCH\" | \"LOCATOR_QUERY\"); input.set(\"CASE_STATUS_QUERY\", x, \"DIRECT\"); if (contains(x, \"...\")) { ... }; ui.addButton(\"Label\", \"FLOATING_DOCK | AI_QUICK_BAR\", \"prompt or code\"); ui.toast(\"...\"); ai.ask(\"...\"); nav.go(\"AI | CASE_STATUS | CAUSE_LIST | MY_CASES\"); memory.save(\"Title\", x); reminder.add(\"Title\", \"TOMORROW\", \"09:00\"); log(\"...\")",
               "enabled": true,
-              "iconTag": "bolt | code | alarm | radar | brief | translate | draft",
+              "iconTag": "bolt | alarm | radar | brief | translate | draft | ocr",
               "actions": [
                 {
-                  "type": "RUN_CUSTOM_JS | EXTRACT_SCREEN_INFO | ADD_UI_BUTTON | COPY_TO_CLIPBOARD | RUN_AI_PROMPT | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST",
-                  "param1": "primary string value",
+                  "type": "RUN_AI_PROMPT | RUN_CUSTOM_CODE | READ_SCREEN_SELECT | CAPTURE_SCREEN_OCR | ADD_UI_BUTTON | APPEND_PROMPT_INSTRUCTION | CREATE_REMINDER | REMEMBER_FACT | NAVIGATE_TAB | SWITCH_COURT_TIER | TOGGLE_SETTING | SHOW_ALERT_BANNER | SUMMARIZE_CAUSE_LIST | READ_IMAGE | OCR_PREPROCESS_IMAGE | OCR_RECOGNIZE | OCR_GET_RESULT | OCR_GET_CONFIDENCE | WAIT_FOR_SCREEN_STATE | OBSERVE_IMAGE_CHANGE | SET_APP_INPUT | PASTE_FROM_CLIPBOARD | SHOW_CONFIRMATION | COPY_RESULT | CANCEL_WORKFLOW | LOG_EXECUTION | HANDLE_ACTION_ERROR",
+                  "param1": "primary string value (may use {{today}}, {{court}}, {{district}}, {{state}}, {{screen_name}}, {{screen_selected}}, {{screen_text}}, {{screen_ocr_text}}, {{ocr_result}}, {{ocr_confidence}}, {{clipboard_text}}, {{case_number}}, {{saved_count}}, {{network_status}}). For SET_APP_INPUT or PASTE_FROM_CLIPBOARD use non-CAPTCHA targets: AI_PROMPT, CASE_STATUS_QUERY, CNR_INPUT, PARTY_NAME, FIR_NUMBER, FILING_NUMBER, ADVOCATE_NAME, CASE_STATUS_YEAR, UNDER_SECTION, CAVEATEE, ADVOCATE_DATE, CAUSE_LIST_SEARCH, CAUSE_LIST_DATE, MY_CASES_SEARCH, LOCATOR_QUERY, AI_LOOKUP_QUERY, AI_LOOKUP_YEAR, AI_LOOKUP_SECTION",
                   "param2": "optional secondary value",
-                  "param3": "optional tertiary value"
+                  "param3": "optional tertiary value (e.g. DIRECT for SET_APP_INPUT to write without confirmation dialog)",
+                  "delayBeforeMs": 0,
+                  "condition": "",
+                  "continueOnError": false
                 }
               ]
             }
-            Safety rule: Scripts only access structured app screen data (cases, cause lists, search results, chat, reminders, jurisdiction) and never bypass government CAPTCHAs.
 
             [LIVE CONTEXT]
             $liveContextSummary

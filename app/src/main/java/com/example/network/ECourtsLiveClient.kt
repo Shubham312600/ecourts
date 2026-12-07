@@ -42,8 +42,8 @@ private const val DC_BASE = "https://services.ecourts.gov.in/ecourtindia_v6/"
 private const val HC_BASE = "https://hcservices.ecourts.gov.in/hcservices/"
 private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
-private const val CONNECT_TIMEOUT_MS = 22_000
-private const val READ_TIMEOUT_MS = 30_000
+private const val CONNECT_TIMEOUT_MS = 16_000
+private const val READ_TIMEOUT_MS = 22_000
 
 class ECourtsSessionResetException(message: String) : IOException(message)
 
@@ -120,6 +120,12 @@ class ECourtsLiveClient(
         }
     }
 
+    fun isCaptchaBoundToRoute(tier: CourtTier, expectedRoute: ECourtsPortalRoute): Boolean {
+        val session = sessionFor(tier)
+        if (!session.lastCaptchaFromWebView) return false
+        return session.lastCaptchaRoute == expectedRoute
+    }
+
     /**
      * Prepares and binds the official eCourts session specifically for an AI Command Center lookup:
      * aligns (or reloads on recovery) the target route, binds State -> District -> Court Complex
@@ -153,6 +159,7 @@ class ECourtsLiveClient(
                 )
             } else {
                 bridge.ensureRoute(route, forceReload = forceReset)
+                bridge.waitForNetworkIdle(route)
             }
             absorbBridgeMeta(
                 tier = tier,
@@ -294,7 +301,6 @@ class ECourtsLiveClient(
                         }
                         primaryErr = IOException("Official eCourts returned 0 states in browser session.")
                     } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
                         primaryErr = e
                         recordDiagnosticError(tier, "fetchStates (WebView ${route.label}) -> ${e.message}")
                         Log.w(TAG, "Primary WebView fetchStates failed on ${route.label}: ${e.message}")
@@ -309,7 +315,6 @@ class ECourtsLiveClient(
                     return@runCatching session.cachedStates
                 }
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchStates failed for ${tier.label}: ${e.message}")
                 if (primaryErr == null) primaryErr = e
             }
@@ -328,14 +333,8 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    var payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
+                    val payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
                         bridge.fetchDistricts(tier, stateCode, routeOverride = preferredRoute)
-                    }
-                    if (payload.options.isEmpty()) {
-                        Log.w(TAG, "fetchDistricts returned 0 options for state=$stateCode; resetting session and retrying once.")
-                        val resetMeta = bridge.resetSession(tier, routeOverride = preferredRoute)
-                        absorbBridgeMeta(tier, resetMeta, "Empty districts -> session reset")
-                        payload = bridge.fetchDistricts(tier, stateCode, routeOverride = preferredRoute)
                     }
                     absorbBridgeMeta(tier, payload.meta, "fillDistrict -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) {
@@ -343,38 +342,34 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Official eCourts returned 0 districts.")
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "fillDistrict -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchDistricts failed for state=$stateCode: ${e.message}")
                 }
             }
 
-            for (attempt in 0..1) {
-                try {
-                    if (attempt == 0) ensureBootstrappedHttp(tier) else bootstrapSessionHttp(tier, force = true)
-                    val list = if (tier == CourtTier.DISTRICT_COURT) {
-                        val body = postDistrictAjaxHttp(
-                            endpoint = "?p=casestatus/fillDistrict",
-                            params = mapOf("state_code" to stateCode)
-                        )
-                        val html = extractDropdownHtmlOrThrow(body, "dist_list", "district_list", "data_list", "con", "html")
-                        ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
-                    } else {
-                        val body = postHighCourtAjaxHttp(
-                            params = mapOf("action_code" to "fillBench", "state_code" to stateCode)
-                        )
-                        ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
-                    }
-                    if (list.isNotEmpty()) {
-                        recordHttpDiagnostics(tier, "fillDistrict -> OK (${list.size})")
-                        return@runCatching list
-                    }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Log.w(TAG, "HTTP fallback fetchDistricts attempt ${attempt + 1} failed: ${e.message}")
-                    if (primaryErr == null) primaryErr = e
+            try {
+                ensureBootstrappedHttp(tier)
+                val list = if (tier == CourtTier.DISTRICT_COURT) {
+                    val body = postDistrictAjaxHttp(
+                        endpoint = "?p=casestatus/fillDistrict",
+                        params = mapOf("state_code" to stateCode)
+                    )
+                    val html = extractDropdownHtmlOrThrow(body, "dist_list", "district_list", "data_list", "con", "html")
+                    ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                } else {
+                    val body = postHighCourtAjaxHttp(
+                        params = mapOf("action_code" to "fillBench", "state_code" to stateCode)
+                    )
+                    ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
                 }
+                if (list.isNotEmpty()) {
+                    recordHttpDiagnostics(tier, "fillDistrict -> OK (${list.size})")
+                    return@runCatching list
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "HTTP fallback fetchDistricts failed: ${e.message}")
+                if (primaryErr == null) primaryErr = e
             }
 
             throw primaryErr ?: IOException("Could not load districts from official eCourts server. Tap Retry Sync.")
@@ -395,15 +390,8 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    var payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
+                    val payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
                         bridge.fetchComplexes(tier, stateCode, distCode, routeOverride = preferredRoute)
-                    }
-                    if (payload.options.isEmpty()) {
-                        Log.w(TAG, "fetchComplexes returned 0 options for state=$stateCode dist=$distCode; repairing session chain.")
-                        val resetMeta = bridge.resetSession(tier, routeOverride = preferredRoute)
-                        absorbBridgeMeta(tier, resetMeta, "Empty complexes -> repairing state->district->complex chain")
-                        runCatching { bridge.fetchDistricts(tier, stateCode, routeOverride = preferredRoute) }
-                        payload = bridge.fetchComplexes(tier, stateCode, distCode, routeOverride = preferredRoute)
                     }
                     absorbBridgeMeta(tier, payload.meta, "fillcomplex -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) {
@@ -411,42 +399,27 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Official eCourts returned 0 court complexes.")
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "fillcomplex -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchComplexes failed for dist=$distCode: ${e.message}")
                 }
             }
 
-            for (attempt in 0..1) {
-                try {
-                    if (attempt == 0) {
-                        ensureBootstrappedHttp(tier)
-                    } else {
-                        bootstrapSessionHttp(tier, force = true)
-                        // Prime PHP $_SESSION state_code before requesting complexes
-                        runCatching {
-                            postDistrictAjaxHttp(
-                                endpoint = "?p=casestatus/fillDistrict",
-                                params = mapOf("state_code" to stateCode)
-                            )
-                        }
-                    }
-                    val body = postDistrictAjaxHttp(
-                        endpoint = "?p=casestatus/fillcomplex",
-                        params = mapOf("state_code" to stateCode, "dist_code" to distCode)
-                    )
-                    val html = extractDropdownHtmlOrThrow(body, "complex_list", "data_list", "con", "html")
-                    val list = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
-                    if (list.isNotEmpty()) {
-                        recordHttpDiagnostics(tier, "fillcomplex -> OK (${list.size})")
-                        return@runCatching list
-                    }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Log.w(TAG, "HTTP fallback fetchComplexes attempt ${attempt + 1} failed: ${e.message}")
-                    if (primaryErr == null) primaryErr = e
+            try {
+                ensureBootstrappedHttp(tier)
+                val body = postDistrictAjaxHttp(
+                    endpoint = "?p=casestatus/fillcomplex",
+                    params = mapOf("state_code" to stateCode, "dist_code" to distCode)
+                )
+                val html = extractDropdownHtmlOrThrow(body, "complex_list", "data_list", "con", "html")
+                val list = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
+                if (list.isNotEmpty()) {
+                    recordHttpDiagnostics(tier, "fillcomplex -> OK (${list.size})")
+                    return@runCatching list
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "HTTP fallback fetchComplexes failed: ${e.message}")
+                if (primaryErr == null) primaryErr = e
             }
 
             throw primaryErr ?: IOException("Could not load court complexes from official eCourts server. Tap Retry Sync.")
@@ -479,7 +452,6 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Official eCourts returned 0 court/judge names for this complex.")
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "fillCauseList -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchCauseListCourts failed: ${e.message}")
@@ -517,7 +489,6 @@ class ECourtsLiveClient(
                     return@runCatching list
                 }
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchCauseListCourts failed: ${e.message}")
                 if (primaryErr == null) primaryErr = e
             }
@@ -554,7 +525,6 @@ class ECourtsLiveClient(
                     absorbBridgeMeta(tier, payload.meta, "fillCaseType -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     recordDiagnosticError(tier, "fillCaseType -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchCaseTypes failed: ${e.message}")
                 }
@@ -587,7 +557,6 @@ class ECourtsLiveClient(
                 }
                 return@runCatching list
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchCaseTypes failed: ${e.message}")
             }
             emptyList()
@@ -618,7 +587,6 @@ class ECourtsLiveClient(
                     absorbBridgeMeta(tier, payload.meta, "fillPoliceStation -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     recordDiagnosticError(tier, "fillPoliceStation -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchPoliceStations failed: ${e.message}")
                 }
@@ -638,7 +606,6 @@ class ECourtsLiveClient(
                 val html = extractDropdownHtmlOrThrow(body, "police_st_list", "police_station_list", "data_list", "con")
                 return@runCatching ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchPoliceStations failed: ${e.message}")
             }
             emptyList()
@@ -671,7 +638,6 @@ class ECourtsLiveClient(
                     absorbBridgeMeta(tier, payload.meta, "fillActType -> OK (${payload.options.size})")
                     if (payload.options.isNotEmpty()) return@runCatching payload.options
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     recordDiagnosticError(tier, "fillActType -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchActs failed: ${e.message}")
                 }
@@ -692,7 +658,6 @@ class ECourtsLiveClient(
                 val html = extractDropdownHtmlOrThrow(body, "act_list", "data_list", "con")
                 return@runCatching ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w(TAG, "HTTP fallback fetchActs failed: ${e.message}")
             }
             emptyList()
@@ -701,8 +666,7 @@ class ECourtsLiveClient(
 
     suspend fun fetchCaptchaBitmap(
         tier: CourtTier,
-        preferredRoute: ECourtsPortalRoute? = null,
-        preferExistingDomCaptcha: Boolean = false
+        preferredRoute: ECourtsPortalRoute? = null
     ): Result<Bitmap> = withContext(Dispatchers.IO) {
         runCatching {
             val session = sessionFor(tier)
@@ -711,11 +675,7 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    val payload = bridge.fetchCaptchaBytes(
-                        tier = tier,
-                        preferredRoute = preferredRoute,
-                        preferExistingDomCaptcha = preferExistingDomCaptcha
-                    )
+                    val payload = bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
                     val bitmap = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
                     if (bitmap != null) {
                         session.lastCaptchaFromWebView = true
@@ -730,7 +690,6 @@ class ECourtsLiveClient(
                     }
                     primaryErr = IOException("Could not decode CAPTCHA bitmap from browser session.")
                 } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
                     primaryErr = e
                     recordDiagnosticError(tier, "CAPTCHA (WebView) -> ${e.message}")
                     Log.w(TAG, "Primary WebView CAPTCHA fetch failed: ${e.message}")
@@ -768,7 +727,6 @@ class ECourtsLiveClient(
                             return@runCatching bitmap
                         }
                     } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
                         lastError = e
                         Log.w(TAG, "HTTP CAPTCHA attempt failed for $url: ${e.message}")
                     }
@@ -794,6 +752,7 @@ class ECourtsLiveClient(
     ): Result<List<CauseListEntry>> = withContext(Dispatchers.IO) {
         runCatching {
             val session = sessionFor(tier)
+            val cleanCaptcha = sanitizeCaptchaInput(captchaCode)
             val displayDate = IndianCourtDirectory.formatIsoToDisplayDate(dateIso)
             val cicri = if (listType == CauseListType.CRIMINAL) "cri" else "civ"
 
@@ -801,6 +760,7 @@ class ECourtsLiveClient(
                 val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
                 val bridge = webViewBridge
                 val raw = if (bridge != null && session.lastCaptchaFromWebView) {
+                    validateCaptchaRouteBinding(session.lastCaptchaRoute, ECourtsPortalRoute.DISTRICT_CAUSE_LIST)
                     val res = bridge.submitDistrictCauseListNative(
                         stateCode = stateCode,
                         distCode = distCode,
@@ -809,10 +769,13 @@ class ECourtsLiveClient(
                         courtLabel = courtLabel,
                         displayDate = displayDate,
                         cicri = cicri,
-                        captchaCode = captchaCode
+                        captchaCode = cleanCaptcha
                     )
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
                     absorbBridgeMeta(tier, res.meta, "submitCauseList ($modeTag) -> received")
+                    if (!res.alertMessage.isNullOrBlank()) {
+                        throw normalizePortalAlertError(res.alertMessage)
+                    }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, ECourtsPortalRoute.DISTRICT_CAUSE_LIST)
                     res.rawText
                 } else {
@@ -822,7 +785,7 @@ class ECourtsLiveClient(
                         params = mapOf(
                             "CL_court_no" to courtCode,
                             "causelist_date" to displayDate,
-                            "cause_list_captcha_code" to captchaCode.trim(),
+                            "cause_list_captcha_code" to cleanCaptcha,
                             "court_name_txt" to courtLabel,
                             "state_code" to stateCode,
                             "dist_code" to distCode,
@@ -852,6 +815,9 @@ class ECourtsLiveClient(
                 _sessionDiagnostics.update { it.copy(lastRequestSummary = "submitCauseList -> OK (${entries.size} rows)") }
                 entries
             } else {
+                if (webViewBridge != null && session.lastCaptchaFromWebView) {
+                    validateCaptchaRouteBinding(session.lastCaptchaRoute, ECourtsPortalRoute.HIGH_COURT_MAIN)
+                }
                 val params = mapOf(
                     "action_code" to "showCauseList",
                     "state_code" to stateCode,
@@ -859,11 +825,12 @@ class ECourtsLiveClient(
                     "causelist_dt" to displayDate,
                     "court_no" to courtCode,
                     "flag" to cicri,
-                    "captcha" to captchaCode.trim()
+                    "captcha" to cleanCaptcha
                 )
                 val raw = submitHighCourtPayload(
                     params = params,
-                    preferWebView = session.lastCaptchaFromWebView || webViewBridge != null
+                    preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
+                    requireLiveSession = session.lastCaptchaFromWebView
                 )
                 val html = unwrapAjaxResponseOrThrow(raw, "case_data", "con", "data_list", "html")
                 val entries = ECourtsHtmlParser.parseCauseListHtml(
@@ -898,172 +865,60 @@ class ECourtsLiveClient(
     ): Result<LiveCaseStatusOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             val session = sessionFor(params.courtTier)
-            val captcha = captchaCode.trim()
+            val captcha = sanitizeCaptchaInput(captchaCode)
             val statusFlag = when (params.statusFilter) {
                 CaseStatusFilter.PENDING -> "Pending"
                 CaseStatusFilter.DISPOSED -> "Disposed"
                 CaseStatusFilter.BOTH -> "Both"
             }
 
-            val normalizedCnr = if (params.mode == CaseSearchMode.CNR_NUMBER) {
-                ECourtsHtmlParser.normalizeIndianCnr(params.query)
-            } else {
-                params.query.trim().uppercase()
-            }
-
             if (params.courtTier == CourtTier.DISTRICT_COURT) {
                 val bridge = webViewBridge
                 if (params.mode == CaseSearchMode.CNR_NUMBER && bridge != null && session.lastCaptchaFromWebView) {
-                    if (session.lastCaptchaRoute != null && session.lastCaptchaRoute != ECourtsPortalRoute.DISTRICT_CNR_HOME) {
-                        val meta = runCatching { bridge.ensureRoute(ECourtsPortalRoute.DISTRICT_CNR_HOME, forceReload = false) }.getOrNull()
-                        if (meta != null) {
-                            absorbBridgeMeta(CourtTier.DISTRICT_COURT, meta, "Aligned to CNR route -> resyncing CAPTCHA")
-                        }
-                        throw ECourtsSessionResetException("Synced eCourts CNR session. Please enter the refreshed CAPTCHA and submit again.")
-                    }
+                    validateCaptchaRouteBinding(session.lastCaptchaRoute, ECourtsPortalRoute.DISTRICT_CNR_HOME)
+                    val cnrClean = params.query.trim().uppercase()
                     val res = bridge.submitDistrictCnrNative(
-                        cino = normalizedCnr,
+                        cino = cnrClean,
                         captchaCode = captcha
                     )
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
                     absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "searchByCNR ($modeTag) -> received")
-                    if (!res.alertMessage.isNullOrBlank() && res.rawText.isBlank()) {
-                        checkPlainTextServerError(res.alertMessage)
-                        throw IOException(res.alertMessage)
+                    if (!res.alertMessage.isNullOrBlank()) {
+                        throw normalizePortalAlertError(res.alertMessage)
                     }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, ECourtsPortalRoute.DISTRICT_CNR_HOME)
-                    val html = unwrapAjaxResponseOrThrow(res.rawText, "casetype_list", "case_data", "data_list", "con", "html")
-                    ECourtsHtmlParser.extractServerErrorFromHtml(html)?.let { errMsg ->
-                        throw IOException(errMsg)
-                    }
-                    if (!res.alertMessage.isNullOrBlank() &&
-                        !html.contains("Case Details", ignoreCase = true) &&
-                        !html.contains("Filing Number", ignoreCase = true)
-                    ) {
-                        checkPlainTextServerError(res.alertMessage)
-                        throw IOException(res.alertMessage)
-                    }
+                    val html = unwrapAjaxResponseOrThrow(
+                        res.rawText,
+                        "casetype_list",
+                        "case_data",
+                        "cnr_data",
+                        "data_list",
+                        "res_data",
+                        "con",
+                        "html",
+                        "data"
+                    )
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
                         tier = params.courtTier,
                         state = params.state,
                         district = params.district,
                         courtComplex = params.courtComplex,
-                        fallbackCaseNumber = normalizedCnr,
-                        fallbackCnr = normalizedCnr
+                        fallbackCaseNumber = cnrClean,
+                        fallbackCnr = cnrClean
                     )
-                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(fullHistory, html, normalizedCnr)) {
+                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(html, fullHistory, cnrClean)) {
+                        val visibleSnippet = ECourtsHtmlParser.unescapeInline(html).take(180).trim()
                         throw IOException(
-                            res.alertMessage?.takeIf { it.isNotBlank() }
-                                ?: "No live case record returned by eCourts for CNR $normalizedCnr. Please verify all 16 characters (4 letters + 12 digits) and the CAPTCHA, then try again."
+                            if (visibleSnippet.isNotBlank() && !visibleSnippet.contains("captcha", ignoreCase = true)) {
+                                visibleSnippet
+                            } else {
+                                "Official eCourts did not return case details for CNR $cnrClean. Please check the CNR number, enter the refreshed CAPTCHA, and try again."
+                            }
                         )
                     }
                     _sessionDiagnostics.update { it.copy(lastRequestSummary = "searchByCNR -> OK") }
                     return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
-                }
-
-                val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
-                val common = linkedMapOf(
-                    "state_code" to stateCode,
-                    "dist_code" to distCode,
-                    "court_complex_code" to complexCode,
-                    "est_code" to estCode
-                )
-
-                val (endpoint, payload) = when (params.mode) {
-                    CaseSearchMode.CNR_NUMBER -> "?p=cnr_status/searchByCNR" to linkedMapOf(
-                        "cino" to normalizedCnr,
-                        "fcaptcha_code" to captcha
-                    )
-
-                    CaseSearchMode.CASE_NUMBER -> "?p=casestatus/submitCaseNo" to (common + mapOf(
-                        "case_type" to caseTypeCode,
-                        "search_case_no" to params.query.trim(),
-                        "rgyear" to params.year.trim(),
-                        "case_captcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.PARTY_NAME -> "?p=casestatus/submitPartyName" to (common + mapOf(
-                        "petres_name" to params.query.trim(),
-                        "rgyearP" to params.year.trim(),
-                        "f" to statusFlag,
-                        "fcaptcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.FILING_NUMBER -> "?p=casestatus/submitFilingNo" to (common + mapOf(
-                        "filing_no" to params.query.trim(),
-                        "filyear" to params.year.trim(),
-                        "file_captcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.FIR_NUMBER -> "?p=casestatus/submitFirNo" to (common + mapOf(
-                        "police_st_code" to policeStationCode,
-                        "fir_no" to params.query.trim(),
-                        "firyear" to params.year.trim(),
-                        "f" to statusFlag,
-                        "fir_captcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.ADVOCATE -> {
-                        val advMode = when (params.advocateSearchBy) {
-                            AdvocateSearchBy.ADVOCATE_NAME -> "1"
-                            AdvocateSearchBy.BAR_CODE -> "2"
-                            AdvocateSearchBy.DATE_CASE_LIST -> "3"
-                        }
-                        "?p=casestatus/submitAdvName" to (common + mapOf(
-                            "radAdvt" to advMode,
-                            "advocate_name" to if (params.advocateSearchBy == AdvocateSearchBy.ADVOCATE_NAME) params.query.trim() else "",
-                            "adv_bar_code" to if (params.advocateSearchBy == AdvocateSearchBy.BAR_CODE) params.query.trim() else "",
-                            "adv_date" to if (params.advocateSearchBy == AdvocateSearchBy.DATE_CASE_LIST) params.advocateDateIso.trim() else "",
-                            "f" to statusFlag,
-                            "adv_captcha_code" to captcha
-                        ))
-                    }
-
-                    CaseSearchMode.ACT -> "?p=casestatus/submitAct" to (common + mapOf(
-                        "actcode" to actCode,
-                        "under_sec" to params.underSection.trim(),
-                        "f" to statusFlag,
-                        "act_captcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.CASE_TYPE -> "?p=casestatus/submitCaseType" to (common + mapOf(
-                        "case_type" to caseTypeCode,
-                        "search_year" to params.year.trim(),
-                        "f" to statusFlag,
-                        "ct_captcha_code" to captcha
-                    ))
-
-                    CaseSearchMode.CAVEAT -> {
-                        val cavFlag = when (params.caveatSearchType) {
-                            CaveatSearchType.ANYWHERE -> "anywhere"
-                            CaveatSearchType.STARTING_WITH -> "start"
-                            CaveatSearchType.SUBORDINATE_COURT -> "subcourt"
-                            CaveatSearchType.CAVEAT_NUMBER -> "cavno"
-                        }
-                        "?p=casestatus/submitCaveat" to (common + mapOf(
-                            "caveat_search_type" to cavFlag,
-                            "caveator_name" to params.query.trim(),
-                            "caveatee_name" to params.caveatee.trim(),
-                            "cav_captcha_code" to captcha
-                        ))
-                    }
-
-                    CaseSearchMode.PRE_TRIAL_APPLICATION -> {
-                        val ptCode = when (params.preTrialType) {
-                            PreTrialType.REMAND -> "R"
-                            PreTrialType.BAIL -> "B"
-                            PreTrialType.APPLICATION -> "A"
-                        }
-                        "?p=casestatus/submitPreTrial" to (common + mapOf(
-                            "police_st_code" to policeStationCode,
-                            "fir_type" to params.firType.label,
-                            "fir_no" to params.query.trim(),
-                            "firyear" to params.year.trim(),
-                            "pre_trial_type" to ptCode,
-                            "pt_captcha_code" to captcha
-                        ))
-                    }
                 }
 
                 val cleanedQueryForNumeric = if (params.mode in setOf(
@@ -1087,10 +942,129 @@ class ECourtsLiveClient(
                     params
                 }
 
+                val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
+                val common = linkedMapOf(
+                    "state_code" to stateCode,
+                    "dist_code" to distCode,
+                    "court_complex_code" to complexCode,
+                    "est_code" to estCode
+                )
+
+                val (endpoint, payload) = when (sanitizedParams.mode) {
+                    CaseSearchMode.CNR_NUMBER -> "?p=cnr_status/searchByCNR" to linkedMapOf(
+                        "cino" to sanitizedParams.query.trim().uppercase(),
+                        "fcaptcha_code" to captcha
+                    )
+
+                    CaseSearchMode.CASE_NUMBER -> "?p=casestatus/submitCaseNo" to (common + mapOf(
+                        "case_type" to caseTypeCode,
+                        "search_case_no" to sanitizedParams.query.trim(),
+                        "rgyear" to sanitizedParams.year.trim(),
+                        "case_captcha_code" to captcha,
+                        "fcaptcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.PARTY_NAME -> "?p=casestatus/submitPartyName" to (common + mapOf(
+                        "petres_name" to sanitizedParams.query.trim(),
+                        "rgyearP" to sanitizedParams.year.trim(),
+                        "f" to statusFlag,
+                        "radP" to statusFlag,
+                        "fcaptcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.FILING_NUMBER -> "?p=casestatus/submitFilingNo" to (common + mapOf(
+                        "filing_no" to sanitizedParams.query.trim(),
+                        "filyear" to sanitizedParams.year.trim(),
+                        "file_captcha_code" to captcha,
+                        "fcaptcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.FIR_NUMBER -> "?p=casestatus/submitFirNo" to (common + mapOf(
+                        "police_st_code" to policeStationCode,
+                        "fir_no" to sanitizedParams.query.trim(),
+                        "firyear" to sanitizedParams.year.trim(),
+                        "rgyear" to sanitizedParams.year.trim(),
+                        "f" to statusFlag,
+                        "radFir" to statusFlag,
+                        "fir_captcha_code" to captcha,
+                        "fcaptcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.ADVOCATE -> {
+                        val advMode = when (sanitizedParams.advocateSearchBy) {
+                            AdvocateSearchBy.ADVOCATE_NAME -> "1"
+                            AdvocateSearchBy.BAR_CODE -> "2"
+                            AdvocateSearchBy.DATE_CASE_LIST -> "3"
+                        }
+                        "?p=casestatus/submitAdvName" to (common + mapOf(
+                            "radAdvt" to advMode,
+                            "advocate_name" to if (sanitizedParams.advocateSearchBy == AdvocateSearchBy.ADVOCATE_NAME) sanitizedParams.query.trim() else "",
+                            "adv_bar_code" to if (sanitizedParams.advocateSearchBy == AdvocateSearchBy.BAR_CODE) sanitizedParams.query.trim() else "",
+                            "adv_date" to if (sanitizedParams.advocateSearchBy == AdvocateSearchBy.DATE_CASE_LIST) sanitizedParams.advocateDateIso.trim() else "",
+                            "f" to statusFlag,
+                            "adv_captcha_code" to captcha,
+                            "fcaptcha_code" to captcha
+                        ))
+                    }
+
+                    CaseSearchMode.ACT -> "?p=casestatus/submitAct" to (common + mapOf(
+                        "actcode" to actCode,
+                        "under_sec" to sanitizedParams.underSection.trim(),
+                        "f" to statusFlag,
+                        "act_captcha_code" to captcha,
+                        "fcaptcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.CASE_TYPE -> "?p=casestatus/submitCaseType" to (common + mapOf(
+                        "case_type" to caseTypeCode,
+                        "case_type_2" to caseTypeCode,
+                        "search_year" to sanitizedParams.year.trim(),
+                        "f" to statusFlag,
+                        "ct_captcha_code" to captcha,
+                        "fcaptcha_code" to captcha
+                    ))
+
+                    CaseSearchMode.CAVEAT -> {
+                        val cavFlag = when (sanitizedParams.caveatSearchType) {
+                            CaveatSearchType.ANYWHERE -> "anywhere"
+                            CaveatSearchType.STARTING_WITH -> "start"
+                            CaveatSearchType.SUBORDINATE_COURT -> "subcourt"
+                            CaveatSearchType.CAVEAT_NUMBER -> "cavno"
+                        }
+                        "?p=casestatus/submitCaveat" to (common + mapOf(
+                            "caveat_search_type" to cavFlag,
+                            "caveator_name" to sanitizedParams.query.trim(),
+                            "caveatee_name" to sanitizedParams.caveatee.trim(),
+                            "cav_captcha_code" to captcha,
+                            "fcaptcha_code" to captcha
+                        ))
+                    }
+
+                    CaseSearchMode.PRE_TRIAL_APPLICATION -> {
+                        val ptCode = when (sanitizedParams.preTrialType) {
+                            PreTrialType.REMAND -> "R"
+                            PreTrialType.BAIL -> "B"
+                            PreTrialType.APPLICATION -> "A"
+                        }
+                        "?p=casestatus/submitPreTrial" to (common + mapOf(
+                            "police_st_code" to policeStationCode,
+                            "fir_type" to sanitizedParams.firType.label,
+                            "fir_no" to sanitizedParams.query.trim(),
+                            "firyear" to sanitizedParams.year.trim(),
+                            "pre_trial_type" to ptCode,
+                            "pt_captcha_code" to captcha,
+                            "fcaptcha_code" to captcha
+                        ))
+                    }
+                }
+
                 val targetRoute = if (sanitizedParams.mode == CaseSearchMode.CNR_NUMBER) {
                     ECourtsPortalRoute.DISTRICT_CNR_HOME
                 } else {
                     ECourtsPortalRoute.DISTRICT_CASE_STATUS
+                }
+                if (bridge != null && session.lastCaptchaFromWebView) {
+                    validateCaptchaRouteBinding(session.lastCaptchaRoute, targetRoute)
                 }
                 val raw = if (useNativeCaseStatusForAi &&
                     sanitizedParams.mode != CaseSearchMode.CNR_NUMBER &&
@@ -1105,19 +1079,12 @@ class ECourtsLiveClient(
                         statusFlag = statusFlag,
                         captcha = captcha
                     )
-                    val adjustedFallback = payload.toMutableMap().apply {
-                        if (sanitizedParams.query != params.query.trim()) {
-                            listOf("search_case_no", "filing_no", "fir_no").forEach { key ->
-                                if (containsKey(key)) put(key, sanitizedParams.query)
-                            }
-                        }
-                    }
                     val res = bridge.submitDistrictCaseStatusNative(
                         stateCode = stateCode,
                         distCode = distCode,
                         complexRawCode = complexRawCode,
                         endpoint = endpoint,
-                        fallbackParams = adjustedFallback,
+                        fallbackParams = payload,
                         tabMenuIds = nativeSpec.tabMenuIds,
                         targetTabLabel = nativeSpec.tabLabel,
                         domFieldValues = nativeSpec.domFieldValues,
@@ -1133,7 +1100,7 @@ class ECourtsLiveClient(
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
                     absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "${sanitizedParams.mode.name} ($modeTag) -> received")
                     if (!res.alertMessage.isNullOrBlank()) {
-                        throw IOException(res.alertMessage)
+                        throw normalizePortalAlertError(res.alertMessage)
                     }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, targetRoute)
                     res.rawText
@@ -1142,7 +1109,8 @@ class ECourtsLiveClient(
                         endpoint = endpoint,
                         params = payload,
                         preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
-                        route = targetRoute
+                        route = targetRoute,
+                        requireLiveSession = session.lastCaptchaFromWebView
                     )
                 }
                 val html = unwrapAjaxResponseOrThrow(
@@ -1150,39 +1118,51 @@ class ECourtsLiveClient(
                     "party_data",
                     "casetype_list",
                     "case_data",
+                    "fir_data",
+                    "filing_data",
+                    "adv_data",
+                    "act_data",
+                    "caveat_data",
+                    "cnr_data",
                     "data_list",
                     "res_data",
+                    "disp_data",
+                    "case_status",
                     "con",
-                    "html"
+                    "html",
+                    "data"
                 )
 
-                if (params.mode == CaseSearchMode.CNR_NUMBER ||
+                if (sanitizedParams.mode == CaseSearchMode.CNR_NUMBER ||
                     (html.contains("Case Details", true) && html.contains("CNR Number", true) && !html.contains("viewHistory(", true))
                 ) {
-                    ECourtsHtmlParser.extractServerErrorFromHtml(html)?.let { errMsg ->
-                        throw IOException(errMsg)
-                    }
+                    val fallbackKey = sanitizedParams.query.trim()
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
-                        tier = params.courtTier,
-                        state = params.state,
-                        district = params.district,
-                        courtComplex = params.courtComplex,
-                        fallbackCaseNumber = normalizedCnr,
-                        fallbackCnr = normalizedCnr
+                        tier = sanitizedParams.courtTier,
+                        state = sanitizedParams.state,
+                        district = sanitizedParams.district,
+                        courtComplex = sanitizedParams.courtComplex,
+                        fallbackCaseNumber = fallbackKey,
+                        fallbackCnr = fallbackKey.uppercase()
                     )
-                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(fullHistory, html, normalizedCnr)) {
+                    if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(html, fullHistory, fallbackKey)) {
+                        val visibleSnippet = ECourtsHtmlParser.unescapeInline(html).take(180).trim()
                         throw IOException(
-                            "No live case record returned by eCourts for CNR $normalizedCnr. Please verify all 16 characters (4 letters + 12 digits) and the CAPTCHA, then try again."
+                            if (visibleSnippet.isNotBlank() && !visibleSnippet.contains("captcha", ignoreCase = true)) {
+                                visibleSnippet
+                            } else {
+                                "Official eCourts did not return case details for this query. Please check the inputs, enter the refreshed CAPTCHA, and try again."
+                            }
                         )
                     }
-                    _sessionDiagnostics.update { it.copy(lastRequestSummary = "${params.mode.name} -> OK (History)") }
+                    _sessionDiagnostics.update { it.copy(lastRequestSummary = "${sanitizedParams.mode.name} -> OK (History)") }
                     return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
                 }
 
                 val records = ECourtsHtmlParser.parseCaseStatusTableHtml(
                     html = html,
-                    tier = params.courtTier,
+                    tier = sanitizedParams.courtTier,
                     state = params.state,
                     stateCode = stateCode,
                     district = params.district,
@@ -1196,7 +1176,7 @@ class ECourtsLiveClient(
                 val hcParams = if (params.mode == CaseSearchMode.CNR_NUMBER) {
                     mapOf(
                         "action_code" to "searchByCNR",
-                        "cino" to normalizedCnr,
+                        "cino" to params.query.trim().uppercase(),
                         "captcha" to captcha
                     )
                 } else {
@@ -1212,16 +1192,15 @@ class ECourtsLiveClient(
                         "captcha" to captcha
                     )
                 }
+                if (webViewBridge != null && session.lastCaptchaFromWebView) {
+                    validateCaptchaRouteBinding(session.lastCaptchaRoute, ECourtsPortalRoute.HIGH_COURT_MAIN)
+                }
                 val raw = submitHighCourtPayload(
                     params = hcParams,
-                    preferWebView = session.lastCaptchaFromWebView || webViewBridge != null
+                    preferWebView = session.lastCaptchaFromWebView || webViewBridge != null,
+                    requireLiveSession = session.lastCaptchaFromWebView
                 )
                 val html = unwrapAjaxResponseOrThrow(raw, "case_data", "con", "data_list", "html")
-                if (params.mode == CaseSearchMode.CNR_NUMBER) {
-                    ECourtsHtmlParser.extractServerErrorFromHtml(html)?.let { errMsg ->
-                        throw IOException(errMsg)
-                    }
-                }
                 if (params.mode == CaseSearchMode.CNR_NUMBER && html.contains("Case Details", true)) {
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                         html = html,
@@ -1229,12 +1208,10 @@ class ECourtsLiveClient(
                         state = params.state,
                         district = params.district,
                         courtComplex = params.courtComplex,
-                        fallbackCaseNumber = normalizedCnr,
-                        fallbackCnr = normalizedCnr
+                        fallbackCaseNumber = params.query.trim(),
+                        fallbackCnr = params.query.trim().uppercase()
                     )
-                    if (ECourtsHtmlParser.hasMeaningfulCaseHistory(fullHistory, html, normalizedCnr)) {
-                        return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
-                    }
+                    return@runCatching LiveCaseStatusOutcome(directHistory = fullHistory)
                 }
                 val records = ECourtsHtmlParser.parseCaseStatusTableHtml(
                     html = html,
@@ -1323,7 +1300,7 @@ class ECourtsLiveClient(
                 unwrapAjaxResponseOrThrow(raw, "data_list", "con", "case_data", "html")
             }
 
-            ECourtsHtmlParser.parseFullCaseHistoryHtml(
+            val parsedHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(
                 html = html,
                 tier = args.tier,
                 state = state,
@@ -1332,6 +1309,10 @@ class ECourtsLiveClient(
                 fallbackCaseNumber = fallbackCaseNumber,
                 fallbackCnr = args.cino
             )
+            if (!ECourtsHtmlParser.hasMeaningfulCaseHistory(html, parsedHistory, fallbackCaseNumber)) {
+                throw IOException("Official eCourts did not return full case history details for ${fallbackCaseNumber.ifBlank { args.cino }}. Please retry.")
+            }
+            parsedHistory
         }
     }
 
@@ -1669,11 +1650,17 @@ class ECourtsLiveClient(
         endpoint: String,
         params: Map<String, String>,
         preferWebView: Boolean,
-        route: ECourtsPortalRoute
+        route: ECourtsPortalRoute,
+        requireLiveSession: Boolean = false
     ): String {
         val bridge = webViewBridge
         if (preferWebView && bridge != null) {
-            val res = bridge.postDistrictRawViaWebView(endpoint, params, route = route)
+            val res = bridge.postDistrictRawViaWebView(
+                endpoint = endpoint,
+                params = params,
+                route = route,
+                requireLiveSession = requireLiveSession
+            )
             absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "$endpoint -> received")
             checkDistrictSubmissionSessionOrThrow(res.rawText, route)
             return res.rawText
@@ -1684,11 +1671,15 @@ class ECourtsLiveClient(
 
     private suspend fun submitHighCourtPayload(
         params: Map<String, String>,
-        preferWebView: Boolean
+        preferWebView: Boolean,
+        requireLiveSession: Boolean = false
     ): String {
         val bridge = webViewBridge
         if (preferWebView && bridge != null) {
-            val res = bridge.postHighCourtRawViaWebView(params)
+            val res = bridge.postHighCourtRawViaWebView(
+                params = params,
+                requireLiveSession = requireLiveSession
+            )
             absorbBridgeMeta(CourtTier.HIGH_COURT, res.meta, "HC ${params["action_code"]} -> received")
             return res.rawText
         }
@@ -1840,102 +1831,154 @@ class ECourtsLiveClient(
     }
 
     private fun unwrapAjaxResponseOrThrow(raw: String, vararg dataKeys: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isBlank()) {
-            throw IOException("Official eCourts returned an empty response. Please refresh CAPTCHA and try again.")
+        val (html, freshToken) = unwrapAjaxPayload(raw, *dataKeys)
+        if (!freshToken.isNullOrBlank()) {
+            dcSession.appToken = freshToken
         }
-        if (!trimmed.startsWith("{")) {
-            checkPlainTextServerError(trimmed)
-            return trimmed
-        }
-        val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: run {
-            checkPlainTextServerError(trimmed)
-            return trimmed
-        }
-        updateTokenFromJson(dcSession, json)
-
-        val errormsg = json.optString("errormsg").ifBlank { json.optString("error") }.trim()
-        val status = json.optInt("status", 1)
-        var dataHtml = dataKeys.firstNotNullOfOrNull { key ->
-            json.optString(key).takeIf { it.isNotBlank() && it != "null" }
-        }.orEmpty()
-
-        // Dynamic fallback: eCourts endpoints sometimes return HTML under mode-specific JSON keys
-        // (e.g. party_data, case_list, disp_data, etc.). Never pick CAPTCHA or alert fragments as case data!
-        if (dataHtml.isBlank()) {
-            val ignoredKeys = setOf(
-                "errormsg",
-                "error",
-                "app_token",
-                "status",
-                "message",
-                "msg",
-                "div_captcha",
-                "captcha",
-                "captcha_div",
-                "captcha_html",
-                "captcha_image",
-                "csrf_token",
-                "token"
-            )
-            val iter = json.keys()
-            while (iter.hasNext()) {
-                val k = iter.next()
-                val kLow = k.lowercase()
-                if (kLow in ignoredKeys || "captcha" in kLow) continue
-                val candidate = json.optString(k).trim()
-                if (candidate.isNotBlank() && candidate != "null" &&
-                    !candidate.contains("securimage", ignoreCase = true) &&
-                    (candidate.contains("<table", ignoreCase = true) ||
-                        candidate.contains("<tr", ignoreCase = true) ||
-                        candidate.contains("viewHistory", ignoreCase = true) ||
-                        candidate.contains("<div", ignoreCase = true))
-                ) {
-                    dataHtml = candidate
-                    break
-                }
-            }
-        }
-
-        val errLower = errormsg.lowercase()
-        val isExplicitRejectionError = errormsg.isNotBlank() && (
-            status == 0 ||
-                dataHtml.isBlank() ||
-                "captcha" in errLower ||
-                "invalid" in errLower ||
-                "does not exist" in errLower ||
-                "not found" in errLower
-            )
-        if (isExplicitRejectionError) {
-            val cleaned = ECourtsHtmlParser.unescapeInline(errormsg)
-            checkPlainTextServerError(cleaned)
-            throw IOException(cleaned)
-        }
-        if (status == 0 && dataHtml.isBlank()) {
-            throw IOException("Official eCourts rejected the request. Please verify the CAPTCHA code and try again.")
-        }
-        checkPlainTextServerError(dataHtml)
-        return dataHtml
+        return html
     }
 
     private fun checkPlainTextServerError(text: String) {
-        val lower = text.lowercase()
-        when {
-            "invalid captcha" in lower ||
-                "captcha does not match" in lower ||
-                "captcha code does not match" in lower ||
-                "wrong captcha" in lower ||
-                "please enter valid captcha" in lower ||
-                "enter valid captcha" in lower ->
-                throw IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA and try again.")
-            "invalid request" in lower || "session expired" in lower ->
-                throw IOException("eCourts session expired. Please enter the refreshed CAPTCHA and try again.")
-            "enter valid 16" in lower || "valid 16 digit" in lower || "invalid cnr" in lower ->
-                throw IOException("Invalid 16-character CNR format. Official CNRs have 4 letters + 12 digits (e.g. HRPL010020272025).")
-            ("record not found" in lower || "no record found" in lower) && !lower.contains("<tr") ->
-                throw IOException("No records found on official eCourts server for this selection.")
-            "this case code does not" in lower || "case code does not exist" in lower || "cnr does not exist" in lower ->
-                throw IOException("No case found matching that CNR number on official eCourts.")
+        checkPlainTextPortalError(text)
+    }
+
+    companion object {
+        private val IGNORED_AJAX_KEYS = setOf(
+            "errormsg", "error", "app_token", "status", "message", "msg",
+            "div_captcha", "captcha_div", "captcha", "captcha_html", "captcha_img",
+            "modal_html", "alert", "token", "csrf_token"
+        )
+
+        private fun isCaptchaWidgetHtmlOnly(candidate: String): Boolean {
+            val lower = candidate.lowercase()
+            val mentionsCaptcha = "securimage" in lower || "captcha_image" in lower || "fcaptcha_code" in lower
+            val hasRealCaseContent = "case details" in lower ||
+                "viewhistory" in lower ||
+                "<tr" in lower ||
+                "petitioner and advocate" in lower ||
+                "cnr number" in lower
+            return mentionsCaptcha && !hasRealCaseContent
+        }
+
+        internal fun unwrapAjaxPayload(raw: String, vararg dataKeys: String): Pair<String, String?> {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) {
+                throw IOException("Official eCourts returned an empty response. Please refresh CAPTCHA and try again.")
+            }
+            if (!trimmed.startsWith("{")) {
+                checkPlainTextPortalError(trimmed)
+                return trimmed to null
+            }
+            val json = JSONObject(trimmed)
+            val freshToken = json.optString("app_token").trim().takeIf { it.isNotBlank() && it != "null" }
+
+            val errormsg = json.optString("errormsg")
+                .ifBlank { json.optString("error") }
+                .ifBlank { json.optString("error_msg") }
+                .trim()
+                .takeIf { it != "null" }
+                .orEmpty()
+
+            val rawStatus = json.opt("status")
+            val isFailureStatus = when (rawStatus) {
+                is Number -> rawStatus.toInt() == 0
+                is Boolean -> !rawStatus
+                is String -> rawStatus.trim().equals("0", true) || rawStatus.trim().equals("false", true)
+                else -> false
+            }
+
+            var dataHtml = dataKeys.firstNotNullOfOrNull { key ->
+                json.optString(key)
+                    .trim()
+                    .takeIf { it.isNotBlank() && it != "null" && !isCaptchaWidgetHtmlOnly(it) }
+            }.orEmpty()
+
+            // Dynamic fallback: eCourts endpoints sometimes return HTML under mode-specific JSON keys
+            // (e.g. party_data, case_list, disp_data, etc.). Strictly skip captcha/error/token keys!
+            if (dataHtml.isBlank()) {
+                val iter = json.keys()
+                while (iter.hasNext()) {
+                    val k = iter.next()
+                    val kLower = k.lowercase()
+                    if (kLower in IGNORED_AJAX_KEYS || "captcha" in kLower || "error" in kLower || "token" in kLower) {
+                        continue
+                    }
+                    val candidate = json.optString(k).trim()
+                    if (candidate.isNotBlank() && candidate != "null" &&
+                        !isCaptchaWidgetHtmlOnly(candidate) &&
+                        (candidate.contains("<table", ignoreCase = true) ||
+                            candidate.contains("<tr", ignoreCase = true) ||
+                            candidate.contains("viewHistory", ignoreCase = true) ||
+                            candidate.contains("Case Details", ignoreCase = true) ||
+                            candidate.contains("<div", ignoreCase = true))
+                    ) {
+                        dataHtml = candidate
+                        break
+                    }
+                }
+            }
+
+            if (errormsg.isNotBlank() && (isFailureStatus || dataHtml.isBlank())) {
+                val cleaned = ECourtsHtmlParser.unescapeInline(errormsg)
+                checkPlainTextPortalError(cleaned)
+                throw IOException(cleaned)
+            }
+            if (isFailureStatus && dataHtml.isBlank()) {
+                throw IOException("Official eCourts rejected the request. Please verify the CAPTCHA code and try again.")
+            }
+            if (dataHtml.isBlank()) {
+                if (json.has("div_captcha") || json.has("captcha_div")) {
+                    throw IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA and try again.")
+                }
+                throw IOException("Official eCourts returned no case data for this search. Please check your inputs and try again.")
+            }
+            checkPlainTextPortalError(dataHtml)
+            return dataHtml to freshToken
+        }
+
+        internal fun sanitizeCaptchaInput(raw: String): String =
+            raw.replace(Regex("\\s+"), "")
+
+        internal fun validateCaptchaRouteBinding(
+            lastCaptchaRoute: ECourtsPortalRoute?,
+            expectedRoute: ECourtsPortalRoute
+        ) {
+            if (lastCaptchaRoute != null && lastCaptchaRoute != expectedRoute) {
+                throw ECourtsSessionResetException(
+                    "CAPTCHA belonged to ${lastCaptchaRoute.label} instead of ${expectedRoute.label}. Reloading a fresh bound CAPTCHA — please enter it and submit again."
+                )
+            }
+        }
+
+        internal fun normalizePortalAlertError(rawAlert: String): IOException {
+            val cleaned = ECourtsHtmlParser.unescapeInline(rawAlert).trim()
+            val lower = cleaned.lowercase()
+            return when {
+                "invalid request" in lower || "session expired" in lower || "token" in lower && "invalid" in lower ->
+                    ECourtsSessionResetException("eCourts session expired. Reloading a fresh CAPTCHA — please enter it and submit again.")
+                "invalid captcha" in lower || "captcha does not match" in lower || "wrong captcha" in lower || "enter valid captcha" in lower || "please enter captcha" in lower ->
+                    IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA carefully (exact characters) and try again.")
+                "record not found" in lower || "no record found" in lower || "no records found" in lower ->
+                    IOException("No records found on official eCourts server for this selection.")
+                "does not exist" in lower || "invalid cnr" in lower ->
+                    IOException("No case found matching that CNR number on official eCourts.")
+                cleaned.isNotBlank() -> IOException(cleaned)
+                else -> IOException("Official eCourts rejected the request. Please enter the refreshed CAPTCHA and try again.")
+            }
+        }
+
+        internal fun checkPlainTextPortalError(text: String) {
+            val lower = text.lowercase()
+            when {
+                "invalid captcha" in lower || "captcha does not match" in lower || "wrong captcha" in lower || "enter valid captcha" in lower ->
+                    throw IOException("Invalid CAPTCHA code. Please enter the refreshed CAPTCHA carefully (exact characters) and try again.")
+                "invalid request" in lower || "session expired" in lower ->
+                    throw ECourtsSessionResetException("eCourts session expired. Reloading a fresh CAPTCHA — please enter it and submit again.")
+                ("record not found" in lower || "no record found" in lower || "no records found" in lower) && !lower.contains("<tr") ->
+                    throw IOException("No records found on official eCourts server for this selection.")
+                "this case code does not exists" in lower || "does not exist" in lower || "invalid cnr" in lower ->
+                    throw IOException("No case found matching that CNR number on official eCourts.")
+            }
         }
     }
 

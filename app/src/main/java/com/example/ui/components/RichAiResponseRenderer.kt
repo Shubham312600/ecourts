@@ -879,7 +879,7 @@ private fun buildStyledInlineText(
                             color = boldColor
                         )
                     ) {
-                        append(match.groups[2]?.value.orEmpty())
+                        append(match.groups[2]!!.value)
                     }
                 }
                 match.groups[4] != null -> {
@@ -891,7 +891,7 @@ private fun buildStyledInlineText(
                             background = codeBg
                         )
                     ) {
-                        append(" ${match.groups[4]?.value.orEmpty()} ")
+                        append(" ${match.groups[4]!!.value} ")
                     }
                 }
                 match.groups[6] != null -> {
@@ -901,11 +901,11 @@ private fun buildStyledInlineText(
                             color = accentGold
                         )
                     ) {
-                        append(match.groups[6]?.value.orEmpty())
+                        append(match.groups[6]!!.value)
                     }
                 }
                 match.groups[7] != null -> {
-                    val citation = match.groups[7]?.value.orEmpty()
+                    val citation = match.groups[7]!!.value
                     val isCnr = citation.length == 16 && citation.take(4).all { it.isLetter() }
                     withStyle(
                         SpanStyle(

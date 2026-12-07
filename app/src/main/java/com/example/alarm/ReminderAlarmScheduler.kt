@@ -63,7 +63,7 @@ object ReminderAlarmScheduler {
     const val EXTRA_IS_SNOOZE = "extra_is_snooze"
 
     fun requestCodeForReminder(reminderId: String): Int =
-        10_000 + ((reminderId.hashCode() and 0x7FFFFFFF) % 1_000_000)
+        (reminderId.hashCode() and 0x7FFFFFFF).coerceAtLeast(1001)
 
     fun canScheduleExactAlarms(context: Context): Boolean {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false

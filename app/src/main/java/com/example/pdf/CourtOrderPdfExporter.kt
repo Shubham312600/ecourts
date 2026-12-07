@@ -1,6 +1,5 @@
 package com.example.pdf
 
-import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -183,19 +182,14 @@ object CourtOrderPdfExporter {
             val resolver = context.contentResolver
             val insertedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (insertedUri != null) {
-                try {
-                    resolver.openOutputStream(insertedUri)?.use { out ->
-                        out.write(bytes)
-                        out.flush()
-                    } ?: error("Failed to open output stream for $cleanName")
-                    values.clear()
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    resolver.update(insertedUri, values, null, null)
-                    displayLocation = "Downloads/eCourts_Orders/$cleanName"
-                } catch (err: Throwable) {
-                    runCatching { resolver.delete(insertedUri, null, null) }
-                    throw err
+                resolver.openOutputStream(insertedUri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
                 }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(insertedUri, values, null, null)
+                displayLocation = "Downloads/eCourts_Orders/$cleanName"
             }
         } else {
             val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "eCourts_Orders")
@@ -219,10 +213,7 @@ object CourtOrderPdfExporter {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching {
-            val chooser = Intent.createChooser(intent, "Open Court Order PDF").apply {
-                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
+            context.startActivity(Intent.createChooser(intent, "Open Court Order PDF"))
             true
         }.getOrDefault(false)
     }
@@ -235,10 +226,7 @@ object CourtOrderPdfExporter {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return runCatching {
-            val chooser = Intent.createChooser(intent, "Share Court Order PDF").apply {
-                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
+            context.startActivity(Intent.createChooser(intent, "Share Court Order PDF"))
             true
         }.getOrDefault(false)
     }
@@ -248,7 +236,6 @@ object CourtOrderPdfExporter {
         order: InterimOrderEntry
     ): ByteArray {
         val document = PdfDocument()
-        try {
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
         val page = document.startPage(pageInfo)
         val canvas = page.canvas
@@ -412,9 +399,7 @@ object CourtOrderPdfExporter {
 
         val baos = ByteArrayOutputStream()
         document.writeTo(baos)
+        document.close()
         return baos.toByteArray()
-        } finally {
-            runCatching { document.close() }
-        }
     }
 }

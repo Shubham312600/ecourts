@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,7 +76,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.LivePortalRequest
 import com.example.data.LivePortalSection
-import com.example.data.VehiclePortalKind
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
 import com.example.ui.theme.LocalECourtsColors
@@ -117,25 +115,12 @@ fun LiveGovtPortalScreen(
         }
     }
 
-    fun isSafeHttpUrl(raw: String?): Boolean {
-        val scheme = runCatching { Uri.parse(raw.orEmpty()).scheme?.lowercase() }.getOrNull()
-        return scheme == "http" || scheme == "https"
-    }
-
     fun triggerPdfDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
         if (url.startsWith("blob:", ignoreCase = true)) {
-            if (isSafeHttpUrl(currentUrl)) {
-                onShowMessage("Opening PDF in external browser for blob download…")
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
-                }
-            } else {
-                onShowMessage("Cannot download from unsupported URL.")
+            onShowMessage("Opening PDF in external browser for blob download…")
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
             }
-            return
-        }
-        if (!isSafeHttpUrl(url)) {
-            onShowMessage("Blocked unsupported download link.")
             return
         }
         scope.launch {
@@ -156,15 +141,12 @@ fun LiveGovtPortalScreen(
                         }
                         setRequestProperty("Referer", currentUrl)
                     }
-                    val bytes = try {
-                        val status = connection.responseCode
-                        if (status !in 200..299) {
-                            error("Government server returned HTTP $status")
-                        }
-                        connection.inputStream.use { it.readBytes() }
-                    } finally {
-                        connection.disconnect()
+                    val status = connection.responseCode
+                    if (status !in 200..299) {
+                        error("Government server returned HTTP $status")
                     }
+                    val bytes = connection.inputStream.use { it.readBytes() }
+                    connection.disconnect()
                     if (bytes.isEmpty()) {
                         error("Downloaded PDF was empty.")
                     }
@@ -280,14 +262,10 @@ fun LiveGovtPortalScreen(
                     }
                     IconButton(
                         onClick = {
-                            if (isSafeHttpUrl(currentUrl)) {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
-                                }.onFailure {
-                                    onShowMessage("Could not launch external browser.")
-                                }
-                            } else {
-                                onShowMessage("Unsupported portal URL.")
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+                            }.onFailure {
+                                onShowMessage("Could not launch external browser.")
                             }
                         },
                         modifier = Modifier
@@ -310,50 +288,26 @@ fun LiveGovtPortalScreen(
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (request.isVehiclePortal) {
-                        VehiclePortalKind.entries.forEach { vKind ->
-                            FilterChip(
-                                selected = currentUrl.contains(vKind.url.removePrefix("https://").substringBefore("/"), ignoreCase = true) ||
-                                    currentUrl == vKind.url,
-                                onClick = {
-                                    currentUrl = vKind.url
-                                    webViewRef?.loadUrl(vKind.url)
-                                },
-                                label = {
-                                    Text(
-                                        text = vKind.title,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ecColors.cyanAccent,
-                                    selectedLabelColor = ecColors.onCyanAccent
-                                ),
-                                modifier = Modifier.testTag("live_vehicle_portal_chip_${vKind.name.lowercase()}")
-                            )
-                        }
-                    } else {
-                        LivePortalSection.entries.forEach { section ->
-                            FilterChip(
-                                selected = activeSection == section,
-                                onClick = {
-                                    activeSection = section
-                                    currentUrl = section.url
-                                    webViewRef?.loadUrl(section.url)
-                                },
-                                label = {
-                                    Text(
-                                        text = section.label,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ecColors.cyanAccent,
-                                    selectedLabelColor = ecColors.onCyanAccent
-                                ),
-                                modifier = Modifier.testTag("live_portal_chip_${section.name.lowercase()}")
-                            )
-                        }
+                    LivePortalSection.entries.forEach { section ->
+                        FilterChip(
+                            selected = activeSection == section,
+                            onClick = {
+                                activeSection = section
+                                currentUrl = section.url
+                                webViewRef?.loadUrl(section.url)
+                            },
+                            label = {
+                                Text(
+                                    text = section.label,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ecColors.cyanAccent,
+                                selectedLabelColor = ecColors.onCyanAccent
+                            ),
+                            modifier = Modifier.testTag("live_portal_chip_${section.name.lowercase()}")
+                        )
                     }
                 }
 
@@ -389,7 +343,7 @@ fun LiveGovtPortalScreen(
                                     onShowMessage("Copied \"$hint\" for pasting into eCourts portal.")
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.heightIn(min = 36.dp)
+                                modifier = Modifier.height(34.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
@@ -397,7 +351,7 @@ fun LiveGovtPortalScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                                Text("Copy", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -469,11 +423,11 @@ fun LiveGovtPortalScreen(
                                 containerColor = ecColors.cyanAccent,
                                 contentColor = ecColors.onCyanAccent
                             ),
-                            modifier = Modifier.heightIn(min = 36.dp)
+                            modifier = Modifier.height(36.dp)
                         ) {
                             Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
                         IconButton(
                             onClick = {
@@ -543,9 +497,6 @@ fun LiveGovtPortalScreen(
 
                             override fun shouldOverrideUrlLoading(view: WebView?, req: WebResourceRequest?): Boolean {
                                 val target = req?.url?.toString() ?: return false
-                                if (!isSafeHttpUrl(target)) {
-                                    return true
-                                }
                                 if (target.lowercase().contains(".pdf") || target.lowercase().contains("display_pdf")) {
                                     triggerPdfDownload(target, settings.userAgentString, null, "application/pdf")
                                     return true
