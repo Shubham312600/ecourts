@@ -144,9 +144,15 @@ class WidgetAndThemeContractsTest {
 
         val vehicleToolCall = AiToolCall(
             functionName = "lookupVehicle",
-            registrationNumber = "MH12AB1234"
+            registrationNumber = "MH12AB1234",
+            vehiclePortalType = "VAHAN_RC",
+            challanNumber = "CH123456",
+            rtoCode = "MH12"
         )
         assertEquals("MH12AB1234", vehicleToolCall.registrationNumber)
+        assertEquals("VAHAN_RC", vehicleToolCall.vehiclePortalType)
+        assertEquals("CH123456", vehicleToolCall.challanNumber)
+        assertEquals("MH12", vehicleToolCall.rtoCode)
 
         val smartState = SmartActionLauncherState(
             audioAutoReadEnabled = true,
