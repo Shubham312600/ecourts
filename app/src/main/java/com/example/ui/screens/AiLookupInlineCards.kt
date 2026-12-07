@@ -760,7 +760,7 @@ fun InlineAiCaseLookupCard(
 
                     OutlinedTextField(
                         value = captchaInput,
-                        onValueChange = onCaptchaInputChange,
+                        onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
                         placeholder = { Text("Type CAPTCHA characters shown above") },
                         singleLine = true,
                         enabled = !pending.isSubmitting && !isSyncingOrRecovering,
@@ -781,7 +781,12 @@ fun InlineAiCaseLookupCard(
                             }
                         } else null,
                         shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done
+                        ),
                         keyboardActions = KeyboardActions(
                             onDone = {
                                 if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {

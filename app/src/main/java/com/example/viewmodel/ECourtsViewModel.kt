@@ -1258,20 +1258,28 @@ class ECourtsViewModel(
     }
 
     fun updateCaptchaInput(input: String) {
-        _uiState.update { it.copy(captchaInput = input, caseStatusValidationError = null) }
+        val cleaned = input.filterNot { it.isWhitespace() }
+        _uiState.update { it.copy(captchaInput = cleaned, caseStatusValidationError = null) }
     }
 
     fun refreshCaptcha() {
-        refreshCaptcha(routeOverride = null)
+        refreshCaptcha(routeOverride = null, preferExistingDomCaptcha = false)
     }
 
-    fun refreshCaptcha(routeOverride: ECourtsPortalRoute?) {
+    fun refreshCaptcha(
+        routeOverride: ECourtsPortalRoute?,
+        preferExistingDomCaptcha: Boolean = false
+    ) {
         captchaJob?.cancel()
         val tier = _uiState.value.courtTier
         val targetRoute = routeOverride ?: currentPortalRoute()
         captchaJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCaptcha = true, captchaInput = "") }
-            liveClient.fetchCaptchaBitmap(tier, preferredRoute = targetRoute)
+            liveClient.fetchCaptchaBitmap(
+                tier = tier,
+                preferredRoute = targetRoute,
+                preferExistingDomCaptcha = preferExistingDomCaptcha
+            )
                 .onSuccess { bmp ->
                     _uiState.update {
                         it.copy(
@@ -1441,7 +1449,10 @@ class ECourtsViewModel(
                 )
             }
             if (routeChanged || _uiState.value.captchaBitmap == null) {
-                refreshCaptcha(targetRoute)
+                refreshCaptcha(
+                    routeOverride = targetRoute,
+                    preferExistingDomCaptcha = routeChanged && mode == CaseSearchMode.CNR_NUMBER
+                )
             }
         }
     }
@@ -1720,7 +1731,12 @@ class ECourtsViewModel(
                     ),
                     context = appContext
                 )
-                refreshCaptcha()
+                refreshCaptcha(
+                    routeOverride = if (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT) {
+                        ECourtsPortalRoute.DISTRICT_CNR_HOME
+                    } else null,
+                    preferExistingDomCaptcha = (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT)
+                )
             }.onFailure { err ->
                 Log.w(TAG, "Live case status search failed", err)
                 _uiState.update {
@@ -1729,7 +1745,12 @@ class ECourtsViewModel(
                         caseStatusValidationError = err.localizedMessage ?: "Live search failed. Please retry."
                     )
                 }
-                refreshCaptcha()
+                refreshCaptcha(
+                    routeOverride = if (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT) {
+                        ECourtsPortalRoute.DISTRICT_CNR_HOME
+                    } else null,
+                    preferExistingDomCaptcha = (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT)
+                )
             }
         }
     }
@@ -2763,9 +2784,10 @@ class ECourtsViewModel(
     }
 
     fun updateAiCaptchaInput(input: String) {
+        val cleaned = input.filterNot { it.isWhitespace() }
         _uiState.update { st ->
             st.copy(
-                aiCaptchaInput = input,
+                aiCaptchaInput = cleaned,
                 pendingAiLookup = st.pendingAiLookup?.copy(errorMessage = null)
             )
         }
@@ -3015,9 +3037,10 @@ class ECourtsViewModel(
                         complexCode = complexCode,
                         mode = pending.mode
                     )
-                    // Ensure any XHR triggered while loading dropdowns has finished rotating app_token
-                    liveClient.waitForAiSessionIdle(latest.courtTier, targetRoute)
                 }
+
+                // Wait for any page-load or dropdown XHRs to settle before reading/capturing CAPTCHA
+                liveClient.waitForAiSessionIdle(latest.courtTier, targetRoute)
 
                 val afterSync = _uiState.value
                 val matchedCaseType = if (pending.mode == CaseSearchMode.CASE_NUMBER || pending.mode == CaseSearchMode.CASE_TYPE) {
@@ -3035,8 +3058,12 @@ class ECourtsViewModel(
                         ?: afterSync.liveActs.firstOrNull()
                 } else null
 
-                // 3. Synchronously fetch a brand-new official CAPTCHA bound to this settled session & token
-                val captchaResult = liveClient.fetchCaptchaBitmap(afterSync.courtTier, preferredRoute = targetRoute)
+                // 3. Synchronously capture/fetch a live official CAPTCHA bound to this settled session & token
+                val captchaResult = liveClient.fetchCaptchaBitmap(
+                    tier = afterSync.courtTier,
+                    preferredRoute = targetRoute,
+                    preferExistingDomCaptcha = (pending.mode == CaseSearchMode.CNR_NUMBER && afterSync.courtTier == CourtTier.DISTRICT_COURT)
+                )
                 val bmp = captchaResult.getOrNull()
                 val captchaErr = captchaResult.exceptionOrNull()?.localizedMessage
 
@@ -3602,7 +3629,11 @@ class ECourtsViewModel(
                                 )
                             )
                         }
-                        val freshCaptcha = liveClient.fetchCaptchaBitmap(st.courtTier, preferredRoute = targetRoute).getOrNull()
+                        val freshCaptcha = liveClient.fetchCaptchaBitmap(
+                            tier = st.courtTier,
+                            preferredRoute = targetRoute,
+                            preferExistingDomCaptcha = (mode == CaseSearchMode.CNR_NUMBER && st.courtTier == CourtTier.DISTRICT_COURT)
+                        ).getOrNull()
                         _uiState.update { current ->
                             current.copy(
                                 captchaBitmap = freshCaptcha ?: current.captchaBitmap,

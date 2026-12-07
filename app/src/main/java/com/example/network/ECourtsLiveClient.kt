@@ -673,7 +673,8 @@ class ECourtsLiveClient(
 
     suspend fun fetchCaptchaBitmap(
         tier: CourtTier,
-        preferredRoute: ECourtsPortalRoute? = null
+        preferredRoute: ECourtsPortalRoute? = null,
+        preferExistingDomCaptcha: Boolean = false
     ): Result<Bitmap> = withContext(Dispatchers.IO) {
         runCatching {
             val session = sessionFor(tier)
@@ -682,7 +683,11 @@ class ECourtsLiveClient(
             val bridge = webViewBridge
             if (bridge != null) {
                 try {
-                    val payload = bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
+                    val payload = bridge.fetchCaptchaBytes(
+                        tier = tier,
+                        preferredRoute = preferredRoute,
+                        preferExistingDomCaptcha = preferExistingDomCaptcha
+                    )
                     val bitmap = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
                     if (bitmap != null) {
                         session.lastCaptchaFromWebView = true
@@ -881,6 +886,13 @@ class ECourtsLiveClient(
             if (params.courtTier == CourtTier.DISTRICT_COURT) {
                 val bridge = webViewBridge
                 if (params.mode == CaseSearchMode.CNR_NUMBER && bridge != null && session.lastCaptchaFromWebView) {
+                    if (session.lastCaptchaRoute != null && session.lastCaptchaRoute != ECourtsPortalRoute.DISTRICT_CNR_HOME) {
+                        val meta = runCatching { bridge.ensureRoute(ECourtsPortalRoute.DISTRICT_CNR_HOME, forceReload = false) }.getOrNull()
+                        if (meta != null) {
+                            absorbBridgeMeta(CourtTier.DISTRICT_COURT, meta, "Aligned to CNR route -> resyncing CAPTCHA")
+                        }
+                        throw ECourtsSessionResetException("Synced eCourts CNR session. Please enter the refreshed CAPTCHA and submit again.")
+                    }
                     val res = bridge.submitDistrictCnrNative(
                         cino = normalizedCnr,
                         captchaCode = captcha
@@ -888,6 +900,7 @@ class ECourtsLiveClient(
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
                     absorbBridgeMeta(CourtTier.DISTRICT_COURT, res.meta, "searchByCNR ($modeTag) -> received")
                     if (!res.alertMessage.isNullOrBlank() && res.rawText.isBlank()) {
+                        checkPlainTextServerError(res.alertMessage)
                         throw IOException(res.alertMessage)
                     }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, ECourtsPortalRoute.DISTRICT_CNR_HOME)
@@ -899,6 +912,7 @@ class ECourtsLiveClient(
                         !html.contains("Case Details", ignoreCase = true) &&
                         !html.contains("Filing Number", ignoreCase = true)
                     ) {
+                        checkPlainTextServerError(res.alertMessage)
                         throw IOException(res.alertMessage)
                     }
                     val fullHistory = ECourtsHtmlParser.parseFullCaseHistoryHtml(

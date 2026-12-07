@@ -33,7 +33,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -1404,7 +1408,7 @@ fun LiveCaptchaCard(
 
             OutlinedTextField(
                 value = captchaInput,
-                onValueChange = onCaptchaInputChange,
+                onValueChange = { raw -> onCaptchaInputChange(raw.filterNot { it.isWhitespace() }) },
                 placeholder = { Text("Enter the CAPTCHA characters shown above") },
                 leadingIcon = {
                     Icon(
@@ -1415,6 +1419,12 @@ fun LiveCaptchaCard(
                     )
                 },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Ascii,
+                    imeAction = ImeAction.Done
+                ),
                 shape = RoundedCornerShape(12.dp),
                 colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surface,

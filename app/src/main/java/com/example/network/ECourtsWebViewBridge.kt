@@ -1555,6 +1555,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 var captureEntries = [];
                 var fallbackTimer = null;
                 var domPollTimer = null;
+                var fallbackTriggered = false;
 
                 function cleanup() {
                     if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
@@ -1580,11 +1581,82 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
 
+                function setInputVal(el, val) {
+                    if (!el) return;
+                    try {
+                        var proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+                        if (proto && proto.set) {
+                            proto.set.call(el, val);
+                        } else {
+                            el.value = val;
+                        }
+                    } catch (ignore) {
+                        el.value = val;
+                    }
+                    try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (ignore) {}
+                    try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
+                    try { el.dispatchEvent(new Event('keyup', { bubbles: true })); } catch (ignore) {}
+                    if (window.jQuery) {
+                        try { window.jQuery(el).val(val).trigger('input').trigger('change'); } catch (ignore) {}
+                    }
+                }
+
+                function isElementActuallyVisible(el) {
+                    if (!el) return false;
+                    var cur = el;
+                    while (cur && cur.nodeType === 1) {
+                        var st = window.getComputedStyle ? window.getComputedStyle(cur) : null;
+                        if (st && (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0)) {
+                            return false;
+                        }
+                        if (cur.classList && cur.classList.contains('modal')) {
+                            var modalOpen = cur.classList.contains('show') || cur.classList.contains('in') || (st && st.display === 'block');
+                            if (!modalOpen) return false;
+                        }
+                        cur = cur.parentElement;
+                    }
+                    return true;
+                }
+
+                function clearPreviousErrorsAndModals() {
+                    try {
+                        var modalIds = ['validateError', 'errorModel', 'alertModal'];
+                        for (var m = 0; m < modalIds.length; m++) {
+                            var mod = document.getElementById(modalIds[m]);
+                            if (!mod) continue;
+                            if (window.jQuery && window.jQuery(mod).modal) {
+                                try { window.jQuery(mod).modal('hide'); } catch (ignore) {}
+                            }
+                            mod.classList.remove('show', 'in');
+                            mod.style.display = 'none';
+                            var body = mod.querySelector('.modal-body');
+                            if (body) body.innerHTML = '';
+                        }
+                        var openModals = document.querySelectorAll('.modal.show, .modal.in');
+                        for (var om = 0; om < openModals.length; om++) {
+                            if (window.jQuery && window.jQuery(openModals[om]).modal) {
+                                try { window.jQuery(openModals[om]).modal('hide'); } catch (ignore) {}
+                            }
+                            openModals[om].classList.remove('show', 'in');
+                            openModals[om].style.display = 'none';
+                            var ob = openModals[om].querySelector('.modal-body');
+                            if (ob) ob.innerHTML = '';
+                        }
+                        var backdrops = document.querySelectorAll('.modal-backdrop');
+                        for (var bd = 0; bd < backdrops.length; bd++) {
+                            if (backdrops[bd].parentNode) backdrops[bd].parentNode.removeChild(backdrops[bd]);
+                        }
+                        var errEls = document.querySelectorAll('#errSpan, #cnr_error, .alert-danger');
+                        for (var ee = 0; ee < errEls.length; ee++) {
+                            errEls[ee].innerHTML = '';
+                        }
+                    } catch (ignore) {}
+                }
+
                 function readModalOrAlertError() {
                     try {
                         var selectors = [
                             '#validateError .modal-body',
-                            '#validateError',
                             '#errorModel .modal-body',
                             '.modal.show .modal-body',
                             '.modal.in .modal-body',
@@ -1594,9 +1666,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         ];
                         for (var i = 0; i < selectors.length; i++) {
                             var el = document.querySelector(selectors[i]);
-                            if (!el) continue;
-                            var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-                            if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+                            if (!el || !isElementActuallyVisible(el)) continue;
                             var txt = (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
                             if (txt && txt.length >= 4 && txt.length <= 260) {
                                 var low = txt.toLowerCase();
@@ -1634,9 +1704,37 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     return '';
                 }
 
-                function buildCnrFormBody() {
+                function discoverCnrCaptchaInputs(cnrForm) {
+                    var found = [];
+                    var seen = [];
+                    function addIfValid(el) {
+                        if (!el || seen.indexOf(el) !== -1) return;
+                        var t = (el.type || '').toLowerCase();
+                        if (t === 'hidden' || t === 'radio' || t === 'checkbox' || t === 'button' || t === 'submit') return;
+                        seen.push(el);
+                        found.push(el);
+                    }
+                    var scopes = cnrForm ? [cnrForm, document] : [document];
+                    for (var s = 0; s < scopes.length; s++) {
+                        var sc = scopes[s];
+                        if (!sc || !sc.querySelectorAll) continue;
+                        var explicit = sc.querySelectorAll('#fcaptcha_code, input[name="fcaptcha_code"], #captcha_code, input[name="captcha_code"], #cnr_captcha_code');
+                        for (var e = 0; e < explicit.length; e++) addIfValid(explicit[e]);
+                        var allInputs = sc.querySelectorAll('input');
+                        for (var i = 0; i < allInputs.length; i++) {
+                            var inp = allInputs[i];
+                            var sig = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+                            if (sig.indexOf('captcha') !== -1) addIfValid(inp);
+                        }
+                        if (found.length > 0) break;
+                    }
+                    return found;
+                }
+
+                function buildCnrFormBody(discoveredCapName) {
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     var sp = new URLSearchParams();
+                    var capParamName = discoveredCapName || 'fcaptcha_code';
                     try {
                         var cinoEl = document.getElementById('cino') || document.querySelector('input[name="cino"]');
                         var form = cinoEl ? cinoEl.closest('form') : null;
@@ -1644,20 +1742,23 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             var hidden = form.querySelectorAll('input[type="hidden"]');
                             for (var i = 0; i < hidden.length; i++) {
                                 var nm = hidden[i].name || '';
-                                if (nm && nm !== 'app_token' && nm !== 'cino' && nm !== 'fcaptcha_code' && hidden[i].value) {
+                                if (nm && nm !== 'app_token' && nm !== 'cino' && nm !== capParamName && nm !== 'fcaptcha_code' && hidden[i].value) {
                                     sp.append(nm, hidden[i].value);
                                 }
                             }
                         }
                     } catch (ignore) {}
                     sp.append('cino', $safeCino);
-                    sp.append('fcaptcha_code', $safeCaptcha);
+                    sp.append(capParamName, $safeCaptcha);
+                    if (capParamName !== 'fcaptcha_code') {
+                        sp.append('fcaptcha_code', $safeCaptcha);
+                    }
                     sp.append('ajax_req', 'true');
                     if (tInfo.token) sp.append('app_token', tInfo.token);
                     return sp.toString();
                 }
 
-                function postEndpoint(endpoint, onDone) {
+                function postEndpoint(endpoint, capParamName, onDone) {
                     fetch(endpoint, {
                         method: 'POST',
                         credentials: 'include',
@@ -1665,7 +1766,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                             'X-Requested-With': 'XMLHttpRequest'
                         },
-                        body: buildCnrFormBody()
+                        body: buildCnrFormBody(capParamName)
                     }).then(function(r) {
                         return r.text().then(function(txt) { return { status: r.status, txt: txt }; });
                     }).then(function(res) {
@@ -1679,7 +1780,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     });
                 }
 
-                function fallbackFetch() {
+                function fallbackFetch(capParamName) {
                     var modalErr = readModalOrAlertError();
                     if (modalErr) {
                         finish({ ok: true, rawText: '', viaNative: true, alertMessage: modalErr });
@@ -1690,9 +1791,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         finish({ ok: true, rawText: domHtml, viaNative: true });
                         return;
                     }
-                    postEndpoint('?p=cnr_status/searchByCNR', function(err, res) {
+                    postEndpoint('?p=cnr_status/searchByCNR', capParamName, function(err, res) {
                         if (err) {
-                            postEndpoint('?p=home/search_cnr', function(err2, res2) {
+                            postEndpoint('?p=home/search_cnr', capParamName, function(err2, res2) {
                                 if (err2) {
                                     finish({ ok: false, error: String(err2) });
                                 } else {
@@ -1704,7 +1805,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         var txt = (res && res.txt) || '';
                         var looksEmptyOr404 = !txt.trim() || (res && res.status >= 400);
                         if (looksEmptyOr404) {
-                            postEndpoint('?p=home/search_cnr', function(err2, res2) {
+                            postEndpoint('?p=home/search_cnr', capParamName, function(err2, res2) {
                                 if (!err2 && res2 && res2.txt && res2.txt.trim()) {
                                     finish({ ok: true, rawText: res2.txt, viaNative: false });
                                 } else {
@@ -1725,7 +1826,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         }
                     };
 
-                    // Clear any previous rendered CNR result before triggering a fresh lookup
+                    // Dismiss & clear any previous modals, error alerts, and rendered CNR results
+                    clearPreviousErrorsAndModals();
                     ['history_cnr', 'cnrResults', 'caseHistoryDiv', 'Cnr_History'].forEach(function(id) {
                         try {
                             var el = document.getElementById(id);
@@ -1733,40 +1835,42 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         } catch (ignore) {}
                     });
 
+                    // Mark current CAPTCHA <img> as consumed so post-submit refresh can tell if portal injected a brand-new div_captcha
+                    try {
+                        var curCapImgs = document.querySelectorAll('#captcha_image, img[src*="securimage"]');
+                        for (var ci = 0; ci < curCapImgs.length; ci++) {
+                            curCapImgs[ci].dataset.ecConsumed = '1';
+                        }
+                    } catch (ignore) {}
+
                     var cinoInput = document.getElementById('cino') || document.querySelector('input[name="cino"]');
-                    var capInput = document.getElementById('fcaptcha_code') || document.querySelector('input[name="fcaptcha_code"]');
-                    var searchBtn = document.getElementById('searchbtn') ||
+                    var cnrForm = cinoInput ? cinoInput.closest('form') : null;
+                    var capInputs = discoverCnrCaptchaInputs(cnrForm);
+                    var primaryCapInput = capInputs.length > 0 ? capInputs[0] : null;
+                    var discoveredCapName = (primaryCapInput && primaryCapInput.name) ? primaryCapInput.name : 'fcaptcha_code';
+
+                    var searchBtn = (cnrForm && (
+                        cnrForm.querySelector('#searchbtn') ||
+                        cnrForm.querySelector('button[onclick*="searchCNR"], button[onclick*="searchByCNR"], input[onclick*="searchCNR"], button[type="submit"]')
+                    )) || document.getElementById('searchbtn') ||
                         document.querySelector('button[onclick*="searchCNR"], button[onclick*="searchByCNR"], input[onclick*="searchCNR"]');
 
-                    if (cinoInput) {
-                        cinoInput.value = $safeCino;
-                        try { cinoInput.dispatchEvent(new Event('input', { bubbles: true })); } catch (ignore) {}
-                        try { cinoInput.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
-                        if (window.jQuery) { try { window.jQuery(cinoInput).val($safeCino).trigger('change'); } catch (ignore) {} }
-                    }
-                    if (capInput) {
-                        capInput.value = $safeCaptcha;
-                        try { capInput.dispatchEvent(new Event('input', { bubbles: true })); } catch (ignore) {}
-                        try { capInput.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
-                        if (window.jQuery) { try { window.jQuery(capInput).val($safeCaptcha).trigger('change'); } catch (ignore) {} }
+                    if (cinoInput) setInputVal(cinoInput, $safeCino);
+                    for (var k = 0; k < capInputs.length; k++) {
+                        setInputVal(capInputs[k], $safeCaptcha);
                     }
 
-                    var canInvokeNative = (cinoInput && capInput && (
+                    var canInvokeNative = (cinoInput && primaryCapInput && (
                         searchBtn ||
                         typeof searchCNR === 'function' ||
                         typeof searchByCNR === 'function' ||
                         typeof funSearchCNR === 'function'
                     ));
                     if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
-                        fallbackTimer = setTimeout(function() {
-                            if (!done) fallbackFetch();
-                        }, 4500);
+                        var prevTotalReq = (window.__ecourtsTotalRequests || 0);
 
-                        // Also poll briefly for portal-rendered modal errors or direct DOM results
-                        var pollTicks = 0;
-                        domPollTimer = setInterval(function() {
-                            if (done) return;
-                            pollTicks++;
+                        function handleFallbackTimeout() {
+                            if (done || fallbackTriggered) return;
                             var mErr = readModalOrAlertError();
                             if (mErr) {
                                 finish({ ok: true, rawText: '', viaNative: true, alertMessage: mErr });
@@ -1777,32 +1881,70 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 finish({ ok: true, rawText: dHtml, viaNative: true });
                                 return;
                             }
-                            if (pollTicks > 25) {
+                            var nowReq = (window.__ecourtsTotalRequests || 0);
+                            if (nowReq > prevTotalReq) {
+                                // Native XHR ALREADY fired — NEVER double-POST an already-consumed CAPTCHA; give it extra time!
+                                fallbackTriggered = true;
+                                fallbackTimer = setTimeout(function() {
+                                    if (done) return;
+                                    var lateErr = readModalOrAlertError();
+                                    if (lateErr) {
+                                        finish({ ok: true, rawText: '', viaNative: true, alertMessage: lateErr });
+                                        return;
+                                    }
+                                    var lateHtml = readRenderedCnrHistoryHtml();
+                                    if (lateHtml) {
+                                        finish({ ok: true, rawText: lateHtml, viaNative: true });
+                                        return;
+                                    }
+                                    finish({ ok: false, error: 'eCourts CNR request timed out waiting for server response. Tap Refresh and try again.' });
+                                }, 9000);
+                                return;
+                            }
+                            fallbackTriggered = true;
+                            fallbackFetch(discoveredCapName);
+                        }
+
+                        fallbackTimer = setTimeout(handleFallbackTimeout, 5000);
+
+                        var pollTicks = 0;
+                        domPollTimer = setInterval(function() {
+                            if (done) return;
+                            pollTicks++;
+                            var dHtml = readRenderedCnrHistoryHtml();
+                            if (dHtml) {
+                                finish({ ok: true, rawText: dHtml, viaNative: true });
+                                return;
+                            }
+                            // Only read visible modal errors after XHRs settle (never preempt an in-flight XHR response!)
+                            if (pollTicks >= 3 && (window.__ecourtsActiveRequests || 0) <= 0) {
+                                var mErr = readModalOrAlertError();
+                                if (mErr) {
+                                    finish({ ok: true, rawText: '', viaNative: true, alertMessage: mErr });
+                                    return;
+                                }
+                            }
+                            if (pollTicks > 65) {
                                 clearInterval(domPollTimer);
                                 domPollTimer = null;
                             }
-                        }, 180);
+                        }, 200);
 
-                        function onCaptured(res) {
-                            var rawTxt = (res && res.text) || '';
-                            // Give portal 120ms to render any accompanying modal message if raw response had error
-                            setTimeout(function() {
-                                var mErr = readModalOrAlertError();
+                        var captureEntry = {
+                            matchAny: ['searchbycnr', 'search_cnr', 'cnr_status', 'home/search'],
+                            excludeSubstr: ['securimage', 'captcha', 'fill', 'set_data'],
+                            resolve: function(res) {
+                                var rawTxt = (res && res.text) || '';
                                 finish({
                                     ok: true,
                                     rawText: rawTxt,
                                     viaNative: true,
-                                    alertMessage: mErr || null
+                                    alertMessage: null
                                 });
-                            }, 80);
-                        }
-
-                        var patterns = ['searchByCNR', 'search_cnr', 'cnr_status'];
-                        for (var p = 0; p < patterns.length; p++) {
-                            var entry = { matchSubstr: patterns[p], resolve: onCaptured };
-                            captureEntries.push(entry);
-                            window.__ecourtsCaptureQueue.push(entry);
-                        }
+                            }
+                        };
+                        captureEntries.push(captureEntry);
+                        window.__ecourtsCaptureQueue.push(captureEntry);
 
                         try {
                             if (searchBtn) {
@@ -1815,13 +1957,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 funSearchCNR();
                             }
                         } catch (invokeErr) {
-                            fallbackFetch();
+                            fallbackFetch(discoveredCapName);
                         }
                     } else {
-                        fallbackFetch();
+                        fallbackFetch(discoveredCapName);
                     }
                 } catch (e) {
-                    fallbackFetch();
+                    fallbackFetch('fcaptcha_code');
                 }
             })();
         """.trimIndent()
@@ -2263,7 +2405,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
      */
     suspend fun fetchCaptchaBytes(
         tier: CourtTier,
-        preferredRoute: ECourtsPortalRoute? = null
+        preferredRoute: ECourtsPortalRoute? = null,
+        preferExistingDomCaptcha: Boolean = false
     ): WebViewBinaryPayload = bridgeMutex.withLock {
         val route = preferredRoute ?: activeRouteFor(tier)
         ensureRouteLoadedLocked(route, forceReload = false)
@@ -2272,83 +2415,192 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         } else {
             "['securimage/securimage_show.php', 'vendor/securimage/securimage_show.php']"
         }
+        val preferDomFlag = if (preferExistingDomCaptcha) "true" else "false"
+        val isCnrRouteFlag = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) "true" else "false"
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
-                var candidates = $urlsJson.slice();
-                try {
-                    var domImg = document.getElementById('captcha_image') || document.querySelector('img[src*="securimage"]');
-                    if (domImg && domImg.getAttribute) {
-                        var rawSrc = (domImg.getAttribute('src') || '').split('?')[0].trim();
-                        if (rawSrc && rawSrc.indexOf('data:') !== 0 && candidates.indexOf(rawSrc) === -1) {
-                            candidates.unshift(rawSrc);
-                        }
-                    }
-                } catch (ignore) {}
-                var idx = 0;
-                function tryNext() {
-                    if (idx >= candidates.length) {
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'Could not load CAPTCHA image from official eCourts server.' }));
-                        return;
-                    }
-                    var url = candidates[idx++] + '?' + Date.now() + '_' + Math.floor(Math.random() * 10000);
-                    fetch(url, {
-                        method: 'GET',
-                        credentials: 'include',
-                        cache: 'no-store'
-                    }).then(function(resp) {
-                        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-                        return resp.blob();
-                    }).then(function(blob) {
-                        if (!blob || blob.size < 150) throw new Error('Empty image payload');
-                        var reader = new FileReader();
-                        reader.onloadend = function() {
-                            var dataUrl = reader.result || '';
-                            if (typeof dataUrl === 'string' && dataUrl.indexOf('base64,') !== -1) {
-                                // Sync page <img> to this data URL so Chromium never triggers a background securimage overwrite
-                                try {
-                                    var imgEl = document.getElementById('captcha_image');
-                                    if (imgEl) imgEl.src = dataUrl;
-                                } catch (ignore) {}
-                                var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
-                                ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
-                                    ok: true,
-                                    dataUrl: dataUrl,
-                                    appToken: tInfo.token || '',
-                                    tokenSource: tInfo.source || 'None',
-                                    tokenVersion: tInfo.version || 0
-                                }));
-                            } else {
-                                tryNext();
+                var preferDom = $preferDomFlag;
+                var isCnrRoute = $isCnrRouteFlag;
+                var defaultUrls = $urlsJson.slice();
+
+                function findPrimaryCaptchaImg() {
+                    try {
+                        if (isCnrRoute) {
+                            var cinoEl = document.getElementById('cino') || document.querySelector('input[name="cino"]');
+                            var form = cinoEl ? cinoEl.closest('form') : null;
+                            if (form) {
+                                var formImg = form.querySelector('#captcha_image, img[src*="securimage"], img[id*="captcha"]');
+                                if (formImg) return formImg;
                             }
-                        };
-                        reader.onerror = function() { tryNext(); };
-                        reader.readAsDataURL(blob);
-                    }).catch(function() {
-                        tryNext();
-                    });
+                        }
+                        var imgs = document.querySelectorAll('#captcha_image, img[src*="securimage"], img[id*="captcha"]');
+                        for (var i = 0; i < imgs.length; i++) {
+                            var el = imgs[i];
+                            var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                            if (!st || (st.display !== 'none' && st.visibility !== 'hidden')) {
+                                return el;
+                            }
+                        }
+                        return document.getElementById('captcha_image') || document.querySelector('img[src*="securimage"]');
+                    } catch (ignore) {
+                        return null;
+                    }
                 }
-                function waitForDomCaptchaSettled(cb) {
+
+                function recordOrigSrc(imgEl) {
+                    if (!imgEl || !imgEl.getAttribute) return '';
+                    var attrSrc = (imgEl.getAttribute('src') || '').trim();
+                    if (attrSrc && attrSrc.indexOf('data:') !== 0) {
+                        imgEl.dataset.ecOrigSrc = attrSrc;
+                        window.__ecourtsOrigCaptchaSrc = attrSrc;
+                        return attrSrc;
+                    }
+                    return (imgEl.dataset && imgEl.dataset.ecOrigSrc) || window.__ecourtsOrigCaptchaSrc || '';
+                }
+
+                function buildCacheBustedUrl(rawUrl) {
+                    var ts = Date.now() + '_' + Math.floor(Math.random() * 10000);
+                    if (!rawUrl) return '';
+                    try {
+                        var u = new URL(rawUrl, window.location.href);
+                        var kept = new URLSearchParams();
+                        u.searchParams.forEach(function(val, key) {
+                            // Preserve named params like namespace=... while dropping bare/old cachebusters
+                            if (key && val && key !== '_ec_ts' && key !== 'sid' && !/^[0-9._]+$/.test(key)) {
+                                kept.append(key, val);
+                            }
+                        });
+                        kept.set('_ec_ts', ts);
+                        return u.origin + u.pathname + '?' + kept.toString();
+                    } catch (ignore) {
+                        var base = rawUrl.split('?')[0];
+                        return base + '?_ec_ts=' + ts;
+                    }
+                }
+
+                function returnSuccess(dataUrl) {
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                        ok: true,
+                        dataUrl: dataUrl,
+                        appToken: tInfo.token || '',
+                        tokenSource: tInfo.source || 'None',
+                        tokenVersion: tInfo.version || 0
+                    }));
+                }
+
+                function tryCaptureDomImageViaCanvas(imgEl) {
+                    try {
+                        if (!imgEl || !imgEl.complete || !imgEl.naturalWidth || imgEl.naturalWidth < 20 || imgEl.naturalHeight < 12) {
+                            return '';
+                        }
+                        var canvas = document.createElement('canvas');
+                        canvas.width = imgEl.naturalWidth;
+                        canvas.height = imgEl.naturalHeight;
+                        var ctx = canvas.getContext('2d');
+                        if (!ctx) return '';
+                        ctx.drawImage(imgEl, 0, 0);
+                        var dUrl = canvas.toDataURL('image/png');
+                        if (dUrl && dUrl.indexOf('base64,') !== -1 && dUrl.length > 350) {
+                            return dUrl;
+                        }
+                    } catch (ignore) {}
+                    return '';
+                }
+
+                function fetchFreshFromServer(domImg) {
+                    var candidates = defaultUrls.slice();
+                    var savedSrc = recordOrigSrc(domImg);
+                    if (savedSrc && savedSrc.indexOf('data:') !== 0) {
+                        candidates.unshift(savedSrc);
+                    }
+                    var idx = 0;
+                    function tryNext() {
+                        if (idx >= candidates.length) {
+                            ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'Could not load CAPTCHA image from official eCourts server.' }));
+                            return;
+                        }
+                        var rawCandidate = candidates[idx++];
+                        var url = buildCacheBustedUrl(rawCandidate);
+                        fetch(url, {
+                            method: 'GET',
+                            credentials: 'include',
+                            cache: 'no-store'
+                        }).then(function(resp) {
+                            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                            return resp.blob();
+                        }).then(function(blob) {
+                            if (!blob || blob.size < 150) throw new Error('Empty image payload');
+                            var reader = new FileReader();
+                            reader.onloadend = function() {
+                                var dataUrl = reader.result || '';
+                                if (typeof dataUrl === 'string' && dataUrl.indexOf('base64,') !== -1) {
+                                    try {
+                                        var targetImg = findPrimaryCaptchaImg() || domImg;
+                                        if (targetImg) {
+                                            recordOrigSrc(targetImg);
+                                            targetImg.src = dataUrl;
+                                            targetImg.dataset.ecConsumed = '1';
+                                        }
+                                    } catch (ignore) {}
+                                    returnSuccess(dataUrl);
+                                } else {
+                                    tryNext();
+                                }
+                            };
+                            reader.onerror = function() { tryNext(); };
+                            reader.readAsDataURL(blob);
+                        }).catch(function() {
+                            tryNext();
+                        });
+                    }
+                    tryNext();
+                }
+
+                function waitForAllCaptchaImagesSettled(cb) {
                     var start = Date.now();
                     function check() {
-                        var imgEl = document.getElementById('captcha_image');
-                        var imgDone = !imgEl || imgEl.complete;
                         var docDone = document.readyState === 'complete';
-                        if ((docDone && imgDone) || (Date.now() - start >= 1200)) {
+                        var imgs = document.querySelectorAll('#captcha_image, img[src*="securimage"]');
+                        var allDone = true;
+                        for (var i = 0; i < imgs.length; i++) {
+                            var im = imgs[i];
+                            if (!im.complete) {
+                                allDone = false;
+                                break;
+                            }
+                        }
+                        if ((docDone && allDone) || (Date.now() - start >= 4500)) {
                             cb();
                             return;
                         }
-                        setTimeout(check, 90);
+                        setTimeout(check, 100);
                     }
-                    check();
+                    // Brief initial delay when preferDom is true so any just-returned div_captcha HTML finishes inserting its <img>
+                    setTimeout(check, preferDom ? 260 : 60);
                 }
-                function startFetch() {
-                    waitForDomCaptchaSettled(tryNext);
+
+                function runAfterIdle() {
+                    waitForAllCaptchaImagesSettled(function() {
+                        var domImg = findPrimaryCaptchaImg();
+                        recordOrigSrc(domImg);
+                        if (preferDom && domImg && domImg.dataset.ecConsumed !== '1') {
+                            var captured = tryCaptureDomImageViaCanvas(domImg);
+                            if (captured) {
+                                domImg.dataset.ecConsumed = '1';
+                                returnSuccess(captured);
+                                return;
+                            }
+                        }
+                        fetchFreshFromServer(domImg);
+                    });
                 }
+
                 if (typeof window.__ecourtsWaitIdle === 'function') {
-                    window.__ecourtsWaitIdle(1400, startFetch);
+                    window.__ecourtsWaitIdle(2000, runAfterIdle);
                 } else {
-                    startFetch();
+                    runAfterIdle();
                 }
             })();
         """.trimIndent()
