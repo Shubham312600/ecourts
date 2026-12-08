@@ -97,6 +97,34 @@
             </intent-filter>
         </receiver>
 
+        <activity
+            android:name=".widget.PinnedCaseWidgetConfigActivity"
+            android:exported="true"
+            android:label="Pin Case to Widget"
+            android:theme="@style/Theme.ECourtsAI">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".widget.DocketWidgetRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".widget.RemindersWidgetRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <receiver
+            android:name=".widget.WidgetMidnightRefreshReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.widget.ACTION_MIDNIGHT_WIDGET_REFRESH" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".widget.TodayDocketWidgetProvider"
             android:exported="true"
@@ -107,6 +135,56 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/today_docket_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.AiCommandWidgetProvider"
+            android:exported="true"
+            android:label="eCourts AI • Command Bar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ai_command_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.RemindersChecklistWidgetProvider"
+            android:exported="true"
+            android:label="eCourts AI • Reminders Checklist">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_REMINDER_ITEM_CLICK" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/reminders_checklist_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.PinnedCaseWidgetProvider"
+            android:exported="true"
+            android:label="eCourts AI • Pinned Case">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_CYCLE_PINNED_CASE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pinned_case_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ScriptsDockWidgetProvider"
+            android:exported="true"
+            android:label="eCourts AI • Scripts Dock">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/scripts_dock_widget_info" />
         </receiver>
     </application>
 

@@ -33,9 +33,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -130,6 +132,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -674,6 +677,8 @@ fun AiAssistantScreen(
     }
 
     val ecColors = LocalECourtsColors.current
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showHeroScene = appConfig.showAiJudgeBanner
 
     Column(
         modifier = Modifier
@@ -702,7 +707,7 @@ fun AiAssistantScreen(
                 val glowRadius = (w * 0.42f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(ElectricBlue.copy(alpha = 0.28f), Color.Transparent),
+                        colors = listOf(ElectricBlue.copy(alpha = 0.28f), ElectricBlue.copy(alpha = 0f)),
                         center = Offset(w * 0.80f, h * 0.45f),
                         radius = glowRadius
                     ),
@@ -724,8 +729,13 @@ fun AiAssistantScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(
+                        start = 16.dp,
+                        end = 12.dp,
+                        top = if (isImeVisible) 4.dp else 6.dp,
+                        bottom = if (isImeVisible) 10.dp else 20.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (isImeVisible) 6.dp else 10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -814,8 +824,9 @@ fun AiAssistantScreen(
                     }
                 }
 
-                // Chat History & New Chat action bar inside the Judicial AI banner
+                // Chat History & New Chat action bar inside the Judicial AI banner (collapsed while typing so IME never crushes chat)
                 val activeSession = chatSessions.firstOrNull { it.id == activeChatSessionId }
+                if (!isImeVisible && appConfig.showAiHistoryControls) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -953,6 +964,7 @@ fun AiAssistantScreen(
                             )
                         }
                     }
+                }
                 }
             }
         }
@@ -1119,30 +1131,35 @@ fun AiAssistantScreen(
                 .fillMaxWidth()
                 .clipToBounds()
         ) {
-            AiJudgeCommandCenterHero(
-                controller = judgeController,
-                animationsEnabled = appConfig.judicialAnimationsEnabled,
-                isHeroFullMode = isFreshHomeHero,
-                onTapJudge = {
-                    if (isFreshHomeHero) {
-                        judgeController.transitionTo(
-                            com.example.ui.components.AiJudgeAnimationState.GREETING,
-                            "Welcome! Ask any legal or eCourts question below."
-                        )
-                    }
-                },
-                modifier = Modifier.matchParentSize()
-            )
+            if (showHeroScene) {
+                AiJudgeCommandCenterHero(
+                    controller = judgeController,
+                    animationsEnabled = appConfig.judicialAnimationsEnabled && !isImeVisible,
+                    isHeroFullMode = isFreshHomeHero && !isImeVisible,
+                    suppressDetailedScene = isImeVisible,
+                    onTapJudge = {
+                        if (isFreshHomeHero && !isImeVisible) {
+                            judgeController.transitionTo(
+                                com.example.ui.components.AiJudgeAnimationState.GREETING,
+                                "Welcome! Ask any legal or eCourts question below."
+                            )
+                        }
+                    },
+                    modifier = Modifier.matchParentSize()
+                )
+            }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                if (isFreshHomeHero) {
+                if (isFreshHomeHero && showHeroScene && !isImeVisible) {
                     // Preserve unobstructed full-screen AI Judge + Courthouse hero composition
                     Spacer(modifier = Modifier.weight(1f))
                 } else {
-                    CompactAiJudgeCompanionBar(
-                        controller = judgeController,
-                        animationsEnabled = appConfig.judicialAnimationsEnabled
-                    )
+                    if (showHeroScene && !isImeVisible && !isFreshHomeHero) {
+                        CompactAiJudgeCompanionBar(
+                            controller = judgeController,
+                            animationsEnabled = appConfig.judicialAnimationsEnabled
+                        )
+                    }
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 18.dp),
@@ -1273,8 +1290,8 @@ fun AiAssistantScreen(
                 }
                 }
 
-                // Quick Action & Extension Script Chips Row (immediately ABOVE the AI search/input bar)
-                if (appConfig.quickActionChipsEnabled) {
+                // Quick Action & Extension Script Chips Row (hidden while IME keyboard is open so typing never glitches or collapses chat)
+                if (appConfig.quickActionChipsEnabled && !isImeVisible) {
                     val manualScripts = remember(quickActionScripts, appConfig.appScriptsEngineEnabled) {
                         if (appConfig.appScriptsEngineEnabled) {
                             quickActionScripts.filter {

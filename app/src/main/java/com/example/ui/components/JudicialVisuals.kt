@@ -114,7 +114,7 @@ fun JudicialGoldenCrest(
         val haloRadius = (w * 0.56f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(GoldAccentRich.copy(alpha = glowAlpha), Color.Transparent),
+                colors = listOf(GoldAccentRich.copy(alpha = glowAlpha), GoldAccentRich.copy(alpha = 0f)),
                 center = Offset(cx, h * 0.44f),
                 radius = haloRadius
             ),

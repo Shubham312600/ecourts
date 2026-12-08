@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -512,10 +513,11 @@ fun AnimatedAiJudgeHeroStage(
         label = "hero_eye_boost"
     )
 
-    Box(modifier = modifier) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = modifier.clipToBounds()) {
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
             val w = size.width
             val h = size.height
+            if (w <= 2f || h <= 2f) return@Canvas
             val radSlow = slowCycle * 2f * PI.toFloat()
 
             // Deep navy to electric-blue seamless atmospheric background
@@ -547,17 +549,18 @@ fun AnimatedAiJudgeHeroStage(
             val breathOffset = if (animateNow) sin(radSlow * 2f) * 3.2f else 0f
 
             // Glowing atmospheric halo behind Judge
+            val haloR = (h * 0.62f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         accentColor.copy(alpha = 0.30f * eyeGlowBoost),
                         ElectricBlue.copy(alpha = 0.14f),
-                        Color.Transparent
+                        ElectricBlue.copy(alpha = 0f)
                     ),
                     center = Offset(jx, jy),
-                    radius = h * 0.62f
+                    radius = haloR
                 ),
-                radius = h * 0.62f,
+                radius = haloR,
                 center = Offset(jx, jy)
             )
 
@@ -613,7 +616,7 @@ fun AnimatedAiJudgeHeroStage(
                 rotate(scanAngle, pivot = Offset(jx, jy)) {
                     drawLine(
                         brush = Brush.linearGradient(
-                            colors = listOf(Color.Transparent, CyanHighlight.copy(alpha = 0.85f)),
+                            colors = listOf(CyanHighlight.copy(alpha = 0f), CyanHighlight.copy(alpha = 0.85f)),
                             start = Offset(jx, jy),
                             end = Offset(jx + ringRadius, jy)
                         ),
@@ -739,13 +742,14 @@ fun AnimatedAiJudgeHeroStage(
                 val eyeR = headR * 0.19f
                 listOf(headCx - eyeSpacing, headCx + eyeSpacing).forEach { ex ->
                     // Soft glow aura
+                    val eyeAuraR = (eyeR * 2.2f).coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(accentColor.copy(alpha = 0.55f * eyeGlowBoost), Color.Transparent),
+                            colors = listOf(accentColor.copy(alpha = 0.55f * eyeGlowBoost), accentColor.copy(alpha = 0f)),
                             center = Offset(ex, eyeY),
-                            radius = eyeR * 2.2f
+                            radius = eyeAuraR
                         ),
-                        radius = eyeR * 2.2f,
+                        radius = eyeAuraR,
                         center = Offset(ex, eyeY)
                     )
                     // Eye core
@@ -856,13 +860,14 @@ private fun DrawScope.drawMiniSwingingScales(
         cap = StrokeCap.Round
     )
     if (glow) {
+        val scaleHaloR = (scaleSize * 0.8f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(GoldAccent.copy(alpha = 0.45f), Color.Transparent),
+                colors = listOf(GoldAccent.copy(alpha = 0.45f), GoldAccent.copy(alpha = 0f)),
                 center = origin,
-                radius = scaleSize * 0.8f
+                radius = scaleHaloR
             ),
-            radius = scaleSize * 0.8f,
+            radius = scaleHaloR,
             center = origin
         )
     }

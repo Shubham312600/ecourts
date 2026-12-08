@@ -20,6 +20,7 @@ permissions:
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout code
@@ -45,10 +46,10 @@ jobs:
           if [ -f app/google-services.json ]; then
             echo "Using committed app/google-services.json from repository."
           elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '^[[:space:]]*{'; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r' | head -c 256 | grep -q '^[[:space:]]*{'; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
             fi
             echo "Restored app/google-services.json from GitHub Secret."
           else
@@ -151,6 +152,9 @@ jobs:
       - name: Grant Gradle wrapper permissions
         run: chmod +x gradlew
 
+      - name: Run JVM Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
       - name: Build Android Release APK
         run: ./gradlew assembleRelease --no-daemon
 
@@ -179,20 +183,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
-          name: "eCourts AI v${{ steps.release_meta.outputs.version }} — Major Advocate Edition"
+          name: "eCourts AI v${{ steps.release_meta.outputs.version }} — eCourts & eVehicle Suite"
           body: |
-            ## eCourts AI v${{ steps.release_meta.outputs.version }} — Major Release
+            ## eCourts AI v${{ steps.release_meta.outputs.version }}
 
-            ### What's New in 2.0
-            - **Auto Hearing Alarms & Morning Docket Brief**: Automatic evening-before & morning-of audible alarms for saved hearings plus 1-tap AI Today's Court Brief.
-            - **IPC ↔ BNS / CrPC ↔ BNSS / IEA ↔ BSA Law Converter**: Instant offline + AI section mapping and Bare Act quick reference.
-            - **Client Details, Fee Ledger & 1-Tap WhatsApp Updates**: Track client phone, appearance fees, court expenses, balance due, and send formatted WhatsApp hearing updates.
-            - **AI Legal Drafting & Pre-Filled `.docx` Templates**: Generate editable Vakalatnama, Adjournment Application, Legal Notice, Bail Application, and Case Synopsis pre-filled from saved cases.
-            - **Post-Hearing Voice Notes & Case Diary**: Dictate courtroom notes inside any case and structure them into hearing minutes with AI.
-            - **Limitation Period & Filing Deadline Calculator**: Auto-adjusts deadlines for Sundays and your saved Court Holidays (Sec. 4 Limitation Act) with 1-tap deadline alarms.
-            - **Batch Refresh & Change Alerts**: Detect next hearing date changes, stage updates, and new orders across saved cases.
-            - **Android Home Screen Widget**: Live Today's Hearings & Upcoming Alarms widget right on your home screen.
-            - **Major UI & Courtroom Polish**: Today's Command Strip, Visual Judicial Timeline in Case History, Smart Clipboard CNR Detector, Shimmer Skeleton Loaders, Swipe Actions on Reminders & Cases, and Courtroom Low-Glare Reading Mode + Font Size Slider.
+            ### Highlights
+            - **eCourts Legal & eVehicle Mobility Workspaces**: Switch cleanly between eCourts (AI Command Center, Case Status, Cause List, My Cases) and eVehicle (Live e-Challan, Vahan RC, PUCC, Virtual Traffic Court, Sarathi DL, My Garage, and dedicated eVehicle AI).
+            - **Hardened eVehicle CAPTCHA & Live Portal Fetch**: Non-destructive CAPTCHA capture (no session token invalidation), native JS alert interception, two-phase submit/poll resilient across full-page POST reloads, and calendar-row filtering.
+            - **Smooth AI Chat Keyboard Experience**: Clean IME layout handling when 1-Tap Minimal Mode is on or off, plus artifact-free Compose Canvas gradients.
+            - **Settings Hub & 5 Home Screen Widgets**: Category Hub with 1-Tap Minimal Mode, customizable tabs/search modes/drawer order, Today's Docket, AI Command Bar, Reminders Checklist, Pinned Case, and Scripts Dock widgets.
 
             ---
             - Download `eCourts-AI-v${{ steps.release_meta.outputs.version }}-release.apk` (or `eCourts-AI-release.apk`) to install directly on your Android device.

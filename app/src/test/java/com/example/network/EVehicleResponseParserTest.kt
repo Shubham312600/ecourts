@@ -1,0 +1,207 @@
+package com.example.network
+
+import com.example.data.AppCustomizationConfig
+import com.example.data.AppCustomizationEngine
+import com.example.data.AppTab
+import com.example.data.CaseSearchMode
+import com.example.data.DrawerDestination
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EVehicleResponseParserTest {
+
+    @Test
+    fun parseChallanRowsJson_rejectsCalendarDatepickerJunkAndKeepsRealChallans() {
+        val calendarHeaders = JSONArray(listOf("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"))
+        val challanHeaders = JSONArray(
+            listOf("Challan No", "Violator Name", "Challan Date", "Offence", "Amount", "Status", "Place")
+        )
+        val rows = JSONArray().apply {
+            // Calendar datepicker weekday row & day numbers (must be rejected)
+            put(
+                JSONObject()
+                    .put("headers", calendarHeaders)
+                    .put("cells", JSONArray(listOf("1", "2", "3", "4", "5", "6", "7")))
+            )
+            put(
+                JSONObject()
+                    .put("headers", JSONArray())
+                    .put("cells", JSONArray(listOf("15", "16", "17", "18", "19", "20", "21")))
+            )
+            // Genuine Parivahan challan row (must be kept)
+            put(
+                JSONObject()
+                    .put("headers", challanHeaders)
+                    .put(
+                        "cells",
+                        JSONArray(
+                            listOf(
+                                "HR3025091844210",
+                                "RAHUL SHARMA",
+                                "18-09-2025",
+                                "Overspeeding",
+                                "Rs. 2,000",
+                                "Pending",
+                                "NH-19 Palwal"
+                            )
+                        )
+                    )
+            )
+            // Paid challan row (must be kept with isPending=false)
+            put(
+                JSONObject()
+                    .put("headers", challanHeaders)
+                    .put(
+                        "cells",
+                        JSONArray(
+                            listOf(
+                                "HR3024011000123",
+                                "RAHUL SHARMA",
+                                "10-01-2024",
+                                "Without Helmet",
+                                "1000",
+                                "Disposed / Paid",
+                                "Sector 12"
+                            )
+                        )
+                    )
+            )
+        }
+
+        val parsed = EVehicleResponseParser.parseChallanRowsJson(
+            rowsArr = rows,
+            fallbackPlate = "HR30AB1234",
+            sourcePortal = "Parivahan e-Challan"
+        )
+
+        assertEquals(2, parsed.size)
+        assertEquals("HR3025091844210", parsed[0].challanNumber)
+        assertEquals(2000, parsed[0].fineAmountInr)
+        assertTrue(parsed[0].isPending)
+
+        assertEquals("HR3024011000123", parsed[1].challanNumber)
+        assertFalse(parsed[1].isPending)
+    }
+
+    @Test
+    fun parseVahanRcFields_extractsStructuredRcRecord() {
+        val fieldsJson = JSONObject()
+            .put("Owner Name", "R*H*L S*A*M*")
+            .put("Maker / Model", "MARUTI SUZUKI SWIFT ZXI")
+            .put("Vehicle Class", "Motor Car(LMV)")
+            .put("Fuel", "PETROL")
+            .put("Registering Authority", "PALWAL RTO, HARYANA")
+            .put("Registration Date", "12-Mar-2021")
+            .put("Fitness/REGN Upto", "11-Mar-2036")
+            .put("Insurance Upto", "10-Mar-2027")
+            .put("PUCC Upto", "05-Oct-2026")
+            .put("RC Status", "ACTIVE")
+
+        val rc = EVehicleResponseParser.parseVahanRcFields(
+            fieldsObj = fieldsJson,
+            cleanPlate = "HR30AB1234"
+        )
+
+        assertEquals("HR30AB1234", rc.registrationNumber)
+        assertEquals("MARUTI SUZUKI SWIFT ZXI", rc.makerModel)
+        assertEquals("PETROL", rc.fuelType)
+        assertEquals("10-Mar-2027", rc.insuranceValidUpto)
+        assertEquals("05-Oct-2026", rc.puccValidUpto)
+    }
+
+    @Test
+    fun parsePuccAndSarathiFields_extractValidRecordsAndHandleEmptyObjects() {
+        val emptyPucc = EVehicleResponseParser.parsePuccFields(JSONObject(), "HR30AB1234")
+        assertTrue(emptyPucc.certificateNumber.isBlank())
+        assertTrue(emptyPucc.validUpto.isBlank())
+
+        val emptyDl = EVehicleResponseParser.parseSarathiDlFields(JSONObject(), "HR3020190012345", "01-01-1995")
+        assertTrue(emptyDl.holderName.isBlank())
+        assertTrue(emptyDl.nonTransportValidUpto.isBlank())
+
+        val pucc = EVehicleResponseParser.parsePuccFields(
+            fieldsObj = JSONObject()
+                .put("PUCC Certificate No", "HR0300012345678")
+                .put("Test Date", "05-Apr-2026")
+                .put("Valid Upto", "04-Oct-2026")
+                .put("Fuel Type", "Petrol"),
+            cleanPlate = "HR30AB1234"
+        )
+        assertEquals("HR0300012345678", pucc.certificateNumber)
+        assertEquals("04-Oct-2026", pucc.validUpto)
+
+        val dl = EVehicleResponseParser.parseSarathiDlFields(
+            fieldsObj = JSONObject()
+                .put("Holder Name", "AMIT KUMAR")
+                .put("Status", "ACTIVE")
+                .put("Non-Transport Valid To", "14-Aug-2038")
+                .put("COV", "LMV, MCWG"),
+            cleanDl = "HR3020190012345",
+            dobDdMmYyyy = "01-01-1995"
+        )
+        assertEquals("AMIT KUMAR", dl.holderName)
+        assertEquals("14-Aug-2038", dl.nonTransportValidUpto)
+    }
+
+    @Test
+    fun classifyPortalMessage_identifiesCaptchaChassisOtpAndNoRecords() {
+        val captcha = EVehicleResponseParser.classifyPortalMessage("Invalid Captcha code entered")
+        assertEquals(PortalAlertKind.INVALID_CAPTCHA, captcha.kind)
+        assertTrue(captcha.needsFreshCaptcha)
+
+        val chassis = EVehicleResponseParser.classifyPortalMessage("Please enter last 5 digits of Chassis Number")
+        assertEquals(PortalAlertKind.CHASSIS_REQUIRED, chassis.kind)
+        assertTrue(chassis.needsFreshCaptcha)
+
+        val otp = EVehicleResponseParser.classifyPortalMessage("Please enter OTP sent to registered mobile")
+        assertEquals(PortalAlertKind.OTP_REQUIRED, otp.kind)
+
+        val empty = EVehicleResponseParser.classifyPortalMessage("No Challan Details Found for this vehicle")
+        assertEquals(PortalAlertKind.NOT_FOUND, empty.kind)
+        assertFalse(empty.needsFreshCaptcha)
+    }
+
+    @Test
+    fun minimalModeToggle_andAntiLockoutSafeguardsWorkCleanly() {
+        val initial = AppCustomizationConfig(
+            quickActionChipsEnabled = true,
+            showAiJudgeBanner = true,
+            judicialAnimationsEnabled = true
+        )
+        val minimal = AppCustomizationEngine.setMinimalMode(initial, enabled = true)
+        assertTrue(minimal.minimalModeEnabled)
+        assertFalse(minimal.quickActionChipsEnabled)
+        assertFalse(minimal.showAiJudgeBanner)
+
+        val restored = AppCustomizationEngine.setMinimalMode(minimal, enabled = false)
+        assertFalse(restored.minimalModeEnabled)
+        assertTrue(restored.quickActionChipsEnabled)
+        assertTrue(restored.showAiJudgeBanner)
+
+        // Anti-lockout: Settings cannot be hidden
+        val attemptedHideSettings = AppCustomizationEngine.setDrawerItemVisible(
+            restored,
+            DrawerDestination.SETTINGS,
+            visible = false
+        )
+        assertTrue(DrawerDestination.SETTINGS in AppCustomizationEngine.visibleDrawerItems(attemptedHideSettings))
+
+        // Anti-lockout: Cannot hide all main tabs
+        var cfg = restored
+        AppTab.entries.forEach { tab ->
+            cfg = AppCustomizationEngine.setTabEnabled(cfg, tab, enabled = false)
+        }
+        assertTrue(AppCustomizationEngine.visibleTabs(cfg).isNotEmpty())
+
+        // Anti-lockout: Cannot hide all search modes
+        var searchCfg = restored
+        CaseSearchMode.entries.forEach { mode ->
+            searchCfg = AppCustomizationEngine.setSearchModeEnabled(searchCfg, mode, enabled = false)
+        }
+        assertTrue(AppCustomizationEngine.visibleSearchModes(searchCfg).isNotEmpty())
+    }
+}

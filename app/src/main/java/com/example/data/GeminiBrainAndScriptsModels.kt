@@ -60,6 +60,57 @@ data class AiMemoryItem(
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
+val DEFAULT_DRAWER_ORDER: List<String> = listOf(
+    DrawerDestination.LEGAL_DRAFTING.name,
+    DrawerDestination.LAW_CONVERTER.name,
+    DrawerDestination.LIMITATION_CALCULATOR.name,
+    DrawerDestination.COURT_COMPLEX_LOCATOR.name,
+    DrawerDestination.AI_MEMORY.name,
+    DrawerDestination.APP_SCRIPTS.name,
+    DrawerDestination.IMPORT.name,
+    DrawerDestination.EXPORT.name,
+    DrawerDestination.SETTINGS.name,
+    DrawerDestination.PERSONALIZE.name,
+    DrawerDestination.HELP.name,
+    DrawerDestination.PRIVACY_POLICY.name,
+    DrawerDestination.DISCLAIMER.name,
+    DrawerDestination.CONTACT_US.name,
+    DrawerDestination.MORE.name
+)
+
+val DEFAULT_HIDDEN_DRAWER_DESTINATIONS: Set<String> = setOf(
+    DrawerDestination.PERSONALIZE.name,
+    DrawerDestination.PRIVACY_POLICY.name,
+    DrawerDestination.DISCLAIMER.name,
+    DrawerDestination.CONTACT_US.name,
+    DrawerDestination.MORE.name
+)
+
+enum class DrawerGroup(val label: String) {
+    ADVOCATE_TOOLS("Advocate Tools"),
+    AI_AUTOMATION("AI & Automation"),
+    DATA_AND_BACKUP("Data & Backup"),
+    APP_AND_INFO("App & Info")
+}
+
+enum class DrawerPreset(val label: String, val subtitle: String) {
+    ORGANIZED("Organized (Recommended)", "Core advocate tools, AI studio & Settings neatly grouped"),
+    ESSENTIAL("Essential Only", "Ultra-clean sidebar with Legal Drafting, Law Converter & Settings"),
+    SHOW_ALL("Show All Items", "Display every sidebar destination grouped by category")
+}
+
+enum class SettingsSection(val title: String, val subtitle: String) {
+    AI_CHAT("AI Assistant", "Banner, controls, voice, persona & Gemini Brain"),
+    CASE_STATUS("Case Status", "Search modes, CNR detector & live portal shortcut"),
+    CAUSE_LIST("Cause List", "Auto-switch, quick date chips, search & AI brief"),
+    MY_CASES("My Cases", "Calendar view, holidays, morning brief & bulk tools"),
+    SIDEBAR_DRAWER("Sidebar & Drawer", "Presets, section headers, visibility & item order"),
+    DRIVE_AND_VAULT("Google Drive & Vault", "Cloud backup, Error 403 fix, local folder & JSON"),
+    ALARMS_AND_WIDGETS("Alarms & Widgets", "Automatic hearing alarms & 5 home screen widgets"),
+    THEME_AND_DISPLAY("Theme & Display", "Light/Dark mode, low-glare PDF, font size & motion"),
+    SCRIPTS_MEMORY_DEV("AI Engine, Scripts & Dev", "Personal Gemini key, memory, extensions & debug HUD")
+}
+
 /**
  * Master App Customization & Developer/Debug Toggle Configuration.
  * Every single toggle directly controls live app features, UI motion, AI behavior, and debug telemetry.
@@ -74,20 +125,46 @@ data class AppCustomizationConfig(
     val quickActionChipsEnabled: Boolean = true,
     val autoSaveChatHistory: Boolean = true,
     val aiPersonaStyle: AiPersonaStyle = AiPersonaStyle.ADVOCATE_PRO,
+    val showAiFullScreenButton: Boolean = true,
+    val showAiHistoryControls: Boolean = true,
+    val showAiVoiceButton: Boolean = true,
+    val showAiAttachmentButton: Boolean = true,
+    val showAiJudgeBanner: Boolean = true,
 
-    // 2. Court & Smart Automation
+    // 2. Court, Tabs & Smart Automation
+    val hiddenTabs: Set<String> = emptySet(),
+    val hiddenCaseSearchModes: Set<String> = emptySet(),
+    val showCaseStatusLivePortalButton: Boolean = true,
     val smartCivilCriminalAutoSwitch: Boolean = true,
     val smartPartyQueryCleaner: Boolean = true,
     val checkSavedCasesBeforeLiveLookup: Boolean = true,
     val smartClipboardCnrDetector: Boolean = true,
+    val showCauseListLivePortalButton: Boolean = true,
+    val showCauseListQuickDateChips: Boolean = true,
+    val showCauseListInlineSearch: Boolean = true,
+    val showCauseListAiBriefButton: Boolean = true,
+    val showMyCasesCalendarView: Boolean = true,
+    val showMyCasesHolidayManager: Boolean = true,
+    val showMyCasesGroupingToggle: Boolean = true,
+    val showMyCasesBulkActions: Boolean = true,
+    val showMyCasesMorningBrief: Boolean = true,
+    val showMyCasesAdvocateTools: Boolean = true,
 
-    // 3. UI, Visuals & Motion
+    // 3. Sidebar Drawer & Minimal Mode
+    val hiddenDrawerDestinations: Set<String> = DEFAULT_HIDDEN_DRAWER_DESTINATIONS,
+    val drawerOrder: List<String> = DEFAULT_DRAWER_ORDER,
+    val drawerGroupedSections: Boolean = true,
+    val minimalModeEnabled: Boolean = false,
+    val preMinimalSnapshotJson: String? = null,
+    val configUpdatedAtMillis: Long = 0L,
+
+    // 4. UI, Visuals & Motion
     val judicialAnimationsEnabled: Boolean = true,
     val richAiTablesAndColorsEnabled: Boolean = true,
     val compactChatBubbles: Boolean = false,
     val hapticFeedbackEnabled: Boolean = true,
 
-    // 4. Developer & Debug Mode
+    // 5. Developer & Debug Mode
     val developerModeEnabled: Boolean = false,
     val showAiToolCallBadges: Boolean = true,
     val showLiveDebugHud: Boolean = false,
@@ -320,6 +397,31 @@ enum class ScriptTriggerEvent(val label: String, val badge: String, val descript
         label = "Auto-Run Interval",
         badge = "Auto Timer",
         description = "Runs automatically on a periodic schedule while the app is open."
+    ),
+    ON_INTERVAL_TIMER(
+        label = "Interval Timer",
+        badge = "Interval",
+        description = "Runs periodically on the configured interval in seconds."
+    ),
+    ON_SCREEN_DATA_CHANGED(
+        label = "On Screen Data Changed",
+        badge = "Screen Data",
+        description = "Fires when structured data on the active screen updates."
+    ),
+    ON_SEARCH_RESULTS_LOADED(
+        label = "On Search Results Loaded",
+        badge = "Results Ready",
+        description = "Fires when Case Status or live search results finish loading."
+    ),
+    ON_CASE_OPENED(
+        label = "On Case Opened",
+        badge = "Case Opened",
+        description = "Fires whenever you open a case history detail screen."
+    ),
+    CUSTOM_RULE_MATCH(
+        label = "Custom Rule Match",
+        badge = "Custom Rule",
+        description = "Fires whenever custom screen text, regex, or field selector rules match."
     );
 
     /**
@@ -351,6 +453,66 @@ data class InjectedUiButton(
     val placement: DynamicUiButtonPlacement = DynamicUiButtonPlacement.FLOATING_DOCK,
     val iconTag: String = "bolt"
 )
+
+enum class ScriptUiTarget(val label: String) {
+    ALL_SCREENS("All Screens"),
+    AI_CHAT("AI Assistant"),
+    CASE_STATUS("Case Status"),
+    CAUSE_LIST("Cause List"),
+    MY_CASES("My Cases"),
+    CASE_HISTORY("Case History"),
+    VEHICLE_HUB("eVehicle Hub"),
+    DRAWER_TOOL("Tools & Settings")
+}
+
+data class ScriptTriggerCondition(
+    val targetScreen: ScriptUiTarget = ScriptUiTarget.ALL_SCREENS,
+    val textContains: String = "",
+    val regexPattern: String = "",
+    val fieldPath: String = "",
+    val fieldEquals: String = "",
+    val cooldownSeconds: Int = 5,
+    val intervalSeconds: Int = 60
+) {
+    fun hasCustomFilter(): Boolean =
+        targetScreen != ScriptUiTarget.ALL_SCREENS ||
+            textContains.isNotBlank() ||
+            regexPattern.isNotBlank() ||
+            fieldPath.isNotBlank()
+}
+
+data class ScriptUiButtonConfig(
+    val id: String = UUID.randomUUID().toString(),
+    val scriptId: String = "",
+    val label: String = "Run Script",
+    val iconTag: String = "bolt",
+    val accentHex: String = "#1D4ED8",
+    val targetScreen: ScriptUiTarget = ScriptUiTarget.ALL_SCREENS,
+    val actionCode: String = "",
+    val isRuntimeDynamic: Boolean = false
+)
+
+data class ScriptResultPopup(
+    val title: String,
+    val content: String,
+    val scriptName: String
+)
+
+fun parseScriptUiButtonObject(obj: JSONObject, fallbackScriptId: String = ""): ScriptUiButtonConfig {
+    val targetRaw = obj.optString("targetScreen", obj.optString("screen", "ALL_SCREENS")).trim()
+    val target = ScriptUiTarget.entries.firstOrNull { it.name.equals(targetRaw, ignoreCase = true) }
+        ?: ScriptUiTarget.ALL_SCREENS
+    return ScriptUiButtonConfig(
+        id = obj.optString("id").trim().ifBlank { UUID.randomUUID().toString() },
+        scriptId = obj.optString("scriptId").trim().ifBlank { fallbackScriptId },
+        label = obj.optString("label", obj.optString("text", "Action")).trim().ifBlank { "Action" },
+        iconTag = obj.optString("icon", obj.optString("iconTag", "bolt")).trim().ifBlank { "bolt" },
+        accentHex = obj.optString("accentHex", obj.optString("color", "#1D4ED8")).trim().ifBlank { "#1D4ED8" },
+        targetScreen = target,
+        actionCode = obj.optString("actionCode", obj.optString("onClick", obj.optString("prompt", ""))).trim(),
+        isRuntimeDynamic = obj.optBoolean("isRuntimeDynamic", false)
+    )
+}
 
 /**
  * Live structured snapshot of everything currently visible on screen so scripts can read
@@ -547,7 +709,8 @@ data class AppExtensionScript(
     val permissions: Set<ExtensionPermission> = emptySet(),
     val grantedPermissions: Set<ExtensionPermission> = emptySet(),
     val configuration: ExtensionConfiguration = ExtensionConfiguration(),
-    val dependencies: List<String> = emptyList()
+    val dependencies: List<String> = emptyList(),
+    val triggerCondition: ScriptTriggerCondition = ScriptTriggerCondition()
 ) {
     /**
      * Effective permissions needed by this script (declared + inferred from its steps/code).

@@ -304,6 +304,7 @@ fun AiJudgeCommandCenterHero(
     controller: AiJudgeStateController,
     animationsEnabled: Boolean = true,
     isHeroFullMode: Boolean = true,
+    suppressDetailedScene: Boolean = false,
     onTapJudge: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -464,7 +465,7 @@ fun AiJudgeCommandCenterHero(
                 )
             )
 
-            if (!layout.shouldDrawDetailedScene) {
+            if (suppressDetailedScene || !layout.shouldDrawDetailedScene) {
                 // Keep IME-collapsed viewport clean without overflowing or clipped mascot geometry
                 return@Canvas
             }
@@ -472,7 +473,7 @@ fun AiJudgeCommandCenterHero(
             // Diagonal futuristic volumetric light beams
             drawLine(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF28D8FF).copy(alpha = 0.22f), Color.Transparent),
+                    colors = listOf(Color(0xFF28D8FF).copy(alpha = 0.22f), Color(0xFF28D8FF).copy(alpha = 0f)),
                     start = Offset(0f, h * 0.02f),
                     end = Offset(w * 0.62f, h * 0.64f)
                 ),
@@ -493,7 +494,7 @@ fun AiJudgeCommandCenterHero(
                     colors = listOf(
                         eyeAccentColor.copy(alpha = 0.34f * glowIntensity * sceneDimAlpha),
                         ElectricBlue.copy(alpha = 0.16f * sceneDimAlpha),
-                        Color.Transparent
+                        ElectricBlue.copy(alpha = 0f)
                     ),
                     center = Offset(judgeCenterX, judgeHeadY + 18f * judgeScale),
                     radius = auraRadius
@@ -650,7 +651,7 @@ fun CompactAiJudgeCompanionBar(
                 val glowR = (r * 1.35f).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(accent.copy(alpha = 0.35f), Color.Transparent),
+                        listOf(accent.copy(alpha = 0.35f), accent.copy(alpha = 0f)),
                         center = Offset(cx, cy),
                         radius = glowR
                     ),
@@ -966,7 +967,7 @@ private fun DrawScope.drawJudgeOrbitalHudRings(
         val sweepStart = (timeSec * 150f) % 360f
         drawArc(
             brush = Brush.sweepGradient(
-                0f to Color.Transparent,
+                0f to accentColor.copy(alpha = 0f),
                 0.75f to accentColor.copy(alpha = 0.08f * alphaScale),
                 1f to accentColor.copy(alpha = 0.58f * alphaScale),
                 center = center
@@ -1265,7 +1266,7 @@ private fun DrawScope.drawLayeredAiJudgeMascot(
         val antennaGlowRadius = (22f * scale).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(eyeColor.copy(alpha = 0.75f * glowIntensity * alphaScale), Color.Transparent),
+                colors = listOf(eyeColor.copy(alpha = 0.75f * glowIntensity * alphaScale), eyeColor.copy(alpha = 0f)),
                 center = Offset(headCenter.x, hTop - 7f * scale),
                 radius = antennaGlowRadius
             ),
@@ -1371,7 +1372,7 @@ private fun DrawScope.drawLayeredAiJudgeMascot(
         for (ec in listOf(leftEyeCenter, rightEyeCenter)) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(eyeColor.copy(alpha = 0.42f * glowIntensity * alphaScale), Color.Transparent),
+                    colors = listOf(eyeColor.copy(alpha = 0.42f * glowIntensity * alphaScale), eyeColor.copy(alpha = 0f)),
                     center = ec,
                     radius = eyeBloomRadius
                 ),
@@ -1488,7 +1489,7 @@ private fun DrawScope.drawGoldenScalesOfJustice(
         val haloRadius = (48f * scale).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
-                listOf(Color(0xFFFFD866).copy(alpha = 0.42f * alphaScale), Color.Transparent),
+                listOf(Color(0xFFFFD866).copy(alpha = 0.42f * alphaScale), Color(0xFFFFD866).copy(alpha = 0f)),
                 center = pillarTop,
                 radius = haloRadius
             ),

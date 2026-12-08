@@ -766,6 +766,452 @@ class LocalUserDataStore private constructor(
         }
     }
 
+    // --- eVehicle Garage, Live Portal Cache & Independent eVehicle AI Chat Sessions ---
+
+    private fun garageVehiclesFile(userId: String): File =
+        File(appFilesDir, "evehicle_garage_${safeUserKey(userId)}.json")
+
+    private fun vehicleLiveCacheFile(userId: String): File =
+        File(appFilesDir, "evehicle_live_cache_${safeUserKey(userId)}.json")
+
+    private fun vehicleCityFile(userId: String): File =
+        File(appFilesDir, "evehicle_city_${safeUserKey(userId)}.txt")
+
+    private fun vehicleChatSessionsFile(userId: String): File =
+        File(appFilesDir, "evehicle_chat_sessions_${safeUserKey(userId)}.json")
+
+    @Synchronized
+    fun loadVehicleCity(userId: String): String {
+        val file = vehicleCityFile(userId)
+        if (!file.exists()) return "New Delhi"
+        return runCatching { file.readText(Charsets.UTF_8).trim().ifBlank { "New Delhi" } }
+            .getOrDefault("New Delhi")
+    }
+
+    @Synchronized
+    fun saveVehicleCity(userId: String, city: String) {
+        runCatching {
+            vehicleCityFile(userId).writeText(city.trim().ifBlank { "New Delhi" }, Charsets.UTF_8)
+        }
+    }
+
+    @Synchronized
+    fun loadGarageVehicles(userId: String): List<GarageVehicle> {
+        val file = garageVehiclesFile(userId)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val reg = normalizeIndianPlate(obj.optString("registrationNumber"))
+                    if (id.isBlank() || reg.isBlank()) continue
+                    add(
+                        GarageVehicle(
+                            id = id,
+                            userId = obj.optString("userId", userId).ifBlank { userId },
+                            registrationNumber = reg,
+                            vehicleType = parseVehicleType(obj.optString("vehicleType")),
+                            brandModel = obj.optString("brandModel"),
+                            ownerName = obj.optString("ownerName").takeIf { it.isNotBlank() },
+                            fuelType = obj.optString("fuelType").takeIf { it.isNotBlank() } ?: "Petrol",
+                            rtoCode = obj.optString("rtoCode").takeIf { it.isNotBlank() },
+                            rtoOfficeName = obj.optString("rtoOfficeName").takeIf { it.isNotBlank() },
+                            registrationDate = obj.optString("registrationDate").takeIf { it.isNotBlank() },
+                            fitnessValidUpto = obj.optString("fitnessValidUpto").takeIf { it.isNotBlank() },
+                            insuranceExpiryDate = obj.optString("insuranceExpiryDate").takeIf { it.isNotBlank() },
+                            insuranceProvider = obj.optString("insuranceProvider").takeIf { it.isNotBlank() },
+                            insurancePolicyType = parseInsurancePolicyType(obj.optString("insurancePolicyType")),
+                            insurancePolicyNumber = obj.optString("insurancePolicyNumber").takeIf { it.isNotBlank() },
+                            puccValidUpto = obj.optString("puccValidUpto").takeIf { it.isNotBlank() },
+                            puccCertificateNo = obj.optString("puccCertificateNo").takeIf { it.isNotBlank() },
+                            challanStatus = parseChallanStatus(obj.optString("challanStatus")),
+                            lastChallanCheckedDate = obj.optString("lastChallanCheckedDate").takeIf { it.isNotBlank() },
+                            pendingChallanCount = obj.optInt("pendingChallanCount", 0),
+                            fastagBank = obj.optString("fastagBank").takeIf { it.isNotBlank() },
+                            fastagBalanceNote = obj.optString("fastagBalanceNote").takeIf { it.isNotBlank() },
+                            odometerKm = if (obj.has("odometerKm") && !obj.isNull("odometerKm")) obj.optInt("odometerKm") else null,
+                            notes = obj.optString("notes").takeIf { it.isNotBlank() },
+                            documentEntries = parseVehicleDocuments(obj.optString("documentsJson")),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.sortedByDescending { it.updatedAtMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveGarageVehicles(userId: String, vehicles: List<GarageVehicle>) {
+        runCatching {
+            val arr = JSONArray()
+            vehicles.take(100).forEach { v ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", v.id)
+                        put("userId", v.userId.ifBlank { userId })
+                        put("registrationNumber", normalizeIndianPlate(v.registrationNumber))
+                        put("vehicleType", v.vehicleType.name)
+                        put("brandModel", v.brandModel)
+                        v.ownerName?.let { put("ownerName", it) }
+                        v.fuelType?.let { put("fuelType", it) }
+                        v.rtoCode?.let { put("rtoCode", it) }
+                        v.rtoOfficeName?.let { put("rtoOfficeName", it) }
+                        v.registrationDate?.let { put("registrationDate", it) }
+                        v.fitnessValidUpto?.let { put("fitnessValidUpto", it) }
+                        v.insuranceExpiryDate?.let { put("insuranceExpiryDate", it) }
+                        v.insuranceProvider?.let { put("insuranceProvider", it) }
+                        v.insurancePolicyType?.let { put("insurancePolicyType", it.name) }
+                        v.insurancePolicyNumber?.let { put("insurancePolicyNumber", it) }
+                        v.puccValidUpto?.let { put("puccValidUpto", it) }
+                        v.puccCertificateNo?.let { put("puccCertificateNo", it) }
+                        put("challanStatus", v.challanStatus.name)
+                        v.lastChallanCheckedDate?.let { put("lastChallanCheckedDate", it) }
+                        put("pendingChallanCount", v.pendingChallanCount)
+                        v.fastagBank?.let { put("fastagBank", it) }
+                        v.fastagBalanceNote?.let { put("fastagBalanceNote", it) }
+                        v.odometerKm?.let { put("odometerKm", it) }
+                        v.notes?.let { put("notes", it) }
+                        put("documentsJson", serializeVehicleDocuments(v.documentEntries))
+                        put("createdAtMillis", v.createdAtMillis)
+                        put("updatedAtMillis", v.updatedAtMillis)
+                    }
+                )
+            }
+            garageVehiclesFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
+    @Synchronized
+    fun loadVehicleLiveCache(userId: String): VehicleLiveCacheSnapshot {
+        val file = vehicleLiveCacheFile(userId)
+        if (!file.exists()) return VehicleLiveCacheSnapshot()
+        return runCatching {
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+            val challansMap = linkedMapOf<String, List<LiveChallanRecord>>()
+            root.optJSONObject("challansByPlate")?.let { cRoot ->
+                val keys = cRoot.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    if (plate.isBlank()) continue
+                    val arr = cRoot.optJSONArray(plate) ?: continue
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val rec = LiveChallanRecord(
+                                id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString().take(16) },
+                                challanNumber = o.optString("challanNumber"),
+                                vehicleNumber = o.optString("vehicleNumber", plate),
+                                violatorName = o.optString("violatorName"),
+                                challanDate = o.optString("challanDate"),
+                                offence = o.optString("offence"),
+                                section = o.optString("section"),
+                                place = o.optString("place"),
+                                stateOrRto = o.optString("stateOrRto"),
+                                fineAmountInr = o.optInt("fineAmountInr", 0),
+                                status = o.optString("status", "Pending"),
+                                isPending = o.optBoolean("isPending", true),
+                                courtName = o.optString("courtName"),
+                                sourcePortal = o.optString("sourcePortal", "Parivahan e-Challan"),
+                                fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                            )
+                            if (isValidLiveChallanRecord(rec)) add(rec)
+                        }
+                    }
+                    challansMap[plate] = list
+                }
+            }
+
+            val rcMap = linkedMapOf<String, LiveVahanRcRecord>()
+            root.optJSONObject("rcByPlate")?.let { rRoot ->
+                val keys = rRoot.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    if (plate.isBlank()) continue
+                    val o = rRoot.optJSONObject(plate) ?: continue
+                    rcMap[plate] = LiveVahanRcRecord(
+                        registrationNumber = o.optString("registrationNumber", plate),
+                        ownerName = o.optString("ownerName"),
+                        makerModel = o.optString("makerModel"),
+                        vehicleClass = o.optString("vehicleClass"),
+                        fuelType = o.optString("fuelType"),
+                        emissionNorms = o.optString("emissionNorms"),
+                        rtoOffice = o.optString("rtoOffice"),
+                        registrationDate = o.optString("registrationDate"),
+                        fitnessValidUpto = o.optString("fitnessValidUpto"),
+                        mvTaxValidUpto = o.optString("mvTaxValidUpto"),
+                        insuranceCompany = o.optString("insuranceCompany"),
+                        insurancePolicyNo = o.optString("insurancePolicyNo"),
+                        insuranceValidUpto = o.optString("insuranceValidUpto"),
+                        puccValidUpto = o.optString("puccValidUpto"),
+                        puccNumber = o.optString("puccNumber"),
+                        rcStatus = o.optString("rcStatus", "ACTIVE"),
+                        financer = o.optString("financer"),
+                        chassisMasked = o.optString("chassisMasked"),
+                        engineMasked = o.optString("engineMasked"),
+                        fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                    )
+                }
+            }
+
+            val puccMap = linkedMapOf<String, LivePuccRecord>()
+            root.optJSONObject("puccByPlate")?.let { pRoot ->
+                val keys = pRoot.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    if (plate.isBlank()) continue
+                    val o = pRoot.optJSONObject(plate) ?: continue
+                    puccMap[plate] = LivePuccRecord(
+                        registrationNumber = o.optString("registrationNumber", plate),
+                        certificateNumber = o.optString("certificateNumber"),
+                        testDate = o.optString("testDate"),
+                        validUpto = o.optString("validUpto"),
+                        fuelType = o.optString("fuelType"),
+                        emissionNorms = o.optString("emissionNorms"),
+                        centreName = o.optString("centreName"),
+                        status = o.optString("status", "Valid"),
+                        readingsSummary = o.optString("readingsSummary"),
+                        fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                    )
+                }
+            }
+
+            val dlList = buildList {
+                val arr = root.optJSONArray("dlRecords") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val dlNo = o.optString("dlNumber").trim()
+                    if (dlNo.isBlank()) continue
+                    add(
+                        LiveDlRecord(
+                            dlNumber = dlNo,
+                            holderName = o.optString("holderName"),
+                            dobInput = o.optString("dobInput"),
+                            issueDate = o.optString("issueDate"),
+                            nonTransportValidUpto = o.optString("nonTransportValidUpto"),
+                            transportValidUpto = o.optString("transportValidUpto"),
+                            rtoOffice = o.optString("rtoOffice"),
+                            vehicleClasses = o.optString("vehicleClasses"),
+                            status = o.optString("status", "ACTIVE"),
+                            fetchedAtMillis = o.optLong("fetchedAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+
+            val chassisMap = linkedMapOf<String, String>()
+            root.optJSONObject("savedChassisLast5ByPlate")?.let { chRoot ->
+                val keys = chRoot.keys()
+                while (keys.hasNext()) {
+                    val plate = normalizeIndianPlate(keys.next())
+                    val last5 = chRoot.optString(plate).trim()
+                    if (plate.isNotBlank() && last5.isNotBlank()) chassisMap[plate] = last5
+                }
+            }
+
+            VehicleLiveCacheSnapshot(
+                challansByPlate = challansMap,
+                rcByPlate = rcMap,
+                puccByPlate = puccMap,
+                dlRecords = dlList,
+                savedChassisLast5ByPlate = chassisMap
+            )
+        }.getOrDefault(VehicleLiveCacheSnapshot())
+    }
+
+    @Synchronized
+    fun saveVehicleLiveCache(userId: String, snapshot: VehicleLiveCacheSnapshot) {
+        runCatching {
+            val root = JSONObject()
+            val cRoot = JSONObject()
+            snapshot.challansByPlate.forEach { (plate, list) ->
+                val arr = JSONArray()
+                list.filter(::isValidLiveChallanRecord).take(80).forEach { r ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", r.id)
+                            put("challanNumber", r.challanNumber)
+                            put("vehicleNumber", r.vehicleNumber)
+                            put("violatorName", r.violatorName)
+                            put("challanDate", r.challanDate)
+                            put("offence", r.offence)
+                            put("section", r.section)
+                            put("place", r.place)
+                            put("stateOrRto", r.stateOrRto)
+                            put("fineAmountInr", r.fineAmountInr)
+                            put("status", r.status)
+                            put("isPending", r.isPending)
+                            put("courtName", r.courtName)
+                            put("sourcePortal", r.sourcePortal)
+                            put("fetchedAtMillis", r.fetchedAtMillis)
+                        }
+                    )
+                }
+                cRoot.put(normalizeIndianPlate(plate), arr)
+            }
+            root.put("challansByPlate", cRoot)
+
+            val rRoot = JSONObject()
+            snapshot.rcByPlate.forEach { (plate, rc) ->
+                rRoot.put(
+                    normalizeIndianPlate(plate),
+                    JSONObject().apply {
+                        put("registrationNumber", rc.registrationNumber)
+                        put("ownerName", rc.ownerName)
+                        put("makerModel", rc.makerModel)
+                        put("vehicleClass", rc.vehicleClass)
+                        put("fuelType", rc.fuelType)
+                        put("emissionNorms", rc.emissionNorms)
+                        put("rtoOffice", rc.rtoOffice)
+                        put("registrationDate", rc.registrationDate)
+                        put("fitnessValidUpto", rc.fitnessValidUpto)
+                        put("mvTaxValidUpto", rc.mvTaxValidUpto)
+                        put("insuranceCompany", rc.insuranceCompany)
+                        put("insurancePolicyNo", rc.insurancePolicyNo)
+                        put("insuranceValidUpto", rc.insuranceValidUpto)
+                        put("puccValidUpto", rc.puccValidUpto)
+                        put("puccNumber", rc.puccNumber)
+                        put("rcStatus", rc.rcStatus)
+                        put("financer", rc.financer)
+                        put("chassisMasked", rc.chassisMasked)
+                        put("engineMasked", rc.engineMasked)
+                        put("fetchedAtMillis", rc.fetchedAtMillis)
+                    }
+                )
+            }
+            root.put("rcByPlate", rRoot)
+
+            val pRoot = JSONObject()
+            snapshot.puccByPlate.forEach { (plate, pucc) ->
+                pRoot.put(
+                    normalizeIndianPlate(plate),
+                    JSONObject().apply {
+                        put("registrationNumber", pucc.registrationNumber)
+                        put("certificateNumber", pucc.certificateNumber)
+                        put("testDate", pucc.testDate)
+                        put("validUpto", pucc.validUpto)
+                        put("fuelType", pucc.fuelType)
+                        put("emissionNorms", pucc.emissionNorms)
+                        put("centreName", pucc.centreName)
+                        put("status", pucc.status)
+                        put("readingsSummary", pucc.readingsSummary)
+                        put("fetchedAtMillis", pucc.fetchedAtMillis)
+                    }
+                )
+            }
+            root.put("puccByPlate", pRoot)
+
+            val dlArr = JSONArray()
+            snapshot.dlRecords.take(30).forEach { dl ->
+                dlArr.put(
+                    JSONObject().apply {
+                        put("dlNumber", dl.dlNumber)
+                        put("holderName", dl.holderName)
+                        put("dobInput", dl.dobInput)
+                        put("issueDate", dl.issueDate)
+                        put("nonTransportValidUpto", dl.nonTransportValidUpto)
+                        put("transportValidUpto", dl.transportValidUpto)
+                        put("rtoOffice", dl.rtoOffice)
+                        put("vehicleClasses", dl.vehicleClasses)
+                        put("status", dl.status)
+                        put("fetchedAtMillis", dl.fetchedAtMillis)
+                    }
+                )
+            }
+            root.put("dlRecords", dlArr)
+
+            val chRoot = JSONObject()
+            snapshot.savedChassisLast5ByPlate.forEach { (plate, last5) ->
+                if (plate.isNotBlank() && last5.isNotBlank()) {
+                    chRoot.put(normalizeIndianPlate(plate), last5.trim())
+                }
+            }
+            root.put("savedChassisLast5ByPlate", chRoot)
+
+            vehicleLiveCacheFile(userId).writeText(root.toString(), Charsets.UTF_8)
+        }
+    }
+
+    @Synchronized
+    fun loadVehicleChatSessions(userId: String): List<AiChatSession> {
+        val file = vehicleChatSessionsFile(userId)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isBlank()) continue
+                    val msgsArr = obj.optJSONArray("messages") ?: JSONArray()
+                    val messages = buildList {
+                        for (mIdx in 0 until msgsArr.length()) {
+                            val mObj = msgsArr.optJSONObject(mIdx) ?: continue
+                            val mId = mObj.optString("id").trim()
+                            if (mId.isBlank()) continue
+                            add(
+                                AiChatMessage(
+                                    id = mId,
+                                    isUser = mObj.optBoolean("isUser", false),
+                                    text = mObj.optString("text"),
+                                    isStreaming = false,
+                                    isError = mObj.optBoolean("isError", false),
+                                    timestampMillis = mObj.optLong("timestampMillis", System.currentTimeMillis())
+                                )
+                            )
+                        }
+                    }
+                    add(
+                        AiChatSession(
+                            id = id,
+                            userId = obj.optString("userId", userId).ifBlank { userId },
+                            title = obj.optString("title", "eVehicle AI Chat").ifBlank { "eVehicle AI Chat" },
+                            preview = obj.optString("preview"),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis()),
+                            messages = messages
+                        )
+                    )
+                }
+            }.sortedByDescending { it.updatedAtMillis }
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun saveVehicleChatSessions(userId: String, sessions: List<AiChatSession>) {
+        runCatching {
+            val arr = JSONArray()
+            sessions.sortedByDescending { it.updatedAtMillis }.take(MAX_STORED_SESSIONS).forEach { session ->
+                val msgsArr = JSONArray()
+                session.messages.takeLast(MAX_MESSAGES_PER_SESSION).forEach { msg ->
+                    msgsArr.put(
+                        JSONObject().apply {
+                            put("id", msg.id)
+                            put("isUser", msg.isUser)
+                            put("text", msg.text.take(12_000))
+                            put("isError", msg.isError)
+                            put("timestampMillis", msg.timestampMillis)
+                        }
+                    )
+                }
+                arr.put(
+                    JSONObject().apply {
+                        put("id", session.id)
+                        put("userId", session.userId.ifBlank { userId })
+                        put("title", session.title.take(160))
+                        put("preview", session.preview.take(240))
+                        put("createdAtMillis", session.createdAtMillis)
+                        put("updatedAtMillis", session.updatedAtMillis)
+                        put("messages", msgsArr)
+                    }
+                )
+            }
+            vehicleChatSessionsFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+        }
+    }
+
     companion object {
         private const val MAX_STORED_SESSIONS = 60
         private const val MAX_MESSAGES_PER_SESSION = 80

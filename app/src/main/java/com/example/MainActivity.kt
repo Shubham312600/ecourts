@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -90,12 +91,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.alarm.ReminderAlarmService
 import com.example.alarm.ReminderAlarmState
 import com.example.auth.signOutUser
+import com.example.data.AppCustomizationEngine
 import com.example.data.AppTab
+import com.example.data.AppWorkspaceMode
 import com.example.data.CasesRepository
 import com.example.data.DrawerDestination
 import com.example.data.GroupedCourtItem
 import com.example.data.LocalSettingsStore
 import com.example.data.LocalUserDataStore
+import com.example.data.MyCasesSubView
 import com.example.data.UiState
 import com.example.data.formatReminderTime12h
 import com.example.extensions.ocr.ScreenCaptureProvider
@@ -122,8 +126,12 @@ import com.example.ui.screens.ExtensionConfirmationDialog
 import com.example.ui.screens.InjectedUiButtonsDock
 import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
+import com.example.ui.screens.VehicleAiChatScreen
+import com.example.ui.screens.VehicleInfoHubScreen
 import com.example.ui.theme.ECourtsAiTheme
 import com.example.viewmodel.ECourtsViewModel
+import com.example.widget.WidgetDeepLink
+import com.example.widget.WidgetDeepLinkRequest
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -131,19 +139,37 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var pendingWidgetDeepLink by mutableStateOf<WidgetDeepLinkRequest?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure App Check with launch intent BEFORE Compose UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
         ScreenCaptureProvider.attachActivity(this)
+        WidgetDeepLink.parse(intent)?.let { req ->
+            pendingWidgetDeepLink = req
+            WidgetDeepLink.clearFromIntent(intent)
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
         setContent {
-            ECourtsRoot()
+            ECourtsRoot(
+                pendingWidgetDeepLink = pendingWidgetDeepLink,
+                onConsumeWidgetDeepLink = { pendingWidgetDeepLink = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        WidgetDeepLink.parse(intent)?.let { req ->
+            pendingWidgetDeepLink = req
+            WidgetDeepLink.clearFromIntent(intent)
         }
     }
 
@@ -159,7 +185,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ECourtsRoot() {
+private fun ECourtsRoot(
+    pendingWidgetDeepLink: WidgetDeepLinkRequest? = null,
+    onConsumeWidgetDeepLink: () -> Unit = {}
+) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -183,7 +212,9 @@ private fun ECourtsRoot() {
             AuthenticatedECourtsApp(
                 currentUserId = user.uid,
                 userEmail = user.email,
-                userName = user.displayName
+                userName = user.displayName,
+                pendingWidgetDeepLink = pendingWidgetDeepLink,
+                onConsumeWidgetDeepLink = onConsumeWidgetDeepLink
             )
         }
     }
@@ -193,7 +224,9 @@ private fun ECourtsRoot() {
 private fun AuthenticatedECourtsApp(
     currentUserId: String,
     userEmail: String?,
-    userName: String?
+    userName: String?,
+    pendingWidgetDeepLink: WidgetDeepLinkRequest? = null,
+    onConsumeWidgetDeepLink: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -267,6 +300,12 @@ private fun AuthenticatedECourtsApp(
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
         }
+    }
+
+    LaunchedEffect(pendingWidgetDeepLink) {
+        val req = pendingWidgetDeepLink ?: return@LaunchedEffect
+        viewModel.handleWidgetDeepLink(req, context)
+        onConsumeWidgetDeepLink()
     }
 
     // Google Drive OAuth Consent Launcher (Identity.getAuthorizationClient)
@@ -382,11 +421,85 @@ private fun AuthenticatedECourtsApp(
     }
 
     val isOverlayActive = uiState.activeCaseHistory != null || uiState.activeLivePortal != null
+    val visibleTabs = remember(uiState.appConfig) { AppCustomizationEngine.visibleTabs(uiState.appConfig) }
+    val visibleSearchModes = remember(uiState.appConfig) { AppCustomizationEngine.visibleSearchModes(uiState.appConfig) }
 
     ECourtsAiTheme(
         themeMode = preferences.themeEnum,
         readingFontScale = uiState.readingFontScale
     ) {
+        if (uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                VehicleInfoHubScreen(
+                    activeTab = uiState.activeVehicleTab,
+                    selectedCity = uiState.selectedVehicleCity,
+                    garageVehicles = uiState.garageVehicles,
+                    selectedGarageVehicleId = uiState.selectedGarageVehicleId,
+                    activeGarageSubTab = uiState.activeGarageSubTab,
+                    activeToolModal = uiState.activeVehicleToolModal,
+                    userName = userName,
+                    userEmail = userEmail,
+                    remindersCount = uiState.reminders.count { !it.isCompleted },
+                    onSelectTab = viewModel::selectVehicleTab,
+                    onSelectCity = viewModel::selectVehicleCity,
+                    onSelectGarageVehicle = viewModel::selectGarageVehicle,
+                    onSelectGarageSubTab = viewModel::selectGarageSubTab,
+                    onSaveVehicle = viewModel::saveGarageVehicle,
+                    onDeleteVehicle = viewModel::deleteGarageVehicle,
+                    onAttachDocumentToVehicle = viewModel::attachDocumentToVehicle,
+                    onRemoveDocumentFromVehicle = viewModel::removeDocumentFromVehicle,
+                    onScheduleExpiryReminder = viewModel::scheduleVehicleExpiryReminder,
+                    onOpenPortal = viewModel::openVehiclePortal,
+                    onOpenToolModal = viewModel::openVehicleToolModal,
+                    onSwitchToECourts = { viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS) },
+                    onOpenAiChat = viewModel::openVehicleAiWithPrompt,
+                    onOpenReminders = {
+                        viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                        viewModel.selectTab(AppTab.MY_CASES)
+                        viewModel.selectMyCasesSubView(MyCasesSubView.CALENDAR)
+                    },
+                    onSignOut = performSignOut,
+                    onShowMessage = viewModel::showMessage,
+                    vehicleLiveState = uiState.vehicleLiveState,
+                    onDismissVehicleLiveCenter = viewModel::dismissVehicleLiveCenter,
+                    onSelectNativeVehicleService = viewModel::selectNativeVehicleService,
+                    onUpdateLivePlate = viewModel::updateLiveVehiclePlate,
+                    onUpdateLiveChallanSearchMode = viewModel::updateLiveChallanSearchMode,
+                    onUpdateLiveChallanNumber = viewModel::updateLiveChallanNumber,
+                    onUpdateLiveDlNumber = viewModel::updateLiveDlNumber,
+                    onUpdateLiveDlDob = viewModel::updateLiveDlDob,
+                    onUpdateLiveLast5Chassis = viewModel::updateLiveLast5Chassis,
+                    onUpdateLiveVirtualCourtState = viewModel::updateLiveVirtualCourtState,
+                    onUpdateLiveCaptchaInput = viewModel::updateLiveVehicleCaptchaInput,
+                    onRefreshLiveVehicleCaptcha = { viewModel.refreshLiveVehicleCaptcha(forceReload = true) },
+                    onSubmitLiveVehicleLookup = viewModel::submitLiveVehicleLookup,
+                    onAddManualChallan = viewModel::addManualChallan,
+                    onMarkChallanSettled = viewModel::markChallanSettled,
+                    onSyncLiveDataToGarage = viewModel::syncLiveVehicleDataToGarage,
+                    onSaveFastagForVehicle = viewModel::saveFastagForVehicle,
+                    onSaveManualDl = viewModel::saveManualDl,
+                    onSchedulePuccReminderByPlate = viewModel::schedulePuccReminderByPlate,
+                    vehicleAiContent = {
+                        VehicleAiChatScreen(
+                            messages = uiState.vehicleChatMessages,
+                            sessions = uiState.vehicleChatSessions,
+                            isBusy = uiState.isVehicleAiBusy,
+                            draftPrompt = uiState.vehicleAiPromptDraft,
+                            onDraftChange = viewModel::updateVehicleAiPromptDraft,
+                            onSendPrompt = viewModel::sendVehicleAiPrompt,
+                            onStartNewChat = viewModel::startNewVehicleChat,
+                            onOpenSession = viewModel::openVehicleChatSession,
+                            onDeleteSession = viewModel::deleteVehicleChatSession,
+                            onSwitchToECourts = { viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS) }
+                        )
+                    }
+                )
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp)
+                )
+            }
+        } else {
         ModalNavigationDrawer(
             drawerState = drawerState,
             // Disable left-edge swipe gestures while browsing the Live Govt Portal or Case History
@@ -400,6 +513,12 @@ private fun AuthenticatedECourtsApp(
                     onSelectDestination = { dest ->
                         scope.launch { drawerState.close() }
                         viewModel.openDrawerDestination(dest)
+                    },
+                    appConfig = uiState.appConfig,
+                    activeWorkspaceMode = uiState.activeWorkspaceMode,
+                    onSwitchWorkspace = { mode ->
+                        scope.launch { drawerState.close() }
+                        viewModel.switchWorkspaceMode(mode)
                     }
                 )
             }
@@ -441,7 +560,8 @@ private fun AuthenticatedECourtsApp(
                             onSignOutClick = performSignOut,
                             showCourtTierSelector = showCourtTierSelector,
                             showBrandBanner = showBrandBanner,
-                            brandTitle = headerBrandTitle
+                            brandTitle = headerBrandTitle,
+                            onSwitchToVehicleHub = { viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO) }
                         )
                     },
                     bottomBar = {
@@ -449,7 +569,8 @@ private fun AuthenticatedECourtsApp(
                             ECourtsBottomBar(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
-                                onSelectTab = handleSelectBottomTab
+                                onSelectTab = handleSelectBottomTab,
+                                visibleTabs = visibleTabs
                             )
                         }
                     }
@@ -464,7 +585,8 @@ private fun AuthenticatedECourtsApp(
                             ECourtsNavigationRail(
                                 activeTab = uiState.activeTab,
                                 savedCasesCount = savedCases.size,
-                                onSelectTab = handleSelectBottomTab
+                                onSelectTab = handleSelectBottomTab,
+                                visibleTabs = visibleTabs
                             )
                         }
 
@@ -617,7 +739,17 @@ private fun AuthenticatedECourtsApp(
                                         onExportAllScriptsBackupJson = viewModel::exportAllScriptsBackupJson,
                                         onRestoreScriptsBackupJson = viewModel::restoreScriptsFromBackupJson,
                                         onClearExtensionAuditLogs = viewModel::clearExtensionAuditLogs,
-                                        onClearDebugWorkflowResult = viewModel::clearDebugWorkflowResult
+                                        onClearDebugWorkflowResult = viewModel::clearDebugWorkflowResult,
+                                        activeSettingsSection = uiState.activeSettingsSection,
+                                        onSelectSettingsSection = viewModel::selectSettingsSection,
+                                        onToggleMainTab = viewModel::toggleMainTabEnabled,
+                                        onToggleSearchMode = viewModel::toggleCaseSearchModeEnabled,
+                                        onToggleDrawerItem = viewModel::toggleDrawerDestinationVisible,
+                                        onMoveDrawerItem = viewModel::moveDrawerDestination,
+                                        onApplyDrawerPreset = viewModel::applyDrawerPreset,
+                                        onToggleMinimalMode = viewModel::toggleMinimalMode,
+                                        onResetSettingsSection = viewModel::resetSettingsSection,
+                                        onRefreshWidgets = viewModel::refreshAllHomeWidgets
                                     )
                                 }
 
@@ -836,7 +968,8 @@ private fun AuthenticatedECourtsApp(
                                             onResetForm = viewModel::resetCaseStatusForm,
                                             onOpenCaseHistory = viewModel::openCaseHistory,
                                             onSaveCase = viewModel::saveDirectoryCaseToMyCases,
-                                            onOpenLivePortal = viewModel::openLivePortal
+                                            onOpenLivePortal = viewModel::openLivePortal,
+                                            visibleSearchModes = visibleSearchModes
                                         )
 
                                         AppTab.CAUSE_LIST -> CauseListScreen(
@@ -1101,6 +1234,7 @@ private fun AuthenticatedECourtsApp(
                     }
                 }
             }
+        }
         }
 
         if (uiState.showAddCaseDialog) {

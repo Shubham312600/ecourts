@@ -43,6 +43,7 @@ data class ECourtsExtendedColors(
     val secondaryText: Color,
     val cardSurface: Color,
     val surfaceVariant: Color,
+    val canvasBackground: Color,
     val isDark: Boolean
 )
 
@@ -78,6 +79,7 @@ internal val LightExtendedColors = ECourtsExtendedColors(
     secondaryText = SecondaryInk,
     cardSurface = PureWhite,
     surfaceVariant = SlateSurfaceVariant,
+    canvasBackground = LightJudicialBackground,
     isDark = false
 )
 
@@ -109,6 +111,7 @@ internal val DarkExtendedColors = ECourtsExtendedColors(
     secondaryText = MutedSteelText,
     cardSurface = DeepSlateSurface,
     surfaceVariant = DeepSlateContainer,
+    canvasBackground = MidnightInk,
     isDark = true
 )
 

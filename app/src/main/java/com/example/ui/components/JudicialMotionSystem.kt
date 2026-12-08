@@ -392,7 +392,7 @@ fun JudicialAiThinkingVisualizer(
                         colors = listOf(
                             CyanHighlight.copy(alpha = 0.30f),
                             RoyalBlue.copy(alpha = 0.14f),
-                            Color.Transparent
+                            RoyalBlue.copy(alpha = 0f)
                         ),
                         center = Offset(cx, cy),
                         radius = outerHaloR

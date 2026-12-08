@@ -7,7 +7,13 @@
 -keep class com.example.data.** { *; }
 
 # Preserve WebView JavaScript bridge methods annotated with @JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keepclassmembers class com.example.network.ECourtsWebViewBridge$JsBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class com.example.network.EVehicleLiveBridge$JsBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 -keepattributes *Annotation*

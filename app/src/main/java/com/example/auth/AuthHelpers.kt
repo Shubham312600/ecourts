@@ -15,7 +15,6 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialInterruptedException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -166,13 +165,8 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id).trim()
-    } catch (_: Exception) {
-        onUnauthenticated()
-        return
-    }
-    if (clientId.isBlank()) {
+    val clientId = resolveDefaultWebClientId(context)
+    if (clientId.isNullOrBlank()) {
         onUnauthenticated()
         return
     }
@@ -246,25 +240,13 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: (AuthErrorDetails) -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id).trim()
-    } catch (_: Exception) {
+    val clientId = resolveDefaultWebClientId(context)
+    if (clientId.isNullOrBlank()) {
         onAuthError(
             buildDiagnosticsError(
                 context = context,
                 clientId = null,
                 message = "Google Sign-In configuration missing: default_web_client_id was not bundled into this build.",
-                isReauthFailure = true
-            )
-        )
-        return
-    }
-    if (clientId.isBlank()) {
-        onAuthError(
-            buildDiagnosticsError(
-                context = context,
-                clientId = null,
-                message = "Google Sign-In configuration error: Web Client ID is empty.",
                 isReauthFailure = true
             )
         )
@@ -461,3 +443,10 @@ fun signOutUser(
         }
     }
 }
+
+private fun resolveDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId == 0) return null
+    return runCatching { context.getString(resId).trim() }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
@@ -112,12 +113,17 @@ import com.example.data.AiMemoryCategory
 import com.example.data.AiMemoryItem
 import com.example.data.AiPersonaStyle
 import com.example.data.AppCustomizationConfig
+import com.example.data.AppCustomizationEngine
 import com.example.data.AppExtensionScript
+import com.example.data.AppTab
+import com.example.data.AppWorkspaceMode
 import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CalendarHoliday
 import com.example.data.CaseAdvocateExtras
+import com.example.data.CaseSearchMode
 import com.example.data.CourtTier
 import com.example.data.DrawerDestination
+import com.example.data.DrawerPreset
 import com.example.data.DriveConnectionState
 import com.example.data.ExtensionAuditEntry
 import com.example.data.ExtensionPermission
@@ -127,6 +133,7 @@ import com.example.data.LegalDraftTemplate
 import com.example.data.SavedCase
 import com.example.data.ScreenViewSnapshot
 import com.example.data.ScriptExecutionLog
+import com.example.data.SettingsSection
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.data.formatReminderTime12h
@@ -169,7 +176,10 @@ fun ECourtsDrawerSheet(
     userEmail: String?,
     userName: String?,
     activeDestination: DrawerDestination?,
-    onSelectDestination: (DrawerDestination) -> Unit
+    onSelectDestination: (DrawerDestination) -> Unit,
+    appConfig: AppCustomizationConfig = AppCustomizationConfig(),
+    activeWorkspaceMode: AppWorkspaceMode = AppWorkspaceMode.ECOURTS,
+    onSwitchWorkspace: (AppWorkspaceMode) -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     ModalDrawerSheet(
@@ -199,7 +209,7 @@ fun ECourtsDrawerSheet(
                     val glowRadius = (w * 0.48f).coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(ElectricBlue.copy(alpha = 0.34f), Color.Transparent),
+                            colors = listOf(ElectricBlue.copy(alpha = 0.34f), ElectricBlue.copy(alpha = 0f)),
                             center = Offset(w * 0.78f, h * 0.56f),
                             radius = glowRadius
                         ),
@@ -280,84 +290,166 @@ fun ECourtsDrawerSheet(
                 }
             }
 
-            // Navigation Items List
-            Column(
+            // Workspace Switcher: eCourts Legal <-> eVehicle Mobility Hub
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (ecColors.isDark) Color(0xFF0E2144) else Color(0xFFEAF3FF),
+                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.35f)),
                 modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                DrawerDestination.entries.forEachIndexed { index, dest ->
-                    val isSelected = activeDestination == dest
-                    val rowShape = RoundedCornerShape(14.dp)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(rowShape)
-                            .then(
-                                if (isSelected) {
-                                    Modifier
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = if (ecColors.isDark) {
-                                                    listOf(Color(0xFF133163), Color(0xFF0E254D))
-                                                } else {
-                                                    listOf(Color(0xFFD6EEFF), Color(0xFFEAF6FF))
-                                                }
-                                            )
-                                        )
-                                        .border(1.2.dp, ElectricBlue.copy(alpha = 0.58f), rowShape)
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable { onSelectDestination(dest) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .testTag("drawer_item_${dest.name.lowercase()}")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AppWorkspaceMode.entries.forEach { mode ->
+                        val isModeSelected = activeWorkspaceMode == mode
+                        Surface(
+                            onClick = { onSwitchWorkspace(mode) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isModeSelected) RoyalBlue else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("workspace_switch_${mode.name.lowercase()}")
                         ) {
                             Row(
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
-                                    imageVector = drawerIconFor(dest),
-                                    contentDescription = dest.title,
-                                    tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                                    modifier = Modifier.size(23.dp)
-                                )
-                                Text(
-                                    text = dest.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = if (isSelected) {
-                                        if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                                    imageVector = if (mode == AppWorkspaceMode.ECOURTS) {
+                                        Icons.Filled.Balance
                                     } else {
-                                        MaterialTheme.colorScheme.onSurface
+                                        Icons.Filled.DirectionsCar
                                     },
+                                    contentDescription = null,
+                                    tint = if (isModeSelected) PureWhite else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isModeSelected) PureWhite else if (ecColors.isDark) PureWhite else DeepJudicialNavy,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Filled.ChevronRight,
-                                contentDescription = null,
-                                tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
                     }
+                }
+            }
 
-                    if (!isSelected && index < DrawerDestination.entries.lastIndex) {
-                        HorizontalDivider(
-                            color = ecColors.cardBorderSoft.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(horizontal = 8.dp)
+            // Navigation Items List (respects Settings Hub custom visibility, ordering & grouping)
+            val groupedItems = remember(appConfig) {
+                val visible = AppCustomizationEngine.visibleDrawerItems(appConfig)
+                if (appConfig.drawerGroupedSections) {
+                    com.example.data.DrawerGroup.entries.mapNotNull { group ->
+                        val items = visible.filter { AppCustomizationEngine.drawerGroupFor(it) == group }
+                        if (items.isEmpty()) null else group.label to items
+                    }
+                } else {
+                    listOf("" to visible)
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                groupedItems.forEachIndexed { groupIndex, (groupTitle, itemsInGroup) ->
+                    if (groupTitle.isNotBlank()) {
+                        Text(
+                            text = groupTitle.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = if (ecColors.isDark) CyanHighlight.copy(alpha = 0.85f) else RoyalBlue,
+                            modifier = Modifier.padding(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = if (groupIndex == 0) 4.dp else 12.dp,
+                                bottom = 4.dp
+                            )
                         )
+                    }
+                    itemsInGroup.forEachIndexed { index, dest ->
+                        val isSelected = activeDestination == dest
+                        val rowShape = RoundedCornerShape(14.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(rowShape)
+                                .then(
+                                    if (isSelected) {
+                                        Modifier
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    colors = if (ecColors.isDark) {
+                                                        listOf(Color(0xFF133163), Color(0xFF0E254D))
+                                                    } else {
+                                                        listOf(Color(0xFFD6EEFF), Color(0xFFEAF6FF))
+                                                    }
+                                                )
+                                            )
+                                            .border(1.2.dp, ElectricBlue.copy(alpha = 0.58f), rowShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { onSelectDestination(dest) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("drawer_item_${dest.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = drawerIconFor(dest),
+                                        contentDescription = dest.title,
+                                        tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                                        modifier = Modifier.size(23.dp)
+                                    )
+                                    Text(
+                                        text = dest.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) {
+                                            if (ecColors.isDark) PureWhite else DeepJudicialNavy
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Filled.ChevronRight,
+                                    contentDescription = null,
+                                    tint = if (isSelected) RoyalBlue else if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        if (!isSelected && index < itemsInGroup.lastIndex) {
+                            HorizontalDivider(
+                                color = ecColors.cardBorderSoft.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -447,24 +539,6 @@ fun ECourtsDrawerSheet(
             }
         }
     }
-}
-
-private fun drawerIconFor(dest: DrawerDestination): ImageVector = when (dest) {
-    DrawerDestination.AI_MEMORY -> Icons.Filled.Psychology
-    DrawerDestination.APP_SCRIPTS -> Icons.Filled.Extension
-    DrawerDestination.LAW_CONVERTER -> Icons.Filled.Balance
-    DrawerDestination.LEGAL_DRAFTING -> Icons.Filled.Description
-    DrawerDestination.LIMITATION_CALCULATOR -> Icons.Filled.Calculate
-    DrawerDestination.IMPORT -> Icons.Filled.CloudDownload
-    DrawerDestination.EXPORT -> Icons.Filled.CloudUpload
-    DrawerDestination.SETTINGS -> Icons.Filled.Settings
-    DrawerDestination.PERSONALIZE -> Icons.Filled.Palette
-    DrawerDestination.COURT_COMPLEX_LOCATOR -> Icons.Filled.LocationOn
-    DrawerDestination.HELP -> Icons.AutoMirrored.Filled.HelpOutline
-    DrawerDestination.PRIVACY_POLICY -> Icons.Filled.Policy
-    DrawerDestination.DISCLAIMER -> Icons.Filled.WarningAmber
-    DrawerDestination.CONTACT_US -> Icons.Filled.Email
-    DrawerDestination.MORE -> Icons.Filled.MoreHoriz
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -558,9 +632,33 @@ fun DrawerToolScreen(
     onExportAllScriptsBackupJson: () -> String = { "{}" },
     onRestoreScriptsBackupJson: (String) -> Unit = {},
     onClearExtensionAuditLogs: () -> Unit = {},
-    onClearDebugWorkflowResult: () -> Unit = {}
+    onClearDebugWorkflowResult: () -> Unit = {},
+    activeSettingsSection: SettingsSection? = null,
+    onSelectSettingsSection: (SettingsSection?) -> Unit = {},
+    onToggleMainTab: (AppTab, Boolean) -> Unit = { _, _ -> },
+    onToggleSearchMode: (CaseSearchMode, Boolean) -> Unit = { _, _ -> },
+    onToggleDrawerItem: (DrawerDestination, Boolean) -> Unit = { _, _ -> },
+    onMoveDrawerItem: (DrawerDestination, Int) -> Unit = { _, _ -> },
+    onApplyDrawerPreset: (DrawerPreset) -> Unit = {},
+    onToggleMinimalMode: (Boolean) -> Unit = {},
+    onResetSettingsSection: (SettingsSection) -> Unit = {},
+    onRefreshWidgets: () -> Unit = {},
+    settingsCloudSynced: Boolean = true
 ) {
-    BackHandler { onBack() }
+    val handleBack: () -> Unit = {
+        if (destination == DrawerDestination.SETTINGS && activeSettingsSection != null) {
+            onSelectSettingsSection(null)
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(onBack = handleBack)
+
+    val headerTitle = if (destination == DrawerDestination.SETTINGS && activeSettingsSection != null) {
+        activeSettingsSection.title
+    } else {
+        destination.title
+    }
 
     Column(
         modifier = Modifier
@@ -568,8 +666,8 @@ fun DrawerToolScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         JudicialSubScreenWaveHeader(
-            title = destination.title,
-            onBack = onBack,
+            title = headerTitle,
+            onBack = handleBack,
             backButtonTestTag = "drawer_tool_back_button"
         )
 
@@ -643,7 +741,9 @@ fun DrawerToolScreen(
                 savedCasesCount = savedCasesCount,
                 onLaunchExport = onLaunchExport
             )
-            DrawerDestination.SETTINGS -> SettingsToolContent(
+            DrawerDestination.SETTINGS -> SettingsHubScreen(
+                activeSection = activeSettingsSection,
+                onSelectSection = onSelectSettingsSection,
                 preferences = preferences,
                 userEmail = userEmail,
                 activeAiEngineLabel = activeAiEngineLabel,
@@ -655,9 +755,24 @@ fun DrawerToolScreen(
                 autoHearingAlarmConfig = autoHearingAlarmConfig,
                 readingFontScale = readingFontScale,
                 courtroomLowGlareMode = courtroomLowGlareMode,
+                appConfig = appConfig,
+                settingsCloudSynced = settingsCloudSynced,
+                memoriesCount = aiMemories.count { it.isActive },
+                activeScriptsCount = appScripts.count { it.enabled },
+                totalScriptsCount = appScripts.size,
+                onUpdateAppConfig = onUpdateAppConfig,
+                onToggleMainTab = onToggleMainTab,
+                onToggleSearchMode = onToggleSearchMode,
+                onToggleDrawerItem = onToggleDrawerItem,
+                onMoveDrawerItem = onMoveDrawerItem,
+                onApplyDrawerPreset = onApplyDrawerPreset,
+                onToggleMinimalMode = onToggleMinimalMode,
+                onResetSection = onResetSettingsSection,
+                onResetAllSettings = onResetAppConfigDefaults,
                 onUpdateAutoHearingAlarmConfig = onUpdateAutoHearingAlarmConfig,
                 onUpdateReadingFontScale = onUpdateReadingFontScale,
                 onToggleCourtroomLowGlare = onToggleCourtroomLowGlare,
+                onRefreshWidgets = onRefreshWidgets,
                 onShowWhatsNewV2 = onShowWhatsNewV2,
                 onConnectGoogleDrive = onConnectGoogleDrive,
                 onDisconnectGoogleDrive = onDisconnectGoogleDrive,
@@ -668,12 +783,6 @@ fun DrawerToolScreen(
                 onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
                 onTestAiConnection = onTestAiConnection,
                 onSignOut = onSignOut,
-                appConfig = appConfig,
-                memoriesCount = aiMemories.count { it.isActive },
-                activeScriptsCount = appScripts.count { it.enabled },
-                totalScriptsCount = appScripts.size,
-                onUpdateAppConfig = onUpdateAppConfig,
-                onResetAppConfigDefaults = onResetAppConfigDefaults,
                 onOpenDrawerDestination = onOpenDrawerDestination
             )
             DrawerDestination.PERSONALIZE -> PersonalizeToolContent(
@@ -1543,7 +1652,7 @@ private fun SettingsToolContent(
 // ═══════════════════════════════════════════════════════════════════════════════
 
 @Composable
-private fun AiEngineSettingsCard(
+internal fun AiEngineSettingsCard(
     activeAiEngineLabel: String,
     hasPersonalGeminiApiKey: Boolean,
     maskedPersonalGeminiApiKey: String,

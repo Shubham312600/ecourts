@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Logout
@@ -170,7 +171,8 @@ fun ECourtsTopBar(
     showCourtTierSelector: Boolean = true,
     showBrandBanner: Boolean = true,
     brandTitle: String = "eCourts",
-    brandSubtitle: String = "Justice For All"
+    brandSubtitle: String = "Justice For All",
+    onSwitchToVehicleHub: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -196,7 +198,7 @@ fun ECourtsTopBar(
             // Subtle radiant royal-blue sky glow on top-right behind dome
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(ElectricBlue.copy(alpha = 0.30f), Color.Transparent),
+                    colors = listOf(ElectricBlue.copy(alpha = 0.30f), ElectricBlue.copy(alpha = 0f)),
                     center = Offset(w * 0.80f, h * 0.56f),
                     radius = glowRadius
                 ),
@@ -309,7 +311,8 @@ fun ECourtsTopBar(
                         onAddCaseClick = onAddCaseClick,
                         onAddReminderClick = onAddReminderClick,
                         onSyncClick = onSyncClick,
-                        onSignOutClick = onSignOutClick
+                        onSignOutClick = onSignOutClick,
+                        onSwitchToVehicleHub = onSwitchToVehicleHub
                     )
                 }
 
@@ -407,7 +410,8 @@ fun ECourtsTopBar(
                         onAddCaseClick = onAddCaseClick,
                         onAddReminderClick = onAddReminderClick,
                         onSyncClick = onSyncClick,
-                        onSignOutClick = onSignOutClick
+                        onSignOutClick = onSignOutClick,
+                        onSwitchToVehicleHub = onSwitchToVehicleHub
                     )
                 }
             }
@@ -422,7 +426,8 @@ private fun TopBarOverflowMenu(
     onAddCaseClick: () -> Unit,
     onAddReminderClick: () -> Unit,
     onSyncClick: () -> Unit,
-    onSignOutClick: () -> Unit
+    onSignOutClick: () -> Unit,
+    onSwitchToVehicleHub: (() -> Unit)? = null
 ) {
     Box {
         IconButton(
@@ -459,6 +464,16 @@ private fun TopBarOverflowMenu(
                 },
                 modifier = Modifier.testTag("topbar_add_reminder_item")
             )
+            if (onSwitchToVehicleHub != null) {
+                DropdownMenuItem(
+                    text = { Text("Switch to eVehicle Hub") },
+                    leadingIcon = { Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = RoyalBlue) },
+                    onClick = {
+                        onExpandChange(false)
+                        onSwitchToVehicleHub()
+                    }
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Sync Cloud Cases") },
                 leadingIcon = { Icon(Icons.Filled.Sync, contentDescription = null) },
@@ -483,9 +498,11 @@ private fun TopBarOverflowMenu(
 fun ECourtsBottomBar(
     activeTab: AppTab,
     savedCasesCount: Int,
-    onSelectTab: (AppTab) -> Unit
+    onSelectTab: (AppTab) -> Unit,
+    visibleTabs: List<AppTab> = AppTab.entries
 ) {
     val ecColors = LocalECourtsColors.current
+    val tabsToRender = visibleTabs.ifEmpty { listOf(AppTab.AI) }
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 
     Surface(
@@ -503,7 +520,7 @@ fun ECourtsBottomBar(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppTab.entries.forEachIndexed { index, tab ->
+            tabsToRender.forEachIndexed { index, tab ->
                 val selected = tab == activeTab
                 val icon = when (tab) {
                     AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
@@ -638,7 +655,7 @@ fun ECourtsBottomBar(
                 }
 
                 // Hairline divider between tabs matching reference screenshots
-                if (index < AppTab.entries.lastIndex) {
+                if (index < tabsToRender.lastIndex) {
                     Box(
                         modifier = Modifier
                             .width(0.75.dp)
@@ -655,15 +672,17 @@ fun ECourtsBottomBar(
 fun ECourtsNavigationRail(
     activeTab: AppTab,
     savedCasesCount: Int,
-    onSelectTab: (AppTab) -> Unit
+    onSelectTab: (AppTab) -> Unit,
+    visibleTabs: List<AppTab> = AppTab.entries
 ) {
     val ecColors = LocalECourtsColors.current
+    val tabsToRender = visibleTabs.ifEmpty { listOf(AppTab.AI) }
 
     NavigationRail(
         containerColor = ecColors.bottomBarSurface
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        AppTab.entries.forEach { tab ->
+        tabsToRender.forEach { tab ->
             val selected = tab == activeTab
             val icon = when (tab) {
                 AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome

@@ -196,7 +196,8 @@ fun CaseStatusScreen(
     onResetForm: () -> Unit,
     onOpenCaseHistory: (DirectoryCaseRecord) -> Unit,
     onSaveCase: (DirectoryCaseRecord) -> Unit,
-    onOpenLivePortal: (LivePortalRequest) -> Unit
+    onOpenLivePortal: (LivePortalRequest) -> Unit,
+    visibleSearchModes: List<CaseSearchMode> = CaseSearchMode.entries
 ) {
     val ecColors = LocalECourtsColors.current
     val isAnySyncing = isLoadingStates || isLoadingDistricts || isLoadingComplexes || isLoadingComplexMetadata
@@ -474,7 +475,8 @@ fun CaseStatusScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        itemsIndexed(CaseSearchMode.entries, key = { _, m -> m.name }) { idx, mode ->
+                        val modesToShow = visibleSearchModes.ifEmpty { CaseSearchMode.entries }
+                        itemsIndexed(modesToShow, key = { _, m -> m.name }) { idx, mode ->
                             StaggeredEntranceItem(
                                 index = idx,
                                 key = "mode_${mode.name}",

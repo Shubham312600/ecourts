@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.BorderStroke
@@ -24,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.ZoomIn
@@ -1682,3 +1685,55 @@ private fun CaptchaMagnifierDialog(
         }
     )
 }
+
+/**
+ * Compact 1-tap clipboard paste button positioned beside manual CAPTCHA text fields.
+ */
+@Composable
+fun CaptchaPasteSideButton(
+    onPasteText: (String) -> Unit,
+    enabled: Boolean = true,
+    testTagName: String = "captcha_paste_side_button",
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val ecColors = LocalECourtsColors.current
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (ecColors.isDark) Color(0xFF132D5E) else Color(0xFFEAF3FF),
+        border = BorderStroke(1.dp, if (enabled) RoyalBlue.copy(alpha = 0.55f) else ecColors.cardBorder),
+        modifier = modifier
+            .height(54.dp)
+            .clickable(enabled = enabled) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                val cleaned = raw.trim().replace(Regex("\\s+"), "").take(16)
+                if (cleaned.isNotBlank()) {
+                    onPasteText(cleaned)
+                }
+            }
+            .testTag(testTagName)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ContentPaste,
+                contentDescription = "Paste CAPTCHA",
+                tint = if (ecColors.isDark) CyanHighlight else RoyalBlue,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Paste",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (ecColors.isDark) PureWhite else DeepJudicialNavy,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
