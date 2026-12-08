@@ -302,9 +302,27 @@ data class VehicleLiveCacheSnapshot(
     val savedChassisLast5ByPlate: Map<String, String> = emptyMap()
 )
 
+enum class ChallanPortalEngine(
+    val label: String,
+    val badge: String,
+    val subtitle: String
+) {
+    VIRTUAL_COURT_PLATE_ONLY(
+        label = "Plate Only (No Chassis)",
+        badge = "NO CHASSIS",
+        subtitle = "Official eCourts Virtual Traffic Court — single Vehicle No. + CAPTCHA only"
+    ),
+    PARIVAHAN_ECHALLAN(
+        label = "Parivahan e-Challan",
+        badge = "PARIVAHAN",
+        subtitle = "MoRTH echallan.parivahan.gov.in (Vehicle / Challan / DL)"
+    )
+}
+
 data class VehicleLiveFetchState(
     val isSheetOpen: Boolean = false,
     val activeService: NativeVehicleServiceTab = NativeVehicleServiceTab.ECHALLAN,
+    val challanEngine: ChallanPortalEngine = ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY,
     val registrationNumber: String = "",
     val challanSearchMode: String = "VEHICLE",
     val challanNumberInput: String = "",
@@ -312,6 +330,8 @@ data class VehicleLiveFetchState(
     val dlDobInput: String = "",
     val last5ChassisOrEngine: String = "",
     val virtualCourtState: String = "Haryana",
+    val virtualCourtDepartments: List<String> = emptyList(),
+    val selectedVirtualCourtDepartment: String = "",
     val captchaBitmap: android.graphics.Bitmap? = null,
     val captchaInput: String = "",
     val isCaptchaLoading: Boolean = false,
@@ -321,6 +341,7 @@ data class VehicleLiveFetchState(
     val requiresChassisOrEngine: Boolean = false,
     val portalNote: String? = null,
     val fetchedChallansByPlate: Map<String, List<LiveChallanRecord>> = emptyMap(),
+    val lastChallanCheckByPlate: Map<String, String> = emptyMap(),
     val fetchedRcByPlate: Map<String, LiveVahanRcRecord> = emptyMap(),
     val fetchedPuccByPlate: Map<String, LivePuccRecord> = emptyMap(),
     val savedDlRecords: List<LiveDlRecord> = emptyList(),
@@ -353,6 +374,7 @@ data class AiVehicleCardData(
     val insuranceSummary: String? = null,
     val puccSummary: String? = null,
     val challanSummary: String? = null,
+    val lastChallanVerifiedNote: String? = null,
     val highlightedPortal: VehiclePortalKind? = null,
     val liveChallans: List<LiveChallanRecord> = emptyList(),
     val pendingChallanCount: Int = 0,

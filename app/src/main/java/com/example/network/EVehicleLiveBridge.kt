@@ -55,7 +55,9 @@ data class VehicleCaptchaSessionResult(
     val captchaBitmap: Bitmap? = null,
     val requiresChassisOrEngine: Boolean = false,
     val portalNote: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val availableDepartments: List<String> = emptyList(),
+    val selectedDepartment: String = ""
 )
 
 data class VehicleChallanFetchResult(
@@ -116,6 +118,16 @@ data class InteractivePortalExtractionResult(
     val errorMessage: String? = null
 )
 
+data class ChallanXhrInspection(
+    val challans: List<LiveChallanRecord> = emptyList(),
+    val confirmedNoRecord: Boolean = false,
+    val invalidCaptcha: Boolean = false,
+    val chassisRequired: Boolean = false,
+    val otpRequired: Boolean = false,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null
+)
+
 /**
  * Pure Kotlin parser & portal-alert classifier for Parivahan / Vahan / PUCC / Virtual Court / Sarathi responses.
  * Kept free of Android framework dependencies so every parsing & calendar-rejection rule is JVM unit-testable.
@@ -126,6 +138,62 @@ object EVehicleResponseParser {
         "su", "mo", "tu", "we", "th", "fr", "sa",
         "sun", "mon", "tue", "wed", "thu", "fri", "sat"
     )
+
+    private val stateCodeToVirtualCourtName = mapOf(
+        "AN" to "Andaman and Nicobar",
+        "AP" to "Andhra Pradesh",
+        "AR" to "Arunachal Pradesh",
+        "AS" to "Assam",
+        "BR" to "Bihar",
+        "CG" to "Chhattisgarh",
+        "CH" to "Chandigarh",
+        "DD" to "Dadra and Nagar Haveli",
+        "DL" to "Delhi",
+        "DN" to "Dadra and Nagar Haveli",
+        "GA" to "Goa",
+        "GJ" to "Gujarat",
+        "HP" to "Himachal Pradesh",
+        "HR" to "Haryana",
+        "JH" to "Jharkhand",
+        "JK" to "Jammu and Kashmir",
+        "KA" to "Karnataka",
+        "KL" to "Kerala",
+        "LA" to "Ladakh",
+        "LD" to "Lakshadweep",
+        "MH" to "Maharashtra",
+        "ML" to "Meghalaya",
+        "MN" to "Manipur",
+        "MP" to "Madhya Pradesh",
+        "MZ" to "Mizoram",
+        "NL" to "Nagaland",
+        "OD" to "Odisha",
+        "OR" to "Odisha",
+        "PB" to "Punjab",
+        "PY" to "Puducherry",
+        "RJ" to "Rajasthan",
+        "SK" to "Sikkim",
+        "TG" to "Telangana",
+        "TN" to "Tamil Nadu",
+        "TR" to "Tripura",
+        "TS" to "Telangana",
+        "UA" to "Uttarakhand",
+        "UK" to "Uttarakhand",
+        "UP" to "Uttar Pradesh",
+        "WB" to "West Bengal"
+    )
+
+    /**
+     * Maps any Indian vehicle plate (e.g. "HR30AG8437", "DL 01 AB 1234") or 2-letter state code
+     * to the matching eCourts Virtual Traffic Court state label.
+     */
+    fun mapStateCodeToVirtualCourtState(plateOrCode: String, fallback: String = "Haryana"): String {
+        val clean = normalizeIndianPlate(plateOrCode)
+        if (clean.length >= 2 && clean[0].isLetter() && clean[1].isLetter()) {
+            val code = clean.substring(0, 2)
+            stateCodeToVirtualCourtName[code]?.let { return it }
+        }
+        return fallback
+    }
 
     fun classifyPortalMessage(rawText: String?): PortalAlertClassification {
         val text = rawText?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
@@ -388,34 +456,36 @@ object EVehicleResponseParser {
 
         fun extractFromObject(obj: JSONObject) {
             val challanNo = listOf(
-                "challan_no", "challanNo", "challan_number", "challanNumber",
-                "cnr_no", "cnrNo", "case_no", "caseNo", "notice_no", "noticeNo"
+                "challan_no", "challanNo", "challan_number", "challanNumber", "challan_id",
+                "cnr_no", "cnrNo", "cnr", "cnr_number", "case_no", "caseNo", "notice_no", "noticeNo"
             ).firstNotNullOfOrNull { key ->
                 obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
             }.orEmpty()
 
             if (challanNo.isNotBlank()) {
                 val vehicle = listOf(
-                    "rc_no", "rcNo", "vehicle_no", "vehicleNo", "reg_no", "regNo",
-                    "dl_rc_no", "dl_no", "regn_no"
+                    "rc_no", "rcNo", "rc_number", "vehicle_no", "vehicleNo", "veh_no", "reg_no", "regNo",
+                    "dl_rc_no", "dl_no", "regn_no", "registration_no"
                 ).firstNotNullOfOrNull { key ->
                     obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
                 }.orEmpty().let { normalizeIndianPlate(it).ifBlank { fallbackPlate } }
 
                 val violator = listOf(
-                    "accused_name", "violator_name", "owner_name", "name", "party_name", "accusedName"
+                    "accused_name", "violator_name", "owner_name", "name", "party_name", "accusedName", "violatorName"
                 ).firstNotNullOfOrNull { key ->
                     obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
                 }.orEmpty()
 
                 val date = listOf(
-                    "challan_date_time", "challan_date", "challanDate", "date_time", "date", "offence_date"
+                    "challan_date_time", "challan_date", "challanDate", "date_of_challan",
+                    "violation_date", "date_time", "date", "offence_date"
                 ).firstNotNullOfOrNull { key ->
                     obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
                 }.orEmpty()
 
                 val offence = listOf(
-                    "offence_details", "offence", "offense", "violation", "act_section", "offence_name"
+                    "offence_details", "offences", "offenses", "offence_list",
+                    "offence", "offense", "violation", "act_section", "offence_name"
                 ).firstNotNullOfOrNull { key ->
                     val raw = obj.opt(key)
                     when (raw) {
@@ -425,6 +495,7 @@ object EVehicleResponseParser {
                                 is JSONObject -> item.optString("offence_name")
                                     .ifBlank { item.optString("name") }
                                     .ifBlank { item.optString("description") }
+                                    .ifBlank { item.optString("offence") }
                                 else -> item?.toString()
                             }?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                         }.joinToString("; ").takeIf { it.isNotBlank() }
@@ -432,12 +503,12 @@ object EVehicleResponseParser {
                     }
                 }.orEmpty().ifBlank { "Traffic Violation ($sourcePortal)" }
 
-                val section = listOf("section", "act", "mv_act", "offence_section")
+                val section = listOf("section", "act", "mv_act", "offence_section", "act_section")
                     .firstNotNullOfOrNull { key ->
                         obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
                     }.orEmpty()
 
-                val place = listOf("challan_place", "place", "location", "offence_place")
+                val place = listOf("challan_place", "challan_location", "place", "location", "offence_place")
                     .firstNotNullOfOrNull { key ->
                         obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
                     }.orEmpty()
@@ -447,20 +518,21 @@ object EVehicleResponseParser {
                         obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
                     }.orEmpty()
 
-                val amountStr = listOf("amount", "fine_imposed", "fine", "challan_amount", "total_amount", "fee")
-                    .firstNotNullOfOrNull { key ->
-                        obj.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
-                    }.orEmpty()
+                val amountStr = listOf(
+                    "amount", "fine_imposed", "proposed_fine", "fine", "challan_amount", "total_amount", "fee"
+                ).firstNotNullOfOrNull { key ->
+                    obj.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                }.orEmpty()
                 val fineAmount = Regex("\\d+").find(amountStr.replace(",", ""))?.value?.toIntOrNull() ?: 0
 
-                val statusRaw = listOf("challan_status", "status", "payment_status", "disposition")
+                val statusRaw = listOf("challan_status", "status", "payment_status", "disposition", "virtual_court_status")
                     .firstNotNullOfOrNull { key ->
                         obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
-                    }.orEmpty().ifBlank { "Pending" }
+                    }.orEmpty().ifBlank { if (sourcePortal.contains("Virtual", true)) "Pending in Virtual Court" else "Pending" }
                 val lowerStatus = statusRaw.lowercase()
                 val isPending = !(lowerStatus.contains("dispos") || lowerStatus.contains("paid") || lowerStatus.contains("settled") || lowerStatus.contains("closed"))
 
-                val courtName = listOf("court_name", "court", "virtual_court")
+                val courtName = listOf("court_name", "court", "virtual_court", "court_address")
                     .firstNotNullOfOrNull { key ->
                         obj.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
                     }.orEmpty()
@@ -514,6 +586,165 @@ object EVehicleResponseParser {
         return found.values.toList()
     }
 
+    /**
+     * Parses HTML table fragments returned directly by Virtual Court / Parivahan AJAX endpoints.
+     */
+    fun parseHtmlFragmentChallans(
+        rawHtml: String?,
+        fallbackPlate: String,
+        sourcePortal: String
+    ): List<LiveChallanRecord> {
+        val html = rawHtml?.trim().orEmpty()
+        if (html.isBlank() || !html.contains("<tr", ignoreCase = true)) return emptyList()
+        val trRegex = Regex("<tr[^>]*>(.*?)</tr>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val cellRegex = Regex("<(th|td)[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val tagStripRegex = Regex("<[^>]+>")
+
+        fun stripTags(s: String): String = s
+            .replace(tagStripRegex, " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&#8377;", "₹")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        val rowsJson = JSONArray()
+        var currentHeaders: List<String> = emptyList()
+        for (trMatch in trRegex.findAll(html)) {
+            val rowInner = trMatch.groupValues[1]
+            val matches = cellRegex.findAll(rowInner).toList()
+            if (matches.size < 2) continue
+            val isHeaderRow = matches.all { it.groupValues[1].equals("th", ignoreCase = true) }
+            val texts = matches.map { stripTags(it.groupValues[2]) }
+            if (isHeaderRow || (currentHeaders.isEmpty() && texts.joinToString(" ").lowercase().let {
+                    it.contains("challan") || it.contains("cnr") || it.contains("party") || it.contains("proposed fine")
+                })
+            ) {
+                currentHeaders = texts
+                continue
+            }
+            val rowObj = JSONObject().apply {
+                put("headers", JSONArray(currentHeaders))
+                put("cells", JSONArray(texts))
+            }
+            rowsJson.put(rowObj)
+        }
+        return parseChallanRowsJson(rowsJson, fallbackPlate, sourcePortal)
+    }
+
+    /**
+     * Inspects ALL intercepted XHR/fetch payloads (JSON and HTML fragments) so error responses
+     * like `{"status":"failed","message":"Invalid Captcha"}` or `{"status":200,"results":[],"message":"Challan Not Found"}`
+     * are accurately classified and NEVER silently treated as empty `ok=true` responses.
+     */
+    fun inspectChallanXhrPayloads(
+        payloads: List<String>,
+        fallbackPlate: String,
+        sourcePortal: String
+    ): ChallanXhrInspection {
+        val allChallans = mutableListOf<LiveChallanRecord>()
+        var confirmedNoRecord = false
+        var invalidCaptcha = false
+        var chassisRequired = false
+        var otpRequired = false
+        var errorMsg: String? = null
+        var infoMsg: String? = null
+
+        for (raw in payloads) {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) continue
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                allChallans.addAll(parseChallanJsonPayload(trimmed, fallbackPlate, sourcePortal))
+                runCatching {
+                    if (trimmed.startsWith("{")) {
+                        val obj = JSONObject(trimmed)
+                        val msgCandidate = listOf(
+                            "message", "msg", "error", "errorMsg", "error_msg",
+                            "response_msg", "reason", "captcha_error", "status_message"
+                        ).firstNotNullOfOrNull { k ->
+                            obj.optString(k).trim().takeIf { it.isNotBlank() && !it.equals("null", true) }
+                        }.orEmpty()
+
+                        val statusRaw = obj.opt("status")?.toString()?.trim()?.lowercase().orEmpty()
+                        val isExplicitFail = statusRaw in setOf("false", "0", "failed", "fail", "error", "400", "401", "403", "500")
+
+                        if (msgCandidate.isNotBlank()) {
+                            val classified = classifyPortalMessage(msgCandidate)
+                            when (classified.kind) {
+                                PortalAlertKind.INVALID_CAPTCHA -> {
+                                    invalidCaptcha = true
+                                    errorMsg = classified.friendlyMessage
+                                }
+                                PortalAlertKind.CHASSIS_REQUIRED -> {
+                                    chassisRequired = true
+                                    errorMsg = classified.friendlyMessage
+                                }
+                                PortalAlertKind.OTP_REQUIRED -> {
+                                    otpRequired = true
+                                    errorMsg = classified.friendlyMessage
+                                }
+                                PortalAlertKind.NOT_FOUND -> {
+                                    confirmedNoRecord = true
+                                    infoMsg = classified.friendlyMessage
+                                }
+                                PortalAlertKind.GENERIC_ERROR -> {
+                                    if (errorMsg == null) errorMsg = classified.friendlyMessage
+                                }
+                                PortalAlertKind.NONE -> {
+                                    if (isExplicitFail && errorMsg == null) {
+                                        errorMsg = msgCandidate
+                                    }
+                                }
+                            }
+                        } else if (isExplicitFail) {
+                            if (errorMsg == null) errorMsg = "Portal returned an unsuccessful response. Please refresh CAPTCHA and retry."
+                        }
+
+                        // Explicit empty results array with successful status (e.g. { status: 200, results: [] })
+                        val resArr = obj.optJSONArray("results") ?: obj.optJSONArray("data") ?: obj.optJSONArray("challanList")
+                        if (resArr != null && resArr.length() == 0 && !isExplicitFail && !invalidCaptcha && !otpRequired && !chassisRequired) {
+                            confirmedNoRecord = true
+                        }
+                    }
+                }
+            } else if (trimmed.contains("<tr", ignoreCase = true) || trimmed.contains("<div", ignoreCase = true) || trimmed.contains("<p", ignoreCase = true)) {
+                allChallans.addAll(parseHtmlFragmentChallans(trimmed, fallbackPlate, sourcePortal))
+                val plain = trimmed.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+                val classified = classifyPortalMessage(plain)
+                when (classified.kind) {
+                    PortalAlertKind.INVALID_CAPTCHA -> {
+                        invalidCaptcha = true
+                        errorMsg = classified.friendlyMessage
+                    }
+                    PortalAlertKind.CHASSIS_REQUIRED -> {
+                        chassisRequired = true
+                        errorMsg = classified.friendlyMessage
+                    }
+                    PortalAlertKind.OTP_REQUIRED -> {
+                        otpRequired = true
+                        errorMsg = classified.friendlyMessage
+                    }
+                    PortalAlertKind.NOT_FOUND -> {
+                        confirmedNoRecord = true
+                        infoMsg = classified.friendlyMessage
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        val merged = mergeChallanLists(allChallans, emptyList())
+        return ChallanXhrInspection(
+            challans = merged,
+            confirmedNoRecord = merged.isEmpty() && confirmedNoRecord,
+            invalidCaptcha = merged.isEmpty() && invalidCaptcha,
+            chassisRequired = merged.isEmpty() && chassisRequired,
+            otpRequired = merged.isEmpty() && otpRequired,
+            errorMessage = if (merged.isEmpty()) errorMsg else null,
+            infoMessage = infoMsg
+        )
+    }
+
     fun mergeChallanLists(
         primary: List<LiveChallanRecord>,
         secondary: List<LiveChallanRecord>
@@ -552,14 +783,15 @@ object EVehicleResponseParser {
         val sourceLabel = if (service == NativeVehicleServiceTab.VIRTUAL_COURT) "Virtual Traffic Court" else "Parivahan e-Challan"
         val tableChallans = parseChallanRowsJson(obj.optJSONArray("rows"), cleanPlate, sourceLabel)
         val xhrArr = obj.optJSONArray("xhrPayloads")
-        val xhrChallans = buildList {
+        val xhrRawList = buildList {
             if (xhrArr != null) {
                 for (i in 0 until xhrArr.length()) {
-                    addAll(parseChallanJsonPayload(xhrArr.optString(i), cleanPlate, sourceLabel))
+                    add(xhrArr.optString(i))
                 }
             }
         }
-        val allChallans = mergeChallanLists(tableChallans, xhrChallans)
+        val xhrInspection = inspectChallanXhrPayloads(xhrRawList, cleanPlate, sourceLabel)
+        val allChallans = mergeChallanLists(tableChallans, xhrInspection.challans)
         val fieldsObj = obj.optJSONObject("fields")
         val lowerFields = jsonObjectToLowerMap(fieldsObj)
         val bodyText = obj.optString("bodyText").lowercase()
@@ -1090,19 +1322,37 @@ class EVehicleLiveBridge(private val appContext: Context) {
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
+                    __evClearInterceptedPayloads();
                     var mode = $safeMode;
                     try {
-                        var labels = document.querySelectorAll('label, input[type="radio"], a[data-toggle="tab"], button[role="tab"]');
-                        for (var i = 0; i < labels.length; i++) {
-                            var el = labels[i];
-                            if (!__evIsVisible(el)) continue;
-                            var txt = ((el.textContent || el.innerText || el.value || el.id || '') + '').toLowerCase();
-                            var match = (mode === 'VEHICLE' && (txt.indexOf('vehicle') !== -1 || txt.indexOf('rc') !== -1)) ||
-                                        (mode === 'CHALLAN' && txt.indexOf('challan') !== -1) ||
-                                        (mode === 'DL' && (txt.indexOf('dl') !== -1 || txt.indexOf('licence') !== -1 || txt.indexOf('license') !== -1));
+                        // Prefer actual radio inputs (and their bound labels) so we never click a header/nav link
+                        var radios = document.querySelectorAll('input[type="radio"]');
+                        var clickedRadio = false;
+                        for (var r = 0; r < radios.length; r++) {
+                            var rad = radios[r];
+                            var lbl = rad.id ? document.querySelector('label[for="' + rad.id + '"]') : rad.closest('label');
+                            var meta = ((rad.id || '') + ' ' + (rad.name || '') + ' ' + (rad.value || '') + ' ' + (lbl ? (lbl.innerText || lbl.textContent || '') : '')).toLowerCase();
+                            var match = (mode === 'VEHICLE' && (meta.indexOf('vehicle') !== -1 || meta.indexOf('rc') !== -1)) ||
+                                        (mode === 'CHALLAN' && meta.indexOf('challan') !== -1 && meta.indexOf('vehicle') === -1) ||
+                                        (mode === 'DL' && (meta.indexOf('dl') !== -1 || meta.indexOf('licence') !== -1 || meta.indexOf('license') !== -1));
                             if (match) {
-                                el.click();
+                                rad.checked = true;
+                                rad.click();
+                                rad.dispatchEvent(new Event('change', { bubbles: true }));
+                                if (lbl && __evIsVisible(lbl)) lbl.click();
+                                clickedRadio = true;
                                 break;
+                            }
+                        }
+                        if (!clickedRadio) {
+                            var tabs = document.querySelectorAll('a[data-toggle="tab"], button[role="tab"], .nav-tabs a, .nav-pills a');
+                            for (var t = 0; t < tabs.length; t++) {
+                                if (!__evIsVisible(tabs[t])) continue;
+                                var txt = (tabs[t].textContent || '').toLowerCase();
+                                var matchTab = (mode === 'VEHICLE' && (txt.indexOf('vehicle') !== -1 || txt.indexOf('rc') !== -1)) ||
+                                               (mode === 'CHALLAN' && txt.indexOf('challan') !== -1) ||
+                                               (mode === 'DL' && (txt.indexOf('dl') !== -1 || txt.indexOf('licen') !== -1));
+                                if (matchTab) { tabs[t].click(); break; }
                             }
                         }
                     } catch (ignore) {}
@@ -1125,7 +1375,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                                 ok: true,
                                 captchaDataUrl: shot.dataUrl,
                                 captchaRect: shot.rect,
-                                requiresChassis: hasChassis || mode === 'VEHICLE',
+                                requiresChassis: hasChassis,
                                 portalNote: note,
                                 error: ''
                             }));
@@ -1136,9 +1386,9 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         } else {
                             EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
                                 ok: false,
-                                requiresChassis: hasChassis || mode === 'VEHICLE',
+                                requiresChassis: hasChassis,
                                 portalNote: note,
-                                error: note || 'Parivahan e-Challan CAPTCHA did not appear (government server slow or busy). Tap Refresh to retry.'
+                                error: note || 'Parivahan e-Challan CAPTCHA did not appear (government server slow or busy). Switch to Plate Only (Virtual Court) or tap Refresh.'
                             }));
                         }
                     }
@@ -1150,7 +1400,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
             VehicleCaptchaSessionResult(
                 ok = bmp != null,
                 captchaBitmap = bmp,
-                requiresChassisOrEngine = obj.optBoolean("requiresChassis", searchMode.equals("VEHICLE", true)),
+                requiresChassisOrEngine = obj.optBoolean("requiresChassis", false),
                 portalNote = obj.optString("portalNote").takeIf { it.isNotBlank() },
                 errorMessage = obj.optString("error").takeIf { it.isNotBlank() }
                     ?: if (bmp == null) "Could not capture e-Challan CAPTCHA image. Tap Refresh to retry." else null
@@ -1159,7 +1409,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
             Log.w(EVEHICLE_BRIDGE_TAG, "prepareEChallanSession failed", e)
             VehicleCaptchaSessionResult(
                 ok = false,
-                requiresChassisOrEngine = searchMode.equals("VEHICLE", true),
+                requiresChassisOrEngine = false,
                 errorMessage = "Parivahan e-Challan connection failed: ${e.message ?: "Network error"}"
             )
         }
@@ -1177,7 +1427,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
             if (loadedService != NativeVehicleServiceTab.ECHALLAN) {
                 return VehicleChallanFetchResult(
                     ok = false,
-                    errorMessage = "Session expired. Refreshing live e-Challan CAPTCHA…",
+                    errorMessage = "Session expired. Loading a fresh live e-Challan CAPTCHA…",
                     needsFreshCaptcha = true
                 )
             }
@@ -1193,6 +1443,8 @@ class EVehicleLiveBridge(private val appContext: Context) {
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
+                    // CRITICAL: clear stale page-load XHRs & alerts BEFORE submitting!
+                    __evClearInterceptedPayloads();
                     var mode = $safeMode;
                     var plate = $safePlate;
                     var challanNo = $safeChallan;
@@ -1222,9 +1474,11 @@ class EVehicleLiveBridge(private val appContext: Context) {
                     }
                     __evSetInputValue(capIn, capVal);
 
-                    var btn = __evFindVisible(['#get_detail', 'button[id*="detail" i]', 'button[type="submit"]', 'input[type="submit"]']);
+                    var scope = (capIn && capIn.closest('form')) || document;
+                    var btn = __evFindVisible(['#get_detail', 'button[id*="detail" i]', 'button[type="submit"]', 'input[type="submit"]'], scope)
+                        || __evFindVisible(['#get_detail', 'button[id*="detail" i]', 'button[type="submit"]', 'input[type="submit"]']);
                     if (!btn) {
-                        var btns = document.querySelectorAll('button, input[type="button"], a.btn');
+                        var btns = scope.querySelectorAll('button, input[type="button"], a.btn');
                         for (var b = 0; b < btns.length; b++) {
                             if (!__evIsVisible(btns[b])) continue;
                             var t = (btns[b].textContent || btns[b].value || '').toLowerCase();
@@ -1251,45 +1505,52 @@ class EVehicleLiveBridge(private val appContext: Context) {
                     $sharedDomHelperJs
                     var rowsOut = __evExtractChallanRows();
                     var xhrOut = __evGetInterceptedPayloads();
-                    if (rowsOut.length > 0 || xhrOut.length > 0) {
-                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                            status: 'READY', ok: true, rows: rowsOut, xhrPayloads: xhrOut,
-                            message: rowsOut.length > 0
-                                ? ('Fetched ' + rowsOut.length + ' live challan record(s) from Parivahan.')
-                                : 'Received live AJAX response from Parivahan e-Challan.'
-                        }));
-                        return;
-                    }
                     var bannerErr = __evCollectErrorBannerText();
                     var bodyText = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ').trim();
                     var combined = (bannerErr ? (bannerErr + ' ') : '') + bodyText;
                     var lower = combined.toLowerCase();
 
-                    if (lower.indexOf('challan not found') !== -1 || lower.indexOf('no challan found') !== -1 || lower.indexOf('no record found') !== -1 || lower.indexOf('no pending challan') !== -1) {
+                    if (rowsOut.length > 0) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                            status: 'READY', ok: true, rows: [],
-                            message: 'No pending challans found on official Parivahan e-Challan!'
+                            status: 'READY', ok: true, rows: rowsOut, xhrPayloads: xhrOut,
+                            bannerErr: bannerErr, bodyText: bodyText.slice(0, 4000)
+                        }));
+                        return;
+                    }
+                    // If a fresh post-submit XHR payload arrived, return it for Kotlin inspection
+                    // (Kotlin distinguishes valid challans vs JSON error/captcha/OTP/not-found responses).
+                    if (xhrOut.length > 0) {
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                            status: 'READY', ok: true, rows: [], xhrPayloads: xhrOut,
+                            bannerErr: bannerErr, bodyText: bodyText.slice(0, 4000)
+                        }));
+                        return;
+                    }
+                    if (lower.indexOf('challan not found') !== -1 || lower.indexOf('no challan found') !== -1 || lower.indexOf('no record found') !== -1 || lower.indexOf('no pending challan') !== -1 || lower.indexOf('challan details not found') !== -1) {
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                            status: 'READY', ok: true, rows: [], confirmedNoRecord: true,
+                            message: 'Verified: 0 pending challans found on official Parivahan e-Challan!'
                         }));
                         return;
                     }
                     if (lower.indexOf('invalid captcha') !== -1 || lower.indexOf('captcha mismatch') !== -1 || lower.indexOf('enter valid captcha') !== -1 || lower.indexOf('wrong captcha') !== -1 || lower.indexOf('incorrect captcha') !== -1) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                            status: 'ERROR', ok: false, error: 'Invalid CAPTCHA entered. Please enter the refreshed CAPTCHA.', needsFreshCaptcha: true
+                            status: 'ERROR', ok: false, error: 'Invalid CAPTCHA entered. A fresh CAPTCHA has been loaded — please re-enter it.', needsFreshCaptcha: true
                         }));
                         return;
                     }
                     if (lower.indexOf('chassis') !== -1 && (lower.indexOf('not match') !== -1 || lower.indexOf('invalid') !== -1 || lower.indexOf('enter') !== -1 || lower.indexOf('required') !== -1)) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
                             status: 'ERROR', ok: false,
-                            error: 'Parivahan requires the exact last 5 characters of Chassis or Engine Number (printed on your RC card).',
+                            error: 'Parivahan e-Challan asks for last 5 Chassis/Engine digits for this search. Tip: Switch to "Plate Only (No Chassis)" above to fetch challans with ONLY Vehicle No. + CAPTCHA!',
                             requiresChassis: true, needsFreshCaptcha: true
                         }));
                         return;
                     }
-                    if (lower.indexOf('otp') !== -1 && (lower.indexOf('enter otp') !== -1 || lower.indexOf('sent to') !== -1 || lower.indexOf('verify otp') !== -1)) {
+                    if (lower.indexOf('otp') !== -1 && (lower.indexOf('enter otp') !== -1 || lower.indexOf('sent to') !== -1 || lower.indexOf('verify otp') !== -1 || lower.indexOf('mobile otp') !== -1)) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
                             status: 'ERROR', ok: false,
-                            error: 'Parivahan requested mobile OTP verification. Tap "Open Official Portal & Auto-Sync" below to enter OTP directly and sync results.',
+                            error: 'Parivahan e-Challan requested Mobile OTP for this vehicle. Switch to "Plate Only (No Chassis)" for instant no-OTP lookup, or tap "Open Official Portal" to enter OTP.',
                             needsFreshCaptcha: false
                         }));
                         return;
@@ -1307,33 +1568,89 @@ class EVehicleLiveBridge(private val appContext: Context) {
             val obj = submitAndPollLocked(
                 fillAndClickJs = fillAndClickJs,
                 extractJs = extractJs,
-                timeoutErrorMessage = "Parivahan e-Challan did not return a result table in time. Verify Vehicle No., last 5 Chassis/Engine digits, and CAPTCHA, or tap Open Official Portal & Auto-Sync."
+                timeoutErrorMessage = "Parivahan e-Challan did not respond in time. Try 'Plate Only (No Chassis)' mode above, or refresh CAPTCHA and retry."
             )
-            val ok = obj.optBoolean("ok", false)
+            val rawOk = obj.optBoolean("ok", false)
             val parsedTable = EVehicleResponseParser.parseChallanRowsJson(
                 rowsArr = obj.optJSONArray("rows"),
                 fallbackPlate = cleanPlate,
                 sourcePortal = "Parivahan e-Challan"
             )
             val xhrArr = obj.optJSONArray("xhrPayloads")
-            val parsedXhr = buildList {
+            val xhrPayloads = buildList {
                 if (xhrArr != null) {
-                    for (i in 0 until xhrArr.length()) {
-                        addAll(EVehicleResponseParser.parseChallanJsonPayload(xhrArr.optString(i), cleanPlate, "Parivahan e-Challan"))
+                    for (i in 0 until xhrArr.length()) add(xhrArr.optString(i))
+                }
+            }
+            val xhrInspection = EVehicleResponseParser.inspectChallanXhrPayloads(
+                payloads = xhrPayloads,
+                fallbackPlate = cleanPlate,
+                sourcePortal = "Parivahan e-Challan"
+            )
+            val parsed = EVehicleResponseParser.mergeChallanLists(parsedTable, xhrInspection.challans)
+
+            // Accurately interpret XHR/DOM results — NEVER silently swallow errors as empty ok=true!
+            when {
+                parsed.isNotEmpty() -> VehicleChallanFetchResult(
+                    ok = true,
+                    challans = parsed,
+                    message = "Verified ${parsed.size} live RTO challan(s) on Parivahan e-Challan for ${cleanPlate.ifBlank { challanNumber }}."
+                )
+                !rawOk -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = obj.optString("error").ifBlank { "Could not fetch challan details from Parivahan." },
+                    needsFreshCaptcha = obj.optBoolean("needsFreshCaptcha", true),
+                    requiresChassisOrEngine = obj.optBoolean("requiresChassis", false)
+                )
+                xhrInspection.invalidCaptcha -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = xhrInspection.errorMessage ?: "Invalid CAPTCHA entered. A fresh CAPTCHA has been loaded.",
+                    needsFreshCaptcha = true
+                )
+                xhrInspection.chassisRequired -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = "Parivahan requested last 5 Chassis/Engine digits. Switch to 'Plate Only (No Chassis)' mode above to check without chassis digits, or enter last 5 digits.",
+                    needsFreshCaptcha = true,
+                    requiresChassisOrEngine = true
+                )
+                xhrInspection.otpRequired -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = "Parivahan e-Challan requires Mobile OTP for this vehicle. Switch to 'Plate Only (No Chassis)' mode for instant lookup without OTP, or tap 'Open Official Portal'.",
+                    needsFreshCaptcha = false
+                )
+                xhrInspection.errorMessage != null -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = xhrInspection.errorMessage,
+                    needsFreshCaptcha = true
+                )
+                obj.optBoolean("confirmedNoRecord", false) || obj.optBoolean("notFound", false) || xhrInspection.confirmedNoRecord -> VehicleChallanFetchResult(
+                    ok = true,
+                    challans = emptyList(),
+                    message = "Verified: 0 pending challans found on official Parivahan e-Challan for ${cleanPlate.ifBlank { challanNumber }}."
+                )
+                else -> {
+                    val banner = obj.optString("bannerErr").trim()
+                    val bodyClass = EVehicleResponseParser.classifyPortalMessage(banner.ifBlank { obj.optString("bodyText") })
+                    when (bodyClass.kind) {
+                        PortalAlertKind.NOT_FOUND -> VehicleChallanFetchResult(
+                            ok = true,
+                            challans = emptyList(),
+                            message = "Verified: 0 pending challans found on official Parivahan e-Challan for ${cleanPlate.ifBlank { challanNumber }}."
+                        )
+                        PortalAlertKind.INVALID_CAPTCHA, PortalAlertKind.CHASSIS_REQUIRED, PortalAlertKind.OTP_REQUIRED, PortalAlertKind.GENERIC_ERROR -> VehicleChallanFetchResult(
+                            ok = false,
+                            errorMessage = bodyClass.friendlyMessage,
+                            needsFreshCaptcha = bodyClass.needsFreshCaptcha,
+                            requiresChassisOrEngine = bodyClass.kind == PortalAlertKind.CHASSIS_REQUIRED
+                        )
+                        else -> VehicleChallanFetchResult(
+                            ok = false,
+                            errorMessage = "Parivahan did not return a clear challan response (portal may require OTP or Chassis digits). Switch to 'Plate Only (No Chassis)' above or tap 'Open Official Portal'.",
+                            needsFreshCaptcha = true
+                        )
                     }
                 }
             }
-            val parsed = EVehicleResponseParser.mergeChallanLists(parsedTable, parsedXhr)
-            VehicleChallanFetchResult(
-                ok = ok,
-                challans = parsed,
-                message = obj.optString("message").ifBlank {
-                    if (ok && parsed.isEmpty()) "No pending challans found on official Parivahan e-Challan!" else "Fetched ${parsed.size} live challan record(s) from Parivahan."
-                },
-                errorMessage = obj.optString("error").takeIf { it.isNotBlank() },
-                needsFreshCaptcha = obj.optBoolean("needsFreshCaptcha", false),
-                requiresChassisOrEngine = obj.optBoolean("requiresChassis", false)
-            )
         } catch (e: Exception) {
             Log.w(EVEHICLE_BRIDGE_TAG, "submitEChallanSession failed", e)
             VehicleChallanFetchResult(
@@ -1455,6 +1772,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
+                    __evClearInterceptedPayloads();
                     var plate = $safePlate;
                     var prefix = $safePrefix;
                     var last4 = $safeLast4;
@@ -1651,6 +1969,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
+                    __evClearInterceptedPayloads();
                     var plate = $safePlate;
                     var last5 = $safeLast5;
                     var capVal = $safeCaptcha;
@@ -1767,29 +2086,66 @@ class EVehicleLiveBridge(private val appContext: Context) {
     // 4. eCOURTS VIRTUAL TRAFFIC COURT (vcourts.gov.in/virtualcourt/)
     // =========================================================================
 
+    private var lastVirtualCourtDepartment: String = ""
+
     suspend fun prepareVirtualCourtSession(
         stateName: String = "Haryana",
+        departmentHint: String = "",
         forceReload: Boolean = true
     ): VehicleCaptchaSessionResult = bridgeMutex.withLock {
         return try {
             loadPageLocked(NativeVehicleServiceTab.VIRTUAL_COURT, forceReload = forceReload)
-            val safeState = JSONObject.quote(stateName.trim())
+            val safeState = JSONObject.quote(stateName.trim().ifBlank { "Haryana" })
+            val safeDeptHint = JSONObject.quote(departmentHint.trim())
 
             val navCheckJs = """
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
+                    __evClearInterceptedPayloads();
                     var targetState = ($safeState || 'Haryana').toLowerCase();
+                    var deptHint = ($safeDeptHint || '').toLowerCase();
                     var deptSel = __evFindVisible(['select#fstate_code', 'select[name*="state" i]', 'select']);
+                    var stateDepts = [];
+                    var chosenLabel = '';
                     if (deptSel && deptSel.options && deptSel.options.length > 2) {
                         var matchedIdx = -1;
-                        for (var i = 0; i < deptSel.options.length; i++) {
-                            var txt = (deptSel.options[i].text || '').toLowerCase();
-                            if (txt.indexOf(targetState) !== -1 && (txt.indexOf('traffic') !== -1 || txt.indexOf('notice') !== -1 || txt.indexOf('transport') !== -1)) {
-                                matchedIdx = i;
-                                break;
+                        for (var a = 0; a < deptSel.options.length; a++) {
+                            var optTxt = (deptSel.options[a].text || '').trim();
+                            if (optTxt.toLowerCase().indexOf(targetState) !== -1) {
+                                stateDepts.push(optTxt);
                             }
                         }
+                        // Priority 1: Exact user-selected department hint
+                        if (deptHint) {
+                            for (var h = 0; h < deptSel.options.length; h++) {
+                                if ((deptSel.options[h].text || '').trim().toLowerCase() === deptHint) {
+                                    matchedIdx = h;
+                                    break;
+                                }
+                            }
+                        }
+                        // Priority 2: Traffic Department for the vehicle's state
+                        if (matchedIdx === -1) {
+                            for (var i = 0; i < deptSel.options.length; i++) {
+                                var txt = (deptSel.options[i].text || '').toLowerCase();
+                                if (txt.indexOf(targetState) !== -1 && txt.indexOf('traffic') !== -1) {
+                                    matchedIdx = i;
+                                    break;
+                                }
+                            }
+                        }
+                        // Priority 3: Transport / Notice Department for the vehicle's state
+                        if (matchedIdx === -1) {
+                            for (var k = 0; k < deptSel.options.length; k++) {
+                                var txt2 = (deptSel.options[k].text || '').toLowerCase();
+                                if (txt2.indexOf(targetState) !== -1 && (txt2.indexOf('transport') !== -1 || txt2.indexOf('notice') !== -1)) {
+                                    matchedIdx = k;
+                                    break;
+                                }
+                            }
+                        }
+                        // Priority 4: Any department matching state
                         if (matchedIdx === -1) {
                             for (var j = 0; j < deptSel.options.length; j++) {
                                 if ((deptSel.options[j].text || '').toLowerCase().indexOf(targetState) !== -1) {
@@ -1799,6 +2155,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                             }
                         }
                         if (matchedIdx > 0) {
+                            chosenLabel = (deptSel.options[matchedIdx].text || '').trim();
                             deptSel.selectedIndex = matchedIdx;
                             deptSel.dispatchEvent(new Event('change', { bubbles: true }));
                             var proc = __evFindVisible(['button[type="submit"]', 'input[type="submit"]', 'a.btn']);
@@ -1813,19 +2170,42 @@ class EVehicleLiveBridge(private val appContext: Context) {
                                 }
                             }
                             if (proc) {
-                                EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, navigated: true }));
+                                EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                                    ok: true, navigated: true, departments: stateDepts, selectedDepartment: chosenLabel
+                                }));
                                 setTimeout(function() { proc.click(); }, 80);
+                                return;
+                            } else if (deptSel.form) {
+                                EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                                    ok: true, navigated: true, departments: stateDepts, selectedDepartment: chosenLabel
+                                }));
+                                setTimeout(function() { deptSel.form.submit(); }, 80);
                                 return;
                             }
                         }
                     }
-                    EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, navigated: false }));
+                    EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                        ok: true, navigated: false, departments: stateDepts, selectedDepartment: chosenLabel
+                    }));
                 })();
             """.trimIndent()
             val phase1 = evalBridgeJsLocked(navCheckJs)
+            val availableDepartments = buildList {
+                val arr = phase1.optJSONArray("departments")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotBlank()) add(s)
+                    }
+                }
+            }
+            val selectedDept = phase1.optString("selectedDepartment").trim()
+            if (selectedDept.isNotBlank()) {
+                lastVirtualCourtDepartment = selectedDept
+            }
             if (phase1.optBoolean("navigated", false)) {
                 runCatching {
-                    withTimeout(14_000L) {
+                    withTimeout(15_000L) {
                         suspendCancellableCoroutine<Unit> { cont ->
                             pageLoadContinuation = cont
                             cont.invokeOnCancellation {
@@ -1834,7 +2214,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         }
                     }
                 }
-                delay(650)
+                delay(700)
             }
 
             val captureJs = """
@@ -1846,19 +2226,47 @@ class EVehicleLiveBridge(private val appContext: Context) {
                     function step() {
                         attempts++;
                         if (!tabClicked) {
-                            var links = document.querySelectorAll('a, button, li');
-                            for (var l = 0; l < links.length; l++) {
-                                if (!__evIsVisible(links[l])) continue;
-                                var lt = (links[l].textContent || '').toLowerCase();
-                                if (lt.indexOf('vehicle number') !== -1 || lt.indexOf('challan / vehicle') !== -1) {
-                                    tabClicked = true;
-                                    links[l].click();
-                                    setTimeout(step, 600);
-                                    return;
+                            // Prefer Virtual Court's Challan / Vehicle Number tab/menu
+                            var tabEl = __evFindVisible([
+                                '#menu2', 'a[href*="challan" i]', 'a[onclick*="challan" i]',
+                                'a[onclick*="vehicle" i]', 'button[onclick*="challan" i]'
+                            ]);
+                            if (!tabEl) {
+                                var links = document.querySelectorAll('a, button, li');
+                                for (var l = 0; l < links.length; l++) {
+                                    if (!__evIsVisible(links[l])) continue;
+                                    var lt = (links[l].textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                                    if (lt.length > 60) continue;
+                                    if (lt.indexOf('challan / vehicle') !== -1 || lt.indexOf('challan/vehicle') !== -1 || lt.indexOf('vehicle number') !== -1 || lt.indexOf('vehicle no') !== -1) {
+                                        tabEl = links[l];
+                                        break;
+                                    }
                                 }
                             }
+                            if (tabEl) {
+                                tabClicked = true;
+                                tabEl.click();
+                                setTimeout(step, 650);
+                                return;
+                            }
                         }
-                        var cap = __evFindCaptchaEl();
+                        // If a Vehicle Number radio exists inside the active tab, ensure it is selected
+                        var vRadios = document.querySelectorAll('input[type="radio"]');
+                        for (var r = 0; r < vRadios.length; r++) {
+                            var rad = vRadios[r];
+                            if (!__evIsVisible(rad)) continue;
+                            var lbl = rad.id ? document.querySelector('label[for="' + rad.id + '"]') : rad.closest('label');
+                            var m = ((rad.id || '') + ' ' + (rad.value || '') + ' ' + (lbl ? (lbl.innerText || '') : '')).toLowerCase();
+                            if (m.indexOf('vehicle') !== -1 && !rad.checked) {
+                                rad.checked = true;
+                                rad.click();
+                                rad.dispatchEvent(new Event('change', { bubbles: true }));
+                                break;
+                            }
+                        }
+
+                        var activePane = __evFindVisible(['.tab-pane.active', '.tab-pane.show', 'form']) || document;
+                        var cap = __evFindCaptchaEl(activePane) || __evFindCaptchaEl(document);
                         if (cap && (cap.tagName === 'CANVAS' || (cap.complete && cap.naturalWidth > 15))) {
                             var shot = __evCaptureCaptchaNonDestructive(cap);
                             EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
@@ -1869,7 +2277,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                             }));
                             return;
                         }
-                        if (attempts < 24) {
+                        if (attempts < 28) {
                             setTimeout(step, 350);
                         } else {
                             EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
@@ -1883,11 +2291,16 @@ class EVehicleLiveBridge(private val appContext: Context) {
             """.trimIndent()
             val obj = evalBridgeJsLocked(captureJs)
             val bmp = if (obj.optBoolean("ok", false)) resolveCaptchaBitmap(obj) else null
+            val deptNote = selectedDept.ifBlank { "$stateName Traffic Court" }
             VehicleCaptchaSessionResult(
                 ok = bmp != null,
                 captchaBitmap = bmp,
+                requiresChassisOrEngine = false,
+                portalNote = if (bmp != null) "Connected to eCourts Virtual Court ($deptNote) — Vehicle No. + CAPTCHA only, no chassis digits needed!" else null,
                 errorMessage = obj.optString("error").takeIf { it.isNotBlank() }
-                    ?: if (bmp == null) "Could not capture Virtual Traffic Court CAPTCHA. Tap Refresh to retry." else null
+                    ?: if (bmp == null) "Could not capture Virtual Traffic Court CAPTCHA. Tap Refresh to retry." else null,
+                availableDepartments = availableDepartments,
+                selectedDepartment = selectedDept
             )
         } catch (e: Exception) {
             Log.w(EVEHICLE_BRIDGE_TAG, "prepareVirtualCourtSession failed", e)
@@ -1907,42 +2320,67 @@ class EVehicleLiveBridge(private val appContext: Context) {
             if (loadedService != NativeVehicleServiceTab.VIRTUAL_COURT) {
                 return VehicleChallanFetchResult(
                     ok = false,
-                    errorMessage = "Virtual Court session expired. Refreshing CAPTCHA…",
+                    errorMessage = "Virtual Court session expired. Loading a fresh CAPTCHA…",
                     needsFreshCaptcha = true
                 )
             }
-            val queryVal = normalizeIndianPlate(registrationNumber).ifBlank { challanNumber.trim() }
+            val cleanPlate = normalizeIndianPlate(registrationNumber)
+            val queryVal = cleanPlate.ifBlank { challanNumber.trim() }
             val safeQuery = JSONObject.quote(queryVal)
             val safeCaptcha = JSONObject.quote(captchaText.trim())
+            val deptLabel = lastVirtualCourtDepartment.ifBlank { "Virtual Traffic Court" }
 
             val fillAndClickJs = """
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
+                    // CRITICAL: clear stale page-load XHRs & alerts BEFORE submitting!
+                    __evClearInterceptedPayloads();
                     var q = $safeQuery;
                     var capVal = $safeCaptcha;
 
-                    var inputs = __evFindVisibleInputs();
+                    var activePane = __evFindVisible(['.tab-pane.active', '.tab-pane.show']) || document;
                     var qIn = __evFindVisible([
+                        'input[id*="vehicle" i]', 'input[name*="vehicle" i]',
+                        'input[id*="veh_no" i]', 'input[name*="veh_no" i]',
+                        'input[id*="challan" i]', 'input[name*="challan" i]',
+                        'input[placeholder*="vehicle" i]', 'input[placeholder*="challan" i]'
+                    ], activePane) || __evFindVisible([
                         'input[id*="vehicle" i]', 'input[name*="vehicle" i]',
                         'input[id*="challan" i]', 'input[placeholder*="vehicle" i]',
                         'input[placeholder*="challan" i]'
-                    ]) || inputs[0];
+                    ]);
+                    var scope = (qIn && (qIn.closest('form') || qIn.closest('.tab-pane'))) || activePane;
+                    var inputs = __evFindVisibleInputs(scope);
+                    if (!qIn && inputs.length > 0) qIn = inputs[0];
+
                     var capIn = __evFindVisible([
+                        'input[id*="fcaptcha" i]', 'input[name*="fcaptcha" i]',
                         'input[id*="captcha" i]', 'input[name*="captcha" i]',
-                        'input[id*="fcaptcha" i]', 'input[placeholder*="captcha" i]'
-                    ]) || inputs[inputs.length - 1];
+                        'input[placeholder*="captcha" i]', 'input[placeholder*="code" i]'
+                    ], scope) || (inputs.length > 1 ? inputs[inputs.length - 1] : null);
+
+                    if (!qIn || !capIn) {
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                            ok: false, error: 'Virtual Court search inputs were not ready. Refreshing CAPTCHA…', needsFreshCaptcha: true
+                        }));
+                        return;
+                    }
 
                     __evSetInputValue(qIn, q);
                     __evSetInputValue(capIn, capVal);
 
-                    var btn = __evFindVisible(['button[type="submit"]', 'input[type="submit"]', 'button[id*="submit" i]']);
+                    // Target ONLY the visible Submit/Search button inside the SAME form/tab!
+                    var btn = __evFindVisible(['button[type="submit"]', 'input[type="submit"]', 'button[id*="submit" i]', 'input[id*="submit" i]'], scope);
                     if (!btn) {
-                        var bs = document.querySelectorAll('button, input[type="button"], a.btn');
+                        var bs = scope.querySelectorAll('button, input[type="button"], a.btn');
                         for (var i = 0; i < bs.length; i++) {
                             if (!__evIsVisible(bs[i])) continue;
                             var t = (bs[i].textContent || bs[i].value || '').toLowerCase();
-                            if (t.indexOf('submit') !== -1 || t.indexOf('search') !== -1) { btn = bs[i]; break; }
+                            if (t.indexOf('submit') !== -1 || t.indexOf('search') !== -1 || t.indexOf('go') !== -1) {
+                                btn = bs[i];
+                                break;
+                            }
                         }
                     }
                     if (!btn) {
@@ -1962,29 +2400,36 @@ class EVehicleLiveBridge(private val appContext: Context) {
                     $sharedDomHelperJs
                     var rowsOut = __evExtractChallanRows();
                     var xhrOut = __evGetInterceptedPayloads();
-                    if (rowsOut.length > 0 || xhrOut.length > 0) {
+                    var bannerErr = __evCollectErrorBannerText();
+                    var resultBox = document.querySelector('#div_shown, #challan_list, #result, #table-data, .result-section');
+                    var resultText = (resultBox ? (resultBox.innerText || '') : '').replace(/\s+/g, ' ').trim();
+                    var bodyText = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ').trim();
+                    var lower = (bannerErr + ' ' + resultText + ' ' + bodyText).toLowerCase();
+
+                    if (rowsOut.length > 0) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
                             status: 'READY', ok: true, rows: rowsOut, xhrPayloads: xhrOut,
-                            message: rowsOut.length > 0
-                                ? ('Fetched ' + rowsOut.length + ' Virtual Traffic Court record(s).')
-                                : 'Received live Virtual Traffic Court response.'
+                            bannerErr: bannerErr, bodyText: (resultText || bodyText).slice(0, 4000)
                         }));
                         return;
                     }
-                    var bannerErr = __evCollectErrorBannerText();
-                    var text = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ');
-                    var lower = (bannerErr + ' ' + text).toLowerCase();
-
-                    if (lower.indexOf('invalid captcha') !== -1 || lower.indexOf('wrong captcha') !== -1 || lower.indexOf('captcha mismatch') !== -1) {
+                    if (xhrOut.length > 0) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                            status: 'ERROR', ok: false, error: 'Invalid CAPTCHA entered. Please enter the refreshed CAPTCHA.', needsFreshCaptcha: true
+                            status: 'READY', ok: true, rows: [], xhrPayloads: xhrOut,
+                            bannerErr: bannerErr, bodyText: (resultText || bodyText).slice(0, 4000)
                         }));
                         return;
                     }
-                    if (lower.indexOf('record not found') !== -1 || lower.indexOf('no record found') !== -1 || lower.indexOf('no case found') !== -1 || lower.indexOf('no data found') !== -1) {
+                    if (lower.indexOf('invalid captcha') !== -1 || lower.indexOf('wrong captcha') !== -1 || lower.indexOf('captcha mismatch') !== -1 || lower.indexOf('enter valid captcha') !== -1 || lower.indexOf('incorrect captcha') !== -1) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                            status: 'READY', ok: true, rows: [],
-                            message: 'No pending Virtual Traffic Court challans found for ' + $safeQuery + '!'
+                            status: 'ERROR', ok: false, error: 'Invalid CAPTCHA entered. A fresh CAPTCHA has been loaded — please re-enter it.', needsFreshCaptcha: true
+                        }));
+                        return;
+                    }
+                    if (lower.indexOf('record not found') !== -1 || lower.indexOf('no record found') !== -1 || lower.indexOf('no case found') !== -1 || lower.indexOf('no data found') !== -1 || lower.indexOf('no challan') !== -1 || lower.indexOf('challan not found') !== -1) {
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                            status: 'READY', ok: true, rows: [], confirmedNoRecord: true,
+                            message: 'Verified: 0 pending Virtual Traffic Court challans found for ' + $safeQuery + '!'
                         }));
                         return;
                     }
@@ -2001,37 +2446,76 @@ class EVehicleLiveBridge(private val appContext: Context) {
             val obj = submitAndPollLocked(
                 fillAndClickJs = fillAndClickJs,
                 extractJs = extractJs,
-                timeoutErrorMessage = "Virtual Court search timed out. Please refresh CAPTCHA and retry, or tap Open Official Portal & Auto-Sync."
+                timeoutErrorMessage = "Virtual Traffic Court ($deptLabel) did not respond in time. Refresh CAPTCHA or try switching State/Department."
             )
+            val rawOk = obj.optBoolean("ok", false)
+            val sourceLabel = "Virtual Traffic Court ($deptLabel)"
             val parsedTable = EVehicleResponseParser.parseChallanRowsJson(
                 rowsArr = obj.optJSONArray("rows"),
-                fallbackPlate = normalizeIndianPlate(registrationNumber),
-                sourcePortal = "Virtual Traffic Court"
+                fallbackPlate = cleanPlate,
+                sourcePortal = sourceLabel
             )
             val xhrArr = obj.optJSONArray("xhrPayloads")
-            val parsedXhr = buildList {
+            val xhrPayloads = buildList {
                 if (xhrArr != null) {
-                    for (i in 0 until xhrArr.length()) {
-                        addAll(
-                            EVehicleResponseParser.parseChallanJsonPayload(
-                                xhrArr.optString(i),
-                                normalizeIndianPlate(registrationNumber),
-                                "Virtual Traffic Court"
-                            )
+                    for (i in 0 until xhrArr.length()) add(xhrArr.optString(i))
+                }
+            }
+            val xhrInspection = EVehicleResponseParser.inspectChallanXhrPayloads(
+                payloads = xhrPayloads,
+                fallbackPlate = cleanPlate,
+                sourcePortal = sourceLabel
+            )
+            val parsed = EVehicleResponseParser.mergeChallanLists(parsedTable, xhrInspection.challans)
+
+            when {
+                parsed.isNotEmpty() -> VehicleChallanFetchResult(
+                    ok = true,
+                    challans = parsed,
+                    message = "Verified ${parsed.size} live traffic challan(s) on eCourts $sourceLabel for $queryVal."
+                )
+                !rawOk -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = obj.optString("error").ifBlank { "Virtual Traffic Court lookup failed." },
+                    needsFreshCaptcha = obj.optBoolean("needsFreshCaptcha", true)
+                )
+                xhrInspection.invalidCaptcha -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = xhrInspection.errorMessage ?: "Invalid CAPTCHA entered. A fresh CAPTCHA has been loaded.",
+                    needsFreshCaptcha = true
+                )
+                xhrInspection.errorMessage != null -> VehicleChallanFetchResult(
+                    ok = false,
+                    errorMessage = xhrInspection.errorMessage,
+                    needsFreshCaptcha = true
+                )
+                obj.optBoolean("confirmedNoRecord", false) || obj.optBoolean("notFound", false) || xhrInspection.confirmedNoRecord -> VehicleChallanFetchResult(
+                    ok = true,
+                    challans = emptyList(),
+                    message = "Verified: 0 pending challans found on eCourts $sourceLabel for $queryVal."
+                )
+                else -> {
+                    val banner = obj.optString("bannerErr").trim()
+                    val classified = EVehicleResponseParser.classifyPortalMessage(banner.ifBlank { obj.optString("bodyText") })
+                    when (classified.kind) {
+                        PortalAlertKind.NOT_FOUND -> VehicleChallanFetchResult(
+                            ok = true,
+                            challans = emptyList(),
+                            message = "Verified: 0 pending challans found on eCourts $sourceLabel for $queryVal."
+                        )
+                        PortalAlertKind.INVALID_CAPTCHA, PortalAlertKind.GENERIC_ERROR -> VehicleChallanFetchResult(
+                            ok = false,
+                            errorMessage = classified.friendlyMessage,
+                            needsFreshCaptcha = true
+                        )
+                        else -> VehicleChallanFetchResult(
+                            ok = false,
+                            errorMessage = "No result table was returned by eCourts $sourceLabel. Try switching Department/State or tapping 'Parivahan e-Challan' / 'Open Official Portal'.",
+                            needsFreshCaptcha = true
                         )
                     }
                 }
             }
-            val parsed = EVehicleResponseParser.mergeChallanLists(parsedTable, parsedXhr)
-            VehicleChallanFetchResult(
-                ok = obj.optBoolean("ok", false),
-                challans = parsed,
-                message = obj.optString("message").ifBlank {
-                    if (obj.optBoolean("ok", false) && parsed.isEmpty()) "No pending Virtual Traffic Court challans found for $queryVal!" else "Fetched ${parsed.size} Virtual Traffic Court record(s)."
-                },
-                errorMessage = obj.optString("error").takeIf { it.isNotBlank() },
-                needsFreshCaptcha = obj.optBoolean("needsFreshCaptcha", false)
-            )
         } catch (e: Exception) {
             Log.w(EVEHICLE_BRIDGE_TAG, "submitVirtualCourtSession failed", e)
             VehicleChallanFetchResult(
@@ -2117,6 +2601,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
+                    __evClearInterceptedPayloads();
                     var dlNo = $safeDl;
                     var dob = $safeDob;
                     var capVal = $safeCaptcha;

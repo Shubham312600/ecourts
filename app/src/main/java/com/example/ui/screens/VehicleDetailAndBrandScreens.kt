@@ -1090,6 +1090,7 @@ private fun SectionDividerTitle(title: String) {
 fun VehiclePendingPaidChallansDialog(
     initialPlate: String,
     challansByPlate: Map<String, List<LiveChallanRecord>>,
+    lastChallanCheckByPlate: Map<String, String> = emptyMap(),
     onDismiss: () -> Unit,
     onFetchLiveChallan: (String) -> Unit,
     onOpenOfficialPortalSync: (String) -> Unit,
@@ -1102,7 +1103,8 @@ fun VehiclePendingPaidChallansDialog(
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Pending, 1 = Paid
 
     val records = challansByPlate[activePlate].orEmpty()
-    val hasFetchedForPlate = challansByPlate.containsKey(activePlate)
+    val verifiedNote = lastChallanCheckByPlate[activePlate]
+    val hasFetchedForPlate = challansByPlate.containsKey(activePlate) || !verifiedNote.isNullOrBlank()
     val pendingList = remember(records) { records.filter { it.isPending } }
     val paidList = remember(records) { records.filter { !it.isPending } }
     val shownList = if (selectedTab == 0) pendingList else paidList
@@ -1205,19 +1207,20 @@ fun VehiclePendingPaidChallansDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFFEFF6FF))
+                        .background(if (hasFetchedForPlate) Color(0xFFECFDF5) else Color(0xFFEFF6FF))
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (hasFetchedForPlate) {
-                            "Showing verified official Parivahan / Virtual Court results for $activePlate."
-                        } else {
-                            "Tap Fetch Live or Official Portal Sync to query real Parivahan challans."
-                        },
+                        text = verifiedNote
+                            ?: if (hasFetchedForPlate) {
+                                "Showing verified official RTO / Virtual Court results for $activePlate."
+                            } else {
+                                "Tap Fetch Live to check RTO challans with ONLY Vehicle No. + CAPTCHA (no chassis digits needed)."
+                            },
                         fontSize = 12.sp,
-                        color = Color(0xFF1E3A8A),
+                        color = if (hasFetchedForPlate) Color(0xFF065F46) else Color(0xFF1E3A8A),
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = { onOpenOfficialPortalSync(activePlate) }) {
@@ -1253,9 +1256,9 @@ fun VehiclePendingPaidChallansDialog(
                             }
                             Text(
                                 text = if (hasFetchedForPlate) {
-                                    "No ${if (selectedTab == 0) "pending" else "paid"} challans found"
+                                    "RTO Verified: 0 ${if (selectedTab == 0) "pending" else "paid"} challans"
                                 } else {
-                                    "Ready to check live challans"
+                                    "Check Live RTO Challans (No Chassis Needed)"
                                 },
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 19.sp,
@@ -1264,9 +1267,10 @@ fun VehiclePendingPaidChallansDialog(
                             )
                             Text(
                                 text = if (hasFetchedForPlate) {
-                                    "No ${if (selectedTab == 0) "pending" else "paid"} challans were returned by official Parivahan for ${formatIndianPlate(activePlate).ifBlank { "this vehicle" }}."
+                                    verifiedNote
+                                        ?: "No ${if (selectedTab == 0) "pending" else "paid"} challans were returned by official RTO/Virtual Court portals for ${formatIndianPlate(activePlate).ifBlank { "this vehicle" }}."
                                 } else {
-                                    "Run a real Parivahan e-Challan or Virtual Traffic Court check for ${formatIndianPlate(activePlate).ifBlank { "your vehicle" }}."
+                                    "Fetch 100% RTO-verified challans for ${formatIndianPlate(activePlate).ifBlank { "your vehicle" }} using ONLY Vehicle Number + CAPTCHA."
                                 },
                                 fontSize = 13.sp,
                                 color = VDetailMuted,
@@ -1282,7 +1286,7 @@ fun VehiclePendingPaidChallansDialog(
                                 colors = ButtonDefaults.buttonColors(containerColor = VDetailRoyalBlue)
                             ) {
                                 Text(
-                                    if (hasFetchedForPlate) "Re-check Live on Parivahan" else "Fetch Live Challans Now",
+                                    if (hasFetchedForPlate) "Re-check Live RTO Challans" else "Fetch Live Challans (Plate Only)",
                                     fontWeight = FontWeight.Bold
                                 )
                             }

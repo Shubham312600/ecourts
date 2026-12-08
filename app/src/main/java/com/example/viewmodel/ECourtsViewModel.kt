@@ -45,6 +45,8 @@ import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CachedHearingAlarmTarget
 import com.example.data.CalendarHoliday
 import com.example.data.CalendarReminder
+import com.example.data.CauseListSmartSwitcher
+import com.example.data.ChallanPortalEngine
 import com.example.data.DynamicUiButtonPlacement
 import com.example.data.ExtensionAuditEntry
 import com.example.data.ExtensionPermission
@@ -2351,24 +2353,21 @@ class ECourtsViewModel(
 
         val districtKey = "${st.courtTier.name}_${st.selectedState}_${st.selectedDistrict}"
 
-        // v3.0 Smart Civil / Criminal Court Complex & Judge Auto-Switch
+        // v3.0 Smart Civil / Criminal Court Complex & Judge Auto-Switch (Judge-safe)
         if (st.appConfig.smartCivilCriminalAutoSwitch && st.courtTier == CourtTier.DISTRICT_COURT) {
-            val currentComplexScore = scoreCourtOptionForListType(st.selectedComplex, type)
-            val currentCourtScore = scoreCourtOptionForListType(st.selectedCourtHall, type)
             val remembered = localSettings?.getLastCourtForListType(districtKey, type)
 
-            // 1. Check if the currently selected Court Complex belongs strictly to the opposite jurisdiction
-            //    or if we have another complex in the same district specifically dedicated to this list type.
-            val betterComplex: ECourtsOption? = if (currentComplexScore < 0) {
-                remembered?.first?.takeIf { it.isNotBlank() && !it.equals(st.selectedComplex, ignoreCase = true) }
-                    ?.let { rem -> st.liveComplexes.firstOrNull { it.label.equals(rem, ignoreCase = true) } }
-                    ?: st.liveComplexes
-                        .filter { it.code != st.selectedComplexCode }
-                        .maxByOrNull { scoreCourtOptionForListType(it.label, type) }
-                        ?.takeIf { scoreCourtOptionForListType(it.label, type) > currentComplexScore }
-            } else {
-                null
-            }
+            // 1. Only auto-switch Court Complex if the current complex is strictly single-jurisdiction
+            //    opposite (e.g. Family Court on CRIMINAL) and no compatible judge is explicitly chosen.
+            val betterComplex: ECourtsOption? = CauseListSmartSwitcher.resolveComplexSwitchBeforeFetch(
+                selectedComplex = st.selectedComplex,
+                selectedComplexCode = st.selectedComplexCode,
+                selectedCourtCode = st.selectedCourtCode,
+                selectedCourtHall = st.selectedCourtHall,
+                liveComplexes = st.liveComplexes,
+                type = type,
+                rememberedComplexLabel = remembered?.first
+            )
 
             if (betterComplex != null) {
                 viewModelScope.launch {
@@ -2421,41 +2420,43 @@ class ECourtsViewModel(
                 return
             }
 
-            // 2. Within the current complex, if the selected judge/court is strictly opposite (e.g. Civil Judge when CRIMINAL clicked)
-            //    or blank, automatically switch to the best matching Civil/Criminal court/judge BEFORE submitting!
-            if (st.selectedCourtCode.isBlank() || currentCourtScore < 0) {
-                val rememberedJudge = remembered?.second?.takeIf { it.isNotBlank() }
-                    ?.let { lbl -> st.liveCauseListCourts.firstOrNull { !it.isHeader && it.label.equals(lbl, ignoreCase = true) } }
-                    ?.takeIf { scoreCourtOptionForListType(it.label, type) >= 0 }
-                val autoJudge = rememberedJudge
-                    ?: pickBestCourtForListType(st.liveCauseListCourts, type)
-                if (autoJudge != null && autoJudge.code != st.selectedCourtCode) {
-                    val switchNote = "Auto-switched court to \"${autoJudge.label}\" for ${type.label} Cause List."
-                    _uiState.update {
-                        it.copy(
-                            selectedCourtHall = autoJudge.label,
-                            selectedCourtCode = autoJudge.code,
-                            selectedCauseListType = type,
-                            causeListAutoSwitchBanner = switchNote,
-                            debugTelemetry = it.debugTelemetry.copy(
-                                lastEventLabel = "AutoJudge(${type.label})",
-                                lastCourtSwitchNote = switchNote
-                            )
+            // 2. Within the current complex:
+            //    - If a Judge is already selected, switch ONLY if the SAME Judge has another seat
+            //      better matching Civil/Criminal (NEVER redirect to a different Judge!).
+            //    - If no Judge is selected yet, pick the remembered or best matching Judge for this list type.
+            val autoJudge = CauseListSmartSwitcher.resolveJudgeSwitchBeforeFetch(
+                selectedCourtCode = st.selectedCourtCode,
+                selectedCourtHall = st.selectedCourtHall,
+                liveCauseListCourts = st.liveCauseListCourts,
+                type = type,
+                rememberedJudgeLabel = remembered?.second
+            )
+            if (autoJudge != null && autoJudge.code != st.selectedCourtCode) {
+                val switchNote = "Auto-switched court to \"${autoJudge.label}\" for ${type.label} Cause List."
+                _uiState.update {
+                    it.copy(
+                        selectedCourtHall = autoJudge.label,
+                        selectedCourtCode = autoJudge.code,
+                        selectedCauseListType = type,
+                        causeListAutoSwitchBanner = switchNote,
+                        debugTelemetry = it.debugTelemetry.copy(
+                            lastEventLabel = "AutoJudge(${type.label})",
+                            lastCourtSwitchNote = switchNote
                         )
-                    }
-                    localSettings?.saveJurisdiction(
-                        tier = st.courtTier,
-                        state = st.selectedState,
-                        district = st.selectedDistrict,
-                        complex = st.selectedComplex,
-                        courtHall = autoJudge.label
-                    )
-                    triggerAppScriptsForEvent(
-                        event = ScriptTriggerEvent.ON_CIVIL_CRIMINAL_SWITCH,
-                        vars = mapOf("list_type" to type.label, "court" to autoJudge.label),
-                        context = appContext
                     )
                 }
+                localSettings?.saveJurisdiction(
+                    tier = st.courtTier,
+                    state = st.selectedState,
+                    district = st.selectedDistrict,
+                    complex = st.selectedComplex,
+                    courtHall = autoJudge.label
+                )
+                triggerAppScriptsForEvent(
+                    event = ScriptTriggerEvent.ON_CIVIL_CRIMINAL_SWITCH,
+                    vars = mapOf("list_type" to type.label, "court" to autoJudge.label),
+                    context = appContext
+                )
             }
         }
 
@@ -2504,13 +2505,18 @@ class ECourtsViewModel(
                     )
                 }
 
-                // If 0 results returned and Smart Civil/Criminal Auto-Switch is ON, check if another complex
-                // in the same district explicitly matches Civil or Criminal and switch proactively!
+                // If 0 results returned and Smart Civil/Criminal Auto-Switch is ON, only switch complex
+                // when the current complex is strictly opposite jurisdiction (never hijack general complexes or explicit judge).
                 var fallbackBanner: String? = null
                 if (entries.isEmpty() && activeState.appConfig.smartCivilCriminalAutoSwitch && activeState.courtTier == CourtTier.DISTRICT_COURT) {
-                    val altComplex = activeState.liveComplexes
-                        .filter { it.code != activeState.selectedComplexCode }
-                        .firstOrNull { scoreCourtOptionForListType(it.label, type) > scoreCourtOptionForListType(activeState.selectedComplex, type) }
+                    val altComplex = CauseListSmartSwitcher.resolveComplexSwitchAfterEmpty(
+                        selectedComplex = activeState.selectedComplex,
+                        selectedComplexCode = activeState.selectedComplexCode,
+                        selectedCourtCode = activeState.selectedCourtCode,
+                        selectedCourtHall = activeState.selectedCourtHall,
+                        liveComplexes = activeState.liveComplexes,
+                        type = type
+                    )
                     if (altComplex != null) {
                         fallbackBanner = "0 ${type.label} entries in ${activeState.selectedComplex}. Auto-switched to ${altComplex.label} — enter new CAPTCHA to fetch."
                         _uiState.update {
@@ -8968,37 +8974,11 @@ class ECourtsViewModel(
             .trim()
     }
 
-    /**
-     * Scores how well a Court Complex or Judge/Court label matches CIVIL vs CRIMINAL cause lists.
-     * Positive = good match, 0 = mixed/neutral (e.g. District & Sessions Judge), Negative = opposite jurisdiction.
-     */
-    private fun scoreCourtOptionForListType(label: String, type: CauseListType): Int {
-        val lower = label.lowercase()
-        val hasCivil = Regex("\\b(civil|munsif|small\\s+cause|commercial|family|mact|motor\\s+accident|rent|sub\\s+judge)\\b").containsMatchIn(lower)
-        val hasCriminal = Regex("\\b(criminal|cjm|chief\\s+judicial\\s+magistrate|acjm|jmfc|judicial\\s+magistrate|metropolitan\\s+magistrate|magistrate|ndps|pocso|excise|juvenile|sessions)\\b").containsMatchIn(lower)
-        val isMixedDistrictSessions = (lower.contains("district") && lower.contains("sessions")) ||
-            (hasCivil && hasCriminal)
-        return when (type) {
-            CauseListType.CIVIL -> when {
-                isMixedDistrictSessions -> 1
-                hasCivil && !hasCriminal -> 3
-                hasCriminal && !hasCivil -> -3
-                else -> 0
-            }
-            CauseListType.CRIMINAL -> when {
-                isMixedDistrictSessions -> 1
-                hasCriminal && !hasCivil -> 3
-                hasCivil && !hasCriminal -> -3
-                else -> 0
-            }
-        }
-    }
+    private fun scoreCourtOptionForListType(label: String, type: CauseListType): Int =
+        CauseListSmartSwitcher.scoreCourtOptionForListType(label, type)
 
-    private fun pickBestCourtForListType(courts: List<ECourtsOption>, type: CauseListType): ECourtsOption? {
-        val selectable = courts.filter { !it.isHeader && it.code.isNotBlank() }
-        if (selectable.isEmpty()) return null
-        return selectable.maxByOrNull { scoreCourtOptionForListType(it.label, type) }
-    }
+    private fun pickBestCourtForListType(courts: List<ECourtsOption>, type: CauseListType): ECourtsOption? =
+        CauseListSmartSwitcher.pickBestCourtForListType(courts, type)
 
     // --- Master App Customization & Developer/Debug Mode Controls ---
 
@@ -10211,17 +10191,29 @@ class ECourtsViewModel(
             }
         }
         val savedChassis = _uiState.value.vehicleLiveState.savedChassisLast5ByPlate[plate].orEmpty()
+        val detectedState = EVehicleResponseParser.mapStateCodeToVirtualCourtState(
+            plateOrCode = plate,
+            fallback = _uiState.value.vehicleLiveState.virtualCourtState
+        )
         _uiState.update { st ->
             st.copy(
                 activeWorkspaceMode = AppWorkspaceMode.VEHICLE_INFO,
                 vehicleLiveState = st.vehicleLiveState.copy(
                     isSheetOpen = true,
                     activeService = service,
+                    challanEngine = if (service == NativeVehicleServiceTab.ECHALLAN) {
+                        ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY
+                    } else {
+                        st.vehicleLiveState.challanEngine
+                    },
                     registrationNumber = plate,
+                    virtualCourtState = detectedState,
+                    selectedVirtualCourtDepartment = if (detectedState != st.vehicleLiveState.virtualCourtState) "" else st.vehicleLiveState.selectedVirtualCourtDepartment,
                     last5ChassisOrEngine = savedChassis.ifBlank { st.vehicleLiveState.last5ChassisOrEngine },
                     captchaInput = "",
                     errorMessage = null,
-                    statusMessage = null
+                    statusMessage = null,
+                    requiresChassisOrEngine = service == NativeVehicleServiceTab.PUCC
                 )
             )
         }
@@ -10247,10 +10239,15 @@ class ECourtsViewModel(
     fun selectNativeVehicleService(service: NativeVehicleServiceTab) {
         val plate = normalizeIndianPlate(_uiState.value.vehicleLiveState.registrationNumber)
         val savedChassis = _uiState.value.vehicleLiveState.savedChassisLast5ByPlate[plate].orEmpty()
+        val detectedState = EVehicleResponseParser.mapStateCodeToVirtualCourtState(
+            plateOrCode = plate,
+            fallback = _uiState.value.vehicleLiveState.virtualCourtState
+        )
         _uiState.update { st ->
             st.copy(
                 vehicleLiveState = st.vehicleLiveState.copy(
                     activeService = service,
+                    virtualCourtState = detectedState,
                     last5ChassisOrEngine = savedChassis.ifBlank { st.vehicleLiveState.last5ChassisOrEngine },
                     captchaBitmap = null,
                     captchaInput = "",
@@ -10266,17 +10263,71 @@ class ECourtsViewModel(
         }
     }
 
+    fun selectLiveChallanEngine(engine: ChallanPortalEngine) {
+        val changed = _uiState.value.vehicleLiveState.challanEngine != engine
+        _uiState.update { st ->
+            st.copy(
+                vehicleLiveState = st.vehicleLiveState.copy(
+                    challanEngine = engine,
+                    challanSearchMode = if (engine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY) "VEHICLE" else st.vehicleLiveState.challanSearchMode,
+                    captchaBitmap = if (changed) null else st.vehicleLiveState.captchaBitmap,
+                    captchaInput = "",
+                    errorMessage = null,
+                    statusMessage = null,
+                    portalNote = null,
+                    requiresChassisOrEngine = false
+                )
+            )
+        }
+        if (changed && _uiState.value.vehicleLiveState.activeService == NativeVehicleServiceTab.ECHALLAN) {
+            refreshLiveVehicleCaptcha(forceReload = true)
+        }
+    }
+
+    fun selectVirtualCourtDepartment(department: String) {
+        val clean = department.trim()
+        val changed = _uiState.value.vehicleLiveState.selectedVirtualCourtDepartment != clean
+        _uiState.update { st ->
+            st.copy(
+                vehicleLiveState = st.vehicleLiveState.copy(
+                    selectedVirtualCourtDepartment = clean,
+                    captchaBitmap = if (changed) null else st.vehicleLiveState.captchaBitmap,
+                    captchaInput = "",
+                    errorMessage = null
+                )
+            )
+        }
+        val active = _uiState.value.vehicleLiveState
+        val usesVCourt = active.activeService == NativeVehicleServiceTab.VIRTUAL_COURT ||
+            (active.activeService == NativeVehicleServiceTab.ECHALLAN && active.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY)
+        if (changed && usesVCourt) {
+            refreshLiveVehicleCaptcha(forceReload = true)
+        }
+    }
+
     fun updateLiveVehiclePlate(raw: String) {
         val clean = normalizeIndianPlate(raw)
+        val prevState = _uiState.value.vehicleLiveState.virtualCourtState
+        val detectedState = EVehicleResponseParser.mapStateCodeToVirtualCourtState(clean, fallback = prevState)
+        val stateChanged = clean.length >= 2 && detectedState != prevState
         val savedChassis = _uiState.value.vehicleLiveState.savedChassisLast5ByPlate[clean]
         _uiState.update { st ->
             st.copy(
                 vehicleLiveState = st.vehicleLiveState.copy(
                     registrationNumber = clean,
+                    virtualCourtState = detectedState,
+                    selectedVirtualCourtDepartment = if (stateChanged) "" else st.vehicleLiveState.selectedVirtualCourtDepartment,
+                    virtualCourtDepartments = if (stateChanged) emptyList() else st.vehicleLiveState.virtualCourtDepartments,
                     last5ChassisOrEngine = savedChassis ?: st.vehicleLiveState.last5ChassisOrEngine,
                     errorMessage = null
                 )
             )
+        }
+        val live = _uiState.value.vehicleLiveState
+        val usesVCourt = live.activeService == NativeVehicleServiceTab.VIRTUAL_COURT ||
+            (live.activeService == NativeVehicleServiceTab.ECHALLAN && live.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY)
+        if (stateChanged && usesVCourt && (live.isSheetOpen || live.aiPendingLookupMessageId != null)) {
+            refreshLiveVehicleCaptcha(forceReload = true)
         }
     }
 
@@ -10284,16 +10335,22 @@ class ECourtsViewModel(
         val normalizedMode = mode.uppercase()
         val changed = _uiState.value.vehicleLiveState.challanSearchMode != normalizedMode
         _uiState.update { st ->
+            val nextEngine = if (normalizedMode != "VEHICLE") {
+                ChallanPortalEngine.PARIVAHAN_ECHALLAN
+            } else {
+                st.vehicleLiveState.challanEngine
+            }
             st.copy(
                 vehicleLiveState = st.vehicleLiveState.copy(
                     challanSearchMode = normalizedMode,
+                    challanEngine = nextEngine,
                     errorMessage = null,
                     captchaInput = ""
                 )
             )
         }
         if (changed && _uiState.value.vehicleLiveState.activeService == NativeVehicleServiceTab.ECHALLAN) {
-            refreshLiveVehicleCaptcha(forceReload = false)
+            refreshLiveVehicleCaptcha(forceReload = true)
         }
     }
 
@@ -10342,13 +10399,18 @@ class ECourtsViewModel(
             st.copy(
                 vehicleLiveState = st.vehicleLiveState.copy(
                     virtualCourtState = stateName,
+                    selectedVirtualCourtDepartment = if (changed) "" else st.vehicleLiveState.selectedVirtualCourtDepartment,
+                    virtualCourtDepartments = if (changed) emptyList() else st.vehicleLiveState.virtualCourtDepartments,
                     captchaBitmap = null,
                     captchaInput = "",
                     errorMessage = null
                 )
             )
         }
-        if (changed && _uiState.value.vehicleLiveState.activeService == NativeVehicleServiceTab.VIRTUAL_COURT) {
+        val live = _uiState.value.vehicleLiveState
+        val usesVCourt = live.activeService == NativeVehicleServiceTab.VIRTUAL_COURT ||
+            (live.activeService == NativeVehicleServiceTab.ECHALLAN && live.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY)
+        if (changed && usesVCourt) {
             refreshLiveVehicleCaptcha(forceReload = true)
         }
     }
@@ -10359,7 +10421,16 @@ class ECourtsViewModel(
         }
     }
 
-    fun refreshLiveVehicleCaptcha(forceReload: Boolean = true) {
+    /**
+     * Loads a fresh live CAPTCHA from the active official RTO/government portal.
+     * When [preserveFeedback] is true (e.g. automatic CAPTCHA refresh right after a submit error
+     * or verified lookup), keeps the existing [VehicleLiveFetchState.errorMessage] /
+     * [VehicleLiveFetchState.statusMessage] visible so feedback is NEVER silently wiped!
+     */
+    fun refreshLiveVehicleCaptcha(
+        forceReload: Boolean = true,
+        preserveFeedback: Boolean = false
+    ) {
         val bridge = vehicleBridge ?: run {
             _uiState.update { st ->
                 st.copy(vehicleLiveState = st.vehicleLiveState.copy(errorMessage = "Vehicle bridge unavailable."))
@@ -10370,6 +10441,10 @@ class ECourtsViewModel(
         val service = current.activeService
         if (service == NativeVehicleServiceTab.FASTAG) return
 
+        val usesVCourtForChallan = service == NativeVehicleServiceTab.ECHALLAN &&
+            current.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY &&
+            current.challanSearchMode.equals("VEHICLE", ignoreCase = true)
+
         vehicleCaptchaJob?.cancel()
         vehicleCaptchaJob = viewModelScope.launch {
             _uiState.update { st ->
@@ -10377,43 +10452,66 @@ class ECourtsViewModel(
                     vehicleLiveState = st.vehicleLiveState.copy(
                         isCaptchaLoading = true,
                         captchaInput = "",
-                        errorMessage = null,
-                        statusMessage = "Connecting to official ${service.label} server…"
+                        errorMessage = if (preserveFeedback) st.vehicleLiveState.errorMessage else null,
+                        statusMessage = if (preserveFeedback) {
+                            st.vehicleLiveState.statusMessage
+                        } else if (usesVCourtForChallan) {
+                            "Connecting to official Virtual Traffic Court (${st.vehicleLiveState.virtualCourtState}) — no chassis digits needed…"
+                        } else {
+                            "Connecting to official ${service.label} server…"
+                        }
                     )
                 )
             }
 
-            val result = when (service) {
-                NativeVehicleServiceTab.ECHALLAN -> bridge.prepareEChallanSession(
-                    searchMode = _uiState.value.vehicleLiveState.challanSearchMode,
+            val latest = _uiState.value.vehicleLiveState
+            val result = when {
+                usesVCourtForChallan -> bridge.prepareVirtualCourtSession(
+                    stateName = latest.virtualCourtState,
+                    departmentHint = latest.selectedVirtualCourtDepartment,
                     forceReload = forceReload
                 )
-                NativeVehicleServiceTab.VAHAN_RC -> bridge.prepareVahanRcSession(forceReload = forceReload)
-                NativeVehicleServiceTab.PUCC -> bridge.preparePuccSession(forceReload = forceReload)
-                NativeVehicleServiceTab.VIRTUAL_COURT -> bridge.prepareVirtualCourtSession(
-                    stateName = _uiState.value.vehicleLiveState.virtualCourtState,
+                service == NativeVehicleServiceTab.ECHALLAN -> bridge.prepareEChallanSession(
+                    searchMode = latest.challanSearchMode,
                     forceReload = forceReload
                 )
-                NativeVehicleServiceTab.DRIVING_LICENCE -> bridge.prepareSarathiDlSession(forceReload = forceReload)
-                NativeVehicleServiceTab.FASTAG -> return@launch
+                service == NativeVehicleServiceTab.VAHAN_RC -> bridge.prepareVahanRcSession(forceReload = forceReload)
+                service == NativeVehicleServiceTab.PUCC -> bridge.preparePuccSession(forceReload = forceReload)
+                service == NativeVehicleServiceTab.VIRTUAL_COURT -> bridge.prepareVirtualCourtSession(
+                    stateName = latest.virtualCourtState,
+                    departmentHint = latest.selectedVirtualCourtDepartment,
+                    forceReload = forceReload
+                )
+                service == NativeVehicleServiceTab.DRIVING_LICENCE -> bridge.prepareSarathiDlSession(forceReload = forceReload)
+                else -> return@launch
             }
 
             // Ensure we didn't switch service tab while loading
             if (_uiState.value.vehicleLiveState.activeService != service) return@launch
 
             _uiState.update { st ->
+                val cur = st.vehicleLiveState
+                val nextStatus = when {
+                    preserveFeedback && !cur.errorMessage.isNullOrBlank() -> cur.statusMessage
+                    preserveFeedback && !cur.statusMessage.isNullOrBlank() -> cur.statusMessage
+                    result.ok -> result.portalNote ?: "Live ${service.label} CAPTCHA ready."
+                    else -> null
+                }
+                val nextError = when {
+                    !result.ok -> result.errorMessage ?: "Could not load CAPTCHA. Tap Refresh."
+                    preserveFeedback -> cur.errorMessage
+                    else -> null
+                }
                 st.copy(
-                    vehicleLiveState = st.vehicleLiveState.copy(
+                    vehicleLiveState = cur.copy(
                         isCaptchaLoading = false,
-                        captchaBitmap = result.captchaBitmap ?: st.vehicleLiveState.captchaBitmap,
-                        requiresChassisOrEngine = result.requiresChassisOrEngine || service == NativeVehicleServiceTab.PUCC,
-                        portalNote = result.portalNote,
-                        statusMessage = if (result.ok) {
-                            result.portalNote ?: "Live ${service.label} CAPTCHA ready."
-                        } else {
-                            null
-                        },
-                        errorMessage = if (result.ok) null else (result.errorMessage ?: "Could not load CAPTCHA. Tap Refresh.")
+                        captchaBitmap = result.captchaBitmap ?: cur.captchaBitmap,
+                        requiresChassisOrEngine = if (usesVCourtForChallan) false else (result.requiresChassisOrEngine || service == NativeVehicleServiceTab.PUCC),
+                        portalNote = result.portalNote ?: cur.portalNote,
+                        virtualCourtDepartments = result.availableDepartments.ifEmpty { cur.virtualCourtDepartments },
+                        selectedVirtualCourtDepartment = result.selectedDepartment.ifBlank { cur.selectedVirtualCourtDepartment },
+                        statusMessage = nextStatus,
+                        errorMessage = nextError
                     )
                 )
             }
@@ -10436,12 +10534,16 @@ class ECourtsViewModel(
             return
         }
 
+        val usesVCourtForChallan = service == NativeVehicleServiceTab.ECHALLAN &&
+            live.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY &&
+            live.challanSearchMode.equals("VEHICLE", ignoreCase = true)
+
         when (service) {
             NativeVehicleServiceTab.ECHALLAN -> {
                 val mode = live.challanSearchMode.uppercase()
                 if (mode == "VEHICLE" && plate.length < 6) {
                     _uiState.update { st ->
-                        st.copy(vehicleLiveState = st.vehicleLiveState.copy(errorMessage = "Enter a valid vehicle number (e.g. HR30AB1234)."))
+                        st.copy(vehicleLiveState = st.vehicleLiveState.copy(errorMessage = "Enter a valid vehicle number (e.g. HR30AG8437)."))
                     }
                     return
                 }
@@ -10457,12 +10559,7 @@ class ECourtsViewModel(
                     }
                     return
                 }
-                if (mode == "VEHICLE" && live.requiresChassisOrEngine && live.last5ChassisOrEngine.length < 5) {
-                    _uiState.update { st ->
-                        st.copy(vehicleLiveState = st.vehicleLiveState.copy(errorMessage = "Parivahan requires the last 5 characters of Chassis or Engine Number."))
-                    }
-                    return
-                }
+                // NOTE: Never block on missing last5ChassisOrEngine — users can query with ONLY Vehicle No. + CAPTCHA!
             }
             NativeVehicleServiceTab.VAHAN_RC -> {
                 if (plate.length < 6) {
@@ -10506,34 +10603,59 @@ class ECourtsViewModel(
                     vehicleLiveState = st.vehicleLiveState.copy(
                         isSubmitting = true,
                         errorMessage = null,
-                        statusMessage = "Submitting to official ${service.label} portal…"
+                        statusMessage = if (usesVCourtForChallan) {
+                            "Fetching live RTO challans from eCourts Virtual Court (${live.virtualCourtState})…"
+                        } else {
+                            "Submitting to official ${service.label} portal…"
+                        }
                     )
                 )
             }
 
             when (service) {
                 NativeVehicleServiceTab.ECHALLAN -> {
-                    val res = bridge.submitEChallanSession(
-                        searchMode = live.challanSearchMode,
-                        registrationNumber = plate,
-                        challanNumber = live.challanNumberInput,
-                        dlNumber = live.dlNumberInput,
-                        last5ChassisOrEngine = live.last5ChassisOrEngine,
-                        captchaText = captcha
-                    )
+                    val res = if (usesVCourtForChallan) {
+                        bridge.submitVirtualCourtSession(
+                            registrationNumber = plate,
+                            challanNumber = "",
+                            captchaText = captcha
+                        )
+                    } else {
+                        bridge.submitEChallanSession(
+                            searchMode = live.challanSearchMode,
+                            registrationNumber = plate,
+                            challanNumber = live.challanNumberInput,
+                            dlNumber = live.dlNumberInput,
+                            last5ChassisOrEngine = live.last5ChassisOrEngine,
+                            captchaText = captcha
+                        )
+                    }
                     val cacheKey = plate.ifBlank { live.challanNumberInput.ifBlank { live.dlNumberInput } }
+                    val checkedSource = if (usesVCourtForChallan) {
+                        "Virtual Court (${live.selectedVirtualCourtDepartment.ifBlank { live.virtualCourtState }})"
+                    } else {
+                        "Parivahan e-Challan"
+                    }
                     var snapshotToSave: VehicleLiveFetchState? = null
                     _uiState.update { st ->
+                        val validNew = res.challans.filter(::isValidLiveChallanRecord)
                         val updatedChallans = if (res.ok && cacheKey.isNotBlank()) {
-                            st.vehicleLiveState.fetchedChallansByPlate + (cacheKey to res.challans.filter(::isValidLiveChallanRecord))
+                            st.vehicleLiveState.fetchedChallansByPlate + (cacheKey to validNew)
                         } else {
                             st.vehicleLiveState.fetchedChallansByPlate
+                        }
+                        val updatedCheckLog = if (res.ok && cacheKey.isNotBlank()) {
+                            val checkLabel = "RTO Verified at ${currentClockLabel()} • $checkedSource • ${validNew.size} challan(s)"
+                            st.vehicleLiveState.lastChallanCheckByPlate + (cacheKey to checkLabel)
+                        } else {
+                            st.vehicleLiveState.lastChallanCheckByPlate
                         }
                         val next = st.vehicleLiveState.copy(
                             isSubmitting = false,
                             captchaInput = "",
-                            requiresChassisOrEngine = st.vehicleLiveState.requiresChassisOrEngine || res.requiresChassisOrEngine,
+                            requiresChassisOrEngine = if (usesVCourtForChallan) false else (st.vehicleLiveState.requiresChassisOrEngine || res.requiresChassisOrEngine),
                             fetchedChallansByPlate = updatedChallans,
+                            lastChallanCheckByPlate = updatedCheckLog,
                             statusMessage = if (res.ok) res.message else null,
                             errorMessage = if (res.ok) null else res.errorMessage
                         )
@@ -10541,11 +10663,17 @@ class ECourtsViewModel(
                         st.copy(vehicleLiveState = next)
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
-                    if (res.ok && plate.isNotBlank()) {
-                        syncInlineVehicleChatCardAfterLookup(plate)
+                    if (res.ok && cacheKey.isNotBlank()) {
+                        syncInlineVehicleChatCardAfterLookup(cacheKey, res.message, service)
+                        if (plate.isNotBlank() && _uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }) {
+                            syncLiveVehicleDataToGarage(plate)
+                        }
                     }
-                    if (res.needsFreshCaptcha) {
-                        refreshLiveVehicleCaptcha(forceReload = false)
+                    if (res.needsFreshCaptcha || res.ok) {
+                        refreshLiveVehicleCaptcha(
+                            forceReload = usesVCourtForChallan,
+                            preserveFeedback = true
+                        )
                     }
                 }
 
@@ -10573,10 +10701,11 @@ class ECourtsViewModel(
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
                     if (res.ok && plate.isNotBlank()) {
-                        syncInlineVehicleChatCardAfterLookup(plate)
+                        syncInlineVehicleChatCardAfterLookup(plate, res.message, service)
+                        syncLiveVehicleDataToGarage(plate)
                     }
                     if (res.needsFreshCaptcha) {
-                        refreshLiveVehicleCaptcha(forceReload = true)
+                        refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
                     }
                 }
 
@@ -10605,10 +10734,13 @@ class ECourtsViewModel(
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
                     if (res.ok && plate.isNotBlank()) {
-                        syncInlineVehicleChatCardAfterLookup(plate)
+                        syncInlineVehicleChatCardAfterLookup(plate, res.message, service)
+                        if (_uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }) {
+                            syncLiveVehicleDataToGarage(plate)
+                        }
                     }
                     if (res.needsFreshCaptcha) {
-                        refreshLiveVehicleCaptcha(forceReload = true)
+                        refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
                     }
                 }
 
@@ -10619,15 +10751,14 @@ class ECourtsViewModel(
                         captchaText = captcha
                     )
                     val cacheKey = plate.ifBlank { live.challanNumberInput }
+                    val deptLabel = live.selectedVirtualCourtDepartment.ifBlank { live.virtualCourtState }
                     var snapshotToSave: VehicleLiveFetchState? = null
                     _uiState.update { st ->
                         val existing = st.vehicleLiveState.fetchedChallansByPlate[cacheKey].orEmpty()
+                        val validNew = res.challans.filter(::isValidLiveChallanRecord)
                         val merged = if (res.ok && cacheKey.isNotBlank()) {
-                            val newList = res.challans.filter(::isValidLiveChallanRecord)
-                            val byNum = linkedMapOf<String, LiveChallanRecord>()
-                            existing.forEach { byNum[it.challanNumber] = it }
-                            newList.forEach { byNum[it.challanNumber] = it }
-                            byNum.values.toList()
+                            if (validNew.isNotEmpty()) EVehicleResponseParser.mergeChallanLists(existing, validNew)
+                            else validNew
                         } else {
                             existing
                         }
@@ -10636,10 +10767,17 @@ class ECourtsViewModel(
                         } else {
                             st.vehicleLiveState.fetchedChallansByPlate
                         }
+                        val updatedCheckLog = if (res.ok && cacheKey.isNotBlank()) {
+                            val checkLabel = "RTO Verified at ${currentClockLabel()} • Virtual Court ($deptLabel) • ${validNew.size} challan(s)"
+                            st.vehicleLiveState.lastChallanCheckByPlate + (cacheKey to checkLabel)
+                        } else {
+                            st.vehicleLiveState.lastChallanCheckByPlate
+                        }
                         val next = st.vehicleLiveState.copy(
                             isSubmitting = false,
                             captchaInput = "",
                             fetchedChallansByPlate = updatedChallans,
+                            lastChallanCheckByPlate = updatedCheckLog,
                             statusMessage = if (res.ok) res.message else null,
                             errorMessage = if (res.ok) null else res.errorMessage
                         )
@@ -10647,11 +10785,14 @@ class ECourtsViewModel(
                         st.copy(vehicleLiveState = next)
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
-                    if (res.ok && plate.isNotBlank()) {
-                        syncInlineVehicleChatCardAfterLookup(plate)
+                    if (res.ok && cacheKey.isNotBlank()) {
+                        syncInlineVehicleChatCardAfterLookup(cacheKey, res.message, service)
+                        if (plate.isNotBlank() && _uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }) {
+                            syncLiveVehicleDataToGarage(plate)
+                        }
                     }
-                    if (res.needsFreshCaptcha) {
-                        refreshLiveVehicleCaptcha(forceReload = true)
+                    if (res.needsFreshCaptcha || res.ok) {
+                        refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
                     }
                 }
 
@@ -10682,7 +10823,7 @@ class ECourtsViewModel(
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
                     if (res.needsFreshCaptcha) {
-                        refreshLiveVehicleCaptcha(forceReload = true)
+                        refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
                     }
                 }
 
@@ -11077,12 +11218,16 @@ class ECourtsViewModel(
                     val validNew = parsed.challans.filter(::isValidLiveChallanRecord)
                     val merged = if (validNew.isNotEmpty()) {
                         EVehicleResponseParser.mergeChallanLists(existing, validNew)
-                    } else if (parsed.summary.contains("No pending", ignoreCase = true)) {
+                    } else if (parsed.summary.contains("No pending", ignoreCase = true) || parsed.summary.contains("zero pending", ignoreCase = true)) {
                         emptyList()
                     } else {
                         existing
                     }
-                    next = next.copy(fetchedChallansByPlate = next.fetchedChallansByPlate + (resolvedPlate to merged))
+                    val checkLabel = "RTO Verified at ${currentClockLabel()} • Official Portal Sync • ${merged.size} challan(s)"
+                    next = next.copy(
+                        fetchedChallansByPlate = next.fetchedChallansByPlate + (resolvedPlate to merged),
+                        lastChallanCheckByPlate = next.lastChallanCheckByPlate + (resolvedPlate to checkLabel)
+                    )
                 }
                 parsed.rcRecord?.let { rc ->
                     next = next.copy(fetchedRcByPlate = next.fetchedRcByPlate + (resolvedPlate to rc))
@@ -11112,7 +11257,7 @@ class ECourtsViewModel(
         }
         snapshotToSave?.let(::persistVehicleLiveCache)
         if (resolvedPlate.isNotBlank()) {
-            syncInlineVehicleChatCardAfterLookup(resolvedPlate)
+            syncInlineVehicleChatCardAfterLookup(resolvedPlate, parsed.summary, service)
             val isInGarage = _uiState.value.garageVehicles.any {
                 it.registrationNumber.equals(resolvedPlate, ignoreCase = true)
             }
@@ -11133,13 +11278,15 @@ class ECourtsViewModel(
         val st = _uiState.value
         val garage = st.garageVehicles.firstOrNull { it.registrationNumber.equals(reg, ignoreCase = true) }
         val challans = st.vehicleLiveState.fetchedChallansByPlate[reg].orEmpty()
+        val verifiedNote = st.vehicleLiveState.lastChallanCheckByPlate[reg]
         val pending = challans.filter { it.isPending }
         val rc = st.vehicleLiveState.fetchedRcByPlate[reg]
         val pucc = st.vehicleLiveState.fetchedPuccByPlate[reg]
         val challanSummary = when {
             pending.isNotEmpty() -> "${pending.size} pending challan(s) • ₹${pending.sumOf { it.fineAmountInr }}"
             challans.isNotEmpty() -> "${challans.size} settled challan(s) • ₹0 pending"
-            else -> "Solve live CAPTCHA below or open Official Sync to fetch real Parivahan challans."
+            !verifiedNote.isNullOrBlank() -> "Verified: 0 pending challans ($verifiedNote)"
+            else -> "Enter live CAPTCHA below — single Vehicle No. only, no last 5 chassis digits needed."
         }
         return AiVehicleCardData(
             registrationNumber = reg,
@@ -11153,6 +11300,7 @@ class ECourtsViewModel(
             insuranceSummary = rc?.insuranceValidUpto?.ifBlank { null } ?: garage?.insuranceExpiryDate,
             puccSummary = pucc?.validUpto?.ifBlank { null } ?: garage?.puccValidUpto,
             challanSummary = challanSummary,
+            lastChallanVerifiedNote = verifiedNote,
             highlightedPortal = highlightedPortal,
             liveChallans = challans,
             pendingChallanCount = pending.size,
@@ -11170,15 +11318,29 @@ class ECourtsViewModel(
     ) {
         val reg = normalizeIndianPlate(plateRaw)
         val service = portalKind.toNativeServiceTab()
+        val detectedState = EVehicleResponseParser.mapStateCodeToVirtualCourtState(
+            plateOrCode = reg,
+            fallback = _uiState.value.vehicleLiveState.virtualCourtState
+        )
         _uiState.update { st ->
             val savedChassis = st.vehicleLiveState.savedChassisLast5ByPlate[reg].orEmpty()
             st.copy(
                 vehicleLiveState = st.vehicleLiveState.copy(
                     activeService = service,
+                    challanEngine = if (service == NativeVehicleServiceTab.ECHALLAN) {
+                        ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY
+                    } else {
+                        st.vehicleLiveState.challanEngine
+                    },
+                    challanSearchMode = "VEHICLE",
                     registrationNumber = reg.ifBlank { st.vehicleLiveState.registrationNumber },
+                    virtualCourtState = detectedState,
+                    selectedVirtualCourtDepartment = if (detectedState != st.vehicleLiveState.virtualCourtState) "" else st.vehicleLiveState.selectedVirtualCourtDepartment,
                     last5ChassisOrEngine = savedChassis.ifBlank { st.vehicleLiveState.last5ChassisOrEngine },
                     captchaInput = "",
                     errorMessage = null,
+                    statusMessage = null,
+                    requiresChassisOrEngine = service == NativeVehicleServiceTab.PUCC,
                     aiPendingLookupMessageId = messageId
                 )
             )
@@ -11188,7 +11350,44 @@ class ECourtsViewModel(
         }
     }
 
-    private fun syncInlineVehicleChatCardAfterLookup(plateRaw: String) {
+    fun switchInlineVehicleAiLookupMode(
+        messageId: String,
+        plateRaw: String,
+        service: NativeVehicleServiceTab,
+        challanEngine: ChallanPortalEngine = ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY
+    ) {
+        val reg = normalizeIndianPlate(plateRaw)
+        val detectedState = EVehicleResponseParser.mapStateCodeToVirtualCourtState(
+            plateOrCode = reg,
+            fallback = _uiState.value.vehicleLiveState.virtualCourtState
+        )
+        _uiState.update { st ->
+            st.copy(
+                vehicleLiveState = st.vehicleLiveState.copy(
+                    activeService = service,
+                    challanEngine = challanEngine,
+                    challanSearchMode = "VEHICLE",
+                    registrationNumber = reg.ifBlank { st.vehicleLiveState.registrationNumber },
+                    virtualCourtState = detectedState,
+                    captchaBitmap = null,
+                    captchaInput = "",
+                    errorMessage = null,
+                    statusMessage = null,
+                    requiresChassisOrEngine = service == NativeVehicleServiceTab.PUCC,
+                    aiPendingLookupMessageId = messageId
+                )
+            )
+        }
+        if (service != NativeVehicleServiceTab.FASTAG) {
+            refreshLiveVehicleCaptcha(forceReload = true)
+        }
+    }
+
+    private fun syncInlineVehicleChatCardAfterLookup(
+        plateRaw: String,
+        lookupSummary: String = "",
+        fetchedService: NativeVehicleServiceTab? = null
+    ) {
         val reg = normalizeIndianPlate(plateRaw)
         val pendingMsgId = _uiState.value.vehicleLiveState.aiPendingLookupMessageId ?: return
         if (reg.isBlank()) return
@@ -11196,16 +11395,88 @@ class ECourtsViewModel(
         val updatedCard = buildAiVehicleCardForPlate(
             plateRaw = reg,
             highlightedPortal = existingMsg.vehicleCard?.highlightedPortal,
-            pendingService = existingMsg.vehicleCard?.pendingLiveService
+            pendingService = fetchedService ?: existingMsg.vehicleCard?.pendingLiveService
         )
+        val liveBlock = buildLiveRtoVerifiedChatSummary(
+            plate = reg,
+            card = updatedCard,
+            summaryLine = lookupSummary,
+            service = fetchedService
+        )
+        val marker = "\n\n---\n**Live RTO Verified Result"
+        val baseText = existingMsg.text.substringBefore(marker).trimEnd()
+        val updatedText = if (liveBlock.isNotBlank()) "$baseText$liveBlock" else existingMsg.text
+
         _uiState.update { st ->
             st.copy(
                 vehicleChatMessages = st.vehicleChatMessages.map { msg ->
-                    if (msg.id == pendingMsgId) msg.copy(vehicleCard = updatedCard) else msg
+                    if (msg.id == pendingMsgId) {
+                        msg.copy(
+                            text = updatedText,
+                            vehicleCard = updatedCard
+                        )
+                    } else {
+                        msg
+                    }
                 }
             )
         }
         persistCurrentVehicleChatSession()
+    }
+
+    private fun buildLiveRtoVerifiedChatSummary(
+        plate: String,
+        card: AiVehicleCardData,
+        summaryLine: String,
+        service: NativeVehicleServiceTab?
+    ): String {
+        val sb = StringBuilder()
+        sb.append("\n\n---\n**Live RTO Verified Result (${card.formattedPlate.ifBlank { plate }})**\n")
+        if (summaryLine.isNotBlank()) {
+            sb.append("- **Status:** $summaryLine\n")
+        }
+        when (service) {
+            NativeVehicleServiceTab.ECHALLAN, NativeVehicleServiceTab.VIRTUAL_COURT, null -> {
+                if (card.liveChallans.isNotEmpty()) {
+                    val pending = card.liveChallans.filter { it.isPending }
+                    sb.append("- **Total Challans:** ${card.liveChallans.size} (${pending.size} pending, Total Pending Fine: **₹${pending.sumOf { it.fineAmountInr }}**)\n")
+                    card.liveChallans.forEachIndexed { idx, ch ->
+                        val fineTxt = if (ch.fineAmountInr > 0) "₹${ch.fineAmountInr}" else "Check portal"
+                        val meta = listOfNotNull(
+                            ch.challanDate.takeIf { it.isNotBlank() },
+                            ch.place.takeIf { it.isNotBlank() },
+                            ch.courtName.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ")
+                        sb.append("${idx + 1}. **${ch.challanNumber}** — ${ch.offence} (**$fineTxt**, *${ch.status}*)")
+                        if (meta.isNotBlank()) sb.append(" · $meta")
+                        sb.append("\n")
+                    }
+                } else {
+                    sb.append("- **Pending Challans:** 0 verified on official RTO/Virtual Court portal.\n")
+                }
+            }
+            NativeVehicleServiceTab.VAHAN_RC -> {
+                card.liveRc?.let { rc ->
+                    if (rc.ownerName.isNotBlank()) sb.append("- **Owner:** ${rc.ownerName}\n")
+                    if (rc.makerModel.isNotBlank()) sb.append("- **Model:** ${rc.makerModel}\n")
+                    if (rc.fuelType.isNotBlank()) sb.append("- **Fuel / Norms:** ${rc.fuelType} ${rc.emissionNorms}\n")
+                    if (rc.insuranceValidUpto.isNotBlank()) sb.append("- **Insurance Valid Upto:** ${rc.insuranceValidUpto} (${rc.insuranceCompany})\n")
+                    if (rc.fitnessValidUpto.isNotBlank()) sb.append("- **Fitness / RC Valid Upto:** ${rc.fitnessValidUpto}\n")
+                    if (rc.puccValidUpto.isNotBlank()) sb.append("- **PUCC Valid Upto:** ${rc.puccValidUpto}\n")
+                    if (rc.rtoOffice.isNotBlank()) sb.append("- **RTO Office:** ${rc.rtoOffice}\n")
+                }
+            }
+            NativeVehicleServiceTab.PUCC -> {
+                card.livePucc?.let { p ->
+                    if (p.certificateNumber.isNotBlank()) sb.append("- **PUCC No.:** ${p.certificateNumber}\n")
+                    if (p.validUpto.isNotBlank()) sb.append("- **Valid Upto:** ${p.validUpto} (${p.status})\n")
+                    if (p.testDate.isNotBlank()) sb.append("- **Test Date:** ${p.testDate}\n")
+                    if (p.centreName.isNotBlank()) sb.append("- **Testing Centre:** ${p.centreName}\n")
+                }
+            }
+            else -> Unit
+        }
+        return sb.toString().trimEnd()
     }
 
     private fun buildVehicleLiveContextSummary(): String {

@@ -301,41 +301,23 @@ fun InteractiveVehiclePortalDialog(
                             OutlinedButton(
                                 onClick = {
                                     val wv = webViewRef ?: return@OutlinedButton
-                                    val safePlate = JSONObject.quote(cleanPlate)
-                                    val safeCh = JSONObject.quote(request.last5Chassis.trim().uppercase())
-                                    val safeDl = JSONObject.quote(request.dlNumber.trim().uppercase())
-                                    val fillJs = """
-                                        (function() {
-                                            function setVal(selList, val) {
-                                                if (!val) return false;
-                                                for (var i = 0; i < selList.length; i++) {
-                                                    var el = document.querySelector(selList[i]);
-                                                    if (el && !el.disabled && el.type !== 'hidden') {
-                                                        el.focus();
-                                                        el.value = val;
-                                                        el.dispatchEvent(new Event('input', { bubbles: true }));
-                                                        el.dispatchEvent(new Event('change', { bubbles: true }));
-                                                        return true;
-                                                    }
-                                                }
-                                                return false;
-                                            }
-                                            var filled = false;
-                                            if ($safePlate) {
-                                                filled = setVal(['#vehicle_number', 'input[id*="regn" i]', 'input[name*="regn" i]', 'input[id*="vehicle" i]', 'input[name*="vehicle" i]', 'input[placeholder*="vehicle" i]', 'input[placeholder*="reg" i]'], $safePlate) || filled;
-                                            }
-                                            if ($safeCh) {
-                                                filled = setVal(['#chassis_number', '#engine_number', 'input[id*="chassis" i]', 'input[name*="chassis" i]', 'input[placeholder*="chassis" i]'], $safeCh) || filled;
-                                            }
-                                            if ($safeDl) {
-                                                filled = setVal(['#dl_number', 'input[id*="dlno" i]', 'input[name*="dlno" i]', 'input[placeholder*="dl" i]'], $safeDl) || filled;
-                                            }
-                                            return filled ? 'FILLED' : 'NONE';
-                                        })();
-                                    """.trimIndent()
+                                    val detectedState = com.example.network.EVehicleResponseParser.mapStateCodeToVirtualCourtState(cleanPlate)
+                                    val fillJs = com.example.network.EVehicleSharedDomScripts.buildInteractiveAutoFillScript(
+                                        plate = cleanPlate,
+                                        chassisLast5 = request.last5Chassis.trim().uppercase(),
+                                        dlNumber = request.dlNumber.trim().uppercase(),
+                                        dlDob = request.dlDob.trim(),
+                                        stateHint = detectedState
+                                    )
                                     wv.evaluateJavascript(fillJs) { res ->
-                                        localHint = if (res?.contains("FILLED") == true) {
-                                            "Auto-filled ${cleanPlate.ifBlank { request.dlNumber }}. Enter CAPTCHA/OTP and search."
+                                        val didFill = res != null && (
+                                            res.contains("plate") ||
+                                                res.contains("state") ||
+                                                res.contains("chassis") ||
+                                                res.contains("dl")
+                                            )
+                                        localHint = if (didFill) {
+                                            "Auto-filled ${cleanPlate.ifBlank { request.dlNumber }} ($detectedState). Enter CAPTCHA/OTP and search."
                                         } else {
                                             "Navigate to the search form first, then tap Auto-Fill."
                                         }

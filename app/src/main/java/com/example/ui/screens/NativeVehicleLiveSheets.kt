@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.ActiveVehicleToolModal
+import com.example.data.ChallanPortalEngine
 import com.example.data.GarageVehicle
 import com.example.data.LiveChallanRecord
 import com.example.data.LiveDlRecord
@@ -101,7 +102,9 @@ import kotlin.math.roundToInt
 private val VIRTUAL_COURT_STATES = listOf(
     "Haryana", "Delhi", "Uttar Pradesh", "Maharashtra", "Karnataka",
     "Rajasthan", "Gujarat", "Tamil Nadu", "Punjab", "West Bengal",
-    "Kerala", "Madhya Pradesh", "Bihar", "Chandigarh", "Assam", "Odisha", "Telangana"
+    "Kerala", "Madhya Pradesh", "Bihar", "Chandigarh", "Assam", "Odisha",
+    "Telangana", "Andhra Pradesh", "Himachal Pradesh", "Uttarakhand",
+    "Jharkhand", "Chhattisgarh", "Goa", "Jammu and Kashmir", "Puducherry"
 )
 
 private data class FastagBankInfo(
@@ -150,6 +153,8 @@ fun NativeVehicleLiveCenterDialog(
     onUpdateDlDob: (String) -> Unit,
     onUpdateLast5Chassis: (String) -> Unit,
     onUpdateVirtualCourtState: (String) -> Unit,
+    onSelectChallanEngine: (ChallanPortalEngine) -> Unit = {},
+    onSelectVirtualCourtDepartment: (String) -> Unit = {},
     onUpdateCaptchaInput: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
@@ -323,6 +328,9 @@ fun NativeVehicleLiveCenterDialog(
                             normalizedPlate = normalizedPlate,
                             decoded = decoded,
                             onUpdatePlate = onUpdatePlate,
+                            onSelectChallanEngine = onSelectChallanEngine,
+                            onUpdateVirtualCourtState = onUpdateVirtualCourtState,
+                            onSelectVirtualCourtDepartment = onSelectVirtualCourtDepartment,
                             onUpdateSearchMode = onUpdateChallanSearchMode,
                             onUpdateChallanNumber = onUpdateChallanNumber,
                             onUpdateDlNumber = onUpdateDlNumber,
@@ -381,6 +389,7 @@ fun NativeVehicleLiveCenterDialog(
                             onUpdatePlate = onUpdatePlate,
                             onUpdateChallanNumber = onUpdateChallanNumber,
                             onUpdateState = onUpdateVirtualCourtState,
+                            onSelectDepartment = onSelectVirtualCourtDepartment,
                             onUpdateCaptchaInput = onUpdateCaptchaInput,
                             onRefreshCaptcha = onRefreshCaptcha,
                             onSubmitLookup = onSubmitLookup,
@@ -440,6 +449,9 @@ private fun EChallanNativeSection(
     normalizedPlate: String,
     decoded: com.example.data.DecodedIndianPlate,
     onUpdatePlate: (String) -> Unit,
+    onSelectChallanEngine: (ChallanPortalEngine) -> Unit,
+    onUpdateVirtualCourtState: (String) -> Unit,
+    onSelectVirtualCourtDepartment: (String) -> Unit,
     onUpdateSearchMode: (String) -> Unit,
     onUpdateChallanNumber: (String) -> Unit,
     onUpdateDlNumber: (String) -> Unit,
@@ -470,15 +482,129 @@ private fun EChallanNativeSection(
     }
     val pendingList = plateChallans.filter { it.isPending }
     val totalPendingFine = pendingList.sumOf { it.fineAmountInr }
+    val isPlateOnlyEngine = state.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY
+    val verifiedNote = if (normalizedPlate.isNotBlank()) state.lastChallanCheckByPlate[normalizedPlate] else null
 
-    // Search Mode Switcher
+    // 100% RTO-Verified Engine Selector: Plate-Only (No Chassis Needed!) vs Parivahan e-Challan
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        listOf("VEHICLE" to "Vehicle RC No.", "CHALLAN" to "Challan No.", "DL" to "DL No.").forEach { (mode, label) ->
-            FilterChip(
-                selected = state.challanSearchMode == mode,
-                onClick = { onUpdateSearchMode(mode) },
-                label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (isPlateOnlyEngine) VehicleActiveGreen.copy(alpha = 0.14f) else ecColors.cardSurface,
+            border = BorderStroke(
+                if (isPlateOnlyEngine) 1.5.dp else 1.dp,
+                if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.cardBorder
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onSelectChallanEngine(ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY) }
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(
+                        Icons.Filled.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.secondaryText,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Plate Only",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.primaryText,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = "No Chassis • No OTP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.secondaryText,
+                    maxLines = 1
+                )
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (!isPlateOnlyEngine) VehicleRoyalBlue.copy(alpha = 0.14f) else ecColors.cardSurface,
+            border = BorderStroke(
+                if (!isPlateOnlyEngine) 1.5.dp else 1.dp,
+                if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.cardBorder
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onSelectChallanEngine(ChallanPortalEngine.PARIVAHAN_ECHALLAN) }
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(
+                        Icons.Filled.ReceiptLong,
+                        contentDescription = null,
+                        tint = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.secondaryText,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Parivahan",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.primaryText,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = "Vehicle / Challan / DL",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.secondaryText,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    if (isPlateOnlyEngine) {
+        // State selector (auto-selected from vehicle registration prefix, changeable anytime)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "State Virtual Traffic Court (${state.virtualCourtState}) • Only Vehicle No. + CAPTCHA",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = ecColors.primaryText
             )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VIRTUAL_COURT_STATES.forEach { st ->
+                    FilterChip(
+                        selected = state.virtualCourtState.equals(st, ignoreCase = true),
+                        onClick = { onUpdateVirtualCourtState(st) },
+                        label = { Text(st, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+            if (state.virtualCourtDepartments.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    state.virtualCourtDepartments.forEach { dept ->
+                        FilterChip(
+                            selected = state.selectedVirtualCourtDepartment.equals(dept, ignoreCase = true),
+                            onClick = { onSelectVirtualCourtDepartment(dept) },
+                            label = { Text(dept, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        // Parivahan Search Mode Switcher
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf("VEHICLE" to "Vehicle RC No.", "CHALLAN" to "Challan No.", "DL" to "DL No.").forEach { (mode, label) ->
+                FilterChip(
+                    selected = state.challanSearchMode == mode,
+                    onClick = { onUpdateSearchMode(mode) },
+                    label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
+                )
+            }
         }
     }
 
@@ -490,66 +616,71 @@ private fun EChallanNativeSection(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            when (state.challanSearchMode) {
-                "VEHICLE" -> {
-                    OutlinedTextField(
-                        value = state.registrationNumber,
-                        onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
-                        label = { Text("Vehicle RC / Number Plate (e.g. HR30AB1234)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        supportingText = {
-                            if (normalizedPlate.isNotBlank()) {
-                                Text(
-                                    text = if (decoded.isValid) "${decoded.rtoCode} · ${decoded.rtoOfficeName}" else decoded.validationNote,
-                                    color = if (decoded.isValid) VehicleActiveGreen else VehicleWarningAmber
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            if (isPlateOnlyEngine || state.challanSearchMode == "VEHICLE") {
+                OutlinedTextField(
+                    value = state.registrationNumber,
+                    onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
+                    label = { Text("Vehicle RC / Number Plate (e.g. HR30AG8437)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    supportingText = {
+                        if (normalizedPlate.isNotBlank()) {
+                            Text(
+                                text = if (decoded.isValid) "${decoded.rtoCode} · ${decoded.rtoOfficeName}" else decoded.validationNote,
+                                color = if (decoded.isValid) VehicleActiveGreen else VehicleWarningAmber
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                // Only show optional Last 5 Chassis in Parivahan mode (NEVER in Plate-Only mode!)
+                if (!isPlateOnlyEngine) {
                     OutlinedTextField(
                         value = state.last5ChassisOrEngine,
                         onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(8)) },
-                        label = { Text("Last 5 Digits of Chassis / Engine No. (on RC)") },
-                        placeholder = { Text("e.g. 48291 — saved per vehicle") },
+                        label = { Text("Last 5 Chassis / Engine No. (Optional — only if portal asks)") },
+                        placeholder = { Text("Leave blank or enter last 5 digits from RC") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-
-                "CHALLAN" -> {
-                    OutlinedTextField(
-                        value = state.challanNumberInput,
-                        onValueChange = onUpdateChallanNumber,
-                        label = { Text("Official Challan Number") },
-                        placeholder = { Text("e.g. HR1234562401010001") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                else -> {
-                    OutlinedTextField(
-                        value = state.dlNumberInput,
-                        onValueChange = onUpdateDlNumber,
-                        label = { Text("Driving Licence Number") },
-                        placeholder = { Text("e.g. HR3020180012345") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+            } else if (state.challanSearchMode == "CHALLAN") {
+                OutlinedTextField(
+                    value = state.challanNumberInput,
+                    onValueChange = onUpdateChallanNumber,
+                    label = { Text("Official Challan Number") },
+                    placeholder = { Text("e.g. HR1234562401010001") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                OutlinedTextField(
+                    value = state.dlNumberInput,
+                    onValueChange = onUpdateDlNumber,
+                    label = { Text("Driving Licence Number") },
+                    placeholder = { Text("e.g. HR3020180012345") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             // Native Cleaned CAPTCHA (auto line removal + zoom!)
             ClearCaptchaDisplaySection(
                 captchaBitmap = state.captchaBitmap,
                 isLoading = state.isCaptchaLoading,
-                loadingMessage = "Connecting to Parivahan e-Challan…",
-                emptyMessage = "Tap refresh to load Parivahan e-Challan CAPTCHA",
+                loadingMessage = if (isPlateOnlyEngine) {
+                    "Connecting to ${state.virtualCourtState} Virtual Traffic Court…"
+                } else {
+                    "Connecting to Parivahan e-Challan…"
+                },
+                emptyMessage = if (isPlateOnlyEngine) {
+                    "Tap refresh to load ${state.virtualCourtState} Virtual Court CAPTCHA"
+                } else {
+                    "Tap refresh to load Parivahan e-Challan CAPTCHA"
+                },
                 onRefreshCaptcha = onRefreshCaptcha,
                 refreshEnabled = !state.isSubmitting
             )
@@ -578,18 +709,26 @@ private fun EChallanNativeSection(
             Button(
                 onClick = onSubmitLookup,
                 enabled = !state.isSubmitting && !state.isCaptchaLoading && state.captchaInput.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isPlateOnlyEngine) VehicleActiveGreen else VehicleRoyalBlue,
+                    contentColor = Color.White
+                ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 if (state.isSubmitting) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Fetching Live Challans…", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Fetching Live RTO Challans…", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
                     Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Fetch Live Traffic e-Challans", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = if (isPlateOnlyEngine) "Fetch Live Challans (Plate Only)" else "Fetch Live Parivahan e-Challans",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -601,6 +740,7 @@ private fun EChallanNativeSection(
         challans = plateChallans,
         pendingCount = pendingList.size,
         totalPendingFine = totalPendingFine,
+        verifiedCheckNote = verifiedNote,
         onSyncToGarage = if (normalizedPlate.isNotBlank()) ({ onSyncLiveDataToGarage(normalizedPlate) }) else null,
         onMarkSettled = { challanNo ->
             if (normalizedPlate.isNotBlank()) onMarkChallanSettled(normalizedPlate, challanNo)
@@ -706,6 +846,7 @@ private fun ChallanResultsBlock(
     challans: List<LiveChallanRecord>,
     pendingCount: Int,
     totalPendingFine: Int,
+    verifiedCheckNote: String? = null,
     onSyncToGarage: (() -> Unit)?,
     onMarkSettled: (String) -> Unit,
     onAskAi: (String) -> Unit,
@@ -728,7 +869,12 @@ private fun ChallanResultsBlock(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Challan Summary • $plateLabel", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
                     Text(
-                        text = if (pendingCount > 0) "$pendingCount pending challan(s) • Total ${formatInr(totalPendingFine)}" else if (challans.isNotEmpty()) "All ${challans.size} recorded challan(s) settled!" else "No fetched challans cached yet.",
+                        text = when {
+                            pendingCount > 0 -> "$pendingCount pending challan(s) • Total ${formatInr(totalPendingFine)}"
+                            challans.isNotEmpty() -> "All ${challans.size} recorded challan(s) settled!"
+                            !verifiedCheckNote.isNullOrBlank() -> "RTO Verified: 0 pending challans found"
+                            else -> "Enter CAPTCHA above to fetch live RTO challans."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = if (pendingCount > 0) VehicleDangerRed else VehicleActiveGreen
@@ -743,6 +889,34 @@ private fun ChallanResultsBlock(
                         Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Sync Garage", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (!verifiedCheckNote.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = (if (pendingCount > 0) VehicleDangerRed else VehicleActiveGreen).copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, (if (pendingCount > 0) VehicleDangerRed else VehicleActiveGreen).copy(alpha = 0.30f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (pendingCount > 0) Icons.Filled.Warning else Icons.Filled.VerifiedUser,
+                            contentDescription = null,
+                            tint = if (pendingCount > 0) VehicleDangerRed else VehicleActiveGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = verifiedCheckNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (pendingCount > 0) VehicleDangerRed else VehicleActiveGreen
+                        )
                     }
                 }
             }
@@ -1208,6 +1382,7 @@ private fun VirtualCourtNativeSection(
     onUpdatePlate: (String) -> Unit,
     onUpdateChallanNumber: (String) -> Unit,
     onUpdateState: (String) -> Unit,
+    onSelectDepartment: (String) -> Unit = {},
     onUpdateCaptchaInput: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
@@ -1222,8 +1397,9 @@ private fun VirtualCourtNativeSection(
         val list = if (normalizedPlate.isNotBlank()) state.fetchedChallansByPlate[normalizedPlate].orEmpty() else state.fetchedChallansByPlate.values.flatten()
         list.filter { it.sourcePortal.contains("Virtual", ignoreCase = true) || it.courtName.isNotBlank() }
     }
+    val verifiedNote = if (normalizedPlate.isNotBlank()) state.lastChallanCheckByPlate[normalizedPlate] else null
 
-    Text("Select State Traffic Department", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+    Text("Select State Traffic Department (No Chassis Needed)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1234,6 +1410,20 @@ private fun VirtualCourtNativeSection(
                 onClick = { onUpdateState(st) },
                 label = { Text(st, style = MaterialTheme.typography.labelSmall) }
             )
+        }
+    }
+    if (state.virtualCourtDepartments.size > 1) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            state.virtualCourtDepartments.forEach { dept ->
+                FilterChip(
+                    selected = state.selectedVirtualCourtDepartment.equals(dept, ignoreCase = true),
+                    onClick = { onSelectDepartment(dept) },
+                    label = { Text(dept, style = MaterialTheme.typography.labelSmall) }
+                )
+            }
         }
     }
 
@@ -1247,7 +1437,7 @@ private fun VirtualCourtNativeSection(
             OutlinedTextField(
                 value = state.registrationNumber,
                 onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
-                label = { Text("Vehicle Number (e.g. HR30AB1234)") },
+                label = { Text("Vehicle Number (e.g. HR30AG8437)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 modifier = Modifier.fillMaxWidth()
@@ -1312,6 +1502,7 @@ private fun VirtualCourtNativeSection(
         challans = vcChallans,
         pendingCount = vcChallans.count { it.isPending },
         totalPendingFine = vcChallans.filter { it.isPending }.sumOf { it.fineAmountInr },
+        verifiedCheckNote = verifiedNote,
         onSyncToGarage = if (normalizedPlate.isNotBlank()) ({ onSyncLiveDataToGarage(normalizedPlate) }) else null,
         onMarkSettled = { challanNo -> if (normalizedPlate.isNotBlank()) onMarkChallanSettled(normalizedPlate, challanNo) },
         onAskAi = onAskAi,

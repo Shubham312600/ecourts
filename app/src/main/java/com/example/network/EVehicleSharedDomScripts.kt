@@ -1,333 +1,593 @@
 package com.example.network
 
 /**
- * Shared JavaScript helpers for both the headless EVehicleLiveBridge and the
- * InteractiveVehiclePortalSheet. Includes a non-intrusive XHR/fetch interceptor
- * that captures official Parivahan / Vahan / Virtual Court AJAX JSON responses
- * alongside live DOM table & Bootstrap card extraction.
+ * Shared JavaScript helpers injected into BOTH the headless [EVehicleLiveBridge]
+ * and the visible [com.example.ui.screens.InteractiveVehiclePortalDialog] WebViews.
+ *
+ * Guarantees that XHR/fetch interception, alert capture, calendar-safe challan table/card
+ * parsing, and key-value extraction work identically across every official government portal
+ * (Parivahan e-Challan, eCourts Virtual Traffic Court, Vahan RC, PUCC, Sarathi DL).
  */
 object EVehicleSharedDomScripts {
 
+    /**
+     * Installs non-blocking XMLHttpRequest, window.fetch, and window.alert hooks so
+     * live AJAX JSON/HTML responses and portal alert popups are reliably captured.
+     * Exposes `__evClearInterceptedPayloads()` and `__evClearLastAlert()` so every new
+     * submission starts with a clean slate (never reading stale page-load responses).
+     */
     val XHR_INTERCEPTOR_JS: String = """
         (function() {
-            if (window.__evXhrHookInstalled) return;
-            window.__evXhrHookInstalled = true;
-            window.__evInterceptedPayloads = window.__evInterceptedPayloads || [];
-            function __evPushPayload(txt) {
-                try {
-                    if (!txt || typeof txt !== 'string') return;
-                    var trimmed = txt.trim();
-                    if (trimmed.length < 16 || trimmed.length > 260000) return;
-                    if (trimmed[0] !== '{' && trimmed[0] !== '[') return;
-                    if (!/challan|violator|accused|rc_no|regn|owner|pucc|offence|amount|cnr|case_no|dl_no/i.test(trimmed)) return;
-                    window.__evInterceptedPayloads.push(trimmed);
-                    if (window.__evInterceptedPayloads.length > 12) {
-                        window.__evInterceptedPayloads.shift();
-                    }
-                } catch (e) {}
+          if (!window.__evInterceptedPayloads) {
+            window.__evInterceptedPayloads = [];
+          }
+          if (typeof window.__evLastAlert === 'undefined') {
+            window.__evLastAlert = '';
+          }
+          window.__evClearInterceptedPayloads = function() {
+            window.__evInterceptedPayloads = [];
+          };
+          window.__evClearLastAlert = function() {
+            window.__evLastAlert = '';
+          };
+          if (window.__evXhrInstalled) return 'already';
+          window.__evXhrInstalled = true;
+
+          function shouldCapture(txt, url) {
+            if (!txt || txt.length < 4 || txt.length > 260000) return false;
+            var lowUrl = (url || '').toLowerCase();
+            if (/\.(css|js|png|jpg|jpeg|gif|svg|woff|woff2|ttf|ico)(\?|$)/.test(lowUrl)) return false;
+            var trimmed = txt.trim();
+            var looksJson = trimmed.charAt(0) === '{' || trimmed.charAt(0) === '[';
+            var low = trimmed.toLowerCase();
+            var looksHtml = low.indexOf('<tr') >= 0 || low.indexOf('<table') >= 0 || low.indexOf('<div') >= 0;
+            if (looksJson) {
+              return /challan|offence|offense|fine|amount|regn|rc_no|vehicle|pucc|owner|maker|dlno|licence|license|captcha|status|message|error|result|data|cnr|notice|court|otp|chassis|engine|record/i.test(trimmed);
             }
+            if (looksHtml) {
+              return /challan|cnr|proposed\s*fine|offence|offense|party\s*name|violator|accused|no\s*record|not\s*found|invalid\s*captcha|rc_no|regn|pucc|valid\s*upto|owner\s*name|maker/i.test(trimmed);
+            }
+            return false;
+          }
+
+          function pushPayload(txt, url) {
             try {
-                var origOpen = XMLHttpRequest.prototype.open;
-                var origSend = XMLHttpRequest.prototype.send;
-                XMLHttpRequest.prototype.open = function(method, url) {
-                    this.__evReqUrl = url || '';
-                    return origOpen.apply(this, arguments);
-                };
-                XMLHttpRequest.prototype.send = function() {
-                    this.addEventListener('load', function() {
-                        try {
-                            if (this.responseType === '' || this.responseType === 'text') {
-                                __evPushPayload(this.responseText);
-                            }
-                        } catch (e) {}
-                    });
-                    return origSend.apply(this, arguments);
-                };
-            } catch (e) {}
-            try {
-                if (window.fetch) {
-                    var origFetch = window.fetch;
-                    window.fetch = function() {
-                        return origFetch.apply(this, arguments).then(function(resp) {
-                            try {
-                                resp.clone().text().then(__evPushPayload).catch(function(){});
-                            } catch (e) {}
-                            return resp;
-                        });
-                    };
+              if (shouldCapture(txt, url)) {
+                window.__evInterceptedPayloads.push(txt);
+                if (window.__evInterceptedPayloads.length > 25) {
+                  window.__evInterceptedPayloads.shift();
                 }
+              }
             } catch (e) {}
+          }
+
+          var origOpen = XMLHttpRequest.prototype.open;
+          var origSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function(method, url) {
+            this.__evUrl = url || '';
+            return origOpen.apply(this, arguments);
+          };
+          XMLHttpRequest.prototype.send = function() {
+            this.addEventListener('load', function() {
+              try {
+                pushPayload(this.responseText || '', this.__evUrl || '');
+              } catch (e) {}
+            });
+            return origSend.apply(this, arguments);
+          };
+
+          if (window.fetch) {
+            var origFetch = window.fetch;
+            window.fetch = function() {
+              var reqUrl = '';
+              try {
+                var firstArg = arguments[0];
+                reqUrl = typeof firstArg === 'string' ? firstArg : (firstArg && firstArg.url ? firstArg.url : '');
+              } catch (e) {}
+              return origFetch.apply(this, arguments).then(function(resp) {
+                try {
+                  resp.clone().text().then(function(txt) {
+                    pushPayload(txt, reqUrl);
+                  }).catch(function(){});
+                } catch (e) {}
+                return resp;
+              });
+            };
+          }
+          return 'installed';
         })();
     """.trimIndent()
 
+    /**
+     * Inline DOM helper functions shared by all [EVehicleLiveBridge] scripts and
+     * [INTERACTIVE_EXTRACT_JS].
+     *
+     * Provides:
+     * - `__evIsVisible(el)`
+     * - `__evFindVisible(selectors)`
+     * - `__evFindVisibleInputs(rootEl?)`
+     * - `__evSetInputValue(el, val)`
+     * - `__evFindCaptchaEl(rootEl?)`
+     * - `__evCaptureCaptchaNonDestructive(el)`
+     * - `__evIsCalendarTable(tbl)`
+     * - `__evExtractChallanRows()` -> returns `[{ headers: [...], cells: [...] }]` (tables + cards + single-challan views)
+     * - `__evExtractKeyValues()` -> returns `{ "Label": "Value" }` (tables + dl + PrimeFaces + Bootstrap + Label: Value)
+     * - `__evCollectErrorBannerText()`
+     * - `__evGetInterceptedPayloads()`
+     * - `__evClearInterceptedPayloads()`
+     */
     val DOM_HELPER_JS: String = """
-        $XHR_INTERCEPTOR_JS
         function __evIsVisible(el) {
-            if (!el) return false;
+          if (!el) return false;
+          try {
+            var s = window.getComputedStyle(el);
+            if (!s || s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity) === 0) return false;
+            var r = el.getBoundingClientRect();
+            return r.width > 1 && r.height > 1;
+          } catch (e) { return false; }
+        }
+
+        function __evFindVisible(selectors, root) {
+          var scope = root || document;
+          for (var i = 0; i < selectors.length; i++) {
             try {
-                var st = window.getComputedStyle(el);
-                if (!st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
-                var cur = el;
-                while (cur && cur !== document.body) {
-                    var cst = window.getComputedStyle(cur);
-                    if (cst && (cst.display === 'none' || cst.visibility === 'hidden')) return false;
-                    if (cur.classList && cur.classList.contains('tab-pane') && !cur.classList.contains('active') && !cur.classList.contains('show')) {
-                        return false;
-                    }
-                    cur = cur.parentElement;
-                }
-                var r = el.getBoundingClientRect();
-                return (r.width > 1 && r.height > 1) || el.offsetParent !== null;
-            } catch (e) {
-                return true;
-            }
+              var list = scope.querySelectorAll(selectors[i]);
+              for (var j = 0; j < list.length; j++) {
+                if (__evIsVisible(list[j])) return list[j];
+              }
+            } catch (e) {}
+          }
+          return null;
         }
-        function __evFindVisible(selectors) {
-            for (var i = 0; i < selectors.length; i++) {
-                var list = document.querySelectorAll(selectors[i]);
-                for (var j = 0; j < list.length; j++) {
-                    var el = list[j];
-                    if (el.disabled || el.type === 'hidden') continue;
-                    if (__evIsVisible(el)) return el;
-                }
+
+        function __evFindVisibleInputs(root) {
+          var scope = root || document;
+          var list = scope.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="file"])');
+          var out = [];
+          for (var i = 0; i < list.length; i++) {
+            if (__evIsVisible(list[i]) && !list[i].disabled && !list[i].readOnly) {
+              out.push(list[i]);
             }
-            return null;
+          }
+          return out;
         }
-        function __evFindVisibleInputs() {
-            var all = document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])');
-            var out = [];
-            for (var i = 0; i < all.length; i++) {
-                var el = all[i];
-                if (el.disabled || el.readOnly) continue;
-                if (__evIsVisible(el)) out.push(el);
-            }
-            return out;
-        }
-        function __evFindCaptchaEl() {
-            var selectors = [
-                'img#captcha_image', 'img#captchaImg', 'img#capimg', 'img#captcha',
-                'img[id*="captcha" i]', 'img[id*="capimg" i]', 'img[id*="cap_img" i]',
-                'img[src*="captcha" i]', 'img[src*="securimage" i]', 'img[src*="jcaptcha" i]',
-                'img[src*="simplecaptcha" i]', 'img[src*="stickyImg" i]', 'img[src*="DispplayCaptcha" i]',
-                'img[alt*="captcha" i]', 'img[class*="captcha" i]',
-                'canvas[id*="captcha" i]', 'canvas[class*="captcha" i]', 'canvas[id*="cap" i]'
-            ];
-            for (var i = 0; i < selectors.length; i++) {
-                var nodes = document.querySelectorAll(selectors[i]);
-                for (var j = 0; j < nodes.length; j++) {
-                    var el = nodes[j];
-                    if (!__evIsVisible(el)) continue;
-                    var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
-                    if (el.tagName === 'CANVAS' && el.width > 20 && el.height > 10) return el;
-                    if (el.tagName === 'IMG' && (el.naturalWidth > 20 || rect.width > 20)) return el;
-                }
-            }
-            var capInput = __evFindVisible(['input[id*="captcha" i]', 'input[name*="captcha" i]', 'input[id*="txt_ALPHA_NUMERIC" i]', 'input[placeholder*="captcha" i]', 'input[placeholder*="verification" i]']);
-            if (capInput) {
-                var box = capInput.closest('form, .form-group, .row, tr, div') || document.body;
-                var imgs = box.querySelectorAll('img');
-                for (var k = 0; k < imgs.length; k++) {
-                    var im = imgs[k];
-                    if (!__evIsVisible(im)) continue;
-                    var iw = im.naturalWidth || im.width || 0;
-                    var ih = im.naturalHeight || im.height || 0;
-                    if (iw >= 50 && iw <= 420 && ih >= 20 && ih <= 160) return im;
-                }
-            }
-            return null;
-        }
-        function __evCaptureCaptchaNonDestructive(el) {
-            if (!el) return { dataUrl: '', rect: null };
-            try { if (el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
-            var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
-            var rectObj = {
-                x: Math.max(0, r.left),
-                y: Math.max(0, r.top),
-                w: Math.max(0, r.width),
-                h: Math.max(0, r.height),
-                dpr: window.devicePixelRatio || 1
-            };
-            var dataUrl = '';
-            try {
-                if (el.tagName === 'CANVAS') {
-                    dataUrl = el.toDataURL('image/png');
-                } else {
-                    var w = el.naturalWidth || Math.round(r.width) || 180;
-                    var h = el.naturalHeight || Math.round(r.height) || 55;
-                    if (w > 15 && h > 10) {
-                        var c = document.createElement('canvas');
-                        c.width = w;
-                        c.height = h;
-                        var ctx = c.getContext('2d');
-                        ctx.fillStyle = '#FFFFFF';
-                        ctx.fillRect(0, 0, w, h);
-                        ctx.drawImage(el, 0, 0, w, h);
-                        var url = c.toDataURL('image/png');
-                        if (url && url.length > 120) dataUrl = url;
-                    }
-                }
-            } catch (taintErr) {
-                dataUrl = '';
-            }
-            return { dataUrl: dataUrl, rect: rectObj };
-        }
+
         function __evSetInputValue(el, val) {
-            if (!el) return;
-            try {
-                el.focus();
-                var proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
-                if (proto && proto.set) proto.set.call(el, val);
-                else el.value = val;
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-                el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
-                el.blur();
-            } catch (e) { el.value = val; }
+          if (!el) return false;
+          try {
+            el.focus();
+            var proto = el.tagName === 'SELECT'
+              ? window.HTMLSelectElement.prototype
+              : (el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype);
+            var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+            if (desc && desc.set) {
+              desc.set.call(el, val);
+            } else {
+              el.value = val;
+            }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+            el.dispatchEvent(new Event('blur', { bubbles: true }));
+            return true;
+          } catch (e) {
+            try { el.value = val; return true; } catch (e2) { return false; }
+          }
         }
-        function __evCollectErrorBannerText() {
-            var selectors = [
-                '.ui-messages-error-detail', '.ui-messages-error-summary', '.ui-messages-warn-detail',
-                '.ui-growl-message', '.alert-danger', '.alert-warning', '.toast-message',
-                '.swal2-html-container', '.swal-text', '.error-msg', '.error_msg',
-                'span[id*="err" i]', 'div[id*="err" i]', 'div[id*="msg" i]', '.text-danger'
-            ];
-            var parts = [];
-            for (var i = 0; i < selectors.length; i++) {
-                var nodes = document.querySelectorAll(selectors[i]);
-                for (var j = 0; j < nodes.length; j++) {
-                    var el = nodes[j];
-                    if (!__evIsVisible(el)) continue;
-                    var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-                    if (txt.length >= 4 && txt.length <= 240 && parts.indexOf(txt) === -1) {
-                        parts.push(txt);
-                    }
+
+        function __evFindCaptchaEl(root) {
+          var scope = root || document;
+          var exact = __evFindVisible([
+            'img[id*="captcha" i]', 'img[name*="captcha" i]', 'img[src*="captcha" i]',
+            'img[src*="securimage" i]', 'img[alt*="captcha" i]', 'img[class*="captcha" i]',
+            'img[id*="capimg" i]', 'img[src*="cap" i]', 'img[src*="verify" i]',
+            'canvas[id*="captcha" i]', 'canvas[class*="captcha" i]'
+          ], scope);
+          if (exact) return exact;
+          // Fallback: visible img near a visible captcha input
+          var capIn = __evFindVisible([
+            'input[id*="captcha" i]', 'input[name*="captcha" i]', 'input[id*="fcaptcha" i]',
+            'input[placeholder*="captcha" i]', 'input[placeholder*="verification" i]',
+            'input[id*="txt_ALPHA_NUMERIC" i]'
+          ], scope);
+          if (capIn) {
+            var container = capIn.closest('form') || capIn.parentElement;
+            if (container) {
+              var imgs = container.querySelectorAll('img, canvas');
+              for (var i = 0; i < imgs.length; i++) {
+                var img = imgs[i];
+                if (!__evIsVisible(img)) continue;
+                var r = img.getBoundingClientRect();
+                var src = (img.src || '').toLowerCase();
+                if (r.width >= 60 && r.width <= 380 && r.height >= 20 && r.height <= 140 && src.indexOf('logo') === -1 && src.indexOf('icon') === -1 && src.indexOf('refresh') === -1 && src.indexOf('reload') === -1) {
+                  return img;
                 }
+              }
             }
-            return parts.join(' | ');
+          }
+          return null;
         }
-        function __evExtractKeyValues() {
-            var kv = {};
-            function putKv(k, v) {
-                var ck = (k || '').replace(/[:\*\s]+/g, ' ').trim();
-                var cv = (v || '').replace(/\s+/g, ' ').trim();
-                if (!ck || !cv || ck.length < 2 || ck.length > 64 || cv.length > 220) return;
-                if (ck.toLowerCase() === cv.toLowerCase()) return;
-                if (!kv[ck]) kv[ck] = cv;
+
+        function __evCaptureCaptchaNonDestructive(el) {
+          var res = { dataUrl: '', rect: null };
+          if (!el) return res;
+          try {
+            var r = el.getBoundingClientRect();
+            res.rect = {
+              x: r.left + (window.scrollX || 0),
+              y: r.top + (window.scrollY || 0),
+              w: r.width,
+              h: r.height,
+              dpr: window.devicePixelRatio || 1
+            };
+            if (el.tagName === 'CANVAS') {
+              res.dataUrl = el.toDataURL('image/png') || '';
+            } else if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 10 && el.naturalHeight > 10) {
+              var c = document.createElement('canvas');
+              c.width = el.naturalWidth;
+              c.height = el.naturalHeight;
+              var ctx = c.getContext('2d');
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, c.width, c.height);
+              ctx.drawImage(el, 0, 0);
+              res.dataUrl = c.toDataURL('image/png') || '';
             }
-            var trs = document.querySelectorAll('table tr');
-            for (var r = 0; r < trs.length; r++) {
-                if (!__evIsVisible(trs[r])) continue;
-                var cells = trs[r].querySelectorAll('td, th');
-                for (var c = 0; c + 1 < cells.length; c += 2) {
-                    putKv(cells[c].innerText, cells[c + 1].innerText);
-                }
-            }
-            var dts = document.querySelectorAll('dl dt');
-            for (var d = 0; d < dts.length; d++) {
-                if (!__evIsVisible(dts[d])) continue;
-                var dd = dts[d].nextElementSibling;
-                if (dd && dd.tagName === 'DD') putKv(dts[d].innerText, dd.innerText);
-            }
-            var rows = document.querySelectorAll('.row, .form-group, .ui-grid-row, .card-body > div');
-            for (var ri = 0; ri < rows.length; ri++) {
-                var row = rows[ri];
-                if (!__evIsVisible(row)) continue;
-                if (row.querySelector('input[type="text"], select')) continue;
-                var children = [];
-                for (var ci = 0; ci < row.children.length; ci++) {
-                    if (__evIsVisible(row.children[ci])) children.push(row.children[ci]);
-                }
-                if (children.length === 2 || children.length === 4) {
-                    for (var pair = 0; pair + 1 < children.length; pair += 2) {
-                        putKv(children[pair].innerText, children[pair + 1].innerText);
-                    }
-                }
-            }
-            var labels = document.querySelectorAll('label, .font-weight-bold, strong, b');
-            for (var li = 0; li < labels.length; li++) {
-                var lb = labels[li];
-                if (!__evIsVisible(lb)) continue;
-                var next = lb.nextElementSibling;
-                if (next && __evIsVisible(next) && !next.querySelector('input, select, button')) {
-                    putKv(lb.innerText, next.innerText);
-                }
-            }
-            return kv;
+          } catch (e) {}
+          return res;
         }
+
+        function __evIsCalendarTable(tbl) {
+          if (!tbl) return true;
+          var cls = ((tbl.className || '') + ' ' + (tbl.id || '')).toLowerCase();
+          var parentCls = (tbl.parentElement && ((tbl.parentElement.className || '') + ' ' + (tbl.parentElement.id || '')).toLowerCase()) || '';
+          if (/datepicker|calendar|ui-datepicker|datetimepicker|flatpickr|pika|month|year-picker/.test(cls + ' ' + parentCls)) {
+            return true;
+          }
+          var txt = (tbl.innerText || '').replace(/\s+/g, ' ').trim();
+          if (/\b(su|sun)\s+(mo|mon)\s+(tu|tue)\s+(we|wed)\s+(th|thu)\s+(fr|fri)\s+(sa|sat)\b/i.test(txt)) {
+            return true;
+          }
+          var thTexts = Array.from(tbl.querySelectorAll('th')).map(function(h) {
+            return (h.innerText || '').trim().toLowerCase();
+          });
+          if (thTexts.length === 7 && thTexts.some(function(t){ return t === 'su' || t === 'sun' || t === 'mo' || t === 'mon'; })) {
+            return true;
+          }
+          return false;
+        }
+
         function __evExtractChallanRows() {
-            function isCalendarOrHiddenTable(tbl, hdrs) {
-                if (!tbl || !__evIsVisible(tbl)) return true;
-                var cur = tbl;
-                for (var depth = 0; depth < 6 && cur; depth++) {
-                    var meta = ((cur.className || '') + ' ' + (cur.id || '')).toLowerCase();
-                    if (/datepicker|calendar|datetime|ui-datepicker|flatpickr|pikaday|month|year-picker/.test(meta)) return true;
-                    cur = cur.parentElement;
-                }
-                var weekdayHits = 0;
-                for (var i = 0; i < hdrs.length; i++) {
-                    if (/^(su|mo|tu|we|th|fr|sa|sun|mon|tue|wed|thu|fri|sat)$/.test(hdrs[i])) weekdayHits++;
-                }
-                return weekdayHits >= 4;
+          var out = [];
+          var seen = {};
+
+          function pushRow(headers, cells) {
+            var nonEmpty = cells.filter(function(c){ return c && c.trim().length > 0 && !/^(view|pay|print|receipt|proceed|select|action|click\s*here)$/i.test(c.trim()); });
+            if (nonEmpty.length < 2) return;
+            var joined = nonEmpty.join(' ');
+            if (/^(\d{1,2}\s+){4,}\d{1,2}$/.test(joined.trim())) return;
+            if (/no\s*record|no\s*challan|no\s*data|not\s*found/i.test(joined) && nonEmpty.length <= 2) return;
+            var sig = joined.toLowerCase().slice(0, 140);
+            if (seen[sig]) return;
+            seen[sig] = true;
+            out.push({ headers: headers, cells: cells });
+          }
+
+          // 1. Visible HTML tables (standard multi-row + vertical 2-col single-challan tables)
+          var tables = Array.from(document.querySelectorAll('table'));
+          for (var ti = 0; ti < tables.length; ti++) {
+            var tbl = tables[ti];
+            if (!__evIsVisible(tbl) || __evIsCalendarTable(tbl)) continue;
+            var trs = Array.from(tbl.querySelectorAll('tr'));
+            if (trs.length < 2) continue;
+
+            var headers = [];
+            var headerRowIndex = -1;
+            for (var hi = 0; hi < Math.min(3, trs.length); hi++) {
+              var ths = Array.from(trs[hi].querySelectorAll('th'));
+              if (ths.length >= 2) {
+                headers = ths.map(function(th){ return (th.innerText || '').replace(/\s+/g, ' ').trim(); });
+                headerRowIndex = hi;
+                break;
+              }
             }
-            function looksLikeCalendarRow(cells) {
-                var nonEmpty = 0, dayNums = 0;
-                for (var i = 0; i < cells.length; i++) {
-                    var v = (cells[i] || '').trim();
-                    if (!v) continue;
-                    nonEmpty++;
-                    if (/^\d{1,2}$/.test(v) && parseInt(v, 10) >= 1 && parseInt(v, 10) <= 31) dayNums++;
+            if (headers.length === 0) {
+              var firstTds = Array.from(trs[0].querySelectorAll('td'));
+              if (firstTds.length >= 2) {
+                var firstLine = firstTds.map(function(td){ return (td.innerText || '').toLowerCase(); }).join(' ');
+                if (/challan|cnr|vehicle|rc|offen|fine|amount|status|date|party|violator|accused|court/.test(firstLine)) {
+                  headers = firstTds.map(function(td){ return (td.innerText || '').replace(/\s+/g, ' ').trim(); });
+                  headerRowIndex = 0;
                 }
-                return nonEmpty >= 4 && dayNums >= Math.ceil(nonEmpty * 0.7);
+              }
             }
-            var rowsOut = [];
-            var tables = document.querySelectorAll('table');
-            for (var ti = 0; ti < tables.length; ti++) {
-                var tbl = tables[ti];
-                var headers = [];
-                var ths = tbl.querySelectorAll('thead th, tr:first-child th');
-                for (var hi = 0; hi < ths.length; hi++) {
-                    headers.push((ths[hi].innerText || '').trim().toLowerCase());
+
+            var headerBlob = headers.join(' ').toLowerCase();
+            var tblText = (tbl.innerText || '');
+            var looksChallan = /challan|offen|fine|amount|status|vehicle|rc|cnr|court|violator|accused|party|date|notice|case\s*no|proposed/.test(headerBlob);
+            var hasChallanPattern = /\b([A-Z]{2}\d{6,20}|[A-Z]{4}\d{10,16}|CHALLAN\s*NO|PROPOSED\s*FINE)\b/i.test(tblText);
+            if (!looksChallan && !hasChallanPattern) continue;
+
+            // Single-challan vertical key-value table (Virtual Court detail view)
+            if (!looksChallan && trs.length >= 3) {
+              var kvHeaders = [];
+              var kvCells = [];
+              for (var r2 = 0; r2 < trs.length; r2++) {
+                var c2 = Array.from(trs[r2].querySelectorAll('th,td')).map(function(c){ return (c.innerText || '').replace(/\s+/g, ' ').trim(); });
+                if (c2.length === 2 && c2[0].length > 1 && c2[0].length < 55 && c2[1].length > 0) {
+                  kvHeaders.push(c2[0].replace(/:+$/, ''));
+                  kvCells.push(c2[1]);
+                } else if (c2.length === 4) {
+                  if (c2[0] && c2[1]) { kvHeaders.push(c2[0].replace(/:+$/, '')); kvCells.push(c2[1]); }
+                  if (c2[2] && c2[3]) { kvHeaders.push(c2[2].replace(/:+$/, '')); kvCells.push(c2[3]); }
                 }
-                if (isCalendarOrHiddenTable(tbl, headers)) continue;
-                var headerBlob = headers.join(' ');
-                var hasChallanHeader = /challan|violator|accused|amount|fine|offence|offense|status|rc|dl|cnr|case|court|receipt|payment|notice/.test(headerBlob);
-                var trs = tbl.querySelectorAll('tbody tr');
-                if (trs.length === 0) trs = tbl.querySelectorAll('tr');
-                for (var ri = 0; ri < trs.length; ri++) {
-                    var tds = trs[ri].querySelectorAll('td');
-                    if (tds.length < 3) continue;
-                    var cells = [];
-                    for (var ci = 0; ci < tds.length; ci++) {
-                        cells.push((tds[ci].innerText || '').replace(/\s+/g, ' ').trim());
-                    }
-                    if (looksLikeCalendarRow(cells)) continue;
-                    var joined = cells.join(' ');
-                    var joinedLower = joined.toLowerCase();
-                    if (joinedLower.indexOf('no record') !== -1 || joinedLower.indexOf('not found') !== -1) continue;
-                    var hasChallanToken = /[A-Z]{2}[A-Z0-9]{4,}\d{3,}/i.test(joined) || /\d{2,4}[-/]\d{2}[-/]\d{2,4}/.test(joined) || /pending|dispos|paid|court|challan/i.test(joined);
-                    if (!hasChallanHeader && !hasChallanToken) continue;
-                    rowsOut.push({ headers: headers, cells: cells });
-                }
+              }
+              if (kvHeaders.length >= 3 && /challan|cnr|fine|offen|amount|vehicle|party|violator|accused/i.test(kvHeaders.join(' '))) {
+                pushRow(kvHeaders, kvCells);
+                continue;
+              }
             }
-            return rowsOut;
+
+            for (var r = headerRowIndex + 1; r < trs.length; r++) {
+              if (!__evIsVisible(trs[r])) continue;
+              var cells = Array.from(trs[r].querySelectorAll('td')).map(function(td){
+                return (td.innerText || '').replace(/\s+/g, ' ').trim();
+              });
+              if (cells.length >= 2) {
+                pushRow(headers, cells);
+              }
+            }
+          }
+
+          // 2. Virtual Court / Parivahan Card / Accordion / List-group challan blocks
+          if (out.length === 0) {
+            var cards = Array.from(document.querySelectorAll('#div_shown .card, #challan_list .card, #table-data .card, .challan-card, .challan_box, #div_shown .panel, #div_shown .list-group-item, .accordion-item'));
+            for (var ci = 0; ci < cards.length; ci++) {
+              var card = cards[ci];
+              if (!__evIsVisible(card)) continue;
+              var cText = (card.innerText || '').trim();
+              if (cText.length < 20 || !/challan|cnr|fine|amount|offen|violator|accused|proposed/i.test(cText)) continue;
+              var cHeaders = [];
+              var cCells = [];
+              var lines = cText.split(/\n+/).map(function(s){ return s.trim(); }).filter(Boolean);
+              for (var li = 0; li < lines.length; li++) {
+                var ln = lines[li];
+                var m = ln.match(/^([A-Za-z0-9 .\/()_-]{2,42})\s*[:\-]\s*(.{1,220})$/);
+                if (m) {
+                  cHeaders.push(m[1].trim());
+                  cCells.push(m[2].trim());
+                } else if (li + 1 < lines.length && ln.length < 36 && /challan|cnr|date|fine|amount|offen|status|vehicle|party|name|court|place/i.test(ln)) {
+                  cHeaders.push(ln);
+                  cCells.push(lines[li + 1]);
+                  li++;
+                }
+              }
+              if (cHeaders.length >= 2) {
+                pushRow(cHeaders, cCells);
+              }
+            }
+          }
+
+          return out;
         }
+
+        function __evExtractKeyValues() {
+          var map = {};
+          function putPair(k, v) {
+            var cleanK = String(k || '').replace(/[:*\s]+/g, ' ').trim();
+            var cleanV = String(v || '').replace(/\s+/g, ' ').trim();
+            if (!cleanK || cleanK.length < 2 || cleanK.length > 70) return;
+            if (!cleanV || cleanV.length > 260) return;
+            if (/^(captcha|enter|select|submit|reset|home|login|menu|note|disclaimer|copyright)/i.test(cleanK)) return;
+            if (/^(select|please\s+select|--|n\/a)$/i.test(cleanV)) return;
+            if (!map[cleanK] || map[cleanK].length < cleanV.length) {
+              map[cleanK] = cleanV;
+            }
+          }
+
+          var trs = Array.from(document.querySelectorAll('table tr'));
+          for (var i = 0; i < trs.length; i++) {
+            var tbl = trs[i].closest('table');
+            if (!__evIsVisible(trs[i]) || __evIsCalendarTable(tbl)) continue;
+            var cells = Array.from(trs[i].querySelectorAll('th,td')).map(function(c) {
+              return (c.innerText || '').replace(/\s+/g, ' ').trim();
+            });
+            if (cells.length === 2) {
+              putPair(cells[0], cells[1]);
+            } else if (cells.length === 4) {
+              putPair(cells[0], cells[1]);
+              putPair(cells[2], cells[3]);
+            } else if (cells.length === 6) {
+              putPair(cells[0], cells[1]);
+              putPair(cells[2], cells[3]);
+              putPair(cells[4], cells[5]);
+            }
+          }
+
+          var dts = Array.from(document.querySelectorAll('dl dt'));
+          for (var d = 0; d < dts.length; d++) {
+            if (!__evIsVisible(dts[d])) continue;
+            var dd = dts[d].nextElementSibling;
+            if (dd && dd.tagName === 'DD') {
+              putPair(dts[d].innerText, dd.innerText);
+            }
+          }
+
+          var rows = Array.from(document.querySelectorAll('.row, .form-group, .ui-g, .ui-grid-row, .detail-row, .list-group-item'));
+          for (var ri = 0; ri < rows.length; ri++) {
+            var row = rows[ri];
+            if (!__evIsVisible(row)) continue;
+            var kids = Array.from(row.children).filter(function(ch){ return __evIsVisible(ch); });
+            if (kids.length === 2) {
+              var kTxt = (kids[0].innerText || '').replace(/\s+/g, ' ').trim();
+              var vTxt = (kids[1].innerText || '').replace(/\s+/g, ' ').trim();
+              if (kTxt.length > 1 && kTxt.length < 55 && vTxt.length > 0 && vTxt.length < 180 && kTxt !== vTxt) {
+                putPair(kTxt, vTxt);
+              }
+            } else if (kids.length === 4) {
+              putPair(kids[0].innerText, kids[1].innerText);
+              putPair(kids[2].innerText, kids[3].innerText);
+            }
+          }
+
+          var bodyLines = ((document.body && document.body.innerText) || '').split(/\n+/);
+          for (var b = 0; b < bodyLines.length; b++) {
+            var line = bodyLines[b].trim();
+            if (line.length < 5 || line.length > 220) continue;
+            var m = line.match(/^([A-Za-z][A-Za-z0-9 .\/()_-]{2,42})\s*:\s*(.{1,160})$/);
+            if (m) {
+              putPair(m[1], m[2]);
+            }
+          }
+
+          return map;
+        }
+
+        function __evCollectErrorBannerText() {
+          var parts = [];
+          if (window.__evLastAlert && String(window.__evLastAlert).trim().length > 0) {
+            parts.push(String(window.__evLastAlert).trim());
+          }
+          var sel = '.alert-danger, .alert-warning, .alert-info, .error, .error-msg, .err-msg, .text-danger, #error_msg, #err_msg, #errorMessage, #errMsg, .ui-messages-error, .ui-messages-warn, .ui-growl-message, .swal2-html-container, .swal2-title, .sweet-alert p, .modal.show .modal-body, .toast-message, [role="alert"]';
+          var nodes = document.querySelectorAll(sel);
+          for (var i = 0; i < nodes.length; i++) {
+            if (!__evIsVisible(nodes[i])) continue;
+            var t = (nodes[i].innerText || '').replace(/\s+/g, ' ').trim();
+            if (t.length >= 4 && t.length <= 280 && parts.indexOf(t) === -1) {
+              parts.push(t);
+            }
+          }
+          return parts.join(' | ');
+        }
+
         function __evGetInterceptedPayloads() {
-            return Array.isArray(window.__evInterceptedPayloads) ? window.__evInterceptedPayloads.slice(-8) : [];
+          return (window.__evInterceptedPayloads || []).slice(-15);
+        }
+
+        function __evClearInterceptedPayloads() {
+          window.__evInterceptedPayloads = [];
+          window.__evLastAlert = '';
         }
     """.trimIndent()
 
+    /**
+     * One-shot page extraction script invoked by the visible Interactive Govt Portal
+     * when the user taps "Extract & Sync to App".
+     */
     val INTERACTIVE_EXTRACT_JS: String = """
         (function() {
+          try {
             $DOM_HELPER_JS
-            var payload = {
-                url: window.location.href || '',
-                title: document.title || '',
-                rows: __evExtractChallanRows(),
-                fields: __evExtractKeyValues(),
-                xhrPayloads: __evGetInterceptedPayloads(),
-                bodyText: (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ').trim().slice(0, 6000)
-            };
-            return JSON.stringify(payload);
+            var rows = __evExtractChallanRows();
+            var fields = __evExtractKeyValues();
+            var errors = __evCollectErrorBannerText();
+            var xhrs = __evGetInterceptedPayloads();
+            var body = ((document.body && document.body.innerText) || '').slice(0, 14000);
+            return JSON.stringify({
+              ok: true,
+              url: String(window.location.href || ''),
+              rows: rows,
+              fields: fields,
+              errorText: errors,
+              xhrPayloads: xhrs,
+              bodyText: body
+            });
+          } catch (e) {
+            return JSON.stringify({ ok: false, error: String(e) });
+          }
         })();
     """.trimIndent()
+
+    /**
+     * Gentle auto-fill script for the visible Interactive Govt Portal so the user doesn't
+     * have to re-type their vehicle registration number or chassis last 5.
+     */
+    fun buildInteractiveAutoFillScript(
+        plate: String,
+        chassisLast5: String,
+        dlNumber: String,
+        dlDob: String,
+        stateHint: String
+    ): String {
+        val safePlate = plate.replace("\\", "\\\\").replace("'", "\\'")
+        val safeChassis = chassisLast5.replace("\\", "\\\\").replace("'", "\\'")
+        val safeDl = dlNumber.replace("\\", "\\\\").replace("'", "\\'")
+        val safeDob = dlDob.replace("\\", "\\\\").replace("'", "\\'")
+        val safeState = stateHint.replace("\\", "\\\\").replace("'", "\\'")
+        return """
+            (function() {
+              try {
+                $DOM_HELPER_JS
+                var filled = [];
+                var plate = '$safePlate';
+                var chassis = '$safeChassis';
+                var dl = '$safeDl';
+                var dob = '$safeDob';
+                var stateHint = '$safeState';
+
+                if (stateHint) {
+                  var stateSel = __evFindVisible(['#fstate_code', 'select[name*="state" i]', 'select[id*="state" i]']);
+                  if (stateSel && stateSel.options) {
+                    var opts = Array.from(stateSel.options);
+                    var want = stateHint.toLowerCase();
+                    var match = opts.find(function(o){
+                      var t = (o.text || '').toLowerCase();
+                      return t.indexOf(want) >= 0 && t.indexOf('traffic') >= 0;
+                    }) || opts.find(function(o){
+                      return (o.text || '').toLowerCase().indexOf(want) >= 0;
+                    });
+                    if (match && stateSel.value !== match.value) {
+                      __evSetInputValue(stateSel, match.value);
+                      filled.push('state');
+                    }
+                  }
+                }
+
+                var inputs = __evFindVisibleInputs();
+                if (plate) {
+                  var regInp = inputs.find(function(i) {
+                    var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
+                    return /vehicle|regn|reg_no|rc_no|veh_no|registration/.test(m) && !/captcha|chassis|engine|otp|mobile/.test(m);
+                  });
+                  if (regInp && !regInp.value) {
+                    __evSetInputValue(regInp, plate);
+                    filled.push('plate');
+                  }
+                }
+                if (chassis) {
+                  var chInp = inputs.find(function(i) {
+                    var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
+                    return /chassis|engine|chasi/.test(m);
+                  });
+                  if (chInp && !chInp.value) {
+                    __evSetInputValue(chInp, chassis);
+                    filled.push('chassis');
+                  }
+                }
+                if (dl) {
+                  var dlInp = inputs.find(function(i) {
+                    var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
+                    return /dlno|dl_no|licen/.test(m);
+                  });
+                  if (dlInp && !dlInp.value) {
+                    __evSetInputValue(dlInp, dl);
+                    filled.push('dl');
+                  }
+                }
+                if (dob) {
+                  var dobInp = inputs.find(function(i) {
+                    var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
+                    return /dob|birth/.test(m);
+                  });
+                  if (dobInp && !dobInp.value) {
+                    __evSetInputValue(dobInp, dob);
+                    filled.push('dob');
+                  }
+                }
+                return JSON.stringify({ filled: filled });
+              } catch (e) {
+                return JSON.stringify({ error: String(e) });
+              }
+            })();
+        """.trimIndent()
+    }
 }

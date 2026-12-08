@@ -143,11 +143,13 @@ import com.example.data.AiPersonaStyle
 import com.example.data.AiVehicleCardData
 import com.example.data.AppCustomizationConfig
 import com.example.data.AppExtensionScript
+import com.example.data.ChallanPortalEngine
 import com.example.data.NativeVehicleServiceTab
 import com.example.data.ScriptTriggerEvent
 import com.example.data.VehicleAiThinkingMode
 import com.example.data.VehicleLiveFetchState
 import com.example.data.VehiclePortalKind
+import com.example.data.normalizeIndianPlate
 import com.example.pdf.LegalDocumentExporter
 import com.example.ui.components.AdaptiveQuickActionManager
 import com.example.ui.components.AiJudgeAnimationState
@@ -158,6 +160,7 @@ import com.example.ui.components.AppLauncherManager
 import com.example.ui.components.AppSelectionDialog
 import com.example.ui.components.AudioOptionsDialog
 import com.example.ui.components.CaptchaPasteSideButton
+import com.example.ui.components.ClearCaptchaDisplaySection
 import com.example.ui.components.CompactAiJudgeCompanionBar
 import com.example.ui.components.InlineLegalDocumentPreviewCard
 import com.example.ui.components.JudicialAiAvatarBadge
@@ -245,6 +248,7 @@ fun VehicleAiChatScreen(
     onUpdateInlineLast5Chassis: (String) -> Unit = {},
     onRefreshInlineCaptcha: () -> Unit = {},
     onSubmitInlineLiveLookup: () -> Unit = {},
+    onSwitchInlineLookupMode: (String, String, NativeVehicleServiceTab, ChallanPortalEngine) -> Unit = { _, _, _, _ -> },
     onStartNewChat: () -> Unit,
     onOpenSession: (String) -> Unit,
     onDeleteSession: (String) -> Unit,
@@ -981,6 +985,7 @@ fun VehicleAiChatScreen(
                                     onUpdateInlineLast5Chassis = onUpdateInlineLast5Chassis,
                                     onRefreshInlineCaptcha = onRefreshInlineCaptcha,
                                     onSubmitInlineLiveLookup = onSubmitInlineLiveLookup,
+                                    onSwitchInlineLookupMode = onSwitchInlineLookupMode,
                                     onOpenLiveCenterForPlate = onOpenLiveCenterForPlate,
                                     onOpenInteractivePortal = onOpenInteractivePortal,
                                     onOpenDocumentStudio = { msgId, fullText, startEdit ->
@@ -1549,6 +1554,7 @@ private fun VehicleChatBubbleItem(
     onUpdateInlineLast5Chassis: (String) -> Unit,
     onRefreshInlineCaptcha: () -> Unit,
     onSubmitInlineLiveLookup: () -> Unit,
+    onSwitchInlineLookupMode: (String, String, NativeVehicleServiceTab, ChallanPortalEngine) -> Unit,
     onOpenLiveCenterForPlate: (VehiclePortalKind, String) -> Unit,
     onOpenInteractivePortal: (NativeVehicleServiceTab, String) -> Unit,
     onOpenDocumentStudio: (messageId: String, fullText: String, startInEditMode: Boolean) -> Unit,
@@ -1810,9 +1816,10 @@ private fun VehicleChatBubbleItem(
                             }
                         }
 
-                        // Inline Live Vehicle Lookup + CAPTCHA Card inside Chat (with Paste button!)
+                        // Inline Live Vehicle Lookup + CAPTCHA Card inside Chat (Plate-Only RTO Fetch + Paste button!)
                         message.vehicleCard?.let { card ->
                             InlineVehicleAiCard(
+                                messageId = message.id,
                                 card = card,
                                 liveState = vehicleLiveState,
                                 isActiveLiveTarget = vehicleLiveState.aiPendingLookupMessageId == message.id,
@@ -1822,6 +1829,9 @@ private fun VehicleChatBubbleItem(
                                 onUpdateLast5Chassis = onUpdateInlineLast5Chassis,
                                 onRefreshCaptcha = onRefreshInlineCaptcha,
                                 onSubmitLookup = onSubmitInlineLiveLookup,
+                                onSwitchLookupMode = { svc, eng ->
+                                    onSwitchInlineLookupMode(message.id, card.registrationNumber, svc, eng)
+                                },
                                 onOpenLiveCenter = { portal -> onOpenLiveCenterForPlate(portal, card.registrationNumber) },
                                 onOpenInteractivePortal = { svc -> onOpenInteractivePortal(svc, card.registrationNumber) }
                             )
@@ -2270,6 +2280,7 @@ private fun VehicleAiChatHistoryDialog(
 
 @Composable
 private fun InlineVehicleAiCard(
+    messageId: String,
     card: AiVehicleCardData,
     liveState: VehicleLiveFetchState,
     isActiveLiveTarget: Boolean,
@@ -2279,11 +2290,25 @@ private fun InlineVehicleAiCard(
     onUpdateLast5Chassis: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
+    onSwitchLookupMode: (NativeVehicleServiceTab, ChallanPortalEngine) -> Unit,
     onOpenLiveCenter: (VehiclePortalKind) -> Unit,
     onOpenInteractivePortal: (NativeVehicleServiceTab) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    val targetService = card.pendingLiveService ?: card.highlightedPortal?.toNativeServiceTab() ?: NativeVehicleServiceTab.ECHALLAN
+    val cleanPlate = remember(card.registrationNumber) { normalizeIndianPlate(card.registrationNumber) }
+    val targetService = if (isActiveLiveTarget) {
+        liveState.activeService
+    } else {
+        card.pendingLiveService ?: card.highlightedPortal?.toNativeServiceTab() ?: NativeVehicleServiceTab.ECHALLAN
+    }
+    val liveChallansForPlate = remember(liveState.fetchedChallansByPlate, card.liveChallans, cleanPlate) {
+        liveState.fetchedChallansByPlate[cleanPlate]?.takeIf { it.isNotEmpty() } ?: card.liveChallans
+    }
+    val liveRcForPlate = liveState.fetchedRcByPlate[cleanPlate] ?: card.liveRc
+    val livePuccForPlate = liveState.fetchedPuccByPlate[cleanPlate] ?: card.livePucc
+    val verifiedNote = liveState.lastChallanCheckByPlate[cleanPlate] ?: card.lastChallanVerifiedNote
+    val pendingChallans = remember(liveChallansForPlate) { liveChallansForPlate.filter { it.isPending } }
+    val totalPendingFine = remember(pendingChallans) { pendingChallans.sumOf { it.fineAmountInr } }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -2314,64 +2339,218 @@ private fun InlineVehicleAiCard(
                 }
             }
 
-            card.liveRc?.let { rc ->
+            // 1-Tap Live RTO Service Switcher right inside chat (Plate-Only Challan is default — No Chassis Needed!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val quickModes = listOf(
+                    Triple("Challan (No Chassis)", NativeVehicleServiceTab.ECHALLAN, ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY),
+                    Triple("Parivahan", NativeVehicleServiceTab.ECHALLAN, ChallanPortalEngine.PARIVAHAN_ECHALLAN),
+                    Triple("Vahan RC", NativeVehicleServiceTab.VAHAN_RC, liveState.challanEngine),
+                    Triple("PUCC", NativeVehicleServiceTab.PUCC, liveState.challanEngine)
+                )
+                quickModes.forEach { (label, svc, eng) ->
+                    val selected = isActiveLiveTarget && liveState.activeService == svc &&
+                        (svc != NativeVehicleServiceTab.ECHALLAN || liveState.challanEngine == eng)
+                    Surface(
+                        onClick = { onSwitchLookupMode(svc, eng) },
+                        shape = CircleShape,
+                        color = if (selected) RoyalBlue else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (selected) RoyalBlue else ecColors.cardBorder)
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.White else ecColors.primaryText,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            liveRcForPlate?.let { rc ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, Color(0xFF15803D).copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "RTO Verified RC • ${rc.makerModel.ifBlank { rc.vehicleClass }}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF15803D)
+                        )
+                        Text(
+                            text = listOfNotNull(
+                                rc.ownerName.takeIf { it.isNotBlank() }?.let { "Owner: $it" },
+                                rc.fuelType.takeIf { it.isNotBlank() },
+                                rc.rcStatus.takeIf { it.isNotBlank() },
+                                rc.insuranceValidUpto.takeIf { it.isNotBlank() }?.let { "Ins: $it" },
+                                rc.puccValidUpto.takeIf { it.isNotBlank() }?.let { "PUCC: $it" }
+                            ).joinToString(" • "),
+                            fontSize = 11.sp,
+                            color = ecColors.primaryText
+                        )
+                    }
+                }
+            }
+
+            livePuccForPlate?.let { pucc ->
                 Text(
-                    text = "Live RC: ${rc.makerModel.ifBlank { rc.vehicleClass }} • Owner: ${rc.ownerName.ifBlank { "Verified" }} • ${rc.rcStatus}",
-                    fontSize = 12.sp,
+                    text = "RTO Verified PUCC: ${pucc.certificateNumber.ifBlank { "Active" }} • Valid upto ${pucc.validUpto.ifBlank { "Verified" }} (${pucc.status})",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ecColors.primaryText
+                    color = Color(0xFF15803D)
                 )
             }
-            if (card.pendingChallanCount > 0) {
+
+            // Verified Challan Summary + Full Inline RTO-Verified Challan Cards
+            if (pendingChallans.isNotEmpty()) {
                 Text(
-                    text = "Pending Challans: ${card.pendingChallanCount} (₹${card.totalPendingFineInr})",
+                    text = "RTO Verified Pending Challans: ${pendingChallans.size} (₹$totalPendingFine)",
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFFDC2626)
                 )
+            } else if (!verifiedNote.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF15803D).copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Color(0xFF15803D).copy(alpha = 0.30f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = verifiedNote,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF15803D),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
             } else if (!card.challanSummary.isNullOrBlank()) {
                 Text(card.challanSummary, fontSize = 12.sp, color = ecColors.secondaryText)
             }
 
-            // Inline CAPTCHA solver when live lookup is active for this chat card
+            if (liveChallansForPlate.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    liveChallansForPlate.take(8).forEach { ch ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (ch.isPending) Color(0xFFDC2626).copy(alpha = 0.35f) else Color(0xFF15803D).copy(alpha = 0.30f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = ch.challanNumber.ifBlank { "Challan" },
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = ecColors.primaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = (if (ch.isPending) Color(0xFFDC2626) else Color(0xFF15803D)).copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "${ch.status} • ${if (ch.fineAmountInr > 0) "₹${ch.fineAmountInr}" else "Check"}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (ch.isPending) Color(0xFFDC2626) else Color(0xFF15803D),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = ch.offence,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ecColors.primaryText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val metaLine = listOfNotNull(
+                                    ch.challanDate.takeIf { it.isNotBlank() },
+                                    ch.place.takeIf { it.isNotBlank() },
+                                    ch.courtName.takeIf { it.isNotBlank() },
+                                    ch.sourcePortal.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ")
+                                if (metaLine.isNotBlank()) {
+                                    Text(metaLine, fontSize = 10.sp, color = ecColors.secondaryText, maxLines = 2)
+                                }
+                            }
+                        }
+                    }
+                    if (liveChallansForPlate.size > 8) {
+                        Text(
+                            text = "+${liveChallansForPlate.size - 8} more challan(s) — tap Live Center to view all.",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoyalBlue
+                        )
+                    }
+                }
+            }
+
+            // Inline Cleaned CAPTCHA solver when live lookup is active for this chat card
             if (isActiveLiveTarget) {
-                if (liveState.requiresChassisOrEngine) {
+                val isPlateOnlyChallan = liveState.activeService == NativeVehicleServiceTab.ECHALLAN &&
+                    liveState.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY
+                val needsChassisField = liveState.activeService == NativeVehicleServiceTab.PUCC ||
+                    (liveState.activeService == NativeVehicleServiceTab.ECHALLAN &&
+                        liveState.challanEngine == ChallanPortalEngine.PARIVAHAN_ECHALLAN &&
+                        liveState.requiresChassisOrEngine)
+
+                if (needsChassisField) {
                     OutlinedTextField(
                         value = liveState.last5ChassisOrEngine,
                         onValueChange = onUpdateLast5Chassis,
-                        label = { Text("Last 5 digits of Chassis / Engine No.", fontSize = 11.sp) },
+                        label = {
+                            Text(
+                                text = if (liveState.activeService == NativeVehicleServiceTab.PUCC) {
+                                    "Last 5 digits of Chassis No. (Required for PUCC)"
+                                } else {
+                                    "Last 5 Chassis / Engine No. (Optional — or tap Challan No Chassis)"
+                                },
+                                fontSize = 11.sp
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when {
-                            liveState.isCaptchaLoading -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            liveState.captchaBitmap != null -> Image(
-                                bitmap = liveState.captchaBitmap.asImageBitmap(),
-                                contentDescription = "Live Portal CAPTCHA",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxSize().padding(4.dp)
-                            )
-                            else -> Text("Tap Refresh or Official Sync", fontSize = 11.sp, color = Color(0xFF64748B))
-                        }
-                    }
-                    IconButton(onClick = onRefreshCaptcha) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh CAPTCHA", tint = RoyalBlue)
-                    }
-                }
+
+                ClearCaptchaDisplaySection(
+                    captchaBitmap = liveState.captchaBitmap,
+                    isLoading = liveState.isCaptchaLoading,
+                    loadingMessage = when {
+                        isPlateOnlyChallan -> "Loading ${liveState.virtualCourtState} Virtual Traffic Court CAPTCHA…"
+                        liveState.activeService == NativeVehicleServiceTab.VAHAN_RC -> "Loading Vahan RC CAPTCHA…"
+                        liveState.activeService == NativeVehicleServiceTab.PUCC -> "Loading Parivahan PUCC CAPTCHA…"
+                        else -> "Loading Parivahan e-Challan CAPTCHA…"
+                    },
+                    emptyMessage = "Tap Refresh or choose a portal tab above",
+                    onRefreshCaptcha = onRefreshCaptcha,
+                    refreshEnabled = !liveState.isSubmitting
+                )
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2392,17 +2571,58 @@ private fun InlineVehicleAiCard(
                         )
                     }
                 }
+
+                liveState.statusMessage?.takeIf { it.isNotBlank() }?.let { status ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF15803D).copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = status,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF15803D),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                liveState.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFFDC2626).copy(alpha = 0.10f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = err,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFDC2626),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
                 Button(
                     onClick = onSubmitLookup,
-                    enabled = !liveState.isSubmitting && liveState.captchaInput.isNotBlank(),
+                    enabled = !liveState.isSubmitting && !liveState.isCaptchaLoading && liveState.captchaInput.isNotBlank(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isPlateOnlyChallan) Color(0xFF15803D) else RoyalBlue
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (liveState.isSubmitting) "Fetching Live Portal…" else "Verify & Fetch Live Data", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-                liveState.errorMessage?.let { err ->
-                    Text(err, fontSize = 11.sp, color = Color(0xFFDC2626))
+                    if (liveState.isSubmitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Fetching 100% RTO Verified Data…", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    } else {
+                        Text(
+                            text = if (isPlateOnlyChallan) "Fetch RTO Challans (Plate Only)" else "Verify & Fetch Live RTO Data",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
 
@@ -2417,7 +2637,7 @@ private fun InlineVehicleAiCard(
                     ) {
                         Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Official Portal Sync", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Official Sync", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 OutlinedButton(

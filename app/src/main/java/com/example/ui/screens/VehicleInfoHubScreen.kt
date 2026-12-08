@@ -105,6 +105,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.ActiveVehicleToolModal
 import com.example.data.AppCustomizationConfig
 import com.example.data.AppCustomizationEngine
+import com.example.data.ChallanPortalEngine
 import com.example.data.ChallanStatus
 import com.example.data.ComplianceHealth
 import com.example.data.DecodedIndianPlate
@@ -162,6 +163,8 @@ fun VehicleInfoHubScreen(
     onUpdateLiveDlDob: (String) -> Unit = {},
     onUpdateLiveLast5Chassis: (String) -> Unit = {},
     onUpdateLiveVirtualCourtState: (String) -> Unit = {},
+    onSelectLiveChallanEngine: (ChallanPortalEngine) -> Unit = {},
+    onSelectVirtualCourtDepartment: (String) -> Unit = {},
     onUpdateLiveCaptchaInput: (String) -> Unit = {},
     onRefreshLiveVehicleCaptcha: () -> Unit = {},
     onSubmitLiveVehicleLookup: () -> Unit = {},
@@ -410,6 +413,7 @@ fun VehicleInfoHubScreen(
         VehiclePendingPaidChallansDialog(
             initialPlate = plate,
             challansByPlate = vehicleLiveState.fetchedChallansByPlate,
+            lastChallanCheckByPlate = vehicleLiveState.lastChallanCheckByPlate,
             onDismiss = { challanScreenPlate = null },
             onFetchLiveChallan = { p ->
                 challanScreenPlate = null
@@ -470,6 +474,8 @@ fun VehicleInfoHubScreen(
             onUpdateDlDob = onUpdateLiveDlDob,
             onUpdateLast5Chassis = onUpdateLiveLast5Chassis,
             onUpdateVirtualCourtState = onUpdateLiveVirtualCourtState,
+            onSelectChallanEngine = onSelectLiveChallanEngine,
+            onSelectVirtualCourtDepartment = onSelectVirtualCourtDepartment,
             onUpdateCaptchaInput = onUpdateLiveCaptchaInput,
             onRefreshCaptcha = onRefreshLiveVehicleCaptcha,
             onSubmitLookup = onSubmitLiveVehicleLookup,

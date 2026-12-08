@@ -307,4 +307,111 @@ class EVehicleResponseParserTest {
         assertTrue(marutiMatches.isNotEmpty())
         assertTrue(marutiMatches.first().models.any { it.contains("Swift", ignoreCase = true) })
     }
+
+    @Test
+    fun mapStateCodeToVirtualCourtState_detectsIndianStatesFromPlatePrefix() {
+        assertEquals("Haryana", EVehicleResponseParser.mapStateCodeToVirtualCourtState("HR30AG8437"))
+        assertEquals("Delhi", EVehicleResponseParser.mapStateCodeToVirtualCourtState("DL01AB1234"))
+        assertEquals("Uttar Pradesh", EVehicleResponseParser.mapStateCodeToVirtualCourtState("UP16CD9999"))
+        assertEquals("Maharashtra", EVehicleResponseParser.mapStateCodeToVirtualCourtState("MH12EF5678"))
+        assertEquals("Karnataka", EVehicleResponseParser.mapStateCodeToVirtualCourtState("KA05GH4321"))
+        assertEquals("Gujarat", EVehicleResponseParser.mapStateCodeToVirtualCourtState("GJ01JK1111"))
+    }
+
+    @Test
+    fun inspectChallanXhrPayloads_surfacesInvalidCaptchaOtpChassisAndNotFoundInsteadOfSilentEmpty() {
+        val invalidCaptchaXhr = listOf("""{"status":"failed","message":"Invalid Captcha entered"}""")
+        val capRes = EVehicleResponseParser.inspectChallanXhrPayloads(
+            payloads = invalidCaptchaXhr,
+            fallbackPlate = "HR30AG8437",
+            sourcePortal = "Parivahan e-Challan"
+        )
+        assertTrue(capRes.invalidCaptcha)
+        assertTrue(capRes.challans.isEmpty())
+        assertTrue(capRes.errorMessage?.contains("Invalid Captcha", ignoreCase = true) == true)
+
+        val notFoundXhr = listOf("""{"status":200,"results":[],"message":"Challan Not Found"}""")
+        val nfRes = EVehicleResponseParser.inspectChallanXhrPayloads(
+            payloads = notFoundXhr,
+            fallbackPlate = "HR30AG8437",
+            sourcePortal = "Haryana Virtual Traffic Court"
+        )
+        assertTrue(nfRes.confirmedNoRecord)
+        assertFalse(nfRes.invalidCaptcha)
+        assertTrue(nfRes.challans.isEmpty())
+
+        val otpXhr = listOf("""{"status":401,"msg":"Please enter OTP sent to registered mobile number"}""")
+        val otpRes = EVehicleResponseParser.inspectChallanXhrPayloads(
+            payloads = otpXhr,
+            fallbackPlate = "HR30AG8437",
+            sourcePortal = "Parivahan e-Challan"
+        )
+        assertTrue(otpRes.otpRequired)
+
+        val chassisXhr = listOf("""{"status":"error","error":"Last 5 digits of Chassis Number required"}""")
+        val chRes = EVehicleResponseParser.inspectChallanXhrPayloads(
+            payloads = chassisXhr,
+            fallbackPlate = "HR30AG8437",
+            sourcePortal = "Parivahan e-Challan"
+        )
+        assertTrue(chRes.chassisRequired)
+    }
+
+    @Test
+    fun inspectChallanXhrPayloads_parsesVirtualCourtHtmlFragmentAndExtendedJsonAliases() {
+        val virtualCourtHtml = """
+            <table class="table table-bordered">
+              <thead>
+                <tr><th>Challan No</th><th>Party Name</th><th>Challan Date</th><th>Offence</th><th>Proposed Fine</th><th>Status</th><th>Court Name</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>HR2026040112345</td>
+                  <td>AMIT SHARMA</td>
+                  <td>01-04-2026</td>
+                  <td>Over Speeding Sec 183 MV Act</td>
+                  <td>Rs. 2000</td>
+                  <td>Pending</td>
+                  <td>Virtual Court Haryana Traffic</td>
+                </tr>
+              </tbody>
+            </table>
+        """.trimIndent()
+
+        val htmlInspection = EVehicleResponseParser.inspectChallanXhrPayloads(
+            payloads = listOf(virtualCourtHtml),
+            fallbackPlate = "HR30AG8437",
+            sourcePortal = "Haryana Virtual Traffic Court"
+        )
+        assertEquals(1, htmlInspection.challans.size)
+        assertEquals("HR2026040112345", htmlInspection.challans[0].challanNumber)
+        assertEquals(2000, htmlInspection.challans[0].fineAmountInr)
+        assertTrue(htmlInspection.challans[0].isPending)
+
+        val vcJson = """
+            {
+              "data": [
+                {
+                  "cnr": "VC-HR-99001122",
+                  "veh_no": "HR30AG8437",
+                  "party_name": "AMIT SHARMA",
+                  "date_of_challan": "02-05-2026",
+                  "offenses": "Red Light Jump",
+                  "proposed_fine": 1000,
+                  "status": "Pending in Court"
+                }
+              ]
+            }
+        """.trimIndent()
+        val jsonInspection = EVehicleResponseParser.inspectChallanXhrPayloads(
+            payloads = listOf(vcJson),
+            fallbackPlate = "HR30AG8437",
+            sourcePortal = "Haryana Virtual Traffic Court"
+        )
+        assertEquals(1, jsonInspection.challans.size)
+        assertEquals("VC-HR-99001122", jsonInspection.challans[0].challanNumber)
+        assertEquals(1000, jsonInspection.challans[0].fineAmountInr)
+        assertEquals("Red Light Jump", jsonInspection.challans[0].offence)
+    }
 }
+
