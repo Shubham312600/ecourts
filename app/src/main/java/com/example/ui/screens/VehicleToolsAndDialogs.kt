@@ -408,9 +408,23 @@ fun AddEditVehicleDialog(
     var odometerText by remember { mutableStateOf(initialVehicle?.odometerKm?.toString() ?: "") }
     var notes by remember { mutableStateOf(initialVehicle?.notes ?: "") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showBrandPicker by remember { mutableStateOf(false) }
 
     val decoded = remember(regNo) { VehicleReferenceCatalog.decodeIndianPlate(regNo) }
     val isoDateRegex = remember { Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") }
+
+    if (showBrandPicker) {
+        BrandModelPickerDialog(
+            initialVehicleType = vehicleType,
+            onDismiss = { showBrandPicker = false },
+            onSelected = { brand, model, suggestedType ->
+                brandModel = "$brand $model"
+                vehicleType = suggestedType
+                errorMsg = null
+                showBrandPicker = false
+            }
+        )
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -487,13 +501,26 @@ fun AddEditVehicleDialog(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = brandModel,
-                        onValueChange = { brandModel = it; errorMsg = null },
-                        label = { Text("Make & Model* (e.g. TVS SPORT, Hyundai Creta)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = brandModel,
+                            onValueChange = { brandModel = it; errorMsg = null },
+                            label = { Text("Make & Model* (e.g. TVS SPORT, Hyundai Creta)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { showBrandPicker = true },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 14.dp)
+                        ) {
+                            Text("Pick\nBrand", fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        }
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
@@ -1151,10 +1178,30 @@ fun RtoDirectoryDialog(onDismiss: () -> Unit) {
 fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
     val ecColors = LocalECourtsColors.current
     var vehicleType by remember { mutableStateOf(VehicleType.CAR) }
+    var selectedBrandModel by remember { mutableStateOf("") }
+    var showBrandPicker by remember { mutableStateOf(false) }
     var priceText by remember { mutableStateOf("800000") }
     var ageYears by remember { mutableFloatStateOf(3f) }
     var odometerKm by remember { mutableFloatStateOf(32000f) }
     var conditionTier by remember { mutableIntStateOf(1) }
+
+    if (showBrandPicker) {
+        BrandModelPickerDialog(
+            initialVehicleType = vehicleType,
+            onDismiss = { showBrandPicker = false },
+            onSelected = { brand, model, suggestedType ->
+                selectedBrandModel = "$brand $model"
+                vehicleType = suggestedType
+                priceText = when (suggestedType) {
+                    VehicleType.CAR -> "900000"
+                    VehicleType.COMMERCIAL -> "1150000"
+                    VehicleType.SCOOTER -> "95000"
+                    VehicleType.BIKE -> "115000"
+                }
+                showBrandPicker = false
+            }
+        )
+    }
 
     val estimate = remember(vehicleType, priceText, ageYears, odometerKm, conditionTier) {
         val base = priceText.toIntOrNull()?.coerceAtLeast(30_000)
@@ -1200,6 +1247,18 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
                                 label = { Text(vt.label) }
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showBrandPicker = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = if (selectedBrandModel.isBlank()) "Select Brand & Model (Step 1 → Step 2)" else "Selected: $selectedBrandModel (Change)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
                     }
 
                     OutlinedTextField(

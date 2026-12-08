@@ -35,12 +35,40 @@ enum class GarageSubTab(val label: String) {
 enum class ActiveVehicleToolModal {
     DRIVING_EXAM,
     ROAD_SIGNS,
+    DRIVING_SCHOOL,
     TRAFFIC_PENALTIES,
     RTO_DIRECTORY,
     RESALE_ESTIMATOR,
     FUEL_PRICES,
     CITY_PICKER,
     PROFILE
+}
+
+enum class VehicleAiThinkingMode(
+    val label: String,
+    val badge: String,
+    val description: String
+) {
+    FAST_LITE(
+        label = "Gemini 3.5 Flash Lite",
+        badge = "3.5 Lite • Fast",
+        description = "Instant answers using Gemini 3.5 Flash Lite with minimal latency"
+    ),
+    BALANCED(
+        label = "Balanced Thinking",
+        badge = "3.5 Lite • Smart",
+        description = "Balanced reasoning for RC, challan, and MV Act queries"
+    ),
+    DEEP_THINKING(
+        label = "Unrestricted Thinking",
+        badge = "Deep Thinking",
+        description = "High-depth unrestricted legal & RTO reasoning for contests, claims & drafts"
+    ),
+    UNRESTRICTED_RESEARCH(
+        label = "Deep Research Mode",
+        badge = "Deep Research",
+        description = "Exhaustive multi-section analysis, Motor Vehicles Act research & court-ready DOCX/PDF drafting"
+    )
 }
 
 enum class NativeVehicleServiceTab(val label: String, val shortLabel: String) {

@@ -144,6 +144,8 @@ import com.example.data.LivePuccRecord
 import com.example.data.LiveVahanRcRecord
 import com.example.data.NativeVehicleServiceTab
 import com.example.data.SettingsSection
+import com.example.data.AiVehicleCardData
+import com.example.data.VehicleAiThinkingMode
 import com.example.data.VehicleDocumentEntry
 import com.example.data.VehicleLiveCacheSnapshot
 import com.example.data.VehicleLiveFetchState
@@ -161,6 +163,9 @@ import com.example.network.ECourtsPortalRoute
 import com.example.network.ECourtsSessionDiagnostics
 import com.example.network.ECourtsSessionResetException
 import com.example.network.EVehicleLiveBridge
+import com.example.network.EVehicleResponseParser
+import com.example.ui.screens.InteractiveVehiclePortalRequest
+import com.example.ui.screens.officialPortalRequestFor
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
 import com.example.widget.TodayDocketWidgetProvider
@@ -372,7 +377,13 @@ data class AppUiState(
         )
     ),
     val isVehicleAiBusy: Boolean = false,
-    val vehicleAiPromptDraft: String = ""
+    val vehicleAiPromptDraft: String = "",
+    val vehicleThinkingMode: VehicleAiThinkingMode = VehicleAiThinkingMode.FAST_LITE,
+    val vehiclePendingAttachments: List<LoadedAiAttachment> = emptyList(),
+    val isLoadingVehicleAttachments: Boolean = false,
+    val interactiveVehiclePortal: InteractiveVehiclePortalRequest? = null,
+    val interactivePortalStatus: String? = null,
+    val interactivePortalError: String? = null
 )
 
 class ECourtsViewModel(
@@ -10307,6 +10318,9 @@ class ECourtsViewModel(
                         st.copy(vehicleLiveState = next)
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
+                    if (res.ok && plate.isNotBlank()) {
+                        syncInlineVehicleChatCardAfterLookup(plate)
+                    }
                     if (res.needsFreshCaptcha) {
                         refreshLiveVehicleCaptcha(forceReload = false)
                     }
@@ -10335,6 +10349,9 @@ class ECourtsViewModel(
                         st.copy(vehicleLiveState = next)
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
+                    if (res.ok && plate.isNotBlank()) {
+                        syncInlineVehicleChatCardAfterLookup(plate)
+                    }
                     if (res.needsFreshCaptcha) {
                         refreshLiveVehicleCaptcha(forceReload = true)
                     }
@@ -10364,6 +10381,9 @@ class ECourtsViewModel(
                         st.copy(vehicleLiveState = next)
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
+                    if (res.ok && plate.isNotBlank()) {
+                        syncInlineVehicleChatCardAfterLookup(plate)
+                    }
                     if (res.needsFreshCaptcha) {
                         refreshLiveVehicleCaptcha(forceReload = true)
                     }
@@ -10404,6 +10424,9 @@ class ECourtsViewModel(
                         st.copy(vehicleLiveState = next)
                     }
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
+                    if (res.ok && plate.isNotBlank()) {
+                        syncInlineVehicleChatCardAfterLookup(plate)
+                    }
                     if (res.needsFreshCaptcha) {
                         refreshLiveVehicleCaptcha(forceReload = true)
                     }
@@ -10643,17 +10666,276 @@ class ECourtsViewModel(
         }
     }
 
+    fun selectVehicleThinkingMode(mode: VehicleAiThinkingMode) {
+        _uiState.update { it.copy(vehicleThinkingMode = mode) }
+        showMessage("eVehicle AI mode: ${mode.label}")
+    }
+
+    fun activeVehicleAiEngineLabel(): String =
+        vehicleAiController.activeEngineLabel(_uiState.value.vehicleThinkingMode)
+
+    fun attachVehicleFiles(uris: List<Uri>) {
+        val ctx = appContext ?: return
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingVehicleAttachments = true) }
+            val loaded: List<LoadedAiAttachment> = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    AiAttachmentExtractor.loadFromUri(ctx, uri).getOrNull()
+                }
+            }
+            _uiState.update { st ->
+                val existingIds = st.vehiclePendingAttachments.map { it.meta.id }.toSet()
+                val merged = st.vehiclePendingAttachments + loaded.filterNot { it.meta.id in existingIds }
+                st.copy(
+                    vehiclePendingAttachments = merged.take(6),
+                    isLoadingVehicleAttachments = false
+                )
+            }
+            if (loaded.isEmpty()) {
+                showMessage("Could not read selected file(s).")
+            } else {
+                showMessage("Attached ${loaded.size} file(s) to eVehicle AI.")
+            }
+        }
+    }
+
+    fun removeVehicleAttachment(attachmentId: String) {
+        _uiState.update { st ->
+            st.copy(vehiclePendingAttachments = st.vehiclePendingAttachments.filterNot { it.meta.id == attachmentId })
+        }
+    }
+
+    fun updateVehicleChatMessageText(messageId: String, updatedText: String) {
+        _uiState.update { st ->
+            st.copy(
+                vehicleChatMessages = st.vehicleChatMessages.map {
+                    if (it.id == messageId) it.copy(text = updatedText) else it
+                }
+            )
+        }
+        persistCurrentVehicleChatSession()
+    }
+
+    fun openInteractiveVehiclePortal(
+        service: NativeVehicleServiceTab,
+        plateRaw: String = ""
+    ) {
+        val live = _uiState.value.vehicleLiveState
+        val cleanPlate = normalizeIndianPlate(plateRaw.ifBlank { live.registrationNumber })
+        val last5 = live.savedChassisLast5ByPlate[cleanPlate] ?: live.last5ChassisOrEngine
+        val req = officialPortalRequestFor(
+            service = service,
+            plateNumber = cleanPlate,
+            last5Chassis = last5,
+            dlNumber = live.dlNumberInput,
+            dlDob = live.dlDobInput
+        )
+        _uiState.update {
+            it.copy(
+                interactiveVehiclePortal = req,
+                interactivePortalStatus = null,
+                interactivePortalError = null
+            )
+        }
+    }
+
+    fun closeInteractiveVehiclePortal() {
+        _uiState.update {
+            it.copy(
+                interactiveVehiclePortal = null,
+                interactivePortalStatus = null,
+                interactivePortalError = null
+            )
+        }
+    }
+
+    fun importInteractivePortalExtraction(
+        service: NativeVehicleServiceTab,
+        payloadJson: String,
+        plateRaw: String,
+        dlNumber: String,
+        dlDob: String
+    ) {
+        val cleanPlate = normalizeIndianPlate(plateRaw.ifBlank { _uiState.value.vehicleLiveState.registrationNumber })
+        val parsed = EVehicleResponseParser.parseInteractivePortalPayload(
+            service = service,
+            payloadJson = payloadJson,
+            fallbackPlate = cleanPlate,
+            dlNumber = dlNumber,
+            dob = dlDob
+        )
+        if (!parsed.ok) {
+            _uiState.update {
+                it.copy(
+                    interactivePortalStatus = null,
+                    interactivePortalError = parsed.errorMessage
+                        ?: "No live portal data detected yet. Complete CAPTCHA / OTP on the official page first, then tap Extract & Sync."
+                )
+            }
+            return
+        }
+
+        val resolvedPlate = normalizeIndianPlate(
+            parsed.rcRecord?.registrationNumber?.ifBlank { null }
+                ?: parsed.puccRecord?.registrationNumber?.ifBlank { null }
+                ?: parsed.challans.firstOrNull()?.vehicleNumber?.ifBlank { null }
+                ?: cleanPlate
+        )
+
+        var snapshotToSave: VehicleLiveFetchState? = null
+        _uiState.update { st ->
+            var next = st.vehicleLiveState
+            if (resolvedPlate.isNotBlank()) {
+                if (parsed.challans.isNotEmpty() || service == NativeVehicleServiceTab.ECHALLAN || service == NativeVehicleServiceTab.VIRTUAL_COURT) {
+                    val existing = next.fetchedChallansByPlate[resolvedPlate].orEmpty()
+                    val validNew = parsed.challans.filter(::isValidLiveChallanRecord)
+                    val merged = if (validNew.isNotEmpty()) {
+                        EVehicleResponseParser.mergeChallanLists(existing, validNew)
+                    } else if (parsed.summary.contains("No pending", ignoreCase = true)) {
+                        emptyList()
+                    } else {
+                        existing
+                    }
+                    next = next.copy(fetchedChallansByPlate = next.fetchedChallansByPlate + (resolvedPlate to merged))
+                }
+                parsed.rcRecord?.let { rc ->
+                    next = next.copy(fetchedRcByPlate = next.fetchedRcByPlate + (resolvedPlate to rc))
+                }
+                parsed.puccRecord?.let { pucc ->
+                    next = next.copy(fetchedPuccByPlate = next.fetchedPuccByPlate + (resolvedPlate to pucc))
+                }
+            }
+            parsed.dlRecord?.let { dl ->
+                val updatedDls = listOf(dl) + next.savedDlRecords.filterNot {
+                    it.dlNumber.equals(dl.dlNumber, ignoreCase = true)
+                }
+                next = next.copy(savedDlRecords = updatedDls)
+            }
+            next = next.copy(
+                registrationNumber = resolvedPlate.ifBlank { next.registrationNumber },
+                statusMessage = parsed.summary,
+                errorMessage = null
+            )
+            snapshotToSave = next
+            st.copy(
+                vehicleLiveState = next,
+                interactiveVehiclePortal = null,
+                interactivePortalStatus = parsed.summary,
+                interactivePortalError = null
+            )
+        }
+        snapshotToSave?.let(::persistVehicleLiveCache)
+        if (resolvedPlate.isNotBlank()) {
+            syncInlineVehicleChatCardAfterLookup(resolvedPlate)
+            val isInGarage = _uiState.value.garageVehicles.any {
+                it.registrationNumber.equals(resolvedPlate, ignoreCase = true)
+            }
+            if (isInGarage || parsed.rcRecord != null) {
+                syncLiveVehicleDataToGarage(resolvedPlate)
+            }
+        }
+        showMessage(parsed.summary)
+    }
+
+    private fun buildAiVehicleCardForPlate(
+        plateRaw: String,
+        highlightedPortal: VehiclePortalKind? = null,
+        pendingService: NativeVehicleServiceTab? = null
+    ): AiVehicleCardData {
+        val reg = normalizeIndianPlate(plateRaw)
+        val decoded = VehicleReferenceCatalog.decodeIndianPlate(reg)
+        val st = _uiState.value
+        val garage = st.garageVehicles.firstOrNull { it.registrationNumber.equals(reg, ignoreCase = true) }
+        val challans = st.vehicleLiveState.fetchedChallansByPlate[reg].orEmpty()
+        val pending = challans.filter { it.isPending }
+        val rc = st.vehicleLiveState.fetchedRcByPlate[reg]
+        val pucc = st.vehicleLiveState.fetchedPuccByPlate[reg]
+        val challanSummary = when {
+            pending.isNotEmpty() -> "${pending.size} pending challan(s) • ₹${pending.sumOf { it.fineAmountInr }}"
+            challans.isNotEmpty() -> "${challans.size} settled challan(s) • ₹0 pending"
+            else -> "Solve live CAPTCHA below or open Official Sync to fetch real Parivahan challans."
+        }
+        return AiVehicleCardData(
+            registrationNumber = reg,
+            formattedPlate = decoded.formattedPlate.ifBlank { formatIndianPlate(reg) },
+            stateName = decoded.stateName,
+            rtoCode = decoded.rtoCode,
+            rtoOfficeName = rc?.rtoOffice?.ifBlank { null } ?: decoded.rtoOfficeName,
+            brandModel = rc?.makerModel?.ifBlank { null } ?: garage?.brandModel,
+            vehicleType = garage?.vehicleType,
+            inGarage = garage != null,
+            insuranceSummary = rc?.insuranceValidUpto?.ifBlank { null } ?: garage?.insuranceExpiryDate,
+            puccSummary = pucc?.validUpto?.ifBlank { null } ?: garage?.puccValidUpto,
+            challanSummary = challanSummary,
+            highlightedPortal = highlightedPortal,
+            liveChallans = challans,
+            pendingChallanCount = pending.size,
+            totalPendingFineInr = pending.sumOf { it.fineAmountInr },
+            liveRc = rc,
+            livePucc = pucc,
+            pendingLiveService = pendingService
+        )
+    }
+
+    private fun prepareInlineVehicleLookupForChat(
+        messageId: String,
+        portalKind: VehiclePortalKind,
+        plateRaw: String
+    ) {
+        val reg = normalizeIndianPlate(plateRaw)
+        val service = portalKind.toNativeServiceTab()
+        _uiState.update { st ->
+            val savedChassis = st.vehicleLiveState.savedChassisLast5ByPlate[reg].orEmpty()
+            st.copy(
+                vehicleLiveState = st.vehicleLiveState.copy(
+                    activeService = service,
+                    registrationNumber = reg.ifBlank { st.vehicleLiveState.registrationNumber },
+                    last5ChassisOrEngine = savedChassis.ifBlank { st.vehicleLiveState.last5ChassisOrEngine },
+                    captchaInput = "",
+                    errorMessage = null,
+                    aiPendingLookupMessageId = messageId
+                )
+            )
+        }
+        if (service != NativeVehicleServiceTab.FASTAG) {
+            refreshLiveVehicleCaptcha(forceReload = true)
+        }
+    }
+
+    private fun syncInlineVehicleChatCardAfterLookup(plateRaw: String) {
+        val reg = normalizeIndianPlate(plateRaw)
+        val pendingMsgId = _uiState.value.vehicleLiveState.aiPendingLookupMessageId ?: return
+        if (reg.isBlank()) return
+        val existingMsg = _uiState.value.vehicleChatMessages.firstOrNull { it.id == pendingMsgId } ?: return
+        val updatedCard = buildAiVehicleCardForPlate(
+            plateRaw = reg,
+            highlightedPortal = existingMsg.vehicleCard?.highlightedPortal,
+            pendingService = existingMsg.vehicleCard?.pendingLiveService
+        )
+        _uiState.update { st ->
+            st.copy(
+                vehicleChatMessages = st.vehicleChatMessages.map { msg ->
+                    if (msg.id == pendingMsgId) msg.copy(vehicleCard = updatedCard) else msg
+                }
+            )
+        }
+        persistCurrentVehicleChatSession()
+    }
+
     private fun buildVehicleLiveContextSummary(): String {
         val st = _uiState.value
         val sb = StringBuilder()
         sb.appendLine("Current Date: ${LocalDate.now()}")
         sb.appendLine("Selected City: ${st.selectedVehicleCity}")
+        sb.appendLine("Active Thinking Mode: ${st.vehicleThinkingMode.label}")
+        sb.appendLine("Active Persona: ${st.appConfig.aiPersonaStyle.label}")
         sb.appendLine("[MY GARAGE VEHICLES (${st.garageVehicles.size})]")
         if (st.garageVehicles.isEmpty()) {
             sb.appendLine("- No vehicles saved yet.")
         } else {
             st.garageVehicles.forEach { v ->
-                sb.appendLine("- ${v.registrationNumber} (${v.brandModel}, ${v.vehicleType.label}) | Insurance: ${v.insuranceExpiryDate ?: "not set"} | PUCC: ${v.puccValidUpto ?: "not set"} | Challans: ${v.challanStatus.label} (${v.pendingChallanCount} pending)")
+                sb.appendLine("- ${v.registrationNumber} (${v.brandModel}, ${v.vehicleType.label}) | Owner: ${v.ownerName ?: "unknown"} | Insurance: ${v.insuranceExpiryDate ?: "not set"} (${v.insuranceProvider ?: "insurer not set"}) | PUCC: ${v.puccValidUpto ?: "not set"} | Challans: ${v.challanStatus.label} (${v.pendingChallanCount} pending)")
             }
         }
         val live = st.vehicleLiveState
@@ -10662,12 +10944,15 @@ class ECourtsViewModel(
             live.fetchedChallansByPlate.forEach { (plate, list) ->
                 val pending = list.filter { it.isPending }
                 sb.appendLine("- $plate: ${list.size} total, ${pending.size} pending (₹${pending.sumOf { it.fineAmountInr }})")
+                pending.take(5).forEach { c ->
+                    sb.appendLine("  * Challan ${c.challanNumber} | ${c.challanDate} | ${c.offence.ifBlank { c.section }} | ₹${c.fineAmountInr} | ${c.status}")
+                }
             }
         }
         if (live.fetchedRcByPlate.isNotEmpty()) {
             sb.appendLine("[LIVE FETCHED VAHAN RC DETAILS]")
             live.fetchedRcByPlate.forEach { (plate, rc) ->
-                sb.appendLine("- $plate: Owner=${rc.ownerName}, Model=${rc.makerModel}, Fuel=${rc.fuelType}, Fitness=${rc.fitnessValidUpto}, Insurance=${rc.insuranceValidUpto}")
+                sb.appendLine("- $plate: Owner=${rc.ownerName}, Model=${rc.makerModel}, Class=${rc.vehicleClass}, Fuel=${rc.fuelType}, Norms=${rc.emissionNorms}, RegDate=${rc.registrationDate}, Fitness=${rc.fitnessValidUpto}, Insurance=${rc.insuranceCompany} (${rc.insuranceValidUpto}), PUCC=${rc.puccValidUpto}")
             }
         }
         if (live.fetchedPuccByPlate.isNotEmpty()) {
@@ -10676,17 +10961,44 @@ class ECourtsViewModel(
                 sb.appendLine("- $plate: Cert=${pucc.certificateNumber}, ValidUpto=${pucc.validUpto}, Status=${pucc.status}")
             }
         }
+        if (st.aiMemories.isNotEmpty()) {
+            sb.appendLine("[EVEHICLE GEMINI BRAIN MEMORY (${st.aiMemories.size})]")
+            st.aiMemories.take(20).forEach { m ->
+                sb.appendLine("- [${m.category.name}${if (m.isPinned) "/PINNED" else ""}] ${m.title}: ${m.content}")
+            }
+        }
+        if (st.reminders.isNotEmpty()) {
+            sb.appendLine("[REMINDERS (${st.reminders.size})]")
+            st.reminders.take(12).forEach { r ->
+                sb.appendLine("- ${r.title} | ${r.dateIso} ${r.timeText} | Completed=${r.isCompleted}")
+            }
+        }
+        if (st.appScripts.isNotEmpty()) {
+            sb.appendLine("[INSTALLED APP SCRIPTS (${st.appScripts.size})]")
+            st.appScripts.take(12).forEach { sc ->
+                sb.appendLine("- ${sc.name} (enabled=${sc.enabled}): ${sc.description}")
+            }
+        }
         return sb.toString()
     }
 
     fun sendVehicleAiPrompt(rawPrompt: String) {
         val prompt = rawPrompt.trim()
-        if (prompt.isBlank() || _uiState.value.isVehicleAiBusy) return
+        val stSnapshot = _uiState.value
+        val pendingAttachments = stSnapshot.vehiclePendingAttachments
+        if ((prompt.isBlank() && pendingAttachments.isEmpty()) || stSnapshot.isVehicleAiBusy) return
+
+        val effectivePrompt = prompt.ifBlank {
+            "Analyze the attached vehicle document(s) (RC / Insurance / PUCC / Challan) and summarize all key dates, vehicle numbers, and legal or RTO actions needed."
+        }
+        val thinkingMode = stSnapshot.vehicleThinkingMode
+        val personaSuffix = stSnapshot.appConfig.aiPersonaStyle.systemDirective
 
         val userMsg = AiChatMessage(
             id = "v_user_${System.currentTimeMillis()}",
             isUser = true,
-            text = prompt
+            text = effectivePrompt,
+            attachments = pendingAttachments.map { it.meta }
         )
         val assistantMsgId = "v_ai_${System.currentTimeMillis() + 1}"
         val placeholder = AiChatMessage(
@@ -10696,8 +11008,8 @@ class ECourtsViewModel(
             isStreaming = true
         )
 
-        val recentHistory: List<Content> = _uiState.value.vehicleChatMessages
-            .takeLast(8)
+        val recentHistory: List<Content> = stSnapshot.vehicleChatMessages
+            .takeLast(10)
             .filter { it.text.isNotBlank() && !it.id.startsWith("evehicle_welcome") }
             .map { msg ->
                 content(role = if (msg.isUser) "user" else "model") { text(msg.text.take(2000)) }
@@ -10706,6 +11018,7 @@ class ECourtsViewModel(
         _uiState.update { st ->
             st.copy(
                 vehicleAiPromptDraft = "",
+                vehiclePendingAttachments = emptyList(),
                 isVehicleAiBusy = true,
                 vehicleChatMessages = st.vehicleChatMessages + userMsg + placeholder
             )
@@ -10714,18 +11027,66 @@ class ECourtsViewModel(
         viewModelScope.launch {
             try {
                 val contextSummary = buildVehicleLiveContextSummary()
+
+                // 1) Multimodal attachment analysis path (RC / Challan / Insurance / PUCC PDFs or photos)
+                if (pendingAttachments.isNotEmpty()) {
+                    val analysisText = vehicleAiController.analyzeVehicleAttachmentsAndRespond(
+                        userPrompt = effectivePrompt,
+                        attachments = pendingAttachments,
+                        liveContextSummary = contextSummary,
+                        thinkingMode = thinkingMode,
+                        personaPromptSuffix = personaSuffix
+                    ) { partial ->
+                        _uiState.update { st ->
+                            st.copy(
+                                vehicleChatMessages = st.vehicleChatMessages.map {
+                                    if (it.id == assistantMsgId) it.copy(text = partial, isStreaming = true) else it
+                                }
+                            )
+                        }
+                    }
+                    _uiState.update { st ->
+                        st.copy(
+                            isVehicleAiBusy = false,
+                            vehicleChatMessages = st.vehicleChatMessages.map {
+                                if (it.id == assistantMsgId) {
+                                    it.copy(
+                                        text = analysisText,
+                                        actions = listOf(
+                                            ExecutedAction(
+                                                toolName = "analyzeVehicleAttachments",
+                                                label = "Analyzed ${pendingAttachments.size} Attachment(s)",
+                                                detail = thinkingMode.label
+                                            )
+                                        ),
+                                        isStreaming = false
+                                    )
+                                } else it
+                            }
+                        )
+                    }
+                    persistCurrentVehicleChatSession()
+                    return@launch
+                }
+
+                // 2) Full 22-Tool Function-Calling & Unrestricted Thinking Path
                 val plan = vehicleAiController.planVehicleActions(
-                    userPrompt = prompt,
+                    userPrompt = effectivePrompt,
                     liveContextSummary = contextSummary,
-                    recentHistory = recentHistory
+                    recentHistory = recentHistory,
+                    thinkingMode = thinkingMode,
+                    personaPromptSuffix = personaSuffix
                 )
                 val executedActions = mutableListOf<ExecutedAction>()
                 val reports = mutableListOf<String>()
+                var attachedVehicleCard: AiVehicleCardData? = null
 
                 for (call in plan.toolCalls) {
                     when (call.functionName) {
                         "lookupVehicleInfo" -> {
-                            val reg = normalizeIndianPlate(call.registrationNumber.orEmpty())
+                            val reg = normalizeIndianPlate(
+                                call.registrationNumber.orEmpty().ifBlank { call.vehicleNumber.orEmpty() }
+                            )
                             val portalKind = when (call.vehiclePortalType?.uppercase()) {
                                 "VAHAN_RC" -> VehiclePortalKind.VAHAN_RC
                                 "PUCC" -> VehiclePortalKind.PUCC
@@ -10736,42 +11097,73 @@ class ECourtsViewModel(
                             }
                             if (reg.isNotBlank()) {
                                 val decoded = VehicleReferenceCatalog.decodeIndianPlate(reg)
-                                openVehiclePortal(portalKind, reg)
+                                val nativeSvc = portalKind.toNativeServiceTab()
+                                attachedVehicleCard = buildAiVehicleCardForPlate(
+                                    plateRaw = reg,
+                                    highlightedPortal = portalKind,
+                                    pendingService = nativeSvc
+                                )
+                                prepareInlineVehicleLookupForChat(assistantMsgId, portalKind, reg)
                                 executedActions.add(
                                     ExecutedAction(
                                         toolName = "lookupVehicleInfo",
-                                        label = "Live ${portalKind.toNativeServiceTab().label}",
+                                        label = "Live ${nativeSvc.label}",
                                         detail = "${decoded.formattedPlate} (${decoded.rtoOfficeName.ifBlank { decoded.stateName }})"
                                     )
                                 )
-                                reports.add("Opened live ${portalKind.title} for ${decoded.formattedPlate} (${decoded.rtoCode} ${decoded.rtoOfficeName}).")
+                                reports.add(
+                                    "Loaded live ${portalKind.title} inline CAPTCHA card for ${decoded.formattedPlate} (${decoded.rtoCode} ${decoded.rtoOfficeName}). User can solve CAPTCHA right in chat or tap Official Sync."
+                                )
                             }
                         }
+
                         "manageGarageVehicle" -> {
                             val action = call.vehicleAction?.uppercase().orEmpty()
-                            val reg = normalizeIndianPlate(call.registrationNumber.orEmpty())
+                            val reg = normalizeIndianPlate(
+                                call.registrationNumber.orEmpty()
+                                    .ifBlank { call.vehicleNumber.orEmpty() }
+                                    .ifBlank { call.vehicleIdOrNumber.orEmpty() }
+                            )
                             when (action) {
                                 "ADD", "UPDATE" -> if (reg.isNotBlank()) {
-                                    val existing = _uiState.value.garageVehicles.firstOrNull { it.registrationNumber.equals(reg, ignoreCase = true) }
+                                    val existing = _uiState.value.garageVehicles.firstOrNull {
+                                        it.registrationNumber.equals(reg, ignoreCase = true)
+                                    }
+                                    val modelName = call.brandModel.orEmpty()
+                                        .ifBlank { call.makerModel.orEmpty() }
+                                        .ifBlank { listOfNotNull(call.vehicleMake, call.vehicleModel).joinToString(" ").trim() }
                                     val updated = (existing ?: GarageVehicle(
                                         userId = currentUserId,
                                         registrationNumber = reg,
-                                        vehicleType = parseVehicleType(call.vehicleType),
-                                        brandModel = call.brandModel.orEmpty().ifBlank { formatIndianPlate(reg) }
+                                        vehicleType = parseVehicleType(call.vehicleType ?: call.vehicleClass),
+                                        brandModel = modelName.ifBlank { formatIndianPlate(reg) }
                                     )).copy(
-                                        brandModel = call.brandModel?.takeIf { it.isNotBlank() } ?: existing?.brandModel.orEmpty().ifBlank { formatIndianPlate(reg) },
-                                        insuranceExpiryDate = call.insuranceExpiryDate?.takeIf { it.isNotBlank() } ?: existing?.insuranceExpiryDate,
-                                        puccValidUpto = call.puccValidUpto?.takeIf { it.isNotBlank() } ?: existing?.puccValidUpto,
+                                        brandModel = modelName.takeIf { it.isNotBlank() }
+                                            ?: existing?.brandModel.orEmpty().ifBlank { formatIndianPlate(reg) },
+                                        ownerName = call.ownerName?.takeIf { it.isNotBlank() } ?: existing?.ownerName,
+                                        fuelType = call.fuelType?.takeIf { it.isNotBlank() } ?: existing?.fuelType,
+                                        insuranceProvider = call.insuranceCompany?.takeIf { it.isNotBlank() } ?: existing?.insuranceProvider,
+                                        insuranceExpiryDate = (call.insuranceExpiryDate ?: call.insuranceExpiry)?.takeIf { it.isNotBlank() }
+                                            ?: existing?.insuranceExpiryDate,
+                                        puccValidUpto = (call.puccValidUpto ?: call.pucExpiry)?.takeIf { it.isNotBlank() }
+                                            ?: existing?.puccValidUpto,
                                         notes = call.notes?.takeIf { it.isNotBlank() } ?: existing?.notes
                                     )
                                     saveGarageVehicle(updated)
-                                    reports.add("Saved ${formatIndianPlate(reg)} in My Garage.")
+                                    attachedVehicleCard = buildAiVehicleCardForPlate(reg)
+                                    executedActions.add(ExecutedAction("manageGarageVehicle", "Saved in My Garage", formatIndianPlate(reg)))
+                                    reports.add("Saved ${formatIndianPlate(reg)} (${updated.brandModel}) in My Garage.")
                                 }
                                 "DELETE" -> if (reg.isNotBlank()) {
-                                    val match = _uiState.value.garageVehicles.firstOrNull { it.registrationNumber.equals(reg, ignoreCase = true) }
+                                    val match = _uiState.value.garageVehicles.firstOrNull {
+                                        it.registrationNumber.equals(reg, ignoreCase = true)
+                                    }
                                     if (match != null) {
                                         deleteGarageVehicle(match.id)
+                                        executedActions.add(ExecutedAction("manageGarageVehicle", "Deleted Vehicle", formatIndianPlate(reg)))
                                         reports.add("Deleted ${formatIndianPlate(reg)} from My Garage.")
+                                    } else {
+                                        reports.add("Vehicle $reg was not found in My Garage.")
                                     }
                                 }
                                 "CLEAR_CHALLANS" -> {
@@ -10788,13 +11180,16 @@ class ECourtsViewModel(
                                         st.copy(vehicleLiveState = next)
                                     }
                                     snapshotToSave?.let(::persistVehicleLiveCache)
+                                    executedActions.add(ExecutedAction("manageGarageVehicle", "Cleared Challans", reg.ifBlank { "All" }))
                                     reports.add("Cleared cached challans matching ${toClear.ifEmpty { setOf("all") }}.")
                                 }
                                 else -> {
-                                    reports.add("Garage contains ${_uiState.value.garageVehicles.size} vehicle(s).")
+                                    val count = _uiState.value.garageVehicles.size
+                                    reports.add("Garage contains $count vehicle(s): " + _uiState.value.garageVehicles.joinToString { "${it.registrationNumber} (${it.brandModel})" })
                                 }
                             }
                         }
+
                         "openVehicleSection" -> {
                             call.vehicleTab?.let { tabName ->
                                 VehicleTab.entries.firstOrNull { it.name.equals(tabName, ignoreCase = true) }?.let(::selectVehicleTab)
@@ -10802,21 +11197,271 @@ class ECourtsViewModel(
                             call.vehicleTool?.let { toolName ->
                                 ActiveVehicleToolModal.entries.firstOrNull { it.name.equals(toolName, ignoreCase = true) }?.let(::openVehicleToolModal)
                             }
-                            reports.add("Navigated inside eVehicle workspace.")
+                            executedActions.add(ExecutedAction("openVehicleSection", "Opened Section", call.vehicleTool ?: call.vehicleTab ?: "eVehicle"))
+                            reports.add("Navigated inside eVehicle workspace (${call.vehicleTab ?: ""} ${call.vehicleTool ?: ""}).")
                         }
+
                         "addReminder" -> {
                             val title = call.title.orEmpty().ifBlank { "Vehicle Reminder" }
                             val dateIso = parseFlexibleIndianDateToIso(call.date) ?: LocalDate.now().plusDays(1).toString()
-                            saveReminder(title, dateIso, normalizeReminderTime24h(call.time.orEmpty().ifBlank { "09:30" }), call.notes)
-                            reports.add("Scheduled reminder '$title' for $dateIso.")
+                            val time24 = normalizeReminderTime24h(call.time.orEmpty().ifBlank { "09:30" })
+                            saveReminder(title, dateIso, time24, call.notes)
+                            executedActions.add(ExecutedAction("addReminder", "Reminder Set", "$title • $dateIso"))
+                            reports.add("Scheduled reminder '$title' for $dateIso at $time24.")
                         }
+
+                        "listReminders" -> {
+                            val filter = call.completedFilter?.uppercase().orEmpty()
+                            val list = _uiState.value.reminders.filter {
+                                when (filter) {
+                                    "PENDING", "ACTIVE" -> !it.isCompleted
+                                    "COMPLETED", "DONE" -> it.isCompleted
+                                    else -> true
+                                }
+                            }
+                            reports.add(
+                                if (list.isEmpty()) "No matching reminders found."
+                                else "Found ${list.size} reminder(s): " + list.joinToString("; ") { "${it.title} (${it.dateIso} ${it.timeText}, done=${it.isCompleted})" }
+                            )
+                        }
+
+                        "toggleReminderComplete" -> {
+                            val targetKey = call.reminderIdOrTitle.orEmpty().trim()
+                            val match = _uiState.value.reminders.firstOrNull {
+                                it.id == targetKey || it.title.contains(targetKey, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                toggleReminderCompleted(match.id, call.completed)
+                                executedActions.add(ExecutedAction("toggleReminderComplete", "Updated Reminder", match.title))
+                                reports.add("Updated reminder '${match.title}' completion status.")
+                            } else {
+                                reports.add("No reminder matched '$targetKey'.")
+                            }
+                        }
+
+                        "updateReminder" -> {
+                            val targetKey = call.reminderIdOrTitle.orEmpty().trim()
+                            val match = _uiState.value.reminders.firstOrNull {
+                                it.id == targetKey || it.title.contains(targetKey, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                saveReminder(
+                                    title = call.title?.takeIf { it.isNotBlank() } ?: match.title,
+                                    dateIso = parseFlexibleIndianDateToIso(call.date) ?: match.dateIso,
+                                    timeText = call.time?.takeIf { it.isNotBlank() }?.let(::normalizeReminderTime24h) ?: match.timeText,
+                                    notes = call.notes ?: match.notes,
+                                    existingId = match.id
+                                )
+                                executedActions.add(ExecutedAction("updateReminder", "Edited Reminder", match.title))
+                                reports.add("Updated reminder '${match.title}'.")
+                            } else {
+                                reports.add("Could not find reminder '$targetKey'.")
+                            }
+                        }
+
+                        "deleteReminder" -> {
+                            val targetKey = call.reminderIdOrTitle.orEmpty().trim()
+                            val match = _uiState.value.reminders.firstOrNull {
+                                it.id == targetKey || it.title.contains(targetKey, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                deleteReminder(match.id)
+                                executedActions.add(ExecutedAction("deleteReminder", "Deleted Reminder", match.title))
+                                reports.add("Deleted reminder '${match.title}'.")
+                            } else {
+                                reports.add("No reminder matched '$targetKey'.")
+                            }
+                        }
+
+                        "listChatHistory" -> {
+                            val q = call.query.orEmpty().trim().lowercase()
+                            val matches = _uiState.value.vehicleChatSessions.filter {
+                                q.isBlank() || it.title.lowercase().contains(q) || it.preview.lowercase().contains(q)
+                            }
+                            reports.add(
+                                if (matches.isEmpty()) "No saved eVehicle AI chats match '$q'."
+                                else "Found ${matches.size} saved eVehicle chat(s): " + matches.take(8).joinToString("; ") { "${it.title} (${it.id})" }
+                            )
+                        }
+
+                        "readChatSession" -> {
+                            val key = call.chatSessionIdOrTitle.orEmpty().trim()
+                            val match = _uiState.value.vehicleChatSessions.firstOrNull {
+                                it.id == key || it.title.contains(key, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                val transcript = match.messages.takeLast(6).joinToString("\n") {
+                                    "${if (it.isUser) "User" else "AI"}: ${it.text.take(240)}"
+                                }
+                                reports.add("Chat '${match.title}' excerpt:\n$transcript")
+                            } else {
+                                reports.add("No saved chat session matched '$key'.")
+                            }
+                        }
+
+                        "openChatSession" -> {
+                            val key = call.chatSessionIdOrTitle.orEmpty().trim()
+                            val match = _uiState.value.vehicleChatSessions.firstOrNull {
+                                it.id == key || it.title.contains(key, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                openVehicleChatSession(match.id)
+                                executedActions.add(ExecutedAction("openChatSession", "Opened Chat", match.title))
+                                reports.add("Opened chat session '${match.title}'.")
+                            } else {
+                                reports.add("No saved chat session matched '$key'.")
+                            }
+                        }
+
+                        "startNewChat" -> {
+                            startNewVehicleChat()
+                            executedActions.add(ExecutedAction("startNewChat", "New Chat", "Started fresh session"))
+                            reports.add("Started a fresh eVehicle AI chat session.")
+                        }
+
+                        "rememberFact" -> {
+                            val title = call.title.orEmpty().ifBlank { "eVehicle Fact" }
+                            val contentText = call.memoryContent.orEmpty().ifBlank { call.notes.orEmpty() }
+                            val category = AiMemoryCategory.entries.firstOrNull {
+                                it.name.equals(call.memoryCategory, ignoreCase = true)
+                            } ?: AiMemoryCategory.PREFERENCE
+                            if (contentText.isNotBlank()) {
+                                addOrUpdateAiMemory(
+                                    title = title,
+                                    content = contentText,
+                                    category = category,
+                                    isPinned = call.pinned == true,
+                                    source = "EVEHICLE_AI"
+                                )
+                                executedActions.add(ExecutedAction("rememberFact", "Saved Memory", title))
+                                reports.add("Saved '$title' to persistent eVehicle AI Memory Vault.")
+                            }
+                        }
+
+                        "forgetMemory" -> {
+                            val key = call.query.orEmpty().ifBlank { call.title.orEmpty() }.trim()
+                            val match = _uiState.value.aiMemories.firstOrNull {
+                                it.id == key || it.title.contains(key, ignoreCase = true) || it.content.contains(key, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                deleteAiMemory(match.id)
+                                executedActions.add(ExecutedAction("forgetMemory", "Forgot Memory", match.title))
+                                reports.add("Removed '${match.title}' from AI Memory Vault.")
+                            } else {
+                                reports.add("No saved memory matched '$key'.")
+                            }
+                        }
+
+                        "listMemories" -> {
+                            val mems = _uiState.value.aiMemories
+                            reports.add(
+                                if (mems.isEmpty()) "Memory vault is currently empty."
+                                else "Saved memories (${mems.size}): " + mems.take(15).joinToString("; ") { "${it.title}: ${it.content}" }
+                            )
+                        }
+
+                        "updateAiPersona" -> {
+                            val target = AiPersonaStyle.entries.firstOrNull {
+                                it.name.equals(call.personaStyle, ignoreCase = true) ||
+                                    it.label.contains(call.personaStyle.orEmpty(), ignoreCase = true)
+                            }
+                            if (target != null) {
+                                updateAiPersona(target)
+                                executedActions.add(ExecutedAction("updateAiPersona", "Persona Updated", target.label))
+                                reports.add("Switched eVehicle AI persona to ${target.label}.")
+                            }
+                        }
+
+                        "toggleAppSetting" -> {
+                            val label = toggleAppSettingByKey(call.settingKey.orEmpty(), call.enabled != false)
+                            if (label != null) {
+                                executedActions.add(ExecutedAction("toggleAppSetting", label, if (call.enabled != false) "ON" else "OFF"))
+                                reports.add("Set $label to ${if (call.enabled != false) "ON" else "OFF"}.")
+                            }
+                        }
+
+                        "createAppScript" -> {
+                            val scriptName = call.title.orEmpty().ifBlank { "eVehicle Quick Script" }
+                            val trigger = ScriptTriggerEvent.entries.firstOrNull {
+                                it.name.equals(call.triggerEvent, ignoreCase = true)
+                            } ?: ScriptTriggerEvent.MANUAL_QUICK_BUTTON
+                            val actType = ScriptActionType.entries.firstOrNull {
+                                it.name.equals(call.actionType, ignoreCase = true)
+                            } ?: ScriptActionType.RUN_AI_PROMPT
+                            val script = AppExtensionScript(
+                                name = scriptName,
+                                description = call.scriptDescription.orEmpty().ifBlank { "Created by eVehicle AI" },
+                                trigger = trigger,
+                                actions = listOf(
+                                    ScriptActionStep(
+                                        type = actType,
+                                        param1 = call.actionParam1.orEmpty(),
+                                        param2 = call.actionParam2.orEmpty()
+                                    )
+                                )
+                            )
+                            saveAppScript(script)
+                            executedActions.add(ExecutedAction("createAppScript", "Created Script", scriptName))
+                            reports.add("Created and saved app script '$scriptName'.")
+                        }
+
+                        "runAppScript" -> {
+                            val key = call.query.orEmpty().ifBlank { call.title.orEmpty() }.trim()
+                            val match = _uiState.value.appScripts.firstOrNull {
+                                it.id == key || it.name.contains(key, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                runAppScriptById(match.id, appContext)
+                                executedActions.add(ExecutedAction("runAppScript", "Ran Script", match.name))
+                                reports.add("Executed app script '${match.name}'.")
+                            } else {
+                                reports.add("No app script matched '$key'.")
+                            }
+                        }
+
+                        "toggleAppScript" -> {
+                            val key = call.query.orEmpty().ifBlank { call.title.orEmpty() }.trim()
+                            val match = _uiState.value.appScripts.firstOrNull {
+                                it.id == key || it.name.contains(key, ignoreCase = true)
+                            }
+                            if (match != null) {
+                                toggleAppScriptEnabled(match.id, call.enabled != false)
+                                executedActions.add(ExecutedAction("toggleAppScript", match.name, if (call.enabled != false) "Enabled" else "Disabled"))
+                                reports.add("Set script '${match.name}' enabled=${call.enabled != false}.")
+                            }
+                        }
+
+                        "listAppScripts" -> {
+                            val scripts = _uiState.value.appScripts
+                            reports.add(
+                                if (scripts.isEmpty()) "No app scripts installed yet."
+                                else "Installed scripts (${scripts.size}): " + scripts.joinToString("; ") { "${it.name} (enabled=${it.enabled})" }
+                            )
+                        }
+
+                        "saveAttachmentToGoogleDrive" -> {
+                            reports.add("Attach your RC / Insurance / Challan PDF using the paperclip button, or open Document Studio on any AI draft to export DOCX/PDF.")
+                        }
+                    }
+                }
+
+                // Attach live vehicle card early so the user sees the CAPTCHA box immediately
+                if (attachedVehicleCard != null) {
+                    val cardToAttach = attachedVehicleCard
+                    _uiState.update { st ->
+                        st.copy(
+                            vehicleChatMessages = st.vehicleChatMessages.map {
+                                if (it.id == assistantMsgId) it.copy(vehicleCard = cardToAttach) else it
+                            }
+                        )
                     }
                 }
 
                 val finalText = if (reports.isNotEmpty()) {
                     vehicleAiController.streamVehicleExecutionSummary(
-                        userPrompt = prompt,
-                        executionReport = reports.joinToString("\n")
+                        userPrompt = effectivePrompt,
+                        executionReport = reports.joinToString("\n"),
+                        thinkingMode = thinkingMode
                     ) { partial ->
                         _uiState.update { st ->
                             st.copy(
@@ -10827,11 +11472,18 @@ class ECourtsViewModel(
                         }
                     }.ifBlank { plan.assistantMessage }
                 } else {
-                    plan.assistantMessage.ifBlank {
+                    // For Unrestricted / Deep Thinking / Research, always stream full reasoning response
+                    val useDirectPlan = plan.assistantMessage.isNotBlank() &&
+                        thinkingMode == VehicleAiThinkingMode.FAST_LITE
+                    if (useDirectPlan) {
+                        plan.assistantMessage
+                    } else {
                         vehicleAiController.streamFullVehicleResponse(
-                            userPrompt = prompt,
+                            userPrompt = effectivePrompt,
                             liveContextSummary = contextSummary,
-                            recentHistory = recentHistory
+                            recentHistory = recentHistory,
+                            thinkingMode = thinkingMode,
+                            personaPromptSuffix = personaSuffix
                         ) { partial ->
                             _uiState.update { st ->
                                 st.copy(
@@ -10840,7 +11492,7 @@ class ECourtsViewModel(
                                     }
                                 )
                             }
-                        }
+                        }.ifBlank { plan.assistantMessage }
                     }
                 }
 
@@ -10849,7 +11501,12 @@ class ECourtsViewModel(
                         isVehicleAiBusy = false,
                         vehicleChatMessages = st.vehicleChatMessages.map {
                             if (it.id == assistantMsgId) {
-                                it.copy(text = finalText, actions = executedActions, isStreaming = false)
+                                it.copy(
+                                    text = finalText,
+                                    actions = executedActions,
+                                    vehicleCard = attachedVehicleCard ?: it.vehicleCard,
+                                    isStreaming = false
+                                )
                             } else {
                                 it
                             }

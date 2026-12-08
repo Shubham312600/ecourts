@@ -32,16 +32,24 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 
+import com.example.data.VehicleAiThinkingMode
+
 private const val VEHICLE_AI_TAG = "VehicleAiController"
 private const val VEHICLE_PRIMARY_TIMEOUT_MS = 22_000L
-private const val VEHICLE_FALLBACK_TIMEOUT_MS = 32_000L
+private const val VEHICLE_FALLBACK_TIMEOUT_MS = 38_000L
 private const val VEHICLE_DIRECT_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val VEHICLE_FIREBASE_PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val VEHICLE_FIREBASE_PRIMARY_MODEL = "gemini-3.5-flash-lite"
 
 private val VEHICLE_FIREBASE_MODEL_WATERFALL: List<Pair<String, ThinkingLevel?>> = listOf(
-    "gemini-4-hydrogen" to ThinkingLevel.LOW,
     "gemini-3.5-flash-lite" to ThinkingLevel.MINIMAL,
+    "gemini-4-hydrogen" to ThinkingLevel.LOW,
     "gemini-3.1-flash-lite" to ThinkingLevel.MINIMAL
+)
+
+private val VEHICLE_DEEP_THINKING_WATERFALL: List<Pair<String, ThinkingLevel?>> = listOf(
+    "gemini-4-hydrogen" to ThinkingLevel.HIGH,
+    "gemini-3.5-flash-lite" to ThinkingLevel.HIGH,
+    "gemini-3.1-flash-lite" to ThinkingLevel.LOW
 )
 
 private val VEHICLE_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
@@ -72,12 +80,12 @@ class VehicleAiController(
     @Volatile
     private var lastWorkingFirebaseModel: String? = null
 
-    fun activeEngineLabel(): String {
+    fun activeEngineLabel(thinkingMode: VehicleAiThinkingMode = VehicleAiThinkingMode.FAST_LITE): String {
         val key = personalApiKeyProvider()?.trim().orEmpty()
         return if (key.isNotBlank()) {
-            "Personal Gemini API Key (${DirectGeminiModelResolver.activeModelLabel()})"
+            "Personal Gemini API (${DirectGeminiModelResolver.activeModelLabel()}) • ${thinkingMode.badge}"
         } else {
-            "Firebase AI Logic (${lastWorkingFirebaseModel ?: VEHICLE_FIREBASE_PRIMARY_MODEL})"
+            "Firebase AI (${lastWorkingFirebaseModel ?: VEHICLE_FIREBASE_PRIMARY_MODEL}) • ${thinkingMode.badge}"
         }
     }
 
@@ -336,6 +344,21 @@ class VehicleAiController(
         }
     }
 
+    private val deepDrafterModels: List<Pair<String, GenerativeModel>> by lazy {
+        VEHICLE_DEEP_THINKING_WATERFALL.map { (name, level) ->
+            name to Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = generationConfig {
+                    maxOutputTokens = 8192
+                    if (level != null) {
+                        thinkingConfig = thinkingConfig { thinkingLevel = level }
+                    }
+                },
+                systemInstruction = drafterInstruction
+            )
+        }
+    }
+
     private val analyzerModels: List<Pair<String, GenerativeModel>> by lazy {
         VEHICLE_FIREBASE_MODEL_WATERFALL.map { (name, level) ->
             name to Firebase.ai.generativeModel(
@@ -349,6 +372,32 @@ class VehicleAiController(
                 systemInstruction = analyzerInstruction
             )
         }
+    }
+
+    private val deepAnalyzerModels: List<Pair<String, GenerativeModel>> by lazy {
+        VEHICLE_DEEP_THINKING_WATERFALL.map { (name, level) ->
+            name to Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = generationConfig {
+                    maxOutputTokens = 8192
+                    if (level != null) {
+                        thinkingConfig = thinkingConfig { thinkingLevel = level }
+                    }
+                },
+                systemInstruction = analyzerInstruction
+            )
+        }
+    }
+
+    private fun thinkingDirectiveFor(mode: VehicleAiThinkingMode): String = when (mode) {
+        VehicleAiThinkingMode.FAST_LITE ->
+            "MODE: Gemini 3.5 Flash Lite (Fast & Crisp). Deliver direct, accurate, well-structured answers immediately."
+        VehicleAiThinkingMode.BALANCED ->
+            "MODE: Balanced Thinking. Reason carefully through Indian MV Act sections, Parivahan/RTO procedures, and vehicle facts before answering."
+        VehicleAiThinkingMode.DEEP_THINKING ->
+            "MODE: UNRESTRICTED DEEP THINKING. Perform thorough, step-by-step unrestricted analytical reasoning covering edge cases, statutory provisions (MV Act 1988/2019, CMVR, IRDAI norms), practical steps, and complete actionable drafts with zero shortcuts."
+        VehicleAiThinkingMode.UNRESTRICTED_RESEARCH ->
+            "MODE: UNRESTRICTED DEEP RESEARCH. Deliver an exhaustive, citation-rich, multi-section research dossier & ready-to-export DOCX/PDF draft with comparison tables, exact legal sections, RTO form checklists, and practical next steps."
     }
 
     private fun isDirectAuthFailure(e: Exception): Boolean {
@@ -435,11 +484,20 @@ class VehicleAiController(
     suspend fun planVehicleActions(
         userPrompt: String,
         liveContextSummary: String,
-        recentHistory: List<Content>
+        recentHistory: List<Content>,
+        thinkingMode: VehicleAiThinkingMode = VehicleAiThinkingMode.FAST_LITE,
+        personaPromptSuffix: String = ""
     ): AiCommandPlan {
+        val directive = buildString {
+            appendLine(thinkingDirectiveFor(thinkingMode))
+            if (personaPromptSuffix.isNotBlank()) appendLine(personaPromptSuffix.trim())
+        }.trim()
         val fullPrompt = """
             [LIVE EVEHICLE CONTEXT]
             $liveContextSummary
+
+            [REASONING & PERSONA DIRECTIVE]
+            $directive
 
             [USER REQUEST]
             $userPrompt
@@ -470,11 +528,20 @@ class VehicleAiController(
         userPrompt: String,
         liveContextSummary: String,
         recentHistory: List<Content>,
+        thinkingMode: VehicleAiThinkingMode = VehicleAiThinkingMode.FAST_LITE,
+        personaPromptSuffix: String = "",
         onPartialText: (String) -> Unit
     ): String {
+        val directive = buildString {
+            appendLine(thinkingDirectiveFor(thinkingMode))
+            if (personaPromptSuffix.isNotBlank()) appendLine(personaPromptSuffix.trim())
+        }.trim()
         val fullPrompt = """
             [LIVE EVEHICLE CONTEXT]
             $liveContextSummary
+
+            [REASONING & PERSONA DIRECTIVE]
+            $directive
 
             [USER REQUEST]
             $userPrompt
@@ -493,7 +560,13 @@ class VehicleAiController(
             return text
         }
 
-        return runWithFallback(drafterModels) { model ->
+        val targetPool = if (thinkingMode == VehicleAiThinkingMode.DEEP_THINKING || thinkingMode == VehicleAiThinkingMode.UNRESTRICTED_RESEARCH) {
+            deepDrafterModels
+        } else {
+            drafterModels
+        }
+
+        return runWithFallback(targetPool) { model ->
             val chat = model.startChat(history = recentHistory)
             val accumulated = StringBuilder()
             chat.sendMessageStream(fullPrompt).collect { chunk ->
@@ -510,14 +583,17 @@ class VehicleAiController(
     suspend fun streamVehicleExecutionSummary(
         userPrompt: String,
         executionReport: String,
+        thinkingMode: VehicleAiThinkingMode = VehicleAiThinkingMode.FAST_LITE,
         onPartialText: (String) -> Unit
     ): String {
         val prompt = """
+            ${thinkingDirectiveFor(thinkingMode)}
+
             User asked: "$userPrompt"
             Real eVehicle execution results:
             $executionReport
 
-            Provide a concise, helpful response summarizing the results and what is now displayed or updated in eVehicle AI.
+            Provide a clear, thorough, helpful response summarizing the real results and what is now displayed or updated in eVehicle AI.
         """.trimIndent()
 
         val personalKey = personalApiKeyProvider()?.trim().orEmpty()
@@ -554,9 +630,15 @@ class VehicleAiController(
         userPrompt: String,
         attachments: List<LoadedAiAttachment>,
         liveContextSummary: String,
+        thinkingMode: VehicleAiThinkingMode = VehicleAiThinkingMode.FAST_LITE,
+        personaPromptSuffix: String = "",
         onPartialText: (String) -> Unit
     ): String {
         val textSections = StringBuilder()
+        textSections.appendLine("[REASONING & PERSONA DIRECTIVE]")
+        textSections.appendLine(thinkingDirectiveFor(thinkingMode))
+        if (personaPromptSuffix.isNotBlank()) textSections.appendLine(personaPromptSuffix.trim())
+        textSections.appendLine()
         textSections.appendLine("[LIVE EVEHICLE CONTEXT]")
         textSections.appendLine(liveContextSummary)
         textSections.appendLine()
@@ -621,7 +703,13 @@ class VehicleAiController(
             text(finalPromptText)
         }
 
-        return runWithFallback(analyzerModels) { model ->
+        val analyzerPool = if (thinkingMode == VehicleAiThinkingMode.DEEP_THINKING || thinkingMode == VehicleAiThinkingMode.UNRESTRICTED_RESEARCH) {
+            deepAnalyzerModels
+        } else {
+            analyzerModels
+        }
+
+        return runWithFallback(analyzerPool) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(multimodalContent).collect { chunk ->
                 val delta = chunk.text

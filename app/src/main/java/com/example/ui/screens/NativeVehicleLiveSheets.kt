@@ -161,7 +161,8 @@ fun NativeVehicleLiveCenterDialog(
     onSchedulePuccReminder: (String, String) -> Unit,
     onOpenTool: (ActiveVehicleToolModal) -> Unit,
     onAskAi: (String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenInteractivePortal: (NativeVehicleServiceTab) -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     val context = LocalContext.current
@@ -202,7 +203,7 @@ fun NativeVehicleLiveCenterDialog(
                                 color = Color.White
                             )
                             Text(
-                                text = "100% Native In-App Fetch • Zero WebView • AI Connected",
+                                text = "Live Official MoRTH/Parivahan Fetch • OTP Auto-Sync • AI Connected",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFDBEAFE)
                             )
@@ -267,6 +268,51 @@ fun NativeVehicleLiveCenterDialog(
                                         )
                                     }
                                 )
+                            }
+                        }
+                    }
+
+                    // 1-Tap Official Portal Interactive Session & Auto-Sync Banner (handles Vahan Citizen OTP, e-Challan OTP, Sarathi state selection)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (ecColors.isDark) Color(0xFF10244D) else Color(0xFFEFF6FF),
+                        border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (state.activeService == NativeVehicleServiceTab.VAHAN_RC) {
+                                        "Vahan RC requires Citizen Mobile + OTP"
+                                    } else {
+                                        "CAPTCHA slow or OTP requested?"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VehicleRoyalBlue
+                                )
+                                Text(
+                                    text = "Complete official portal CAPTCHA/OTP in-app and extract real live records directly into eVehicle.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ecColors.secondaryText
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenInteractivePortal(state.activeService)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("Official Sync", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MenuBook
@@ -77,6 +80,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -164,10 +168,15 @@ fun VehicleInfoHubScreen(
     onSaveFastagForVehicle: (String, String, String) -> Unit = { _, _, _ -> },
     onSaveManualDl: (LiveDlRecord) -> Unit = {},
     onSchedulePuccReminderByPlate: (String, String) -> Unit = { _, _ -> },
+    onOpenInteractivePortal: (NativeVehicleServiceTab, String) -> Unit = { _, _ -> },
     vehicleAiContent: @Composable () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     var lookupPlateResult by remember { mutableStateOf<DecodedIndianPlate?>(null) }
+    var quickActionInitialPlate by remember { mutableStateOf<String?>(null) }
+    var rcDossierPlate by remember { mutableStateOf<String?>(null) }
+    var insuranceDetailTarget by remember { mutableStateOf<Pair<String, VehicleType>?>(null) }
+    var challanScreenPlate by remember { mutableStateOf<String?>(null) }
     var showAddEditDialog by remember { mutableStateOf(false) }
     var editingVehicle by remember { mutableStateOf<GarageVehicle?>(null) }
     var prefillPlateForAdd by remember { mutableStateOf("") }
@@ -175,6 +184,10 @@ fun VehicleInfoHubScreen(
     BackHandler {
         when {
             vehicleLiveState.isSheetOpen -> onDismissVehicleLiveCenter()
+            challanScreenPlate != null -> challanScreenPlate = null
+            insuranceDetailTarget != null -> insuranceDetailTarget = null
+            rcDossierPlate != null -> rcDossierPlate = null
+            quickActionInitialPlate != null -> quickActionInitialPlate = null
             showAddEditDialog -> showAddEditDialog = false
             lookupPlateResult != null -> lookupPlateResult = null
             activeToolModal != null -> onOpenToolModal(null)
@@ -209,10 +222,23 @@ fun VehicleInfoHubScreen(
                     VehicleTab.HOME -> VehicleHomeTabContent(
                         garageVehicles = garageVehicles,
                         onSearchPlate = { raw ->
-                            val decoded = VehicleReferenceCatalog.decodeIndianPlate(raw)
-                            lookupPlateResult = decoded
+                            val clean = normalizeIndianPlate(raw)
+                            if (clean.length >= 6) {
+                                quickActionInitialPlate = clean
+                            } else {
+                                quickActionInitialPlate = clean
+                            }
                         },
-                        onOpenPortal = { kind -> onOpenPortal(kind, null) },
+                        onOpenPortal = { kind ->
+                            val primaryPlate = garageVehicles.firstOrNull()?.registrationNumber.orEmpty()
+                            if (kind == VehiclePortalKind.ECHALLAN) {
+                                challanScreenPlate = primaryPlate
+                            } else if (kind == VehiclePortalKind.VAHAN_RC && primaryPlate.isNotBlank()) {
+                                rcDossierPlate = primaryPlate
+                            } else {
+                                onOpenPortal(kind, primaryPlate.takeIf { it.isNotBlank() })
+                            }
+                        },
                         onOpenTab = onSelectTab,
                         onOpenTool = { modal -> onOpenToolModal(modal) },
                         onOpenAddVehicle = {
@@ -226,6 +252,9 @@ fun VehicleInfoHubScreen(
                     VehicleTab.INSURANCE -> VehicleInsuranceTabContent(
                         garageVehicles = garageVehicles,
                         onScheduleReminder = onScheduleExpiryReminder,
+                        onOpenInsuranceDetails = { plate, type ->
+                            insuranceDetailTarget = plate to type
+                        },
                         onOpenAddVehicle = {
                             editingVehicle = null
                             prefillPlateForAdd = ""
@@ -257,12 +286,15 @@ fun VehicleInfoHubScreen(
                         onRemoveDocument = onRemoveDocumentFromVehicle,
                         onScheduleReminder = onScheduleExpiryReminder,
                         onOpenPortal = onOpenPortal,
+                        onOpenRcDossier = { plate -> rcDossierPlate = plate },
+                        onOpenInsuranceDetails = { v -> insuranceDetailTarget = v.registrationNumber to v.vehicleType },
+                        onOpenChallansScreen = { plate -> challanScreenPlate = plate },
                         onShowMessage = onShowMessage
                     )
 
                     VehicleTab.SERVICES -> VehicleServicesTabContent(
                         onOpenTool = { modal -> onOpenToolModal(modal) },
-                        onOpenPortal = { kind -> onOpenPortal(kind, null) },
+                        onOpenPortal = { kind -> onOpenPortal(kind, garageVehicles.firstOrNull()?.registrationNumber) },
                         onOpenTab = onSelectTab
                     )
 
@@ -270,6 +302,116 @@ fun VehicleInfoHubScreen(
                 }
             }
         }
+
+        // Floating Capsule Bottom Navigation Bar (Screenshots 8 & 9) — hidden inside AI tab so chat composer has full height
+        if (activeTab != VehicleTab.AI) {
+            VehicleFloatingBottomNavBar(
+                activeTab = activeTab,
+                onSelectTab = onSelectTab
+            )
+        }
+    }
+
+    // Enter Vehicle Number -> Instant Action Sheet (Screenshot 1)
+    quickActionInitialPlate?.let { plate ->
+        PlateQuickActionDialog(
+            initialPlate = plate,
+            onDismiss = { quickActionInitialPlate = null },
+            onOpenRcDossier = { p -> rcDossierPlate = p },
+            onOpenChallans = { p -> challanScreenPlate = p },
+            onOpenInsurance = { p, vt -> insuranceDetailTarget = p to vt },
+            onOpenFastag = { p -> onOpenPortal(VehiclePortalKind.FASTAG_NHAI, p) },
+            onOpenResaleCheck = { _ -> onOpenToolModal(ActiveVehicleToolModal.RESALE_ESTIMATOR) },
+            onAskVehicleAi = { prompt -> onOpenAiChat(prompt) }
+        )
+    }
+
+    // Full Collapsible Vehicle RC Dossier (Screenshot 2)
+    rcDossierPlate?.let { plate ->
+        val clean = normalizeIndianPlate(plate)
+        val match = garageVehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == clean }
+        VehicleRcDossierDialog(
+            plateNumber = clean,
+            garageVehicle = match,
+            liveRc = vehicleLiveState.fetchedRcByPlate[clean],
+            livePucc = vehicleLiveState.fetchedPuccByPlate[clean],
+            liveChallans = vehicleLiveState.fetchedChallansByPlate[clean].orEmpty(),
+            onDismiss = { rcDossierPlate = null },
+            onFetchLiveRc = { p ->
+                rcDossierPlate = null
+                onOpenPortal(VehiclePortalKind.VAHAN_RC, p)
+            },
+            onOpenOfficialVahanSync = { p ->
+                onOpenInteractivePortal(NativeVehicleServiceTab.VAHAN_RC, p)
+            },
+            onOpenChallans = { p ->
+                rcDossierPlate = null
+                challanScreenPlate = p
+            },
+            onOpenInsuranceDetails = { p ->
+                rcDossierPlate = null
+                insuranceDetailTarget = p to (match?.vehicleType ?: VehicleType.BIKE)
+            },
+            onFetchLivePucc = { p ->
+                rcDossierPlate = null
+                onOpenPortal(VehiclePortalKind.PUCC, p)
+            },
+            onAddToGarage = { p ->
+                rcDossierPlate = null
+                editingVehicle = match
+                prefillPlateForAdd = p
+                showAddEditDialog = true
+            },
+            onAskAiAboutVehicle = { prompt -> onOpenAiChat(prompt) }
+        )
+    }
+
+    // Insurance Details & Comprehensive vs Third Party Comparison Screen (Screenshots 3 & 4)
+    insuranceDetailTarget?.let { (plate, vt) ->
+        val clean = normalizeIndianPlate(plate)
+        val match = garageVehicles.firstOrNull { normalizeIndianPlate(it.registrationNumber) == clean }
+        VehicleInsuranceDetailsDialog(
+            plateNumber = clean,
+            vehicleType = match?.vehicleType ?: vt,
+            garageVehicle = match,
+            liveRc = vehicleLiveState.fetchedRcByPlate[clean],
+            onDismiss = { insuranceDetailTarget = null },
+            onGoToGarage = { onSelectTab(VehicleTab.MY_GARAGE) },
+            onEditPolicy = {
+                editingVehicle = match
+                prefillPlateForAdd = clean
+                showAddEditDialog = true
+            },
+            onSyncLiveVahan = { p ->
+                onOpenInteractivePortal(NativeVehicleServiceTab.VAHAN_RC, p)
+            },
+            onAskAiInsurance = { prompt -> onOpenAiChat(prompt) }
+        )
+    }
+
+    // Dedicated Pending / Paid Challans Screen (Screenshot 5)
+    challanScreenPlate?.let { plate ->
+        VehiclePendingPaidChallansDialog(
+            initialPlate = plate,
+            challansByPlate = vehicleLiveState.fetchedChallansByPlate,
+            onDismiss = { challanScreenPlate = null },
+            onFetchLiveChallan = { p ->
+                challanScreenPlate = null
+                onOpenPortal(VehiclePortalKind.ECHALLAN, p)
+            },
+            onOpenOfficialPortalSync = { p ->
+                onOpenInteractivePortal(NativeVehicleServiceTab.ECHALLAN, p)
+            },
+            onOpenVirtualCourt = { p ->
+                challanScreenPlate = null
+                onOpenPortal(VehiclePortalKind.VIRTUAL_COURT, p)
+            },
+            onAskAiContestChallan = { challan ->
+                onOpenAiChat(
+                    "Analyze Indian traffic e-Challan ${challan.challanNumber} for ${challan.vehicleNumber} (Offence: ${challan.offence}, Fine: ₹${challan.fineAmountInr}, Status: ${challan.status}). Explain Lok Adalat settlement, Virtual Court contesting options, and draft a formal representation if disputed."
+                )
+            }
+        )
     }
 
     // Dialogs & Sheets
@@ -323,7 +465,10 @@ fun VehicleInfoHubScreen(
             onSchedulePuccReminder = onSchedulePuccReminderByPlate,
             onOpenTool = { modal -> onOpenToolModal(modal) },
             onAskAi = { prompt -> onOpenAiChat(prompt) },
-            onShowMessage = onShowMessage
+            onShowMessage = onShowMessage,
+            onOpenInteractivePortal = { svc ->
+                onOpenInteractivePortal(svc, vehicleLiveState.registrationNumber)
+            }
         )
     }
 
@@ -342,6 +487,12 @@ fun VehicleInfoHubScreen(
     when (activeToolModal) {
         ActiveVehicleToolModal.DRIVING_EXAM -> DrivingExamDialog(onDismiss = { onOpenToolModal(null) })
         ActiveVehicleToolModal.ROAD_SIGNS -> RoadSignsAndDlDialog(onDismiss = { onOpenToolModal(null) })
+        ActiveVehicleToolModal.DRIVING_SCHOOL -> DrivingSchoolGuideDialog(
+            selectedCity = selectedCity,
+            onDismiss = { onOpenToolModal(null) },
+            onOpenSarathiPortal = { onOpenInteractivePortal(NativeVehicleServiceTab.DRIVING_LICENCE, "") },
+            onAskAiDrivingSchool = { prompt -> onOpenAiChat(prompt) }
+        )
         ActiveVehicleToolModal.TRAFFIC_PENALTIES -> TrafficPenaltiesDialog(
             onDismiss = { onOpenToolModal(null) },
             onOpenVirtualCourt = { onOpenPortal(VehiclePortalKind.VIRTUAL_COURT, null) },
@@ -776,11 +927,14 @@ private fun VehicleHomeTabContent(
 private fun VehicleInsuranceTabContent(
     garageVehicles: List<GarageVehicle>,
     onScheduleReminder: (GarageVehicle, String, String) -> Unit,
+    onOpenInsuranceDetails: (String, VehicleType) -> Unit,
     onOpenAddVehicle: () -> Unit,
     onOpenGarage: () -> Unit,
     onAskAi: (String) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
+    val primaryCar = garageVehicles.firstOrNull { it.vehicleType == VehicleType.CAR }
+    val primaryBike = garageVehicles.firstOrNull { it.vehicleType == VehicleType.BIKE || it.vehicleType == VehicleType.SCOOTER }
 
     Column(
         modifier = Modifier
@@ -789,39 +943,43 @@ private fun VehicleInsuranceTabContent(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Hero Banner
-        Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        // Hero Banner matching Screenshot 9 ("Hassle-free car & bike Insurance")
+        Surface(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .background(Brush.linearGradient(listOf(VehicleDeepBlue, VehicleRoyalBlue)))
                     .padding(18.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Car & Bike Insurance Hub", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    Text("Understand MV Act mandatory coverage, compare policy types, and track renewal dates for every vehicle in My Garage.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Hassle-free car & bike Insurance", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("✓ Quick claims guide", style = MaterialTheme.typography.labelMedium, color = Color(0xFFBBF7D0), fontWeight = FontWeight.Bold)
+                        Text("✓ Save more with NCB & discounts", style = MaterialTheme.typography.labelMedium, color = Color(0xFFBBF7D0), fontWeight = FontWeight.Bold)
+                    }
+                    Text("Compare Comprehensive vs Third Party plans, inspect coverage, and sync live policy expiry from Vahan RC.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
                 }
             }
         }
 
-        // 2-column Car & Bike Quick Cards
+        // 2-column Car & Bike Quick Cards opening full Insurance Details & Comparison Table
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             InsuranceCategoryCard(
                 icon = Icons.Filled.DirectionsCar,
-                title = "Car Insurance",
-                subtitle = "IDV, Zero-Dep & NCB checklist",
-                onClick = { onAskAi("Explain what to check when renewing car insurance in India: IDV, Zero Depreciation, NCB protection, and MV Act Sec 146 rules.") },
+                title = "Car Insurance →",
+                subtitle = "Compare plans & check cover",
+                onClick = { onOpenInsuranceDetails(primaryCar?.registrationNumber.orEmpty(), VehicleType.CAR) },
                 modifier = Modifier.weight(1f)
             )
             InsuranceCategoryCard(
                 icon = Icons.Filled.TwoWheeler,
-                title = "Bike Insurance",
-                subtitle = "1-yr OD & 5-yr TP rules",
-                onClick = { onAskAi("Explain two-wheeler insurance renewal in India: Third Party vs Comprehensive, NCB transfer, and penalty for expired bike insurance.") },
+                title = "Bike Insurance →",
+                subtitle = "1-yr OD, 5-yr TP & NCB guide",
+                onClick = { onOpenInsuranceDetails(primaryBike?.registrationNumber.orEmpty(), VehicleType.BIKE) },
                 modifier = Modifier.weight(1f)
             )
         }
 
-        // Tracked Policies from Garage
+        // Tracked Policies from Garage (tap any vehicle row to open full Insurance Details Screen)
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = ecColors.cardSurface,
@@ -849,7 +1007,11 @@ private fun VehicleInsuranceTabContent(
                     garageVehicles.forEach { v ->
                         val status = evaluateComplianceDate(v.insuranceExpiryDate)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenInsuranceDetails(v.registrationNumber, v.vehicleType) }
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -857,13 +1019,18 @@ private fun VehicleInsuranceTabContent(
                                 Text("${v.brandModel} (${formatIndianPlate(v.registrationNumber)})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
                                 Text(status.summary, style = MaterialTheme.typography.bodySmall, color = complianceColor(status.health))
                             }
-                            if (!v.insuranceExpiryDate.isNullOrBlank()) {
-                                OutlinedButton(
-                                    onClick = { onScheduleReminder(v, "Insurance Renewal", v.insuranceExpiryDate) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Text("Remind", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { onOpenInsuranceDetails(v.registrationNumber, v.vehicleType) }) {
+                                    Text("View →", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = VehicleRoyalBlue)
+                                }
+                                if (!v.insuranceExpiryDate.isNullOrBlank()) {
+                                    OutlinedButton(
+                                        onClick = { onScheduleReminder(v, "Insurance Renewal", v.insuranceExpiryDate) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Remind", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -946,6 +1113,9 @@ private fun VehicleMyGarageTabContent(
     onRemoveDocument: (String, String) -> Unit,
     onScheduleReminder: (GarageVehicle, String, String) -> Unit,
     onOpenPortal: (VehiclePortalKind, String?) -> Unit,
+    onOpenRcDossier: (String) -> Unit,
+    onOpenInsuranceDetails: (GarageVehicle) -> Unit,
+    onOpenChallansScreen: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -1048,70 +1218,161 @@ private fun VehicleMyGarageTabContent(
             }
         }
 
-        // Vehicle Showcase Stage Card
+        // Royal Blue Circular Podium Showcase Stage (Screenshot 6)
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = ecColors.cardSurface,
-            border = BorderStroke(1.5.dp, VehicleRoyalBlue.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth(),
+            shadowElevation = 6.dp
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(VehicleDeepBlue, VehicleRoyalBlue, Color(0xFF3B82F6))))
+                    .padding(16.dp)
+            ) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(
-                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(VehicleRoyalBlue.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                if (selectedVehicle.vehicleType == VehicleType.CAR || selectedVehicle.vehicleType == VehicleType.COMMERCIAL) Icons.Filled.DirectionsCar else Icons.Filled.TwoWheeler,
-                                contentDescription = null,
-                                tint = VehicleRoyalBlue,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Column {
-                            Text(selectedVehicle.brandModel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = ecColors.primaryText)
-                            Text(
-                                text = formatIndianPlate(selectedVehicle.registrationNumber),
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = VehicleRoyalBlue
-                            )
-                            Text(
-                                text = listOfNotNull(selectedVehicle.vehicleType.label, selectedVehicle.fuelType, selectedVehicle.rtoCode).joinToString(" · "),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ecColors.secondaryText
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "✦ ${selectedVehicle.brandModel.uppercase()} ✦",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row {
+                            IconButton(onClick = { onEditVehicleClick(selectedVehicle) }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Edit Vehicle", tint = Color.White)
+                            }
+                            IconButton(onClick = { onDeleteVehicleClick(selectedVehicle.id) }) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Vehicle", tint = Color(0xFFFCA5A5))
+                            }
                         }
                     }
 
-                    Row {
-                        IconButton(onClick = { onEditVehicleClick(selectedVehicle) }) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Edit Vehicle", tint = VehicleRoyalBlue)
+                    // Circular Podium Stage
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (selectedVehicle.vehicleType == VehicleType.CAR || selectedVehicle.vehicleType == VehicleType.COMMERCIAL) Icons.Filled.DirectionsCar else Icons.Filled.TwoWheeler,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(50.dp)
+                        )
+                    }
+
+                    Surface(shape = CircleShape, color = Color.White) {
+                        Text(
+                            text = formatIndianPlate(selectedVehicle.registrationNumber),
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = VehicleDeepBlue,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Text(
+                        text = listOfNotNull(selectedVehicle.vehicleType.label, selectedVehicle.fuelType, selectedVehicle.rtoCode).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.88f)
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.2f),
+                            modifier = Modifier.clickable { onOpenRcDossier(selectedVehicle.registrationNumber) }
+                        ) {
+                            Text(
+                                "Full RC Dossier →",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
-                        IconButton(onClick = { onDeleteVehicleClick(selectedVehicle.id) }) {
-                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete Vehicle", tint = VehicleDangerRed)
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.2f),
+                            modifier = Modifier.clickable { onOpenChallansScreen(selectedVehicle.registrationNumber) }
+                        ) {
+                            Text(
+                                "Pending Challans →",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 5 Sub-Tabs Row (Alerts, RC Details, Insurance, PUCC, Documents)
+        // 5 Circular Icon Sub-Tabs Row (Alerts, RC Details, Insurance, PUCC, Documents) matching Screenshot 6
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             GarageSubTab.entries.forEach { st ->
-                FilterChip(
-                    selected = activeSubTab == st,
-                    onClick = { onSelectSubTab(st) },
-                    label = { Text(st.label, fontWeight = if (activeSubTab == st) FontWeight.Bold else FontWeight.Medium) }
-                )
+                val selected = activeSubTab == st
+                val icon = when (st) {
+                    GarageSubTab.ALERTS -> Icons.Filled.NotificationsActive
+                    GarageSubTab.RC_DETAILS -> Icons.Filled.DirectionsCar
+                    GarageSubTab.INSURANCE -> Icons.Filled.Shield
+                    GarageSubTab.PUCC -> Icons.Filled.VerifiedUser
+                    GarageSubTab.DOCUMENTS -> Icons.Filled.Description
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelectSubTab(st) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) VehicleRoyalBlue else ecColors.cardSurface)
+                            .let {
+                                if (!selected) it.border(1.dp, ecColors.cardBorder, CircleShape) else it
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = st.label,
+                            tint = if (selected) Color.White else VehicleRoyalBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        st.label,
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) VehicleRoyalBlue else ecColors.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -1125,12 +1386,8 @@ private fun VehicleMyGarageTabContent(
                     badge = ins.health.label,
                     badgeColor = complianceColor(ins.health),
                     detail = ins.summary,
-                    actionLabel = if (!selectedVehicle.insuranceExpiryDate.isNullOrBlank()) "Set Reminder" else "Add Date",
-                    onAction = {
-                        val dt = selectedVehicle.insuranceExpiryDate
-                        if (!dt.isNullOrBlank()) onScheduleReminder(selectedVehicle, "Insurance Renewal", dt)
-                        else onEditVehicleClick(selectedVehicle)
-                    }
+                    actionLabel = "View / Renew →",
+                    onAction = { onOpenInsuranceDetails(selectedVehicle) }
                 )
                 val livePlateChallans = fetchedChallansByPlate[normalizeIndianPlate(selectedVehicle.registrationNumber)].orEmpty()
                 val livePending = livePlateChallans.filter { it.isPending }
@@ -1150,10 +1407,8 @@ private fun VehicleMyGarageTabContent(
                         livePlateChallans.isNotEmpty() -> "All ${livePlateChallans.size} checked challan(s) settled"
                         else -> "Fetch live pending challans directly inside eVehicle"
                     },
-                    actionLabel = "Fetch Live",
-                    onAction = {
-                        onOpenPortal(VehiclePortalKind.ECHALLAN, selectedVehicle.registrationNumber)
-                    }
+                    actionLabel = "Check →",
+                    onAction = { onOpenChallansScreen(selectedVehicle.registrationNumber) }
                 )
                 GarageAlertRow(
                     title = "PUCC Pollution Certificate",
@@ -1376,9 +1631,9 @@ private fun VehicleServicesTabContent(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 ExclusiveBlueServiceCard(
                     icon = Icons.Filled.School,
-                    title = "Sarathi DL Vault",
-                    subtitle = "Live DL Status & Validity In-App",
-                    onClick = { onOpenPortal(VehiclePortalKind.SARATHI_DL) },
+                    title = "Driving School",
+                    subtitle = "ADTC, Form 5 & Sarathi LL/DL",
+                    onClick = { onOpenTool(ActiveVehicleToolModal.DRIVING_SCHOOL) },
                     modifier = Modifier.weight(1f)
                 )
                 ExclusiveBlueServiceCard(
@@ -1590,3 +1845,70 @@ private fun complianceColor(health: ComplianceHealth): Color = when (health) {
     ComplianceHealth.EXPIRED -> VehicleDangerRed
     ComplianceHealth.NOT_SET -> Color(0xFF64748B)
 }
+
+@Composable
+private fun VehicleFloatingBottomNavBar(
+    activeTab: VehicleTab,
+    onSelectTab: (VehicleTab) -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = ecColors.cardSurface,
+            border = BorderStroke(1.dp, ecColors.cardBorder),
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val items = listOf(
+                    Triple(VehicleTab.HOME, "Home", Icons.Filled.Home),
+                    Triple(VehicleTab.INSURANCE, "Insurance", Icons.Filled.Shield),
+                    Triple(VehicleTab.MY_GARAGE, "My Garage", Icons.Filled.DirectionsCar),
+                    Triple(VehicleTab.SERVICES, "Services", Icons.Filled.Build),
+                    Triple(VehicleTab.AI, "AI", Icons.Filled.AutoAwesome)
+                )
+                items.forEach { (tab, label, icon) ->
+                    val selected = activeTab == tab
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (selected) VehicleRoyalBlue.copy(alpha = 0.12f) else Color.Transparent)
+                            .clickable { onSelectTab(tab) }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = label,
+                            tint = if (selected) VehicleRoyalBlue else ecColors.secondaryText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) VehicleRoyalBlue else ecColors.secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

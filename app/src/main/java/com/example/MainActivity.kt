@@ -124,6 +124,8 @@ import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
 import com.example.ui.screens.ExtensionConfirmationDialog
 import com.example.ui.screens.InjectedUiButtonsDock
+import com.example.data.VehicleTab
+import com.example.ui.screens.InteractiveVehiclePortalDialog
 import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
 import com.example.ui.screens.VehicleAiChatScreen
@@ -479,21 +481,64 @@ private fun AuthenticatedECourtsApp(
                     onSaveFastagForVehicle = viewModel::saveFastagForVehicle,
                     onSaveManualDl = viewModel::saveManualDl,
                     onSchedulePuccReminderByPlate = viewModel::schedulePuccReminderByPlate,
+                    onOpenInteractivePortal = viewModel::openInteractiveVehiclePortal,
                     vehicleAiContent = {
+                        val activeVehicleEngine = remember(uiState.vehicleThinkingMode, uiState.hasPersonalGeminiApiKey) {
+                            viewModel.activeVehicleAiEngineLabel()
+                        }
                         VehicleAiChatScreen(
                             messages = uiState.vehicleChatMessages,
                             sessions = uiState.vehicleChatSessions,
                             isBusy = uiState.isVehicleAiBusy,
                             draftPrompt = uiState.vehicleAiPromptDraft,
+                            thinkingMode = uiState.vehicleThinkingMode,
+                            activeEngineLabel = activeVehicleEngine,
+                            activePersona = uiState.appConfig.aiPersonaStyle,
+                            memories = uiState.aiMemories,
+                            appScripts = uiState.appScripts,
+                            pendingAttachments = uiState.vehiclePendingAttachments,
+                            isLoadingAttachments = uiState.isLoadingVehicleAttachments,
+                            vehicleLiveState = uiState.vehicleLiveState,
                             onDraftChange = viewModel::updateVehicleAiPromptDraft,
                             onSendPrompt = viewModel::sendVehicleAiPrompt,
+                            onSelectThinkingMode = viewModel::selectVehicleThinkingMode,
+                            onSelectPersona = viewModel::updateAiPersona,
+                            onAttachFiles = viewModel::attachVehicleFiles,
+                            onRemoveAttachment = viewModel::removeVehicleAttachment,
+                            onAddMemory = { title, content ->
+                                viewModel.addOrUpdateAiMemory(
+                                    title = title,
+                                    content = content,
+                                    source = "EVEHICLE_USER"
+                                )
+                            },
+                            onDeleteMemory = viewModel::deleteAiMemory,
+                            onRunAppScript = { scriptId -> viewModel.runAppScriptById(scriptId, context) },
+                            onUpdateMessageText = viewModel::updateVehicleChatMessageText,
+                            onOpenLiveCenterForPlate = viewModel::openVehiclePortal,
+                            onOpenInteractivePortal = viewModel::openInteractiveVehiclePortal,
+                            onUpdateInlineCaptcha = viewModel::updateLiveVehicleCaptchaInput,
+                            onUpdateInlineLast5Chassis = viewModel::updateLiveLast5Chassis,
+                            onRefreshInlineCaptcha = { viewModel.refreshLiveVehicleCaptcha(forceReload = true) },
+                            onSubmitInlineLiveLookup = viewModel::submitLiveVehicleLookup,
                             onStartNewChat = viewModel::startNewVehicleChat,
                             onOpenSession = viewModel::openVehicleChatSession,
                             onDeleteSession = viewModel::deleteVehicleChatSession,
-                            onSwitchToECourts = { viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS) }
+                            onBackToVehicleHome = { viewModel.selectVehicleTab(VehicleTab.HOME) },
+                            onSwitchToECourts = { viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS) },
+                            onShowMessage = viewModel::showMessage
                         )
                     }
                 )
+                uiState.interactiveVehiclePortal?.let { portalReq ->
+                    InteractiveVehiclePortalDialog(
+                        request = portalReq,
+                        extractionStatus = uiState.interactivePortalStatus,
+                        extractionError = uiState.interactivePortalError,
+                        onExtractPayload = viewModel::importInteractivePortalExtraction,
+                        onDismiss = viewModel::closeInteractiveVehiclePortal
+                    )
+                }
                 SnackbarHost(
                     hostState = snackbarHostState,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp)

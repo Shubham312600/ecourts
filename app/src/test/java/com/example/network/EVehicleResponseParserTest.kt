@@ -204,4 +204,107 @@ class EVehicleResponseParserTest {
         }
         assertTrue(AppCustomizationEngine.visibleSearchModes(searchCfg).isNotEmpty())
     }
+
+    @Test
+    fun parseChallanJsonPayload_extractsNestedParivahanAjaxChallans() {
+        val ajaxPayload = """
+            {
+              "status": 200,
+              "results": [
+                {
+                  "challan_no": "HR3026040199881",
+                  "vehicle_no": "HR30AG8437",
+                  "accused_name": "VIKAS YADAV",
+                  "challan_date_time": "01-04-2026 11:20",
+                  "offence_name": "Signal Jumping",
+                  "amount": 1000,
+                  "challan_status": "Pending",
+                  "challan_place": "Palwal Chowk"
+                },
+                {
+                  "challan_no": "HR3025011200044",
+                  "vehicle_no": "HR30AG8437",
+                  "accused_name": "VIKAS YADAV",
+                  "challan_date_time": "12-01-2025 09:05",
+                  "offence_name": "Without Helmet",
+                  "amount": "500",
+                  "challan_status": "Disposed",
+                  "challan_place": "Agra Chowk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = EVehicleResponseParser.parseChallanJsonPayload(
+            rawJson = ajaxPayload,
+            fallbackPlate = "HR30AG8437",
+            sourcePortal = "Parivahan e-Challan"
+        )
+        assertEquals(2, parsed.size)
+        assertEquals("HR3026040199881", parsed[0].challanNumber)
+        assertEquals(1000, parsed[0].fineAmountInr)
+        assertTrue(parsed[0].isPending)
+        assertEquals("HR3025011200044", parsed[1].challanNumber)
+        assertFalse(parsed[1].isPending)
+    }
+
+    @Test
+    fun parseInteractivePortalPayload_syncsLiveRcAndZeroChallanStates() {
+        val rcPayload = JSONObject()
+            .put(
+                "fields",
+                JSONObject()
+                    .put("Owner Name", "S*N*E*P K*M*R")
+                    .put("Maker / Model", "TVS IQUBE ELECTRIC SMARTXONNECT")
+                    .put("Vehicle Class", "M-Cycle/Scooter(2WN)")
+                    .put("Fuel", "ELECTRIC(BOV)")
+                    .put("Insurance Company", "GoDigit General Insurance Ltd.")
+                    .put("Insurance Upto", "24-Mar-2031")
+                    .put("RC Status", "ACTIVE")
+            )
+            .put("rows", JSONArray())
+            .put("xhrResponses", JSONArray())
+            .put("bodyText", "TVS IQUBE ELECTRIC SMARTXONNECT ACTIVE")
+            .toString()
+
+        val rcRes = EVehicleResponseParser.parseInteractivePortalPayload(
+            service = com.example.data.NativeVehicleServiceTab.VAHAN_RC,
+            payloadJson = rcPayload,
+            fallbackPlate = "HR30AG8437"
+        )
+        assertTrue(rcRes.ok)
+        assertEquals("TVS IQUBE ELECTRIC SMARTXONNECT", rcRes.rcRecord?.makerModel)
+        assertEquals("GoDigit General Insurance Ltd.", rcRes.rcRecord?.insuranceCompany)
+
+        val zeroChallanPayload = JSONObject()
+            .put("fields", JSONObject())
+            .put("rows", JSONArray())
+            .put("xhrPayloads", JSONArray())
+            .put("bodyText", "Challan Details Not Found for HR30AG8437")
+            .toString()
+
+        val zeroRes = EVehicleResponseParser.parseInteractivePortalPayload(
+            service = com.example.data.NativeVehicleServiceTab.ECHALLAN,
+            payloadJson = zeroChallanPayload,
+            fallbackPlate = "HR30AG8437"
+        )
+        assertTrue(zeroRes.ok)
+        assertTrue(zeroRes.challans.isEmpty())
+    }
+
+    @Test
+    fun indianVehicleBrandCatalog_filtersBrandsAndModelsForCarsAndTwoWheelers() {
+        val tvsMatches = com.example.data.IndianVehicleBrandCatalog.filterBrands(
+            vehicleType = com.example.data.VehicleType.SCOOTER,
+            query = "iQube"
+        )
+        assertTrue(tvsMatches.any { it.brand.equals("TVS", ignoreCase = true) })
+
+        val marutiMatches = com.example.data.IndianVehicleBrandCatalog.filterBrands(
+            vehicleType = com.example.data.VehicleType.CAR,
+            query = "Maruti"
+        )
+        assertTrue(marutiMatches.isNotEmpty())
+        assertTrue(marutiMatches.first().models.any { it.contains("Swift", ignoreCase = true) })
+    }
 }

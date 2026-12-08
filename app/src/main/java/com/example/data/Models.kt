@@ -713,6 +713,7 @@ data class AiChatMessage(
     val orderCard: AiOrderExplanationCard? = null,
     val searchResultsCard: AiCaseSearchResultsCard? = null,
     val driveCard: AiDriveUploadCard? = null,
+    val vehicleCard: AiVehicleCardData? = null,
     val attachments: List<AiChatAttachment> = emptyList(),
     val pendingCnrLookupCnr: String? = null,
     val timestampMillis: Long = System.currentTimeMillis()
