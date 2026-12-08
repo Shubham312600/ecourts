@@ -916,6 +916,8 @@ class ECourtsViewModel(
         )
     }
     private var vehicleCaptchaJob: Job? = null
+    private var plateStateRefreshJob: Job? = null
+    private var vehicleCaptchaGeneration: Long = 0L
     private var vehicleSubmitJob: Job? = null
     private var realtimeChatSyncJob: Job? = null
     private val deletedChatSessionIds: MutableSet<String> =
@@ -972,7 +974,8 @@ class ECourtsViewModel(
                     fetchedRcByPlate = initialVehicleCache.rcByPlate,
                     fetchedPuccByPlate = initialVehicleCache.puccByPlate,
                     savedDlRecords = initialVehicleCache.dlRecords,
-                    savedChassisLast5ByPlate = initialVehicleCache.savedChassisLast5ByPlate
+                    savedChassisLast5ByPlate = initialVehicleCache.savedChassisLast5ByPlate,
+                    lastChallanCheckByPlate = initialVehicleCache.lastChallanCheckByPlate
                 ),
                 driveState = st.driveState.copy(
                     vaultTreeUri = savedVaultUri,
@@ -1089,6 +1092,7 @@ class ECourtsViewModel(
         pendingConfirmationDeferred?.cancel()
         extensionEventBus.cancelAllRuns()
         vehicleCaptchaJob?.cancel()
+        plateStateRefreshJob?.cancel()
         vehicleSubmitJob?.cancel()
         runCatching { vehicleBridge?.destroy() }
         localOcrEngine.release()
@@ -10055,7 +10059,8 @@ class ECourtsViewModel(
             rcByPlate = state.fetchedRcByPlate,
             puccByPlate = state.fetchedPuccByPlate,
             dlRecords = state.savedDlRecords,
-            savedChassisLast5ByPlate = state.savedChassisLast5ByPlate
+            savedChassisLast5ByPlate = state.savedChassisLast5ByPlate,
+            lastChallanCheckByPlate = state.lastChallanCheckByPlate
         )
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveVehicleLiveCache(currentUserId, snapshot)
@@ -10224,6 +10229,7 @@ class ECourtsViewModel(
 
     fun dismissVehicleLiveCenter() {
         vehicleCaptchaJob?.cancel()
+        plateStateRefreshJob?.cancel()
         vehicleSubmitJob?.cancel()
         _uiState.update { st ->
             st.copy(
@@ -10327,7 +10333,16 @@ class ECourtsViewModel(
         val usesVCourt = live.activeService == NativeVehicleServiceTab.VIRTUAL_COURT ||
             (live.activeService == NativeVehicleServiceTab.ECHALLAN && live.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY)
         if (stateChanged && usesVCourt && (live.isSheetOpen || live.aiPendingLookupMessageId != null)) {
-            refreshLiveVehicleCaptcha(forceReload = true)
+            plateStateRefreshJob?.cancel()
+            plateStateRefreshJob = viewModelScope.launch {
+                delay(450L)
+                val latest = _uiState.value.vehicleLiveState
+                val stillUsesVCourt = latest.activeService == NativeVehicleServiceTab.VIRTUAL_COURT ||
+                    (latest.activeService == NativeVehicleServiceTab.ECHALLAN && latest.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY)
+                if (stillUsesVCourt && (latest.isSheetOpen || latest.aiPendingLookupMessageId != null)) {
+                    refreshLiveVehicleCaptcha(forceReload = true)
+                }
+            }
         }
     }
 
@@ -10373,7 +10388,7 @@ class ECourtsViewModel(
     }
 
     fun updateLiveLast5Chassis(value: String) {
-        val clean = value.uppercase().replace(Regex("[^A-Z0-9]"), "").take(5)
+        val clean = EVehicleResponseParser.normalizeLast5ChassisInput(value)
         val plate = normalizeIndianPlate(_uiState.value.vehicleLiveState.registrationNumber)
         var latestState: VehicleLiveFetchState? = null
         _uiState.update { st ->
@@ -10445,7 +10460,9 @@ class ECourtsViewModel(
             current.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY &&
             current.challanSearchMode.equals("VEHICLE", ignoreCase = true)
 
+        plateStateRefreshJob?.cancel()
         vehicleCaptchaJob?.cancel()
+        val reqGen = ++vehicleCaptchaGeneration
         vehicleCaptchaJob = viewModelScope.launch {
             _uiState.update { st ->
                 st.copy(
@@ -10486,8 +10503,8 @@ class ECourtsViewModel(
                 else -> return@launch
             }
 
-            // Ensure we didn't switch service tab while loading
-            if (_uiState.value.vehicleLiveState.activeService != service) return@launch
+            // Ensure a newer request hasn't superseded us and we didn't switch service tab while loading
+            if (reqGen != vehicleCaptchaGeneration || _uiState.value.vehicleLiveState.activeService != service) return@launch
 
             _uiState.update { st ->
                 val cur = st.vehicleLiveState
@@ -10505,7 +10522,13 @@ class ECourtsViewModel(
                 st.copy(
                     vehicleLiveState = cur.copy(
                         isCaptchaLoading = false,
-                        captchaBitmap = result.captchaBitmap ?: cur.captchaBitmap,
+                        captchaBitmap = if (result.ok) {
+                            result.captchaBitmap ?: cur.captchaBitmap
+                        } else if (preserveFeedback) {
+                            cur.captchaBitmap
+                        } else {
+                            null
+                        },
                         requiresChassisOrEngine = if (usesVCourtForChallan) false else (result.requiresChassisOrEngine || service == NativeVehicleServiceTab.PUCC),
                         portalNote = result.portalNote ?: cur.portalNote,
                         virtualCourtDepartments = result.availableDepartments.ifEmpty { cur.virtualCourtDepartments },
@@ -10638,9 +10661,12 @@ class ECourtsViewModel(
                     }
                     var snapshotToSave: VehicleLiveFetchState? = null
                     _uiState.update { st ->
+                        val existing = st.vehicleLiveState.fetchedChallansByPlate[cacheKey].orEmpty()
                         val validNew = res.challans.filter(::isValidLiveChallanRecord)
+                        val portalTag = if (usesVCourtForChallan) "virtual" else "parivahan"
                         val updatedChallans = if (res.ok && cacheKey.isNotBlank()) {
-                            st.vehicleLiveState.fetchedChallansByPlate + (cacheKey to validNew)
+                            val merged = EVehicleResponseParser.mergePortalChallans(existing, validNew, portalTag)
+                            st.vehicleLiveState.fetchedChallansByPlate + (cacheKey to merged)
                         } else {
                             st.vehicleLiveState.fetchedChallansByPlate
                         }
@@ -10665,7 +10691,10 @@ class ECourtsViewModel(
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
                     if (res.ok && cacheKey.isNotBlank()) {
                         syncInlineVehicleChatCardAfterLookup(cacheKey, res.message, service)
-                        if (plate.isNotBlank() && _uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }) {
+                        if (_uiState.value.appConfig.autoSyncLiveVehicleToGarage &&
+                            plate.isNotBlank() &&
+                            _uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }
+                        ) {
                             syncLiveVehicleDataToGarage(plate)
                         }
                     }
@@ -10702,7 +10731,9 @@ class ECourtsViewModel(
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
                     if (res.ok && plate.isNotBlank()) {
                         syncInlineVehicleChatCardAfterLookup(plate, res.message, service)
-                        syncLiveVehicleDataToGarage(plate)
+                        if (_uiState.value.appConfig.autoSyncLiveVehicleToGarage) {
+                            syncLiveVehicleDataToGarage(plate)
+                        }
                     }
                     if (res.needsFreshCaptcha) {
                         refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
@@ -10735,7 +10766,9 @@ class ECourtsViewModel(
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
                     if (res.ok && plate.isNotBlank()) {
                         syncInlineVehicleChatCardAfterLookup(plate, res.message, service)
-                        if (_uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }) {
+                        if (_uiState.value.appConfig.autoSyncLiveVehicleToGarage &&
+                            _uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }
+                        ) {
                             syncLiveVehicleDataToGarage(plate)
                         }
                     }
@@ -10757,8 +10790,7 @@ class ECourtsViewModel(
                         val existing = st.vehicleLiveState.fetchedChallansByPlate[cacheKey].orEmpty()
                         val validNew = res.challans.filter(::isValidLiveChallanRecord)
                         val merged = if (res.ok && cacheKey.isNotBlank()) {
-                            if (validNew.isNotEmpty()) EVehicleResponseParser.mergeChallanLists(existing, validNew)
-                            else validNew
+                            EVehicleResponseParser.mergePortalChallans(existing, validNew, "virtual")
                         } else {
                             existing
                         }
@@ -10787,7 +10819,10 @@ class ECourtsViewModel(
                     snapshotToSave?.let { if (res.ok) persistVehicleLiveCache(it) }
                     if (res.ok && cacheKey.isNotBlank()) {
                         syncInlineVehicleChatCardAfterLookup(cacheKey, res.message, service)
-                        if (plate.isNotBlank() && _uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }) {
+                        if (_uiState.value.appConfig.autoSyncLiveVehicleToGarage &&
+                            plate.isNotBlank() &&
+                            _uiState.value.garageVehicles.any { it.registrationNumber.equals(plate, ignoreCase = true) }
+                        ) {
                             syncLiveVehicleDataToGarage(plate)
                         }
                     }
@@ -10883,12 +10918,13 @@ class ECourtsViewModel(
         val decoded = VehicleReferenceCatalog.decodeIndianPlate(cleanPlate)
         val existing = st.garageVehicles.firstOrNull { it.registrationNumber.equals(cleanPlate, ignoreCase = true) }
 
+        val hasVerifiedChallanCheck = st.vehicleLiveState.lastChallanCheckByPlate.containsKey(cleanPlate)
         val pendingCount = challans.count { it.isPending }
         val challanStatus = when {
-            challans.isEmpty() && existing != null -> existing.challanStatus
             pendingCount > 0 -> ChallanStatus.PENDING
-            challans.isNotEmpty() -> ChallanStatus.SETTLED
-            else -> ChallanStatus.SETTLED
+            challans.isNotEmpty() || hasVerifiedChallanCheck -> ChallanStatus.SETTLED
+            existing != null -> existing.challanStatus
+            else -> ChallanStatus.UNCHECKED
         }
 
         val merged = (existing ?: GarageVehicle(
@@ -10915,7 +10951,11 @@ class ECourtsViewModel(
                 ?: existing?.puccCertificateNo,
             challanStatus = challanStatus,
             pendingChallanCount = pendingCount,
-            lastChallanCheckedDate = LocalDate.now().toString(),
+            lastChallanCheckedDate = if (hasVerifiedChallanCheck || challans.isNotEmpty()) {
+                LocalDate.now().toString()
+            } else {
+                existing?.lastChallanCheckedDate
+            },
             updatedAtMillis = System.currentTimeMillis()
         )
         saveGarageVehicle(merged)
@@ -11216,12 +11256,13 @@ class ECourtsViewModel(
                 if (parsed.challans.isNotEmpty() || service == NativeVehicleServiceTab.ECHALLAN || service == NativeVehicleServiceTab.VIRTUAL_COURT) {
                     val existing = next.fetchedChallansByPlate[resolvedPlate].orEmpty()
                     val validNew = parsed.challans.filter(::isValidLiveChallanRecord)
-                    val merged = if (validNew.isNotEmpty()) {
-                        EVehicleResponseParser.mergeChallanLists(existing, validNew)
-                    } else if (parsed.summary.contains("No pending", ignoreCase = true) || parsed.summary.contains("zero pending", ignoreCase = true)) {
-                        emptyList()
-                    } else {
-                        existing
+                    val portalTag = if (service == NativeVehicleServiceTab.VIRTUAL_COURT) "virtual" else "parivahan"
+                    val isExplicitZero = parsed.summary.contains("No pending", ignoreCase = true) ||
+                        parsed.summary.contains("zero pending", ignoreCase = true)
+                    val merged = when {
+                        validNew.isNotEmpty() -> EVehicleResponseParser.mergePortalChallans(existing, validNew, portalTag)
+                        isExplicitZero -> EVehicleResponseParser.mergePortalChallans(existing, emptyList(), portalTag)
+                        else -> existing
                     }
                     val checkLabel = "RTO Verified at ${currentClockLabel()} • Official Portal Sync • ${merged.size} challan(s)"
                     next = next.copy(
@@ -11261,7 +11302,7 @@ class ECourtsViewModel(
             val isInGarage = _uiState.value.garageVehicles.any {
                 it.registrationNumber.equals(resolvedPlate, ignoreCase = true)
             }
-            if (isInGarage || parsed.rcRecord != null) {
+            if (_uiState.value.appConfig.autoSyncLiveVehicleToGarage && (isInGarage || parsed.rcRecord != null)) {
                 syncLiveVehicleDataToGarage(resolvedPlate)
             }
         }

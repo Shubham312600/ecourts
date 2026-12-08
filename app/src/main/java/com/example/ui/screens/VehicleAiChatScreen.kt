@@ -728,7 +728,7 @@ fun VehicleAiChatScreen(
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = if (garageVehiclesCount > 0) "eCourts" else "eCourts",
+                                    text = "eCourts",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF56F5AB)
@@ -2302,7 +2302,11 @@ private fun InlineVehicleAiCard(
         card.pendingLiveService ?: card.highlightedPortal?.toNativeServiceTab() ?: NativeVehicleServiceTab.ECHALLAN
     }
     val liveChallansForPlate = remember(liveState.fetchedChallansByPlate, card.liveChallans, cleanPlate) {
-        liveState.fetchedChallansByPlate[cleanPlate]?.takeIf { it.isNotEmpty() } ?: card.liveChallans
+        if (liveState.fetchedChallansByPlate.containsKey(cleanPlate)) {
+            liveState.fetchedChallansByPlate[cleanPlate].orEmpty()
+        } else {
+            card.liveChallans
+        }
     }
     val liveRcForPlate = liveState.fetchedRcByPlate[cleanPlate] ?: card.liveRc
     val livePuccForPlate = liveState.fetchedPuccByPlate[cleanPlate] ?: card.livePucc

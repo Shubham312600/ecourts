@@ -113,7 +113,7 @@ fun officialPortalRequestFor(
     NativeVehicleServiceTab.DRIVING_LICENCE -> InteractiveVehiclePortalRequest(
         service = service,
         title = "Official Sarathi Parivahan DL",
-        url = "https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do",
+        url = "https://parivahan.gov.in/rcdlstatus/?pur_cd=101",
         dlNumber = dlNumber,
         dlDob = dlDob
     )
@@ -276,7 +276,11 @@ fun InteractiveVehiclePortalDialog(
                                         }
                                         if (!target) return 'NONE';
                                         target.focus();
-                                        target.value = $safeText;
+                                        try {
+                                            var proto = target.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+                                            var setter = Object.getOwnPropertyDescriptor(proto, 'value') && Object.getOwnPropertyDescriptor(proto, 'value').set;
+                                            if (setter) setter.call(target, $safeText); else target.value = $safeText;
+                                        } catch (e) { target.value = $safeText; }
                                         target.dispatchEvent(new Event('input', { bubbles: true }));
                                         target.dispatchEvent(new Event('change', { bubbles: true }));
                                         return 'PASTED';

@@ -1024,12 +1024,24 @@ class LocalUserDataStore private constructor(
                 }
             }
 
+            val checkLogMap = linkedMapOf<String, String>()
+            root.optJSONObject("lastChallanCheckByPlate")?.let { chkRoot ->
+                val keys = chkRoot.keys()
+                while (keys.hasNext()) {
+                    val rawKey = keys.next()
+                    val plate = normalizeIndianPlate(rawKey)
+                    val note = chkRoot.optString(rawKey).trim()
+                    if (plate.isNotBlank() && note.isNotBlank()) checkLogMap[plate] = note
+                }
+            }
+
             VehicleLiveCacheSnapshot(
                 challansByPlate = challansMap,
                 rcByPlate = rcMap,
                 puccByPlate = puccMap,
                 dlRecords = dlList,
-                savedChassisLast5ByPlate = chassisMap
+                savedChassisLast5ByPlate = chassisMap,
+                lastChallanCheckByPlate = checkLogMap
             )
         }.getOrDefault(VehicleLiveCacheSnapshot())
     }
@@ -1142,6 +1154,15 @@ class LocalUserDataStore private constructor(
                 }
             }
             root.put("savedChassisLast5ByPlate", chRoot)
+
+            val chkRoot = JSONObject()
+            snapshot.lastChallanCheckByPlate.forEach { (plate, note) ->
+                val norm = normalizeIndianPlate(plate)
+                if (norm.isNotBlank() && note.isNotBlank()) {
+                    chkRoot.put(norm, note.trim())
+                }
+            }
+            root.put("lastChallanCheckByPlate", chkRoot)
 
             vehicleLiveCacheFile(userId).writeText(root.toString(), Charsets.UTF_8)
         }

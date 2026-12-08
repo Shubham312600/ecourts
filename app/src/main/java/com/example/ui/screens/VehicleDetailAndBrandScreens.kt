@@ -1097,14 +1097,14 @@ fun VehiclePendingPaidChallansDialog(
     onOpenVirtualCourt: (String) -> Unit,
     onAskAiContestChallan: (LiveChallanRecord) -> Unit
 ) {
-    var activePlate by remember { mutableStateOf(normalizeIndianPlate(initialPlate)) }
-    var editingPlate by remember { mutableStateOf(false) }
-    var draftPlate by remember { mutableStateOf(activePlate) }
+    var activePlate by remember(initialPlate) { mutableStateOf(normalizeIndianPlate(initialPlate)) }
+    var editingPlate by remember(initialPlate) { mutableStateOf(false) }
+    var draftPlate by remember(initialPlate) { mutableStateOf(normalizeIndianPlate(initialPlate)) }
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Pending, 1 = Paid
 
-    val records = challansByPlate[activePlate].orEmpty()
-    val verifiedNote = lastChallanCheckByPlate[activePlate]
-    val hasFetchedForPlate = challansByPlate.containsKey(activePlate) || !verifiedNote.isNullOrBlank()
+    val records = if (activePlate.isNotBlank()) challansByPlate[activePlate].orEmpty() else emptyList()
+    val verifiedNote = if (activePlate.isNotBlank()) lastChallanCheckByPlate[activePlate] else null
+    val hasFetchedForPlate = activePlate.isNotBlank() && (challansByPlate.containsKey(activePlate) || !verifiedNote.isNullOrBlank())
     val pendingList = remember(records) { records.filter { it.isPending } }
     val paidList = remember(records) { records.filter { !it.isPending } }
     val shownList = if (selectedTab == 0) pendingList else paidList

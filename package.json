@@ -1,0 +1,11 @@
+{
+  "name": "ecourts-ai",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "start": "node dev-server.mjs",
+    "build": "./gradlew assembleDebug && mkdir -p .build-outputs && cp app/build/outputs/apk/debug/app-debug.apk .build-outputs/app-debug.apk",
+    "lint": "node --check dev-server.mjs"
+  }
+}

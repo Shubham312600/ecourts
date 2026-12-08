@@ -175,34 +175,108 @@ object EVehicleSharedDomScripts {
           }
         }
 
+        function __evIsIgnoredCaptchaImg(el) {
+          if (!el) return true;
+          var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.className || '') + ' ' + (el.alt || '') + ' ' + (el.title || '') + ' ' + (el.src || '')).toLowerCase();
+          if (/(refresh|reload|audio|sound|speaker|play|voice|hear|logo|emblem|ashoka|nic_logo|favicon|arrow|close|spinner|loader|loading|btn_|button|header|banner|flag)/.test(meta)) {
+            return true;
+          }
+          try {
+            var r = el.getBoundingClientRect();
+            if (r.width < 48 || r.height < 16 || r.width > 460 || r.height > 190) return true;
+            if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0 && (el.naturalWidth < 40 || el.naturalHeight < 14)) {
+              return true;
+            }
+          } catch (e) { return true; }
+          return false;
+        }
+
+        function __evFindCaptchaInScope(scope) {
+          if (!scope) return null;
+          var selectors = [
+            'img#captcha_image',
+            'img[src*="securimage_show" i]',
+            'img[id*="captcha" i]',
+            'img[name*="captcha" i]',
+            'img[src*="captcha" i]',
+            'img[alt*="captcha" i]',
+            'img[class*="captcha" i]',
+            'img[id*="capimg" i]',
+            'img[id*="imgcap" i]',
+            'img[src*="cap_img" i]',
+            'img[src*="getcaptcha" i]',
+            'img[src*="verifycode" i]',
+            'img[src*="securimage" i]',
+            'canvas[id*="captcha" i]',
+            'canvas[class*="captcha" i]',
+            'svg[id*="captcha" i]',
+            'svg[class*="captcha" i]'
+          ];
+          for (var s = 0; s < selectors.length; s++) {
+            try {
+              var list = scope.querySelectorAll(selectors[s]);
+              for (var j = 0; j < list.length; j++) {
+                var el = list[j];
+                if (!__evIsVisible(el)) continue;
+                if (el.tagName === 'IMG' && __evIsIgnoredCaptchaImg(el)) continue;
+                var r = el.getBoundingClientRect();
+                if (r.width >= 48 && r.height >= 16) return el;
+              }
+            } catch (e) {}
+          }
+          // Generic fallback inside scoped form/container: any qualifying image near captcha input
+          try {
+            var imgs = scope.querySelectorAll('img, canvas');
+            for (var i = 0; i < imgs.length; i++) {
+              var img = imgs[i];
+              if (!__evIsVisible(img)) continue;
+              if (img.tagName === 'IMG' && __evIsIgnoredCaptchaImg(img)) continue;
+              var rr = img.getBoundingClientRect();
+              if (rr.width >= 60 && rr.width <= 380 && rr.height >= 20 && rr.height <= 140) {
+                return img;
+              }
+            }
+          } catch (e) {}
+          return null;
+        }
+
         function __evFindCaptchaEl(root) {
           var scope = root || document;
-          var exact = __evFindVisible([
-            'img[id*="captcha" i]', 'img[name*="captcha" i]', 'img[src*="captcha" i]',
-            'img[src*="securimage" i]', 'img[alt*="captcha" i]', 'img[class*="captcha" i]',
-            'img[id*="capimg" i]', 'img[src*="cap" i]', 'img[src*="verify" i]',
-            'canvas[id*="captcha" i]', 'canvas[class*="captcha" i]'
-          ], scope);
-          if (exact) return exact;
-          // Fallback: visible img near a visible captcha input
+          // Priority 1: Search inside the same form/container as a visible CAPTCHA input
           var capIn = __evFindVisible([
-            'input[id*="captcha" i]', 'input[name*="captcha" i]', 'input[id*="fcaptcha" i]',
+            'input[id*="fcaptcha" i]', 'input[name*="fcaptcha" i]',
+            'input[id*="captcha" i]', 'input[name*="captcha" i]',
             'input[placeholder*="captcha" i]', 'input[placeholder*="verification" i]',
-            'input[id*="txt_ALPHA_NUMERIC" i]'
+            'input[id*="txt_ALPHA_NUMERIC" i]', 'input[id*="captchacode" i]'
           ], scope);
           if (capIn) {
-            var container = capIn.closest('form') || capIn.parentElement;
-            if (container) {
-              var imgs = container.querySelectorAll('img, canvas');
-              for (var i = 0; i < imgs.length; i++) {
-                var img = imgs[i];
-                if (!__evIsVisible(img)) continue;
-                var r = img.getBoundingClientRect();
-                var src = (img.src || '').toLowerCase();
-                if (r.width >= 60 && r.width <= 380 && r.height >= 20 && r.height <= 140 && src.indexOf('logo') === -1 && src.indexOf('icon') === -1 && src.indexOf('refresh') === -1 && src.indexOf('reload') === -1) {
-                  return img;
-                }
-              }
+            var containers = [
+              capIn.closest('.form-group'),
+              capIn.closest('.row'),
+              capIn.closest('form'),
+              capIn.closest('.tab-pane'),
+              capIn.closest('.card'),
+              capIn.parentElement ? capIn.parentElement.parentElement : null
+            ];
+            for (var c = 0; c < containers.length; c++) {
+              if (!containers[c]) continue;
+              var foundInBox = __evFindCaptchaInScope(containers[c]);
+              if (foundInBox) return foundInBox;
+            }
+          }
+          // Priority 2: Search across the requested scope with strict icon filtering
+          var scoped = __evFindCaptchaInScope(scope);
+          if (scoped) return scoped;
+
+          // Priority 3: Inline text/code CAPTCHA element (some state portals render styled span/div text)
+          var textCap = __evFindVisible([
+            '#captcha_code', '#captchacode', '.captcha-text', '.captcha_code',
+            'span[id*="captcha" i]', 'div[id*="captcha_code" i]'
+          ], scope);
+          if (textCap) {
+            var txt = (textCap.innerText || textCap.textContent || '').replace(/\s+/g, ' ').trim();
+            if (txt.length >= 4 && txt.length <= 14 && !/enter|refresh|invalid|please/i.test(txt)) {
+              return textCap;
             }
           }
           return null;
@@ -212,10 +286,15 @@ object EVehicleSharedDomScripts {
           var res = { dataUrl: '', rect: null };
           if (!el) return res;
           try {
+            var r0 = el.getBoundingClientRect();
+            if (r0.top < 0 || r0.bottom > (window.innerHeight || 2400) || r0.left < 0) {
+              try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_s) {}
+            }
             var r = el.getBoundingClientRect();
+            // Viewport-relative coordinates match WebView.draw(canvas) directly
             res.rect = {
-              x: r.left + (window.scrollX || 0),
-              y: r.top + (window.scrollY || 0),
+              x: Math.max(0, r.left),
+              y: Math.max(0, r.top),
               w: r.width,
               h: r.height,
               dpr: window.devicePixelRatio || 1
@@ -231,9 +310,47 @@ object EVehicleSharedDomScripts {
               ctx.fillRect(0, 0, c.width, c.height);
               ctx.drawImage(el, 0, 0);
               res.dataUrl = c.toDataURL('image/png') || '';
+            } else if (el.tagName !== 'IMG' && el.tagName !== 'SVG') {
+              var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+              if (txt.length >= 4 && txt.length <= 16) {
+                var tc = document.createElement('canvas');
+                tc.width = 260;
+                tc.height = 76;
+                var tctx = tc.getContext('2d');
+                tctx.fillStyle = '#FFFFFF';
+                tctx.fillRect(0, 0, tc.width, tc.height);
+                tctx.fillStyle = '#0F172A';
+                tctx.font = 'bold 34px monospace';
+                tctx.textAlign = 'center';
+                tctx.textBaseline = 'middle';
+                tctx.fillText(txt, 130, 38);
+                res.dataUrl = tc.toDataURL('image/png') || '';
+              }
             }
           } catch (e) {}
           return res;
+        }
+
+        function __evHasMeaningfulChallanXhr(payloads) {
+          if (!payloads || !payloads.length) return false;
+          for (var i = 0; i < payloads.length; i++) {
+            var p = String(payloads[i] || '').trim();
+            if (p.length < 8) continue;
+            var low = p.toLowerCase();
+            // Positive challan data markers
+            if (/(challan_no|challanno|challan_number|challanid|cnr_no|cino|fine_imposed|proposed_fine|offence_name|offense|violator|accused_name|party_name|challan_date|challan_list|results\s*\"\s*:\s*\[)/.test(low)) {
+              return true;
+            }
+            // HTML table/card inside AJAX response
+            if ((low.indexOf('<tr') !== -1 || low.indexOf('<table') !== -1) && /challan|cnr|fine|offen|violator|party|no\s*record|not\s*found/.test(low)) {
+              return true;
+            }
+            // Definitive portal response messages (no record / invalid captcha / otp / chassis)
+            if (/(challan\s*not\s*found|no\s*challan|no\s*record|record\s*not\s*found|no\s*case\s*found|no\s*data\s*found|no\s*pending\s*challan|invalid\s*captcha|wrong\s*captcha|captcha\s*mismatch|incorrect\s*captcha|enter\s*valid\s*captcha|enter\s*otp|verify\s*otp|mobile\s*otp|chassis|engine\s*no|invalid\s*vehicle)/.test(low)) {
+              return true;
+            }
+          }
+          return false;
         }
 
         function __evIsCalendarTable(tbl) {
@@ -525,7 +642,8 @@ object EVehicleSharedDomScripts {
                 var stateHint = '$safeState';
 
                 if (stateHint) {
-                  var stateSel = __evFindVisible(['#fstate_code', 'select[name*="state" i]', 'select[id*="state" i]']);
+                  var stateSel = __evFindVisible(['#fstate_code', 'select[name*="state" i]', 'select[id*="state" i]'])
+                    || document.querySelector('#fstate_code, select[name*="state" i], select[id*="state" i]');
                   if (stateSel && stateSel.options) {
                     var opts = Array.from(stateSel.options);
                     var want = stateHint.toLowerCase();
@@ -537,6 +655,9 @@ object EVehicleSharedDomScripts {
                     });
                     if (match && stateSel.value !== match.value) {
                       __evSetInputValue(stateSel, match.value);
+                      if (window.jQuery) {
+                        try { window.jQuery(stateSel).val(match.value).trigger('change'); } catch (_jq) {}
+                      }
                       filled.push('state');
                     }
                   }
@@ -548,7 +669,7 @@ object EVehicleSharedDomScripts {
                     var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
                     return /vehicle|regn|reg_no|rc_no|veh_no|registration/.test(m) && !/captcha|chassis|engine|otp|mobile/.test(m);
                   });
-                  if (regInp && !regInp.value) {
+                  if (regInp && !(regInp.value || '').trim()) {
                     __evSetInputValue(regInp, plate);
                     filled.push('plate');
                   }
@@ -558,7 +679,7 @@ object EVehicleSharedDomScripts {
                     var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
                     return /chassis|engine|chasi/.test(m);
                   });
-                  if (chInp && !chInp.value) {
+                  if (chInp && !(chInp.value || '').trim()) {
                     __evSetInputValue(chInp, chassis);
                     filled.push('chassis');
                   }
@@ -568,7 +689,7 @@ object EVehicleSharedDomScripts {
                     var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
                     return /dlno|dl_no|licen/.test(m);
                   });
-                  if (dlInp && !dlInp.value) {
+                  if (dlInp && !(dlInp.value || '').trim()) {
                     __evSetInputValue(dlInp, dl);
                     filled.push('dl');
                   }
@@ -578,7 +699,7 @@ object EVehicleSharedDomScripts {
                     var m = ((i.id || '') + ' ' + (i.name || '') + ' ' + (i.placeholder || '')).toLowerCase();
                     return /dob|birth/.test(m);
                   });
-                  if (dobInp && !dobInp.value) {
+                  if (dobInp && !(dobInp.value || '').trim()) {
                     __evSetInputValue(dobInp, dob);
                     filled.push('dob');
                   }

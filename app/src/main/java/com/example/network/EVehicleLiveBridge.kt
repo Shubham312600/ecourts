@@ -39,6 +39,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
@@ -874,6 +875,82 @@ object EVehicleResponseParser {
             errorMessage = "No result table or vehicle details detected on this page yet. Complete the OTP / CAPTCHA search on the portal first, then tap Extract & Sync."
         )
     }
+
+    /**
+     * Extracts the last 5 chassis/engine characters cleanly. If the user pastes a full 10–17
+     * character VIN/chassis number, automatically keeps the LAST 5 characters as required by
+     * Parivahan/PUCC; while typing short inputs (< 10 chars), keeps up to 5 characters.
+     */
+    fun normalizeLast5ChassisInput(raw: String): String {
+        val clean = raw.uppercase().replace(Regex("[^A-Z0-9]"), "")
+        return if (clean.length >= 10) clean.takeLast(5) else clean.take(5)
+    }
+
+    /**
+     * Source-aware challan merge: replaces stale cached records belonging to [sourcePortalKey]
+     * (e.g. "virtual" vs "parivahan") while preserving verified challans fetched from other
+     * official portals for the same vehicle plate.
+     */
+    fun mergePortalChallans(
+        existing: List<LiveChallanRecord>,
+        incoming: List<LiveChallanRecord>,
+        sourcePortalKey: String
+    ): List<LiveChallanRecord> {
+        val validIncoming = incoming.filter(::isValidLiveChallanRecord)
+        val key = sourcePortalKey.trim().lowercase()
+        val preservedOtherPortals = existing.filter { rec ->
+            isValidLiveChallanRecord(rec) && when (key) {
+                "virtual" -> !rec.sourcePortal.contains("virtual", ignoreCase = true) && rec.courtName.isBlank()
+                "parivahan" -> rec.sourcePortal.contains("virtual", ignoreCase = true) || rec.courtName.isNotBlank()
+                else -> false
+            }
+        }
+        return mergeChallanLists(preservedOtherPortals, validIncoming)
+    }
+
+    /**
+     * Pure Kotlin counterpart of `__evHasMeaningfulChallanXhr` so XHR gating logic can be
+     * verified with JVM unit tests. Rejects unrelated token/session/analytics XHRs so polling
+     * waits for the real challan search response.
+     */
+    fun isMeaningfulChallanXhrPayload(payload: String): Boolean {
+        val p = payload.trim()
+        if (p.length < 8) return false
+        val low = p.lowercase()
+        val hasChallanData = Regex("(challan_no|challanno|challan_number|challanid|cnr_no|cino|fine_imposed|proposed_fine|offence_name|offense|violator|accused_name|party_name|challan_date|challan_list|results\"\\s*:\\s*\\[)")
+            .containsMatchIn(low)
+        if (hasChallanData) return true
+        val hasHtmlTable = (low.contains("<tr") || low.contains("<table")) &&
+            Regex("challan|cnr|fine|offen|violator|party|no\\s*record|not\\s*found").containsMatchIn(low)
+        if (hasHtmlTable) return true
+        return Regex("(challan\\s*not\\s*found|no\\s*challan|no\\s*record|record\\s*not\\s*found|no\\s*case\\s*found|no\\s*data\\s*found|no\\s*pending\\s*challan|invalid\\s*captcha|wrong\\s*captcha|captcha\\s*mismatch|incorrect\\s*captcha|enter\\s*valid\\s*captcha|enter\\s*otp|verify\\s*otp|mobile\\s*otp|chassis|engine\\s*no|invalid\\s*vehicle)")
+            .containsMatchIn(low)
+    }
+
+    /**
+     * State search aliases used when matching eCourts Virtual Court dropdown options
+     * (handles historical/alternate spellings like Odisha/Orissa, Delhi/NCT, J&K/Jammu).
+     */
+    fun virtualCourtStateSearchTerms(stateName: String): List<String> {
+        val clean = stateName.trim()
+        if (clean.isBlank()) return listOf("haryana")
+        val low = clean.lowercase()
+        return buildList {
+            add(low)
+            when {
+                "delhi" in low -> add("nct")
+                "jammu" in low || "kashmir" in low -> { add("jammu"); add("kashmir"); add("j&k") }
+                "odisha" in low -> add("orissa")
+                "uttarakhand" in low -> add("uttaranchal")
+                "puducherry" in low -> add("pondicherry")
+                "tamil" in low -> add("tamilnadu")
+                "himachal" in low -> add("himachal")
+                "madhya" in low -> add("madhya")
+                "uttar pradesh" in low -> add("u.p")
+                "west bengal" in low -> add("bengal")
+            }
+        }.distinct()
+    }
 }
 
 /**
@@ -909,6 +986,8 @@ class EVehicleLiveBridge(private val appContext: Context) {
 
     @Volatile
     private var lastJsDialogMessage: String? = null
+
+    private val pageFinishCounter = AtomicInteger(0)
 
     fun destroy() {
         pendingCallbacks.values.forEach { cont ->
@@ -962,6 +1041,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
             "https://vcourts.gov.in/virtualcourt/"
         )
         NativeVehicleServiceTab.DRIVING_LICENCE -> listOf(
+            "https://parivahan.gov.in/rcdlstatus/?pur_cd=101",
             "https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do"
         )
         NativeVehicleServiceTab.FASTAG -> listOf(
@@ -1052,6 +1132,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                     }
                     loadedUrl = url
                     isPageNavigating = false
+                    pageFinishCounter.incrementAndGet()
                     view?.evaluateJavascript(SHARED_XHR_HOOK_JS, null)
                     val cont = pageLoadContinuation
                     pageLoadContinuation = null
@@ -1209,12 +1290,43 @@ class EVehicleLiveBridge(private val appContext: Context) {
         }
     }
 
+    private fun isBlankOrSolidBitmap(bmp: Bitmap): Boolean {
+        if (bmp.width < 16 || bmp.height < 10) return true
+        val stepX = (bmp.width / 16).coerceAtLeast(1)
+        val stepY = (bmp.height / 8).coerceAtLeast(1)
+        val firstPixel = bmp.getPixel(0, 0)
+        var nonMatching = 0
+        var y = 0
+        while (y < bmp.height) {
+            var x = 0
+            while (x < bmp.width) {
+                val px = bmp.getPixel(x, y)
+                if (px != firstPixel) {
+                    val dr = kotlin.math.abs(((px shr 16) and 0xFF) - ((firstPixel shr 16) and 0xFF))
+                    val dg = kotlin.math.abs(((px shr 8) and 0xFF) - ((firstPixel shr 8) and 0xFF))
+                    val db = kotlin.math.abs((px and 0xFF) - (firstPixel and 0xFF))
+                    if (dr + dg + db > 24) {
+                        nonMatching++
+                        if (nonMatching >= 6) return false
+                    }
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return true
+    }
+
     private suspend fun resolveCaptchaBitmap(obj: JSONObject): Bitmap? {
         val fromDataUrl = decodeDataUrlBitmap(obj.optString("captchaDataUrl"))
-        if (fromDataUrl != null && fromDataUrl.width >= 16 && fromDataUrl.height >= 10) {
+        if (fromDataUrl != null && !isBlankOrSolidBitmap(fromDataUrl)) {
             return fromDataUrl
         }
-        return captureCaptchaRectFromWebView(obj.optJSONObject("captchaRect"))
+        val cropped = captureCaptchaRectFromWebView(obj.optJSONObject("captchaRect"))
+        if (cropped != null && !isBlankOrSolidBitmap(cropped)) {
+            return cropped
+        }
+        return null
     }
 
     /**
@@ -1288,6 +1400,12 @@ class EVehicleLiveBridge(private val appContext: Context) {
                 }
             }
             delay(450)
+        }
+
+        // Final snapshot pass before timing out so late-arriving XHR/DOM results are never lost
+        val finalRes = runCatching { evalBridgeJsLocked(extractJs, timeoutMs = 4_000L) }.getOrNull()
+        if (finalRes != null && finalRes.optString("status") in setOf("READY", "ERROR")) {
+            return finalRes
         }
 
         return JSONObject().apply {
@@ -1517,9 +1635,9 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         }));
                         return;
                     }
-                    // If a fresh post-submit XHR payload arrived, return it for Kotlin inspection
-                    // (Kotlin distinguishes valid challans vs JSON error/captcha/OTP/not-found responses).
-                    if (xhrOut.length > 0) {
+                    // Only resolve early on intercepted XHRs that actually contain challan data
+                    // or a definitive portal response (ignore token/session/dropdown XHRs!).
+                    if (__evHasMeaningfulChallanXhr(xhrOut)) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
                             status: 'READY', ok: true, rows: [], xhrPayloads: xhrOut,
                             bannerErr: bannerErr, bodyText: bodyText.slice(0, 4000)
@@ -2095,30 +2213,65 @@ class EVehicleLiveBridge(private val appContext: Context) {
     ): VehicleCaptchaSessionResult = bridgeMutex.withLock {
         return try {
             loadPageLocked(NativeVehicleServiceTab.VIRTUAL_COURT, forceReload = forceReload)
-            val safeState = JSONObject.quote(stateName.trim().ifBlank { "Haryana" })
+            val cleanState = stateName.trim().ifBlank { "Haryana" }
+            val stateTermsJson = JSONArray(EVehicleResponseParser.virtualCourtStateSearchTerms(cleanState)).toString()
+            val safeState = JSONObject.quote(cleanState)
             val safeDeptHint = JSONObject.quote(departmentHint.trim())
 
+            // PHASE 1: Inspect landing page dropdown (supports both native <select> and Select2 hidden <select>)
+            // and trigger ONLY the department form's actual Proceed Now button (never a navbar link!).
+            val beforeProceedFinishCount = pageFinishCounter.get()
             val navCheckJs = """
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
                     __evClearInterceptedPayloads();
-                    var targetState = ($safeState || 'Haryana').toLowerCase();
+                    var stateTerms = $stateTermsJson;
                     var deptHint = ($safeDeptHint || '').toLowerCase();
-                    var deptSel = __evFindVisible(['select#fstate_code', 'select[name*="state" i]', 'select']);
+
+                    function matchesState(txt) {
+                        var low = (txt || '').toLowerCase();
+                        for (var t = 0; t < stateTerms.length; t++) {
+                            if (low.indexOf(stateTerms[t]) !== -1) return true;
+                        }
+                        return false;
+                    }
+
+                    // Find the Virtual Court state/department <select> even if hidden by Select2 / Bootstrap-select
+                    var deptSel = __evFindVisible(['select#fstate_code', 'select[name*="state" i]', 'select[id*="state" i]']);
+                    if (!deptSel || !deptSel.options || deptSel.options.length <= 2) {
+                        deptSel = document.querySelector('select#fstate_code, select[name*="fstate" i], select[name*="state_code" i], select[id*="state_code" i], select[name*="state" i]');
+                    }
+                    if (!deptSel || !deptSel.options || deptSel.options.length <= 2) {
+                        var allSels = document.querySelectorAll('select');
+                        for (var s = 0; s < allSels.length; s++) {
+                            if (allSels[s].options && allSels[s].options.length >= 5) {
+                                var blob = '';
+                                for (var o = 0; o < Math.min(allSels[s].options.length, 25); o++) {
+                                    blob += ' ' + (allSels[s].options[o].text || '').toLowerCase();
+                                }
+                                if (blob.indexOf('traffic') !== -1 || blob.indexOf('haryana') !== -1 || blob.indexOf('delhi') !== -1 || blob.indexOf('maharashtra') !== -1) {
+                                    deptSel = allSels[s];
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
                     var stateDepts = [];
                     var chosenLabel = '';
-                    if (deptSel && deptSel.options && deptSel.options.length > 2) {
+                    var hasDropdown = !!(deptSel && deptSel.options && deptSel.options.length > 2);
+                    if (hasDropdown) {
                         var matchedIdx = -1;
                         for (var a = 0; a < deptSel.options.length; a++) {
                             var optTxt = (deptSel.options[a].text || '').trim();
-                            if (optTxt.toLowerCase().indexOf(targetState) !== -1) {
+                            if (a > 0 && matchesState(optTxt)) {
                                 stateDepts.push(optTxt);
                             }
                         }
                         // Priority 1: Exact user-selected department hint
                         if (deptHint) {
-                            for (var h = 0; h < deptSel.options.length; h++) {
+                            for (var h = 1; h < deptSel.options.length; h++) {
                                 if ((deptSel.options[h].text || '').trim().toLowerCase() === deptHint) {
                                     matchedIdx = h;
                                     break;
@@ -2127,19 +2280,19 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         }
                         // Priority 2: Traffic Department for the vehicle's state
                         if (matchedIdx === -1) {
-                            for (var i = 0; i < deptSel.options.length; i++) {
+                            for (var i = 1; i < deptSel.options.length; i++) {
                                 var txt = (deptSel.options[i].text || '').toLowerCase();
-                                if (txt.indexOf(targetState) !== -1 && txt.indexOf('traffic') !== -1) {
+                                if (matchesState(txt) && txt.indexOf('traffic') !== -1) {
                                     matchedIdx = i;
                                     break;
                                 }
                             }
                         }
-                        // Priority 3: Transport / Notice Department for the vehicle's state
+                        // Priority 3: Transport / Notice / Police Department for the vehicle's state
                         if (matchedIdx === -1) {
-                            for (var k = 0; k < deptSel.options.length; k++) {
+                            for (var k = 1; k < deptSel.options.length; k++) {
                                 var txt2 = (deptSel.options[k].text || '').toLowerCase();
-                                if (txt2.indexOf(targetState) !== -1 && (txt2.indexOf('transport') !== -1 || txt2.indexOf('notice') !== -1)) {
+                                if (matchesState(txt2) && (txt2.indexOf('transport') !== -1 || txt2.indexOf('notice') !== -1 || txt2.indexOf('police') !== -1)) {
                                     matchedIdx = k;
                                     break;
                                 }
@@ -2147,8 +2300,8 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         }
                         // Priority 4: Any department matching state
                         if (matchedIdx === -1) {
-                            for (var j = 0; j < deptSel.options.length; j++) {
-                                if ((deptSel.options[j].text || '').toLowerCase().indexOf(targetState) !== -1) {
+                            for (var j = 1; j < deptSel.options.length; j++) {
+                                if (matchesState(deptSel.options[j].text || '')) {
                                     matchedIdx = j;
                                     break;
                                 }
@@ -2156,40 +2309,70 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         }
                         if (matchedIdx > 0) {
                             chosenLabel = (deptSel.options[matchedIdx].text || '').trim();
+                            var chosenVal = deptSel.options[matchedIdx].value;
                             deptSel.selectedIndex = matchedIdx;
+                            deptSel.value = chosenVal;
                             deptSel.dispatchEvent(new Event('change', { bubbles: true }));
-                            var proc = __evFindVisible(['button[type="submit"]', 'input[type="submit"]', 'a.btn']);
-                            if (!proc) {
-                                var bs = document.querySelectorAll('button, a, input[type="button"]');
-                                for (var b = 0; b < bs.length; b++) {
-                                    if (!__evIsVisible(bs[b])) continue;
-                                    if ((bs[b].textContent || bs[b].value || '').toLowerCase().indexOf('proceed') !== -1) {
-                                        proc = bs[b];
-                                        break;
-                                    }
+                            if (window.jQuery) {
+                                try { window.jQuery(deptSel).val(chosenVal).trigger('change'); } catch (_jq) {}
+                            }
+
+                            // Locate the exact "Proceed Now" / submit control tied to deptSel's form/container
+                            var formScope = deptSel.form || deptSel.closest('form') || deptSel.closest('.card, .box, .panel, .container, section') || document;
+                            function findProceedIn(scope) {
+                                if (!scope) return null;
+                                var cands = scope.querySelectorAll('button, input[type="submit"], input[type="button"], a');
+                                for (var b = 0; b < cands.length; b++) {
+                                    if (!__evIsVisible(cands[b])) continue;
+                                    var lbl = (cands[b].textContent || cands[b].value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                                    if (lbl.indexOf('proceed') !== -1) return cands[b];
                                 }
+                                return __evFindVisible(['button[type="submit"]', 'input[type="submit"]', '#btn_proceed', '#proceed'], scope);
                             }
-                            if (proc) {
-                                EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                                    ok: true, navigated: true, departments: stateDepts, selectedDepartment: chosenLabel
-                                }));
-                                setTimeout(function() { proc.click(); }, 80);
-                                return;
-                            } else if (deptSel.form) {
-                                EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                                    ok: true, navigated: true, departments: stateDepts, selectedDepartment: chosenLabel
-                                }));
-                                setTimeout(function() { deptSel.form.submit(); }, 80);
-                                return;
-                            }
+                            var proc = findProceedIn(formScope) || findProceedIn(document);
+                            EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                                ok: true,
+                                hasDropdown: true,
+                                stateFound: true,
+                                navigated: true,
+                                departments: stateDepts,
+                                selectedDepartment: chosenLabel
+                            }));
+                            setTimeout(function() {
+                                try {
+                                    if (proc) {
+                                        proc.click();
+                                    } else if (deptSel.form) {
+                                        deptSel.form.submit();
+                                    }
+                                } catch (_clkErr) {
+                                    try { if (deptSel.form) deptSel.form.submit(); } catch (_f2) {}
+                                }
+                            }, 60);
+                            return;
                         }
+                        // Dropdown loaded cleanly, but this State/UT has no Virtual Court department
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                            ok: true,
+                            hasDropdown: true,
+                            stateFound: false,
+                            navigated: false,
+                            departments: [],
+                            selectedDepartment: ''
+                        }));
+                        return;
                     }
                     EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                        ok: true, navigated: false, departments: stateDepts, selectedDepartment: chosenLabel
+                        ok: true,
+                        hasDropdown: false,
+                        stateFound: true,
+                        navigated: false,
+                        departments: stateDepts,
+                        selectedDepartment: chosenLabel
                     }));
                 })();
             """.trimIndent()
-            val phase1 = evalBridgeJsLocked(navCheckJs)
+            val phase1 = evalBridgeJsLocked(navCheckJs, timeoutMs = 15_000L)
             val availableDepartments = buildList {
                 val arr = phase1.optJSONArray("departments")
                 if (arr != null) {
@@ -2203,54 +2386,150 @@ class EVehicleLiveBridge(private val appContext: Context) {
             if (selectedDept.isNotBlank()) {
                 lastVirtualCourtDepartment = selectedDept
             }
-            if (phase1.optBoolean("navigated", false)) {
-                runCatching {
-                    withTimeout(15_000L) {
-                        suspendCancellableCoroutine<Unit> { cont ->
-                            pageLoadContinuation = cont
-                            cont.invokeOnCancellation {
-                                if (pageLoadContinuation === cont) pageLoadContinuation = null
-                            }
-                        }
-                    }
-                }
-                delay(700)
+            if (phase1.optBoolean("hasDropdown", false) && !phase1.optBoolean("stateFound", true)) {
+                return VehicleCaptchaSessionResult(
+                    ok = false,
+                    requiresChassisOrEngine = false,
+                    errorMessage = "$cleanState does not have an active eCourts Virtual Traffic Court department yet. Switch to 'Parivahan' tab above or pick another State."
+                )
             }
 
+            // Race-free wait after clicking "Proceed Now": resolves immediately on EITHER full-page
+            // navigation (pageFinishCounter increment) OR AJAX/DOM transition past #fstate_code!
+            if (phase1.optBoolean("navigated", false)) {
+                val waitStart = System.currentTimeMillis()
+                delay(350)
+                while (System.currentTimeMillis() - waitStart < 12_000L) {
+                    if (pageFinishCounter.get() > beforeProceedFinishCount && !isPageNavigating) {
+                        break
+                    }
+                    if (!isPageNavigating) {
+                        val transitioned = runCatching {
+                            evalBridgeJsLocked(
+                                """
+                                (function() {
+                                    var reqId = %REQ_ID%;
+                                    $sharedDomHelperJs
+                                    var stillOnHome = !!__evFindVisible(['select#fstate_code']);
+                                    var hasSearchUi = !!(__evFindCaptchaEl(document) || __evFindVisible([
+                                        'input[id*="vehicle" i]', 'input[name*="vehicle" i]', 'input[id*="challan" i]',
+                                        'a[href*="challan" i]', 'a[onclick*="challan" i]', 'a[onclick*="vehicle" i]', '#menu2'
+                                    ]));
+                                    EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ ready: (!stillOnHome || hasSearchUi) }));
+                                })();
+                                """.trimIndent(),
+                                timeoutMs = 3_000L
+                            ).optBoolean("ready", false)
+                        }.getOrDefault(false)
+                        if (transitioned) break
+                    }
+                    delay(300)
+                }
+                delay(450)
+            }
+
+            // PHASE 2: Select the "Challan / Vehicle No." search mode in a dedicated step that
+            // survives BOTH full-page <a href> navigation AND in-place AJAX/Bootstrap tab switch!
+            val beforeTabFinishCount = pageFinishCounter.get()
+            val openTabJs = """
+                (function() {
+                    var reqId = %REQ_ID%;
+                    $sharedDomHelperJs
+                    // If Vehicle / Challan input + CAPTCHA are ALREADY visible, no tab click needed
+                    var existingVehIn = __evFindVisible([
+                        'input[id*="vehicle" i]', 'input[name*="vehicle" i]',
+                        'input[id*="veh_no" i]', 'input[name*="veh_no" i]',
+                        'input[id*="challan" i]', 'input[name*="challan" i]',
+                        'input[placeholder*="vehicle" i]', 'input[placeholder*="challan" i]'
+                    ]);
+                    if (existingVehIn && __evFindCaptchaEl(existingVehIn.closest('form') || document)) {
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, clicked: false, alreadyReady: true }));
+                        return;
+                    }
+
+                    // Priority 1: Visible tab/nav/menu/button whose text explicitly says Challan / Vehicle No.
+                    var tabEl = null;
+                    var candidates = document.querySelectorAll('a, button, li, .nav-link, .tab, [role="tab"]');
+                    for (var l = 0; l < candidates.length; l++) {
+                        var el = candidates[l];
+                        if (!__evIsVisible(el)) continue;
+                        if (el.closest('footer')) continue;
+                        var lt = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                        if (!lt || lt.length > 55) continue;
+                        if (lt.indexOf('challan / vehicle') !== -1 || lt.indexOf('challan/vehicle') !== -1 ||
+                            lt.indexOf('vehicle number') !== -1 || lt.indexOf('vehicle no') !== -1 ||
+                            (lt.indexOf('challan') !== -1 && lt.indexOf('vehicle') !== -1)) {
+                            tabEl = (el.tagName === 'LI' && el.querySelector('a, button')) ? el.querySelector('a, button') : el;
+                            break;
+                        }
+                    }
+                    // Priority 2: Explicit onclick/href/data-target selectors for Challan / Vehicle
+                    if (!tabEl) {
+                        tabEl = __evFindVisible([
+                            'a[onclick*="challan" i]', 'a[onclick*="vehicle" i]',
+                            'button[onclick*="challan" i]', 'button[onclick*="vehicle" i]',
+                            'a[data-target*="challan" i]', 'a[data-bs-target*="challan" i]',
+                            'a[href*="challan" i]', '#menu3', '#menu2'
+                        ]);
+                    }
+                    if (tabEl) {
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                            ok: true,
+                            clicked: true,
+                            tabText: (tabEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+                        }));
+                        setTimeout(function() {
+                            try { tabEl.click(); } catch (_tc) {}
+                        }, 40);
+                        return;
+                    }
+                    EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ ok: true, clicked: false, alreadyReady: false }));
+                })();
+            """.trimIndent()
+            val phase2 = runCatching { evalBridgeJsLocked(openTabJs, timeoutMs = 8_000L) }.getOrNull()
+            if (phase2?.optBoolean("clicked", false) == true) {
+                val tabWaitStart = System.currentTimeMillis()
+                delay(400)
+                while (System.currentTimeMillis() - tabWaitStart < 6_000L) {
+                    if (pageFinishCounter.get() > beforeTabFinishCount && !isPageNavigating) {
+                        break
+                    }
+                    if (!isPageNavigating) {
+                        val tabReady = runCatching {
+                            evalBridgeJsLocked(
+                                """
+                                (function() {
+                                    var reqId = %REQ_ID%;
+                                    $sharedDomHelperJs
+                                    var vIn = __evFindVisible([
+                                        'input[id*="vehicle" i]', 'input[name*="vehicle" i]',
+                                        'input[id*="veh_no" i]', 'input[id*="challan" i]',
+                                        'input[placeholder*="vehicle" i]', 'input[placeholder*="challan" i]'
+                                    ]);
+                                    var cap = __evFindCaptchaEl(vIn && vIn.closest('form') ? vIn.closest('form') : document);
+                                    EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ ready: !!(vIn && cap) }));
+                                })();
+                                """.trimIndent(),
+                                timeoutMs = 2_500L
+                            ).optBoolean("ready", false)
+                        }.getOrDefault(false)
+                        if (tabReady) break
+                    }
+                    delay(300)
+                }
+                delay(350)
+            }
+
+            // PHASE 3: Ensure Vehicle Number radio (if any) is checked & capture active form CAPTCHA cleanly
             val captureJs = """
                 (function() {
                     var reqId = %REQ_ID%;
                     $sharedDomHelperJs
-                    var tabClicked = false;
                     var attempts = 0;
+                    var retriedBrokenImg = false;
                     function step() {
                         attempts++;
-                        if (!tabClicked) {
-                            // Prefer Virtual Court's Challan / Vehicle Number tab/menu
-                            var tabEl = __evFindVisible([
-                                '#menu2', 'a[href*="challan" i]', 'a[onclick*="challan" i]',
-                                'a[onclick*="vehicle" i]', 'button[onclick*="challan" i]'
-                            ]);
-                            if (!tabEl) {
-                                var links = document.querySelectorAll('a, button, li');
-                                for (var l = 0; l < links.length; l++) {
-                                    if (!__evIsVisible(links[l])) continue;
-                                    var lt = (links[l].textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                                    if (lt.length > 60) continue;
-                                    if (lt.indexOf('challan / vehicle') !== -1 || lt.indexOf('challan/vehicle') !== -1 || lt.indexOf('vehicle number') !== -1 || lt.indexOf('vehicle no') !== -1) {
-                                        tabEl = links[l];
-                                        break;
-                                    }
-                                }
-                            }
-                            if (tabEl) {
-                                tabClicked = true;
-                                tabEl.click();
-                                setTimeout(step, 650);
-                                return;
-                            }
-                        }
-                        // If a Vehicle Number radio exists inside the active tab, ensure it is selected
+                        // If a Vehicle Number radio exists inside the active form, select it
                         var vRadios = document.querySelectorAll('input[type="radio"]');
                         for (var r = 0; r < vRadios.length; r++) {
                             var rad = vRadios[r];
@@ -2265,40 +2544,68 @@ class EVehicleLiveBridge(private val appContext: Context) {
                             }
                         }
 
-                        var activePane = __evFindVisible(['.tab-pane.active', '.tab-pane.show', 'form']) || document;
+                        var vehIn = __evFindVisible([
+                            'input[id*="vehicle" i]', 'input[name*="vehicle" i]',
+                            'input[id*="veh_no" i]', 'input[id*="challan" i]',
+                            'input[placeholder*="vehicle" i]', 'input[placeholder*="challan" i]'
+                        ]);
+                        var activePane = (vehIn && (vehIn.closest('form') || vehIn.closest('.tab-pane') || vehIn.closest('.card')))
+                            || __evFindVisible(['.tab-pane.active', '.tab-pane.show'])
+                            || document;
+
                         var cap = __evFindCaptchaEl(activePane) || __evFindCaptchaEl(document);
-                        if (cap && (cap.tagName === 'CANVAS' || (cap.complete && cap.naturalWidth > 15))) {
-                            var shot = __evCaptureCaptchaNonDestructive(cap);
-                            EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
-                                ok: true,
-                                captchaDataUrl: shot.dataUrl,
-                                captchaRect: shot.rect,
-                                error: ''
-                            }));
-                            return;
+                        if (cap) {
+                            var isReadyImg = (cap.tagName !== 'IMG') || (cap.complete && cap.naturalWidth > 15 && cap.naturalHeight > 10);
+                            if (isReadyImg) {
+                                var shot = __evCaptureCaptchaNonDestructive(cap);
+                                EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
+                                    ok: true,
+                                    captchaDataUrl: shot.dataUrl,
+                                    captchaRect: shot.rect,
+                                    error: ''
+                                }));
+                                return;
+                            }
+                            // If the CAPTCHA <img> finished with naturalWidth === 0, click adjacent refresh once
+                            if (cap.tagName === 'IMG' && cap.complete && cap.naturalWidth === 0 && !retriedBrokenImg) {
+                                retriedBrokenImg = true;
+                                var refBtn = __evFindVisible([
+                                    'a[onclick*="captcha" i]', 'a[onclick*="refresh" i]',
+                                    'button[onclick*="captcha" i]', 'img[src*="refresh" i]',
+                                    'i.fa-refresh', 'i.fa-sync', '.captcha-refresh'
+                                ], activePane);
+                                if (refBtn) {
+                                    try { refBtn.click(); } catch (_re) {}
+                                }
+                            }
                         }
                         if (attempts < 28) {
                             setTimeout(step, 350);
                         } else {
+                            var title = (document.title || '').trim();
+                            var bodySnippet = ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim();
+                            var isMaintenance = /maintenance|temporarily unavailable|503|502|service unavailable|server busy/i.test(title + ' ' + bodySnippet);
                             EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
                                 ok: false,
-                                error: 'Virtual Traffic Court CAPTCHA did not load for ' + $safeState + '. Tap Refresh or switch State.'
+                                error: isMaintenance
+                                    ? 'eCourts Virtual Traffic Court (' + $safeState + ') is temporarily under maintenance. Try Parivahan tab or tap Refresh shortly.'
+                                    : 'Virtual Traffic Court CAPTCHA did not load for ' + $safeState + '. Tap Refresh, switch State, or try Parivahan tab.'
                             }));
                         }
                     }
-                    setTimeout(step, 350);
+                    setTimeout(step, 250);
                 })();
             """.trimIndent()
-            val obj = evalBridgeJsLocked(captureJs)
+            val obj = evalBridgeJsLocked(captureJs, timeoutMs = 16_000L)
             val bmp = if (obj.optBoolean("ok", false)) resolveCaptchaBitmap(obj) else null
-            val deptNote = selectedDept.ifBlank { "$stateName Traffic Court" }
+            val deptNote = selectedDept.ifBlank { "$cleanState Traffic Court" }
             VehicleCaptchaSessionResult(
                 ok = bmp != null,
                 captchaBitmap = bmp,
                 requiresChassisOrEngine = false,
                 portalNote = if (bmp != null) "Connected to eCourts Virtual Court ($deptNote) — Vehicle No. + CAPTCHA only, no chassis digits needed!" else null,
                 errorMessage = obj.optString("error").takeIf { it.isNotBlank() }
-                    ?: if (bmp == null) "Could not capture Virtual Traffic Court CAPTCHA. Tap Refresh to retry." else null,
+                    ?: if (bmp == null) "Could not capture Virtual Traffic Court CAPTCHA for $cleanState. Tap Refresh or switch to Parivahan tab." else null,
                 availableDepartments = availableDepartments,
                 selectedDepartment = selectedDept
             )
@@ -2413,7 +2720,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         }));
                         return;
                     }
-                    if (xhrOut.length > 0) {
+                    if (__evHasMeaningfulChallanXhr(xhrOut)) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
                             status: 'READY', ok: true, rows: [], xhrPayloads: xhrOut,
                             bannerErr: bannerErr, bodyText: (resultText || bodyText).slice(0, 4000)

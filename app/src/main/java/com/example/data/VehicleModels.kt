@@ -173,7 +173,7 @@ enum class VehiclePortalKind(
     SARATHI_DL(
         title = "Sarathi Parivahan DL Portal",
         subtitle = "Official Learner & Driving Licence Services",
-        url = "https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do"
+        url = "https://parivahan.gov.in/rcdlstatus/?pur_cd=101"
     ),
     FASTAG_NHAI(
         title = "NHAI / IHMCL FASTag Services",
@@ -299,7 +299,8 @@ data class VehicleLiveCacheSnapshot(
     val rcByPlate: Map<String, LiveVahanRcRecord> = emptyMap(),
     val puccByPlate: Map<String, LivePuccRecord> = emptyMap(),
     val dlRecords: List<LiveDlRecord> = emptyList(),
-    val savedChassisLast5ByPlate: Map<String, String> = emptyMap()
+    val savedChassisLast5ByPlate: Map<String, String> = emptyMap(),
+    val lastChallanCheckByPlate: Map<String, String> = emptyMap()
 )
 
 enum class ChallanPortalEngine(

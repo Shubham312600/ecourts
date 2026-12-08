@@ -637,7 +637,7 @@ private fun EChallanNativeSection(
                 if (!isPlateOnlyEngine) {
                     OutlinedTextField(
                         value = state.last5ChassisOrEngine,
-                        onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(8)) },
+                        onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)) },
                         label = { Text("Last 5 Chassis / Engine No. (Optional — only if portal asks)") },
                         placeholder = { Text("Leave blank or enter last 5 digits from RC") },
                         singleLine = true,
@@ -1267,7 +1267,7 @@ private fun PuccNativeSection(
             )
             OutlinedTextField(
                 value = state.last5ChassisOrEngine,
-                onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(8)) },
+                onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)) },
                 label = { Text("Last 5 Characters of Chassis Number*") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),

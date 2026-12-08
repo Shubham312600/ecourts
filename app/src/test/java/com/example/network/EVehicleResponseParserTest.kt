@@ -413,5 +413,90 @@ class EVehicleResponseParserTest {
         assertEquals(1000, jsonInspection.challans[0].fineAmountInr)
         assertEquals("Red Light Jump", jsonInspection.challans[0].offence)
     }
+
+    @Test
+    fun normalizeLast5ChassisInput_preservesShortTypingAndExtractsTailOfFullVin() {
+        assertEquals("A12", EVehicleResponseParser.normalizeLast5ChassisInput("a12"))
+        assertEquals("98765", EVehicleResponseParser.normalizeLast5ChassisInput("MA3FJEB1S0098765"))
+        assertEquals("4K9Z2", EVehicleResponseParser.normalizeLast5ChassisInput("  mal-bb51bl-4k9z2  "))
+        assertEquals("", EVehicleResponseParser.normalizeLast5ChassisInput("---"))
+    }
+
+    @Test
+    fun mergePortalChallans_preservesOtherPortalRecordsAndClearsStaleSamePortalRecords() {
+        val vcChallan = com.example.data.LiveChallanRecord(
+            challanNumber = "HRVC20260001",
+            vehicleNumber = "HR30G2624",
+            fineAmountInr = 2000,
+            isPending = true,
+            sourcePortal = "Haryana Virtual Traffic Court"
+        )
+        val parivahanChallan = com.example.data.LiveChallanRecord(
+            challanNumber = "HRPV20260002",
+            vehicleNumber = "HR30G2624",
+            fineAmountInr = 500,
+            isPending = true,
+            sourcePortal = "Parivahan e-Challan"
+        )
+
+        // Checking Parivahan returns 0 -> Virtual Court challan must still be preserved!
+        val afterParivahanZero = EVehicleResponseParser.mergePortalChallans(
+            existing = listOf(vcChallan, parivahanChallan),
+            incoming = emptyList(),
+            sourcePortalKey = "parivahan"
+        )
+        assertEquals(1, afterParivahanZero.size)
+        assertEquals("HRVC20260001", afterParivahanZero[0].challanNumber)
+
+        // Checking Virtual Court returns 0 -> Virtual Court challan is cleared while Parivahan stays!
+        val afterVcZero = EVehicleResponseParser.mergePortalChallans(
+            existing = listOf(vcChallan, parivahanChallan),
+            incoming = emptyList(),
+            sourcePortalKey = "virtual"
+        )
+        assertEquals(1, afterVcZero.size)
+        assertEquals("HRPV20260002", afterVcZero[0].challanNumber)
+
+        // Fresh Virtual Court challan updates Virtual Court while keeping Parivahan
+        val freshVc = vcChallan.copy(challanNumber = "HRVC20260099", fineAmountInr = 1500)
+        val afterVcFresh = EVehicleResponseParser.mergePortalChallans(
+            existing = listOf(vcChallan, parivahanChallan),
+            incoming = listOf(freshVc),
+            sourcePortalKey = "virtual"
+        )
+        assertEquals(2, afterVcFresh.size)
+        assertTrue(afterVcFresh.any { it.challanNumber == "HRVC20260099" })
+        assertTrue(afterVcFresh.any { it.challanNumber == "HRPV20260002" })
+        assertFalse(afterVcFresh.any { it.challanNumber == "HRVC20260001" })
+    }
+
+    @Test
+    fun isMeaningfulChallanXhrPayload_ignoresUnrelatedTokensAndAcceptsRealResponses() {
+        assertFalse(EVehicleResponseParser.isMeaningfulChallanXhrPayload("""{"status":"ok","token":"abc123"}"""))
+        assertFalse(EVehicleResponseParser.isMeaningfulChallanXhrPayload("   "))
+        assertFalse(EVehicleResponseParser.isMeaningfulChallanXhrPayload("ok"))
+
+        assertTrue(EVehicleResponseParser.isMeaningfulChallanXhrPayload("""{"status":"error","message":"Invalid Captcha"}"""))
+        assertTrue(EVehicleResponseParser.isMeaningfulChallanXhrPayload("""{"results":[],"message":"No record found"}"""))
+        assertTrue(EVehicleResponseParser.isMeaningfulChallanXhrPayload("""{"challan_no":"HR302601","amount":1000}"""))
+        assertTrue(EVehicleResponseParser.isMeaningfulChallanXhrPayload("<table><tr><td>Challan No</td></tr></table>"))
+        assertTrue(EVehicleResponseParser.isMeaningfulChallanXhrPayload("""{"msg":"Please enter OTP"}"""))
+    }
+
+    @Test
+    fun virtualCourtStateSearchTerms_includesOfficialAliases() {
+        assertTrue(EVehicleResponseParser.virtualCourtStateSearchTerms("Haryana").contains("haryana"))
+        val delhiTerms = EVehicleResponseParser.virtualCourtStateSearchTerms("Delhi")
+        assertTrue(delhiTerms.contains("delhi"))
+        assertTrue(delhiTerms.contains("nct"))
+
+        val odishaTerms = EVehicleResponseParser.virtualCourtStateSearchTerms("Odisha")
+        assertTrue(odishaTerms.contains("odisha"))
+        assertTrue(odishaTerms.contains("orissa"))
+
+        val jkTerms = EVehicleResponseParser.virtualCourtStateSearchTerms("Jammu and Kashmir")
+        assertTrue(jkTerms.contains("jammu"))
+    }
 }
+
 
