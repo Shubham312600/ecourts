@@ -139,7 +139,8 @@ fun CauseListScreen(
     onOpenLivePortal: (LivePortalRequest) -> Unit,
     autoSwitchBanner: String? = null,
     smartAutoSwitchEnabled: Boolean = true,
-    onDismissAutoSwitchBanner: () -> Unit = {}
+    onDismissAutoSwitchBanner: () -> Unit = {},
+    serverTodayIso: String? = null
 ) {
     val ecColors = LocalECourtsColors.current
     var showDatePicker by remember { mutableStateOf(false) }
@@ -462,6 +463,54 @@ fun CauseListScreen(
                                     contentDescription = "Pick Cause List Date",
                                     tint = RoyalBlue
                                 )
+                            }
+                        }
+                        val srvIsoClean = serverTodayIso?.trim()?.takeIf { it.isNotBlank() }
+                        val isOutsideServerMonth = remember(dateIso, srvIsoClean) {
+                            if (srvIsoClean == null) false
+                            else runCatching {
+                                val req = LocalDate.parse(dateIso, DateTimeFormatter.ISO_LOCAL_DATE)
+                                val srv = LocalDate.parse(srvIsoClean, DateTimeFormatter.ISO_LOCAL_DATE)
+                                req.isBefore(srv.minusMonths(1)) || req.isAfter(srv.plusMonths(1))
+                            }.getOrDefault(false)
+                        }
+                        if (isOutsideServerMonth && srvIsoClean != null) {
+                            val srvDisplay = runCatching {
+                                LocalDate.parse(srvIsoClean, DateTimeFormatter.ISO_LOCAL_DATE)
+                                    .format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
+                            }.getOrDefault(srvIsoClean)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = RoyalBlue.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "eCourts server date is $srvDisplay (±1 month allowed)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { onSelectDate(srvIsoClean) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            text = "Use $srvDisplay",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = RoyalBlue
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

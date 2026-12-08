@@ -495,87 +495,249 @@ class CasesRepository(
         return@runCatching
     }
 
+    fun observeChatSessions(userId: String): Flow<List<AiChatSession>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/chatSessions"
+        emitAll(
+            db.collection("users").document(uid).collection("chatSessions")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        parseChatSessionDocument(doc, uid)
+                    }.sortedByDescending { it.updatedAtMillis }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     suspend fun fetchChatSessionsFromCloud(userId: String): Result<List<AiChatSession>> = runCatching {
         val uid = requireUserId(userId)
-        val snap = db.collection("users").document(uid).collection("chatSessions").get().await()
-        snap.documents.mapNotNull { doc ->
-            val title = doc.getString("title")?.trim().orEmpty().ifBlank { "Previous AI Chat" }
-            val preview = doc.getString("preview").orEmpty()
-            val messagesJson = doc.getString("messagesJson").orEmpty()
-            val createdAt = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
-            val updatedAt = doc.getLong("updatedAtMillis") ?: createdAt
-            val messages = parseSerializedMessagesJson(messagesJson, updatedAt)
-            AiChatSession(
-                id = doc.id,
-                userId = uid,
-                title = title,
-                preview = preview,
-                createdAtMillis = createdAt,
-                updatedAtMillis = updatedAt,
-                messages = messages
-            )
-        }.sortedByDescending { it.updatedAtMillis }
+        val path = "users/$uid/chatSessions"
+        try {
+            val snap = db.collection("users").document(uid).collection("chatSessions").get().await()
+            snap.documents.mapNotNull { doc ->
+                parseChatSessionDocument(doc, uid)
+            }.sortedByDescending { it.updatedAtMillis }
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.LIST, path)
+            }
+            throw e
+        }
     }
 
     suspend fun upsertChatSessionInCloud(userId: String, session: AiChatSession): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        val docRef = db.collection("users").document(uid).collection("chatSessions").document(session.id)
-        val serialized = serializeMessagesJson(session.messages).take(195_000)
-        val payload = mapOf<String, Any>(
+        val safeId = sanitizeCloudSessionId(session.id)
+        val path = "users/$uid/chatSessions/$safeId"
+        val docRef = db.collection("users").document(uid).collection("chatSessions").document(safeId)
+        val serialized = serializeMessagesJsonSafe(session.messages)
+        val safeCreatedAt = session.createdAtMillis.coerceAtLeast(1L)
+        val safeUpdatedAt = maxOf(session.updatedAtMillis, safeCreatedAt)
+        val basePayload = mapOf<String, Any>(
             "userId" to uid,
             "title" to session.title.trim().take(160).ifBlank { "AI Chat" },
             "preview" to session.preview.trim().take(240),
             "messagesJson" to serialized,
-            "createdAtMillis" to session.createdAtMillis,
-            "updatedAtMillis" to session.updatedAtMillis
+            "createdAtMillis" to safeCreatedAt,
+            "updatedAtMillis" to safeUpdatedAt
         )
-        docRef.set(payload).await()
+        try {
+            docRef.set(basePayload).await()
+        } catch (e: FirebaseFirestoreException) {
+            // If an existing cloud session had a different immutable createdAtMillis, preserve it and retry once.
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                val existingCreatedAt = runCatching {
+                    docRef.get().await().getLong("createdAtMillis")
+                }.getOrNull()
+                if (existingCreatedAt != null && existingCreatedAt > 0L && existingCreatedAt != safeCreatedAt) {
+                    val repairedPayload = basePayload.toMutableMap().apply {
+                        put("createdAtMillis", existingCreatedAt)
+                        put("updatedAtMillis", maxOf(safeUpdatedAt, existingCreatedAt))
+                    }
+                    try {
+                        docRef.set(repairedPayload).await()
+                        return@runCatching
+                    } catch (retryErr: Exception) {
+                        if (auth.currentUser?.uid == uid) {
+                            handleFirestoreError(retryErr, OperationType.WRITE, path)
+                        }
+                        throw retryErr
+                    }
+                }
+            }
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
+            throw e
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
+            throw e
+        }
         return@runCatching
     }
 
     suspend fun deleteChatSessionInCloud(userId: String, sessionId: String): Result<Unit> = runCatching {
         val uid = requireUserId(userId)
-        db.collection("users").document(uid).collection("chatSessions").document(sessionId).delete().await()
+        val safeId = sanitizeCloudSessionId(sessionId)
+        val path = "users/$uid/chatSessions/$safeId"
+        try {
+            db.collection("users").document(uid).collection("chatSessions").document(safeId).delete().await()
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.DELETE, path)
+            }
+            throw e
+        }
         return@runCatching
     }
 
-    private fun serializeMessagesJson(messages: List<AiChatMessage>): String {
-        val arr = JSONArray()
-        messages.takeLast(60).forEach { msg ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", msg.id)
-                    put("isUser", msg.isUser)
-                    put("text", msg.text.take(6_000))
-                    put("isError", msg.isError)
-                    put("timestampMillis", msg.timestampMillis)
-                }
-            )
-        }
-        return arr.toString()
+    private fun parseChatSessionDocument(doc: DocumentSnapshot, uid: String): AiChatSession? {
+        val id = doc.id.trim()
+        if (id.isBlank()) return null
+        val defaultTitle = if (isVehicleChatSessionId(id)) "eVehicle AI Chat" else "Previous AI Chat"
+        val title = doc.getString("title")?.trim().orEmpty().ifBlank { defaultTitle }
+        val preview = doc.getString("preview").orEmpty()
+        val messagesJson = doc.getString("messagesJson").orEmpty()
+        val createdAt = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
+        val updatedAt = doc.getLong("updatedAtMillis") ?: createdAt
+        val messages = parseSerializedMessagesJson(messagesJson, updatedAt)
+        return AiChatSession(
+            id = id,
+            userId = uid,
+            title = title,
+            preview = preview,
+            createdAtMillis = createdAt,
+            updatedAtMillis = updatedAt,
+            messages = messages
+        )
     }
 
-    private fun parseSerializedMessagesJson(raw: String, fallbackTime: Long): List<AiChatMessage> {
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").trim()
-                    if (id.isBlank()) continue
-                    add(
-                        AiChatMessage(
-                            id = id,
-                            isUser = obj.optBoolean("isUser", false),
-                            text = obj.optString("text"),
-                            isStreaming = false,
-                            isError = obj.optBoolean("isError", false),
-                            timestampMillis = obj.optLong("timestampMillis", fallbackTime)
+    companion object {
+        const val VEHICLE_CHAT_ID_PREFIX = "evehicle_"
+        const val MAX_CLOUD_MESSAGES_UTF8_BYTES = 185_000
+
+        fun isVehicleChatSessionId(sessionId: String): Boolean =
+            sessionId.startsWith(VEHICLE_CHAT_ID_PREFIX)
+
+        fun sanitizeCloudSessionId(rawId: String): String {
+            val cleaned = rawId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+            return cleaned.ifBlank { "chat_${System.currentTimeMillis()}" }
+        }
+
+        fun toCloudVehicleChatSessionId(rawId: String): String {
+            val cleaned = sanitizeCloudSessionId(rawId)
+            return if (cleaned.startsWith(VEHICLE_CHAT_ID_PREFIX)) {
+                cleaned.take(120)
+            } else {
+                (VEHICLE_CHAT_ID_PREFIX + cleaned).take(120)
+            }
+        }
+
+        internal fun serializeMessagesJsonSafe(
+            messages: List<AiChatMessage>,
+            maxBytes: Int = MAX_CLOUD_MESSAGES_UTF8_BYTES
+        ): String {
+            val capped = messages.takeLast(80).toMutableList()
+            fun encode(list: List<AiChatMessage>, textLimit: Int): String {
+                val arr = JSONArray()
+                list.forEach { msg ->
+                    val actionsArr = JSONArray()
+                    msg.actions.take(12).forEach { act ->
+                        actionsArr.put(
+                            JSONObject().apply {
+                                put("toolName", act.toolName.take(80))
+                                put("label", act.label.take(120))
+                                put("detail", act.detail.take(240))
+                                act.targetTab?.let { put("targetTab", it.name) }
+                            }
                         )
+                    }
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", msg.id)
+                            put("isUser", msg.isUser)
+                            put("text", msg.text.take(textLimit))
+                            put("isError", msg.isError)
+                            put("timestampMillis", msg.timestampMillis)
+                            if (actionsArr.length() > 0) {
+                                put("actions", actionsArr)
+                            }
+                        }
                     )
                 }
+                return arr.toString()
             }
-        }.getOrDefault(emptyList())
+
+            var json = encode(capped, textLimit = 8_000)
+            while (capped.size > 1 && json.toByteArray(Charsets.UTF_8).size > maxBytes) {
+                capped.removeAt(0)
+                json = encode(capped, textLimit = 8_000)
+            }
+            if (json.toByteArray(Charsets.UTF_8).size > maxBytes && capped.isNotEmpty()) {
+                json = encode(capped, textLimit = 2_000)
+            }
+            if (json.toByteArray(Charsets.UTF_8).size > maxBytes && capped.isNotEmpty()) {
+                json = encode(listOf(capped.last()), textLimit = 1_000)
+            }
+            return json
+        }
+
+        internal fun parseSerializedMessagesJson(raw: String, fallbackTime: Long): List<AiChatMessage> {
+            if (raw.isBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        if (id.isBlank()) continue
+                        val actionsArr = obj.optJSONArray("actions")
+                        val actions = buildList {
+                            if (actionsArr != null) {
+                                for (aIdx in 0 until actionsArr.length()) {
+                                    val aObj = actionsArr.optJSONObject(aIdx) ?: continue
+                                    val targetTabRaw = aObj.optString("targetTab").takeIf { it.isNotBlank() }
+                                    val targetTab = targetTabRaw?.let { rawTab ->
+                                        AppTab.entries.firstOrNull { it.name == rawTab }
+                                    }
+                                    add(
+                                        ExecutedAction(
+                                            toolName = aObj.optString("toolName"),
+                                            label = aObj.optString("label"),
+                                            detail = aObj.optString("detail"),
+                                            targetTab = targetTab
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        add(
+                            AiChatMessage(
+                                id = id,
+                                isUser = obj.optBoolean("isUser", false),
+                                text = obj.optString("text"),
+                                actions = actions,
+                                isStreaming = false,
+                                isError = obj.optBoolean("isError", false),
+                                timestampMillis = obj.optLong("timestampMillis", fallbackTime)
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
     }
 }

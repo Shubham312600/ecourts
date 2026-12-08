@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.example.BuildConfig
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -540,7 +541,7 @@ fun CaseListShimmerSkeleton(modifier: Modifier = Modifier) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// MAJOR RELEASE 3.0.0 — "WHAT'S NEW" WELCOME SHEET
+// MAJOR RELEASE 4.0.0 — "WHAT'S NEW" WELCOME SHEET
 // ═══════════════════════════════════════════════════════════════════════════════
 
 @Composable
@@ -550,11 +551,11 @@ fun WhatsNewV2Dialog(
 ) {
     val highlights = remember {
         listOf(
-            "Complete Gemini Brain + Persistent Adaptive Memory" to "Unrestricted general & legal intelligence that remembers your advocate profile, preferences, and drafting rules permanently across sessions. Manage or switch AI Personas anytime.",
-            "Chrome-Extension-Style App Scripts Engine" to "Build event-driven scripts (App Launch, Case Saved, Cause List Loaded, Prompt Hooks, or 1-Tap Quick Chips) visually, via JSON, or with 1-click Gemini AI script generation.",
-            "Smart Civil / Criminal Court Auto-Switch" to "Tap CIVIL or CRIMINAL on Cause List and the app automatically switches the Court Complex & Judge accordingly — remembering your last Civil and Criminal court per district.",
-            "Master App Customization & Developer/Debug Mode" to "Dedicated ON/OFF toggle center inside Settings for every AI, court, UI motion, and Developer/Debug feature including a Live Debug Telemetry HUD.",
-            "Smart Saved-Cases-First & Table Layout Fixes" to "Queries like 'next date of suo motto' clean party names automatically and check My Cases first; 2-column AI tables now wrap cleanly with zero edge clipping."
+            "eVehicle Left Navigation Drawer & Section-Wise Toggle Settings" to "Swipe or tap the menu icon in eVehicle to access Live RTO tools, workspace switcher, and an 8-section customizable Settings Hub with ON/OFF toggles, search, drawer reordering, and 1-Tap Minimal Mode.",
+            "Unified eCourts AI Interface for eVehicle AI" to "eVehicle AI now matches the full eCourts AI Command Center design with Gemini 3.5 Flash Lite, Unrestricted Thinking, Adaptive Memory, Voice/Attachment tools, and inline DOCX/PDF exports.",
+            "Real-Time Cloud Chat History Across Reinstalls" to "Both eCourts AI and eVehicle AI chat histories now sync live to Firebase Firestore and stay permanently available across sign-ins and app reinstalls.",
+            "App-Wide 1-Tap CAPTCHA Paste & Sync Hardening" to "Paste from clipboard beside every CAPTCHA field across Case Status, Cause List, eVehicle Live Center, and AI chat — plus HTTP 405 & WAF district timeout recovery.",
+            "5 Home Screen Widgets & Complete Advocate Suite" to "Manage Today's Docket, AI Command Bar, Reminders, Pinned Cases, App Scripts, and My Garage seamlessly across both workspaces."
         )
     }
 
@@ -579,13 +580,13 @@ fun WhatsNewV2Dialog(
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "eCourts AI v3.0.0",
+                    text = "eCourts AI v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Gemini Brain & Extensions Major Release",
+                    text = "eCourts & eVehicle Major Release",
                     style = MaterialTheme.typography.labelLarge,
                     color = GoldAccent,
                     fontWeight = FontWeight.Bold
@@ -634,7 +635,7 @@ fun WhatsNewV2Dialog(
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text("Explore v3.0", fontWeight = FontWeight.Bold)
+                Text("Explore v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

@@ -98,6 +98,8 @@ import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.data.DrawerDestination
 import com.example.data.DriveConnectionState
+import com.example.data.VehicleDrawerDestination
+import com.example.data.VehicleSettingsSection
 import com.example.data.ECourtsOption
 import com.example.data.ExecutedAction
 import com.example.data.FirType
@@ -361,13 +363,15 @@ data class AppUiState(
 
     // eVehicle Workspace, My Garage, Live Parivahan/Vahan/PUCC/vCourt/DL & eVehicle AI state
     val activeVehicleTab: VehicleTab = VehicleTab.HOME,
+    val isVehicleSettingsOpen: Boolean = false,
+    val activeVehicleSettingsSection: VehicleSettingsSection? = null,
     val selectedVehicleCity: String = "New Delhi",
     val garageVehicles: List<GarageVehicle> = emptyList(),
     val selectedGarageVehicleId: String? = null,
     val activeGarageSubTab: GarageSubTab = GarageSubTab.ALERTS,
     val activeVehicleToolModal: ActiveVehicleToolModal? = null,
     val vehicleLiveState: VehicleLiveFetchState = VehicleLiveFetchState(),
-    val activeVehicleChatSessionId: String = UUID.randomUUID().toString(),
+    val activeVehicleChatSessionId: String = "${CasesRepository.VEHICLE_CHAT_ID_PREFIX}${UUID.randomUUID()}",
     val vehicleChatSessions: List<AiChatSession> = emptyList(),
     val vehicleChatMessages: List<AiChatMessage> = listOf(
         AiChatMessage(
@@ -911,6 +915,9 @@ class ECourtsViewModel(
     }
     private var vehicleCaptchaJob: Job? = null
     private var vehicleSubmitJob: Job? = null
+    private var realtimeChatSyncJob: Job? = null
+    private val deletedChatSessionIds: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
 
     init {
         val savedVaultUri = localSettings?.getCaseVaultTreeUri()
@@ -929,7 +936,17 @@ class ECourtsViewModel(
         val initialGarageVehicles = localUserDataStore?.loadGarageVehicles(currentUserId).orEmpty()
         val initialVehicleCache = localUserDataStore?.loadVehicleLiveCache(currentUserId) ?: VehicleLiveCacheSnapshot()
         val initialVehicleCity = localUserDataStore?.loadVehicleCity(currentUserId) ?: "New Delhi"
-        val initialVehicleChatSessions = localUserDataStore?.loadVehicleChatSessions(currentUserId).orEmpty()
+        val rawInitialVehicleSessions = localUserDataStore?.loadVehicleChatSessions(currentUserId).orEmpty()
+        val normalizedVehicleSessions = rawInitialVehicleSessions
+            .map { s ->
+                val cloudId = CasesRepository.toCloudVehicleChatSessionId(s.id)
+                if (cloudId == s.id) s else s.copy(id = cloudId)
+            }
+            .distinctBy { it.id }
+            .sortedByDescending { it.updatedAtMillis }
+        if (normalizedVehicleSessions != rawInitialVehicleSessions && normalizedVehicleSessions.isNotEmpty()) {
+            localUserDataStore?.saveVehicleChatSessions(currentUserId, normalizedVehicleSessions)
+        }
         extensionPermissionManager.seedAuditLogs(initialAuditLogs)
         _uiState.update { st ->
             st.copy(
@@ -947,7 +964,7 @@ class ECourtsViewModel(
                 selectedVehicleCity = initialVehicleCity,
                 garageVehicles = initialGarageVehicles,
                 selectedGarageVehicleId = initialGarageVehicles.firstOrNull()?.id,
-                vehicleChatSessions = initialVehicleChatSessions,
+                vehicleChatSessions = normalizedVehicleSessions,
                 vehicleLiveState = st.vehicleLiveState.copy(
                     fetchedChallansByPlate = initialVehicleCache.challansByPlate,
                     fetchedRcByPlate = initialVehicleCache.rcByPlate,
@@ -964,6 +981,7 @@ class ECourtsViewModel(
         appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, initialReminders) }
         registerNetworkStatusObserver()
         syncRemindersAndChatsFromCloudBestEffort()
+        startRealtimeChatSync()
         triggerAppScriptsForEvent(ScriptTriggerEvent.ON_APP_LAUNCH, emptyMap(), appContext)
 
         viewModelScope.launch {
@@ -1013,7 +1031,21 @@ class ECourtsViewModel(
 
         viewModelScope.launch {
             liveClient.sessionDiagnostics.collect { diag ->
-                _uiState.update { it.copy(sessionDiagnostics = diag) }
+                val srvIso = diag.serverTodayIso
+                _uiState.update { prev ->
+                    val alignedDate = if (!hasUserPickedCauseListDate &&
+                        !srvIso.isNullOrBlank() &&
+                        !ECourtsLiveClient.isWithinCauseListOneMonthWindow(prev.causeListDateIso, srvIso)
+                    ) {
+                        srvIso
+                    } else {
+                        prev.causeListDateIso
+                    }
+                    prev.copy(
+                        sessionDiagnostics = diag,
+                        causeListDateIso = alignedDate
+                    )
+                }
             }
         }
 
@@ -1048,6 +1080,9 @@ class ECourtsViewModel(
     }
 
     override fun onCleared() {
+        runCatching { persistCurrentChatSession(syncToCloud = false) }
+        runCatching { persistCurrentVehicleChatSession(syncToCloud = false) }
+        realtimeChatSyncJob?.cancel()
         unregisterNetworkStatusObserver()
         pendingConfirmationDeferred?.cancel()
         extensionEventBus.cancelAllRuns()
@@ -1071,6 +1106,7 @@ class ECourtsViewModel(
                     val wasOnline = _uiState.value.isNetworkOnline
                     _uiState.update { it.copy(isNetworkOnline = true) }
                     if (!wasOnline) {
+                        pushUnsyncedChatsToCloud()
                         triggerAppScriptsForEvent(
                             event = ScriptTriggerEvent.ON_NETWORK_STATUS_CHANGED,
                             vars = mapOf("network_status" to "ONLINE"),
@@ -2272,12 +2308,16 @@ class ECourtsViewModel(
 
     // --- Live Cause List Actions ---
 
+    private var hasUserPickedCauseListDate: Boolean = false
+
     fun updateCauseListDate(dateIso: String) {
+        hasUserPickedCauseListDate = true
         _uiState.update {
             it.copy(
                 causeListDateIso = dateIso,
                 causeListResults = emptyList(),
-                hasFetchedCauseList = false
+                hasFetchedCauseList = false,
+                liveSyncError = if (it.liveSyncError != null && ECourtsLiveClient.isOneMonthWindowMessage(it.liveSyncError)) null else it.liveSyncError
             )
         }
     }
@@ -5630,6 +5670,118 @@ class ECourtsViewModel(
 
     // --- Custom Calendar Reminders (Local-First + Optional Cloud Sync) ---
 
+    private fun startRealtimeChatSync() {
+        realtimeChatSyncJob?.cancel()
+        realtimeChatSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            var retryDelayMs = 2_500L
+            while (true) {
+                try {
+                    repository.observeChatSessions(currentUserId).collect { cloudSessions ->
+                        retryDelayMs = 2_500L
+                        mergeAndSyncCloudChatSessions(cloudSessions)
+                    }
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Realtime chat sync interrupted (${e.message}); retrying in ${retryDelayMs}ms")
+                    delay(retryDelayMs)
+                    retryDelayMs = (retryDelayMs * 2L).coerceAtMost(30_000L)
+                }
+            }
+        }
+    }
+
+    private suspend fun mergeAndSyncCloudChatSessions(cloudSessions: List<AiChatSession>) {
+        val filteredCloud = cloudSessions.filterNot { it.id in deletedChatSessionIds }
+        val (cloudVehicle, cloudCourt) = filteredCloud.partition { CasesRepository.isVehicleChatSessionId(it.id) }
+
+        val st = _uiState.value
+        val localCourt = st.chatSessions.filterNot { it.id in deletedChatSessionIds }
+        val localVehicle = st.vehicleChatSessions
+            .map { s ->
+                val cloudId = CasesRepository.toCloudVehicleChatSessionId(s.id)
+                if (cloudId == s.id) s else s.copy(id = cloudId)
+            }
+            .filterNot { it.id in deletedChatSessionIds }
+
+        val mergedCourt = mergeChatSessionLists(local = localCourt, cloud = cloudCourt)
+        val mergedVehicle = mergeChatSessionLists(local = localVehicle, cloud = cloudVehicle)
+
+        localUserDataStore?.saveChatSessions(currentUserId, mergedCourt)
+        localUserDataStore?.saveVehicleChatSessions(currentUserId, mergedVehicle)
+
+        _uiState.update { current ->
+            current.copy(
+                chatSessions = mergedCourt,
+                vehicleChatSessions = mergedVehicle
+            )
+        }
+
+        // Push any local-only or newer local sessions up to Firestore so reinstalls/other devices get them too
+        val cloudById = filteredCloud.associateBy { it.id }
+        val toPush = buildList {
+            mergedCourt.forEach { localItem ->
+                val remote = cloudById[localItem.id]
+                if (localItem.messages.any { it.id != "welcome" } &&
+                    (remote == null || localItem.updatedAtMillis > remote.updatedAtMillis || localItem.messages.size > remote.messages.size)
+                ) {
+                    add(localItem)
+                }
+            }
+            mergedVehicle.forEach { localItem ->
+                val remote = cloudById[localItem.id]
+                if (localItem.messages.any { it.isUser } &&
+                    (remote == null || localItem.updatedAtMillis > remote.updatedAtMillis || localItem.messages.size > remote.messages.size)
+                ) {
+                    add(localItem)
+                }
+            }
+        }
+        toPush.take(25).forEach { session ->
+            repository.upsertChatSessionInCloud(currentUserId, session)
+        }
+    }
+
+    private fun mergeChatSessionLists(
+        local: List<AiChatSession>,
+        cloud: List<AiChatSession>
+    ): List<AiChatSession> {
+        val map = linkedMapOf<String, AiChatSession>()
+        local.forEach { map[it.id] = it }
+        cloud.forEach { remote ->
+            val existing = map[remote.id]
+            val shouldUseRemote = when {
+                existing == null -> true
+                remote.updatedAtMillis > existing.updatedAtMillis -> true
+                remote.updatedAtMillis == existing.updatedAtMillis && remote.messages.size > existing.messages.size -> true
+                existing.messages.isEmpty() && remote.messages.isNotEmpty() -> true
+                else -> false
+            }
+            if (shouldUseRemote) {
+                map[remote.id] = remote
+            }
+        }
+        return map.values.sortedByDescending { it.updatedAtMillis }
+    }
+
+    private fun pushUnsyncedChatsToCloud() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val st = _uiState.value
+            st.chatSessions.take(20).forEach { session ->
+                if (session.messages.any { it.id != "welcome" }) {
+                    repository.upsertChatSessionInCloud(currentUserId, session)
+                }
+            }
+            st.vehicleChatSessions.take(20).forEach { session ->
+                if (session.messages.any { it.isUser }) {
+                    val cloudSession = session.copy(id = CasesRepository.toCloudVehicleChatSessionId(session.id))
+                    repository.upsertChatSessionInCloud(currentUserId, cloudSession)
+                }
+            }
+        }
+    }
+
     private fun syncRemindersAndChatsFromCloudBestEffort() {
         viewModelScope.launch(Dispatchers.IO) {
             repository.fetchRemindersFromCloud(currentUserId).onSuccess { cloudReminders ->
@@ -5651,19 +5803,7 @@ class ECourtsViewModel(
                 }
             }
             repository.fetchChatSessionsFromCloud(currentUserId).onSuccess { cloudSessions ->
-                if (cloudSessions.isNotEmpty()) {
-                    val mergedMap = linkedMapOf<String, AiChatSession>()
-                    _uiState.value.chatSessions.forEach { mergedMap[it.id] = it }
-                    cloudSessions.forEach { cloud ->
-                        val existing = mergedMap[cloud.id]
-                        if (existing == null || cloud.updatedAtMillis > existing.updatedAtMillis) {
-                            mergedMap[cloud.id] = cloud
-                        }
-                    }
-                    val merged = mergedMap.values.sortedByDescending { it.updatedAtMillis }
-                    localUserDataStore?.saveChatSessions(currentUserId, merged)
-                    _uiState.update { it.copy(chatSessions = merged) }
-                }
+                mergeAndSyncCloudChatSessions(cloudSessions)
             }
         }
     }
@@ -5819,7 +5959,7 @@ class ECourtsViewModel(
         text = "Welcome to eCourts AI. Search any Indian court live, attach PDFs, images, or Excel sheets for instant analysis, save formatted case DOCX + official order PDFs to Google Drive, manage custom calendar reminders with checkboxes, or ask about your previous AI chats anytime."
     )
 
-    private fun persistCurrentChatSession() {
+    private fun persistCurrentChatSession(syncToCloud: Boolean = true) {
         val st = _uiState.value
         if (!st.appConfig.autoSaveChatHistory) return
         val meaningfulMessages = st.chatMessages.filter { it.id != "welcome" && !it.isStreaming }
@@ -5835,9 +5975,10 @@ class ECourtsViewModel(
             .replace(Regex("\\s+"), " ")
             .take(140)
         val now = System.currentTimeMillis()
-        val existing = st.chatSessions.firstOrNull { it.id == st.activeChatSessionId }
+        val safeSessionId = CasesRepository.sanitizeCloudSessionId(st.activeChatSessionId)
+        val existing = st.chatSessions.firstOrNull { it.id == safeSessionId }
         val session = AiChatSession(
-            id = st.activeChatSessionId,
+            id = safeSessionId,
             userId = currentUserId,
             title = existing?.title?.takeIf { it.isNotBlank() && it != "New AI Chat" } ?: title,
             preview = preview,
@@ -5845,12 +5986,19 @@ class ECourtsViewModel(
             updatedAtMillis = now,
             messages = st.chatMessages.filterNot { it.isStreaming }
         )
+        deletedChatSessionIds.remove(session.id)
         val updatedSessions = (st.chatSessions.filterNot { it.id == session.id } + session)
             .sortedByDescending { it.updatedAtMillis }
         _uiState.update { it.copy(chatSessions = updatedSessions) }
+        if (!syncToCloud) {
+            localUserDataStore?.saveChatSessions(currentUserId, updatedSessions)
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveChatSessions(currentUserId, updatedSessions)
-            repository.upsertChatSessionInCloud(currentUserId, session)
+            repository.upsertChatSessionInCloud(currentUserId, session).onFailure { err ->
+                Log.w(TAG, "Cloud sync for eCourts chat ${session.id} failed: ${err.message}")
+            }
         }
     }
 
@@ -5905,6 +6053,7 @@ class ECourtsViewModel(
     }
 
     fun deleteChatSession(sessionId: String) {
+        deletedChatSessionIds.add(sessionId)
         val st = _uiState.value
         val updatedSessions = st.chatSessions.filterNot { it.id == sessionId }
         val deletingActive = st.activeChatSessionId == sessionId
@@ -6040,6 +6189,7 @@ class ECourtsViewModel(
                 isAiBusy = true
             )
         }
+        persistCurrentChatSession()
 
         triggerAppScriptsForEvent(
             event = ScriptTriggerEvent.ON_AI_PROMPT,
@@ -9810,14 +9960,86 @@ class ECourtsViewModel(
             it.copy(
                 activeWorkspaceMode = mode,
                 activeDrawerDestination = null,
+                isVehicleSettingsOpen = false,
+                activeVehicleSettingsSection = null,
                 activeCaseHistory = null,
                 activeLivePortal = null
             )
         }
     }
 
+    fun openVehicleSettings(section: VehicleSettingsSection? = null) {
+        _uiState.update {
+            it.copy(
+                isVehicleSettingsOpen = true,
+                activeVehicleSettingsSection = section
+            )
+        }
+    }
+
+    fun closeVehicleSettings() {
+        _uiState.update {
+            it.copy(
+                isVehicleSettingsOpen = false,
+                activeVehicleSettingsSection = null
+            )
+        }
+    }
+
+    fun selectVehicleSettingsSection(section: VehicleSettingsSection?) {
+        _uiState.update { it.copy(activeVehicleSettingsSection = section) }
+    }
+
+    fun toggleVehicleTabEnabled(tab: VehicleTab, enabled: Boolean) {
+        val current = _uiState.value.appConfig
+        val updated = AppCustomizationEngine.setVehicleTabEnabled(current, tab, enabled)
+        if (updated == current && !enabled) {
+            showMessage("At least 1 eVehicle tab must stay visible.")
+            return
+        }
+        updateAppCustomizationConfig { updated }
+        val visible = AppCustomizationEngine.visibleVehicleTabs(updated)
+        if (_uiState.value.activeVehicleTab !in visible) {
+            _uiState.update { it.copy(activeVehicleTab = visible.firstOrNull() ?: VehicleTab.HOME) }
+        }
+    }
+
+    fun toggleVehicleDrawerDestinationVisible(dest: VehicleDrawerDestination, visible: Boolean) {
+        if (dest == VehicleDrawerDestination.SETTINGS && !visible) {
+            showMessage("eVehicle Settings stays pinned so you can never lock yourself out.")
+            return
+        }
+        updateAppCustomizationConfig { AppCustomizationEngine.setVehicleDrawerItemVisible(it, dest, visible) }
+    }
+
+    fun moveVehicleDrawerDestination(dest: VehicleDrawerDestination, delta: Int) {
+        updateAppCustomizationConfig { AppCustomizationEngine.moveVehicleDrawerItem(it, dest, delta) }
+    }
+
+    fun applyVehicleDrawerPreset(preset: DrawerPreset) {
+        updateAppCustomizationConfig { AppCustomizationEngine.applyVehicleDrawerPreset(it, preset) }
+        showMessage("Applied eVehicle sidebar preset: ${preset.label}.")
+    }
+
+    fun toggleVehicleMinimalMode(enabled: Boolean) {
+        updateAppCustomizationConfig { AppCustomizationEngine.setVehicleMinimalMode(it, enabled) }
+        showMessage(
+            if (enabled) "1-Tap eVehicle Minimal Mode enabled." else "eVehicle Minimal Mode disabled — restored previous settings."
+        )
+    }
+
+    fun resetVehicleSettingsSection(section: VehicleSettingsSection) {
+        updateAppCustomizationConfig { AppCustomizationEngine.resetVehicleSection(it, section) }
+        showMessage("Reset ${section.title} to defaults.")
+    }
+
+    fun resetAllVehicleSettings() {
+        updateAppCustomizationConfig { AppCustomizationEngine.resetAllVehicleSettings(it) }
+        showMessage("Restored all eVehicle settings to defaults.")
+    }
+
     fun selectVehicleTab(tab: VehicleTab) {
-        _uiState.update { it.copy(activeVehicleTab = tab) }
+        _uiState.update { it.copy(activeVehicleTab = tab, isVehicleSettingsOpen = false, activeVehicleSettingsSection = null) }
     }
 
     fun selectVehicleCity(city: String) {
@@ -9847,6 +10069,7 @@ class ECourtsViewModel(
     }
 
     private fun persistVehicleLiveCache(state: VehicleLiveFetchState) {
+        if (!_uiState.value.appConfig.vehicleAutoCacheLiveFetches) return
         val snapshot = VehicleLiveCacheSnapshot(
             challansByPlate = state.fetchedChallansByPlate,
             rcByPlate = state.fetchedRcByPlate,
@@ -10132,7 +10355,7 @@ class ECourtsViewModel(
 
     fun updateLiveVehicleCaptchaInput(value: String) {
         _uiState.update { st ->
-            st.copy(vehicleLiveState = st.vehicleLiveState.copy(captchaInput = value.take(12), errorMessage = null))
+            st.copy(vehicleLiveState = st.vehicleLiveState.copy(captchaInput = value.take(64), errorMessage = null))
         }
     }
 
@@ -10612,57 +10835,119 @@ class ECourtsViewModel(
         persistCurrentVehicleChatSession()
         _uiState.update {
             it.copy(
-                activeVehicleChatSessionId = UUID.randomUUID().toString(),
+                activeVehicleChatSessionId = "${CasesRepository.VEHICLE_CHAT_ID_PREFIX}${UUID.randomUUID()}",
                 vehicleChatMessages = listOf(
                     AiChatMessage(
-                        id = "evehicle_welcome_${System.currentTimeMillis()}",
+                        id = "evehicle_welcome",
                         isUser = false,
-                        text = "Started a fresh **eVehicle AI** chat. Ask about any vehicle number, pending challans, Vahan RC, PUCC, RTO forms, or motor insurance."
+                        text = "Welcome to **eVehicle AI** — your dedicated Indian RTO, Parivahan, Traffic e-Challan, Vahan RC, PUCC, Motor Insurance & My Garage assistant. Enter any vehicle number (e.g. `HR30AB1234` or `24BH1234AA`) to check live challans, RC, PUCC, or manage your garage."
                     )
                 )
             )
         }
+        showMessage("Started a new eVehicle AI chat. Previous chat saved in history.")
     }
 
     fun openVehicleChatSession(sessionId: String) {
         val target = _uiState.value.vehicleChatSessions.firstOrNull { it.id == sessionId } ?: return
-        persistCurrentVehicleChatSession()
+        if (target.id != _uiState.value.activeVehicleChatSessionId) {
+            persistCurrentVehicleChatSession()
+        }
         _uiState.update {
             it.copy(
-                activeVehicleChatSessionId = target.id,
+                activeVehicleChatSessionId = CasesRepository.toCloudVehicleChatSessionId(target.id),
                 vehicleChatMessages = target.messages.ifEmpty { it.vehicleChatMessages }
             )
         }
     }
 
     fun deleteVehicleChatSession(sessionId: String) {
-        val remaining = _uiState.value.vehicleChatSessions.filterNot { it.id == sessionId }
-        _uiState.update { it.copy(vehicleChatSessions = remaining) }
+        val cloudId = CasesRepository.toCloudVehicleChatSessionId(sessionId)
+        deletedChatSessionIds.add(sessionId)
+        deletedChatSessionIds.add(cloudId)
+        val st = _uiState.value
+        val remaining = st.vehicleChatSessions.filterNot { it.id == sessionId || it.id == cloudId }
+        val deletingActive = st.activeVehicleChatSessionId == sessionId || st.activeVehicleChatSessionId == cloudId
+        _uiState.update {
+            it.copy(
+                vehicleChatSessions = remaining,
+                activeVehicleChatSessionId = if (deletingActive) {
+                    "${CasesRepository.VEHICLE_CHAT_ID_PREFIX}${UUID.randomUUID()}"
+                } else {
+                    it.activeVehicleChatSessionId
+                },
+                vehicleChatMessages = if (deletingActive) {
+                    listOf(
+                        AiChatMessage(
+                            id = "evehicle_welcome",
+                            isUser = false,
+                            text = "Welcome to **eVehicle AI** — your dedicated Indian RTO, Parivahan, Traffic e-Challan, Vahan RC, PUCC, Motor Insurance & My Garage assistant. Enter any vehicle number (e.g. `HR30AB1234` or `24BH1234AA`) to check live challans, RC, PUCC, or manage your garage."
+                        )
+                    )
+                } else {
+                    it.vehicleChatMessages
+                }
+            )
+        }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveVehicleChatSessions(currentUserId, remaining)
+            repository.deleteChatSessionInCloud(currentUserId, cloudId)
+            if (sessionId != cloudId) {
+                repository.deleteChatSessionInCloud(currentUserId, sessionId)
+            }
         }
+        showMessage("Removed eVehicle AI chat from history.")
     }
 
-    private fun persistCurrentVehicleChatSession() {
+    private fun persistCurrentVehicleChatSession(syncToCloud: Boolean = true) {
         val st = _uiState.value
-        val userMsgs = st.vehicleChatMessages.filter { it.isUser }
+        if (!st.appConfig.autoSaveChatHistory) return
+        val nonStreamingMessages = st.vehicleChatMessages.filterNot { it.isStreaming }
+        val userMsgs = nonStreamingMessages.filter { it.isUser }
         if (userMsgs.isEmpty()) return
-        val firstPrompt = userMsgs.first().text.take(64).ifBlank { "eVehicle AI Chat" }
-        val preview = st.vehicleChatMessages.lastOrNull()?.text?.take(120).orEmpty()
+        val firstPrompt = userMsgs.first().text
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(64)
+            .ifBlank { "eVehicle AI Chat" }
+        val preview = nonStreamingMessages.lastOrNull()?.text
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(140)
+            .orEmpty()
         val now = System.currentTimeMillis()
+        val cloudSessionId = CasesRepository.toCloudVehicleChatSessionId(st.activeVehicleChatSessionId)
+        val existing = st.vehicleChatSessions.firstOrNull {
+            it.id == cloudSessionId || it.id == st.activeVehicleChatSessionId
+        }
         val session = AiChatSession(
-            id = st.activeVehicleChatSessionId,
+            id = cloudSessionId,
             userId = currentUserId,
-            title = firstPrompt,
+            title = existing?.title?.takeIf { it.isNotBlank() && it != "eVehicle AI Chat" } ?: firstPrompt,
             preview = preview,
-            createdAtMillis = st.vehicleChatSessions.firstOrNull { it.id == st.activeVehicleChatSessionId }?.createdAtMillis ?: now,
+            createdAtMillis = existing?.createdAtMillis ?: now,
             updatedAtMillis = now,
-            messages = st.vehicleChatMessages.map { it.copy(isStreaming = false) }
+            messages = nonStreamingMessages
         )
-        val updated = listOf(session) + st.vehicleChatSessions.filterNot { it.id == session.id }
-        _uiState.update { it.copy(vehicleChatSessions = updated) }
+        deletedChatSessionIds.remove(session.id)
+        val updated = (listOf(session) + st.vehicleChatSessions.filterNot {
+            it.id == session.id || it.id == st.activeVehicleChatSessionId
+        }).sortedByDescending { it.updatedAtMillis }
+        _uiState.update {
+            it.copy(
+                activeVehicleChatSessionId = cloudSessionId,
+                vehicleChatSessions = updated
+            )
+        }
+        if (!syncToCloud) {
+            localUserDataStore?.saveVehicleChatSessions(currentUserId, updated)
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             localUserDataStore?.saveVehicleChatSessions(currentUserId, updated)
+            repository.upsertChatSessionInCloud(currentUserId, session).onFailure { err ->
+                Log.w(TAG, "Cloud sync for eVehicle chat ${session.id} failed: ${err.message}")
+            }
         }
     }
 
@@ -11023,6 +11308,7 @@ class ECourtsViewModel(
                 vehicleChatMessages = st.vehicleChatMessages + userMsg + placeholder
             )
         }
+        persistCurrentVehicleChatSession()
 
         viewModelScope.launch {
             try {
@@ -11533,6 +11819,9 @@ class ECourtsViewModel(
                         }
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isVehicleAiBusy = false) }
+                persistCurrentVehicleChatSession()
             }
         }
     }

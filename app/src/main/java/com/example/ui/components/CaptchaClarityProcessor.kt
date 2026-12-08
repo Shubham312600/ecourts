@@ -1706,10 +1706,21 @@ fun CaptchaPasteSideButton(
             .height(54.dp)
             .clickable(enabled = enabled) {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                val cleaned = raw.trim().replace(Regex("\\s+"), "").take(16)
-                if (cleaned.isNotBlank()) {
+                val clip = if (cm?.hasPrimaryClip() == true) cm.primaryClip else null
+                val raw = if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                } else {
+                    ""
+                }
+                val cleaned = raw.replace(Regex("[\\r\\n]+"), " ").trim().take(64)
+                if (cleaned.isNotEmpty()) {
                     onPasteText(cleaned)
+                } else {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Clipboard is empty",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
             .testTag(testTagName)
@@ -1721,7 +1732,7 @@ fun CaptchaPasteSideButton(
         ) {
             Icon(
                 imageVector = Icons.Filled.ContentPaste,
-                contentDescription = "Paste CAPTCHA",
+                contentDescription = "Paste from clipboard",
                 tint = if (ecColors.isDark) CyanHighlight else RoyalBlue,
                 modifier = Modifier.size(16.dp)
             )

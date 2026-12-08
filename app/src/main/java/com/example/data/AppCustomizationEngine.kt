@@ -13,6 +13,8 @@ object AppCustomizationEngine {
     private val allTabNames: Set<String> = AppTab.entries.map { it.name }.toSet()
     private val allSearchModeNames: Set<String> = CaseSearchMode.entries.map { it.name }.toSet()
     private val allDrawerNames: Set<String> = DrawerDestination.entries.map { it.name }.toSet()
+    private val allVehicleTabNames: Set<String> = VehicleTab.entries.map { it.name }.toSet()
+    private val allVehicleDrawerNames: Set<String> = VehicleDrawerDestination.entries.map { it.name }.toSet()
 
     fun sanitize(config: AppCustomizationConfig): AppCustomizationConfig {
         val validHiddenTabs = config.hiddenTabs.filter { it in allTabNames }.toMutableSet()
@@ -33,11 +35,23 @@ object AppCustomizationEngine {
 
         val normalizedOrder = normalizedDrawerOrder(config.drawerOrder)
 
+        val validHiddenVehicleTabs = config.hiddenVehicleTabs.filter { it in allVehicleTabNames }.toMutableSet()
+        if (validHiddenVehicleTabs.size >= VehicleTab.entries.size) {
+            validHiddenVehicleTabs.remove(VehicleTab.HOME.name)
+        }
+        val validHiddenVehicleDrawer = config.hiddenVehicleDrawerDestinations
+            .filter { it in allVehicleDrawerNames && it != VehicleDrawerDestination.SETTINGS.name }
+            .toSet()
+        val normalizedVehicleOrder = normalizedVehicleDrawerOrder(config.vehicleDrawerOrder)
+
         return config.copy(
             hiddenTabs = validHiddenTabs,
             hiddenCaseSearchModes = validHiddenModes,
             hiddenDrawerDestinations = validHiddenDrawer,
-            drawerOrder = normalizedOrder
+            drawerOrder = normalizedOrder,
+            hiddenVehicleTabs = validHiddenVehicleTabs,
+            hiddenVehicleDrawerDestinations = validHiddenVehicleDrawer,
+            vehicleDrawerOrder = normalizedVehicleOrder
         )
     }
 
@@ -349,6 +363,338 @@ object AppCustomizationEngine {
         return sanitize(updated)
     }
 
+    // --- eVehicle Tabs, Sidebar Drawer, Minimal Mode & Per-Section Resets ---
+
+    fun isVehicleTabEnabled(config: AppCustomizationConfig, tab: VehicleTab): Boolean =
+        tab.name !in config.hiddenVehicleTabs
+
+    fun visibleVehicleTabs(config: AppCustomizationConfig): List<VehicleTab> {
+        val list = VehicleTab.entries.filter { it.name !in config.hiddenVehicleTabs }
+        return if (list.isEmpty()) listOf(VehicleTab.HOME) else list
+    }
+
+    fun canHideVehicleTab(config: AppCustomizationConfig, tab: VehicleTab): Boolean {
+        if (!isVehicleTabEnabled(config, tab)) return true
+        return visibleVehicleTabs(config).size > 1
+    }
+
+    fun setVehicleTabEnabled(
+        config: AppCustomizationConfig,
+        tab: VehicleTab,
+        enabled: Boolean
+    ): AppCustomizationConfig {
+        if (!enabled && !canHideVehicleTab(config, tab)) return config
+        val next = config.hiddenVehicleTabs.toMutableSet()
+        if (enabled) next.remove(tab.name) else next.add(tab.name)
+        return sanitize(config.copy(hiddenVehicleTabs = next, configUpdatedAtMillis = System.currentTimeMillis()))
+    }
+
+    fun vehicleDrawerGroupFor(dest: VehicleDrawerDestination): VehicleDrawerGroup = when (dest) {
+        VehicleDrawerDestination.LIVE_CHALLAN,
+        VehicleDrawerDestination.VAHAN_RC,
+        VehicleDrawerDestination.PUCC_CHECK,
+        VehicleDrawerDestination.VIRTUAL_COURT,
+        VehicleDrawerDestination.FASTAG_HUB,
+        VehicleDrawerDestination.SARATHI_DL -> VehicleDrawerGroup.LIVE_TOOLS
+
+        VehicleDrawerDestination.DRIVING_EXAM,
+        VehicleDrawerDestination.ROAD_SIGNS,
+        VehicleDrawerDestination.TRAFFIC_PENALTIES,
+        VehicleDrawerDestination.RTO_DIRECTORY,
+        VehicleDrawerDestination.RESALE_ESTIMATOR,
+        VehicleDrawerDestination.FUEL_PRICES -> VehicleDrawerGroup.RTO_REFERENCE
+
+        VehicleDrawerDestination.VEHICLE_AI_CHAT,
+        VehicleDrawerDestination.AI_MEMORY,
+        VehicleDrawerDestination.APP_SCRIPTS -> VehicleDrawerGroup.AI_AUTOMATION
+
+        VehicleDrawerDestination.SETTINGS,
+        VehicleDrawerDestination.REMINDERS,
+        VehicleDrawerDestination.CITY_SELECTOR,
+        VehicleDrawerDestination.PROFILE -> VehicleDrawerGroup.APP_AND_SETTINGS
+    }
+
+    fun normalizedVehicleDrawerOrder(order: List<String>): List<String> {
+        val seen = LinkedHashSet<String>()
+        order.forEach { name ->
+            if (name in allVehicleDrawerNames) seen.add(name)
+        }
+        DEFAULT_VEHICLE_DRAWER_ORDER.forEach { name ->
+            if (name in allVehicleDrawerNames) seen.add(name)
+        }
+        VehicleDrawerDestination.entries.forEach { seen.add(it.name) }
+        return seen.toList()
+    }
+
+    fun orderedVehicleDrawerDestinations(config: AppCustomizationConfig): List<VehicleDrawerDestination> {
+        val lookup = VehicleDrawerDestination.entries.associateBy { it.name }
+        return normalizedVehicleDrawerOrder(config.vehicleDrawerOrder).mapNotNull { lookup[it] }
+    }
+
+    fun isVehicleDrawerItemVisible(config: AppCustomizationConfig, dest: VehicleDrawerDestination): Boolean =
+        dest == VehicleDrawerDestination.SETTINGS || dest.name !in config.hiddenVehicleDrawerDestinations
+
+    fun visibleVehicleDrawerItems(config: AppCustomizationConfig): List<VehicleDrawerDestination> =
+        orderedVehicleDrawerDestinations(config).filter { isVehicleDrawerItemVisible(config, it) }
+
+    fun setVehicleDrawerItemVisible(
+        config: AppCustomizationConfig,
+        dest: VehicleDrawerDestination,
+        visible: Boolean
+    ): AppCustomizationConfig {
+        if (dest == VehicleDrawerDestination.SETTINGS) return config
+        val next = config.hiddenVehicleDrawerDestinations.toMutableSet()
+        if (visible) next.remove(dest.name) else next.add(dest.name)
+        return sanitize(
+            config.copy(
+                hiddenVehicleDrawerDestinations = next,
+                configUpdatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun moveVehicleDrawerItem(
+        config: AppCustomizationConfig,
+        dest: VehicleDrawerDestination,
+        delta: Int
+    ): AppCustomizationConfig {
+        if (delta == 0) return config
+        val list = normalizedVehicleDrawerOrder(config.vehicleDrawerOrder).toMutableList()
+        val idx = list.indexOf(dest.name)
+        if (idx < 0) return config
+        val targetIdx = (idx + delta).coerceIn(0, list.lastIndex)
+        if (targetIdx == idx) return config
+        val item = list.removeAt(idx)
+        list.add(targetIdx, item)
+        return sanitize(
+            config.copy(
+                vehicleDrawerOrder = list,
+                configUpdatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun applyVehicleDrawerPreset(config: AppCustomizationConfig, preset: DrawerPreset): AppCustomizationConfig {
+        val (hidden, grouped) = when (preset) {
+            DrawerPreset.ORGANIZED -> DEFAULT_HIDDEN_VEHICLE_DRAWER_DESTINATIONS to true
+            DrawerPreset.ESSENTIAL -> {
+                val keep = setOf(
+                    VehicleDrawerDestination.LIVE_CHALLAN.name,
+                    VehicleDrawerDestination.VAHAN_RC.name,
+                    VehicleDrawerDestination.VEHICLE_AI_CHAT.name,
+                    VehicleDrawerDestination.SETTINGS.name
+                )
+                (allVehicleDrawerNames - keep) to false
+            }
+            DrawerPreset.SHOW_ALL -> emptySet<String>() to true
+        }
+        return sanitize(
+            config.copy(
+                hiddenVehicleDrawerDestinations = hidden,
+                vehicleDrawerOrder = DEFAULT_VEHICLE_DRAWER_ORDER,
+                vehicleDrawerGroupedSections = grouped,
+                configUpdatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun setVehicleMinimalMode(config: AppCustomizationConfig, enabled: Boolean): AppCustomizationConfig {
+        val now = System.currentTimeMillis()
+        if (enabled) {
+            if (config.vehicleMinimalModeEnabled) return config
+            val snapshot = serialize(
+                config.copy(vehicleMinimalModeEnabled = false, preVehicleMinimalSnapshotJson = null)
+            )
+            val keepDrawer = setOf(
+                VehicleDrawerDestination.LIVE_CHALLAN.name,
+                VehicleDrawerDestination.VAHAN_RC.name,
+                VehicleDrawerDestination.VEHICLE_AI_CHAT.name,
+                VehicleDrawerDestination.SETTINGS.name
+            )
+            return sanitize(
+                config.copy(
+                    vehicleMinimalModeEnabled = true,
+                    preVehicleMinimalSnapshotJson = snapshot,
+                    showVehicleHomeCarousel = false,
+                    showVehicleHomeAiPromo = false,
+                    showVehicleInsuranceHero = false,
+                    showVehicleInsuranceGuides = false,
+                    showGaragePodiumShowcase = false,
+                    showServicesTwoWheelersGrid = false,
+                    showVehicleAiHeroBanner = false,
+                    showVehicleAiQuickChips = false,
+                    hiddenVehicleDrawerDestinations = allVehicleDrawerNames - keepDrawer,
+                    vehicleDrawerGroupedSections = false,
+                    configUpdatedAtMillis = now
+                )
+            )
+        } else {
+            val snapshotJson = config.preVehicleMinimalSnapshotJson
+            val restored = if (!snapshotJson.isNullOrBlank()) {
+                deserialize(snapshotJson) ?: AppCustomizationConfig()
+            } else {
+                val def = AppCustomizationConfig()
+                config.copy(
+                    showVehicleHomeCarousel = def.showVehicleHomeCarousel,
+                    showVehicleHomeAiPromo = def.showVehicleHomeAiPromo,
+                    showVehicleInsuranceHero = def.showVehicleInsuranceHero,
+                    showVehicleInsuranceGuides = def.showVehicleInsuranceGuides,
+                    showGaragePodiumShowcase = def.showGaragePodiumShowcase,
+                    showServicesTwoWheelersGrid = def.showServicesTwoWheelersGrid,
+                    showVehicleAiHeroBanner = def.showVehicleAiHeroBanner,
+                    showVehicleAiQuickChips = def.showVehicleAiQuickChips,
+                    hiddenVehicleDrawerDestinations = DEFAULT_HIDDEN_VEHICLE_DRAWER_DESTINATIONS,
+                    vehicleDrawerGroupedSections = true
+                )
+            }
+            return sanitize(
+                restored.copy(
+                    vehicleMinimalModeEnabled = false,
+                    preVehicleMinimalSnapshotJson = null,
+                    configUpdatedAtMillis = now
+                )
+            )
+        }
+    }
+
+    fun resetVehicleSection(
+        config: AppCustomizationConfig,
+        section: VehicleSettingsSection
+    ): AppCustomizationConfig {
+        val def = AppCustomizationConfig()
+        val now = System.currentTimeMillis()
+        val updated = when (section) {
+            VehicleSettingsSection.HOME_DASHBOARD -> config.copy(
+                hiddenVehicleTabs = config.hiddenVehicleTabs - VehicleTab.HOME.name,
+                showVehicleHomeCarousel = def.showVehicleHomeCarousel,
+                showVehicleHomePlateSearch = def.showVehicleHomePlateSearch,
+                showVehicleHomeTopFeatures = def.showVehicleHomeTopFeatures,
+                showVehicleHomeGarageSummary = def.showVehicleHomeGarageSummary,
+                showVehicleHomeAiPromo = def.showVehicleHomeAiPromo,
+                showVehicleTopBarCity = def.showVehicleTopBarCity,
+                showVehicleTopBarGaragePill = def.showVehicleTopBarGaragePill,
+                configUpdatedAtMillis = now
+            )
+
+            VehicleSettingsSection.INSURANCE -> config.copy(
+                hiddenVehicleTabs = config.hiddenVehicleTabs - VehicleTab.INSURANCE.name,
+                showVehicleInsuranceHero = def.showVehicleInsuranceHero,
+                showVehicleInsuranceQuickCards = def.showVehicleInsuranceQuickCards,
+                showVehicleInsuranceGaragePolicies = def.showVehicleInsuranceGaragePolicies,
+                showVehicleInsuranceGuides = def.showVehicleInsuranceGuides,
+                configUpdatedAtMillis = now
+            )
+
+            VehicleSettingsSection.MY_GARAGE -> config.copy(
+                hiddenVehicleTabs = config.hiddenVehicleTabs - VehicleTab.MY_GARAGE.name,
+                showGaragePodiumShowcase = def.showGaragePodiumShowcase,
+                showGarageQuickActionPills = def.showGarageQuickActionPills,
+                showGarageAlertsSubTab = def.showGarageAlertsSubTab,
+                showGarageDocumentsSubTab = def.showGarageDocumentsSubTab,
+                autoSyncLiveVehicleToGarage = def.autoSyncLiveVehicleToGarage,
+                configUpdatedAtMillis = now
+            )
+
+            VehicleSettingsSection.SERVICES -> config.copy(
+                hiddenVehicleTabs = config.hiddenVehicleTabs - VehicleTab.SERVICES.name,
+                showServicesExclusiveCards = def.showServicesExclusiveCards,
+                showServicesOtherTools = def.showServicesOtherTools,
+                showServicesCarsGrid = def.showServicesCarsGrid,
+                showServicesTwoWheelersGrid = def.showServicesTwoWheelersGrid,
+                configUpdatedAtMillis = now
+            )
+
+            VehicleSettingsSection.VEHICLE_AI -> config.copy(
+                hiddenVehicleTabs = config.hiddenVehicleTabs - VehicleTab.AI.name,
+                showVehicleAiHeroBanner = def.showVehicleAiHeroBanner,
+                showVehicleAiHistoryBar = def.showVehicleAiHistoryBar,
+                showVehicleAiThinkingBar = def.showVehicleAiThinkingBar,
+                showVehicleAiQuickChips = def.showVehicleAiQuickChips,
+                showVehicleAiVoiceButton = def.showVehicleAiVoiceButton,
+                showVehicleAiAttachmentButton = def.showVehicleAiAttachmentButton,
+                showVehicleAiFullScreenButton = def.showVehicleAiFullScreenButton,
+                fullGeminiBrainMode = def.fullGeminiBrainMode,
+                adaptiveMemoryEnabled = def.adaptiveMemoryEnabled,
+                streamingResponsesEnabled = def.streamingResponsesEnabled,
+                autoSaveChatHistory = def.autoSaveChatHistory,
+                showAiToolCallBadges = def.showAiToolCallBadges,
+                configUpdatedAtMillis = now
+            )
+
+            VehicleSettingsSection.LIVE_PORTALS_CAPTCHA -> config.copy(
+                vehicleShowCaptchaPasteButton = def.vehicleShowCaptchaPasteButton,
+                vehicleShowInteractivePortalSync = def.vehicleShowInteractivePortalSync,
+                vehicleAutoCacheLiveFetches = def.vehicleAutoCacheLiveFetches,
+                vehicleShowVirtualCourtShortcuts = def.vehicleShowVirtualCourtShortcuts,
+                vehicleAllowManualEntryFallback = def.vehicleAllowManualEntryFallback,
+                configUpdatedAtMillis = now
+            )
+
+            VehicleSettingsSection.SIDEBAR_DRAWER -> config.copy(
+                hiddenVehicleDrawerDestinations = DEFAULT_HIDDEN_VEHICLE_DRAWER_DESTINATIONS,
+                vehicleDrawerOrder = DEFAULT_VEHICLE_DRAWER_ORDER,
+                vehicleDrawerGroupedSections = true,
+                configUpdatedAtMillis = now
+            )
+
+            VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM -> config.copy(
+                judicialAnimationsEnabled = def.judicialAnimationsEnabled,
+                hapticFeedbackEnabled = def.hapticFeedbackEnabled,
+                developerModeEnabled = def.developerModeEnabled,
+                appScriptsEngineEnabled = def.appScriptsEngineEnabled,
+                configUpdatedAtMillis = now
+            )
+        }
+        return sanitize(updated)
+    }
+
+    fun resetAllVehicleSettings(config: AppCustomizationConfig): AppCustomizationConfig {
+        val def = AppCustomizationConfig()
+        return sanitize(
+            config.copy(
+                hiddenVehicleTabs = def.hiddenVehicleTabs,
+                showVehicleHomeCarousel = def.showVehicleHomeCarousel,
+                showVehicleHomePlateSearch = def.showVehicleHomePlateSearch,
+                showVehicleHomeTopFeatures = def.showVehicleHomeTopFeatures,
+                showVehicleHomeGarageSummary = def.showVehicleHomeGarageSummary,
+                showVehicleHomeAiPromo = def.showVehicleHomeAiPromo,
+                showVehicleTopBarCity = def.showVehicleTopBarCity,
+                showVehicleTopBarGaragePill = def.showVehicleTopBarGaragePill,
+                showVehicleInsuranceHero = def.showVehicleInsuranceHero,
+                showVehicleInsuranceQuickCards = def.showVehicleInsuranceQuickCards,
+                showVehicleInsuranceGaragePolicies = def.showVehicleInsuranceGaragePolicies,
+                showVehicleInsuranceGuides = def.showVehicleInsuranceGuides,
+                showGaragePodiumShowcase = def.showGaragePodiumShowcase,
+                showGarageQuickActionPills = def.showGarageQuickActionPills,
+                showGarageAlertsSubTab = def.showGarageAlertsSubTab,
+                showGarageDocumentsSubTab = def.showGarageDocumentsSubTab,
+                autoSyncLiveVehicleToGarage = def.autoSyncLiveVehicleToGarage,
+                showServicesExclusiveCards = def.showServicesExclusiveCards,
+                showServicesOtherTools = def.showServicesOtherTools,
+                showServicesCarsGrid = def.showServicesCarsGrid,
+                showServicesTwoWheelersGrid = def.showServicesTwoWheelersGrid,
+                showVehicleAiHeroBanner = def.showVehicleAiHeroBanner,
+                showVehicleAiHistoryBar = def.showVehicleAiHistoryBar,
+                showVehicleAiThinkingBar = def.showVehicleAiThinkingBar,
+                showVehicleAiQuickChips = def.showVehicleAiQuickChips,
+                showVehicleAiVoiceButton = def.showVehicleAiVoiceButton,
+                showVehicleAiAttachmentButton = def.showVehicleAiAttachmentButton,
+                showVehicleAiFullScreenButton = def.showVehicleAiFullScreenButton,
+                vehicleShowCaptchaPasteButton = def.vehicleShowCaptchaPasteButton,
+                vehicleShowInteractivePortalSync = def.vehicleShowInteractivePortalSync,
+                vehicleAutoCacheLiveFetches = def.vehicleAutoCacheLiveFetches,
+                vehicleShowVirtualCourtShortcuts = def.vehicleShowVirtualCourtShortcuts,
+                vehicleAllowManualEntryFallback = def.vehicleAllowManualEntryFallback,
+                hiddenVehicleDrawerDestinations = DEFAULT_HIDDEN_VEHICLE_DRAWER_DESTINATIONS,
+                vehicleDrawerOrder = DEFAULT_VEHICLE_DRAWER_ORDER,
+                vehicleDrawerGroupedSections = true,
+                vehicleMinimalModeEnabled = false,
+                preVehicleMinimalSnapshotJson = null,
+                configUpdatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
     // --- JSON Serialization for Local + Firestore Cloud Sync ---
 
     fun serialize(config: AppCustomizationConfig): String {
@@ -408,6 +754,46 @@ object AppCustomizationEngine {
             if (!clean.preMinimalSnapshotJson.isNullOrBlank()) {
                 put("preMinimalSnapshotJson", clean.preMinimalSnapshotJson)
             }
+            put("hiddenVehicleTabs", JSONArray(clean.hiddenVehicleTabs.toList()))
+            put("showVehicleHomeCarousel", clean.showVehicleHomeCarousel)
+            put("showVehicleHomePlateSearch", clean.showVehicleHomePlateSearch)
+            put("showVehicleHomeTopFeatures", clean.showVehicleHomeTopFeatures)
+            put("showVehicleHomeGarageSummary", clean.showVehicleHomeGarageSummary)
+            put("showVehicleHomeAiPromo", clean.showVehicleHomeAiPromo)
+            put("showVehicleTopBarCity", clean.showVehicleTopBarCity)
+            put("showVehicleTopBarGaragePill", clean.showVehicleTopBarGaragePill)
+            put("showVehicleInsuranceHero", clean.showVehicleInsuranceHero)
+            put("showVehicleInsuranceQuickCards", clean.showVehicleInsuranceQuickCards)
+            put("showVehicleInsuranceGaragePolicies", clean.showVehicleInsuranceGaragePolicies)
+            put("showVehicleInsuranceGuides", clean.showVehicleInsuranceGuides)
+            put("showGaragePodiumShowcase", clean.showGaragePodiumShowcase)
+            put("showGarageQuickActionPills", clean.showGarageQuickActionPills)
+            put("showGarageAlertsSubTab", clean.showGarageAlertsSubTab)
+            put("showGarageDocumentsSubTab", clean.showGarageDocumentsSubTab)
+            put("autoSyncLiveVehicleToGarage", clean.autoSyncLiveVehicleToGarage)
+            put("showServicesExclusiveCards", clean.showServicesExclusiveCards)
+            put("showServicesOtherTools", clean.showServicesOtherTools)
+            put("showServicesCarsGrid", clean.showServicesCarsGrid)
+            put("showServicesTwoWheelersGrid", clean.showServicesTwoWheelersGrid)
+            put("showVehicleAiHeroBanner", clean.showVehicleAiHeroBanner)
+            put("showVehicleAiHistoryBar", clean.showVehicleAiHistoryBar)
+            put("showVehicleAiThinkingBar", clean.showVehicleAiThinkingBar)
+            put("showVehicleAiQuickChips", clean.showVehicleAiQuickChips)
+            put("showVehicleAiVoiceButton", clean.showVehicleAiVoiceButton)
+            put("showVehicleAiAttachmentButton", clean.showVehicleAiAttachmentButton)
+            put("showVehicleAiFullScreenButton", clean.showVehicleAiFullScreenButton)
+            put("vehicleShowCaptchaPasteButton", clean.vehicleShowCaptchaPasteButton)
+            put("vehicleShowInteractivePortalSync", clean.vehicleShowInteractivePortalSync)
+            put("vehicleAutoCacheLiveFetches", clean.vehicleAutoCacheLiveFetches)
+            put("vehicleShowVirtualCourtShortcuts", clean.vehicleShowVirtualCourtShortcuts)
+            put("vehicleAllowManualEntryFallback", clean.vehicleAllowManualEntryFallback)
+            put("hiddenVehicleDrawerDestinations", JSONArray(clean.hiddenVehicleDrawerDestinations.toList()))
+            put("vehicleDrawerOrder", JSONArray(clean.vehicleDrawerOrder))
+            put("vehicleDrawerGroupedSections", clean.vehicleDrawerGroupedSections)
+            put("vehicleMinimalModeEnabled", clean.vehicleMinimalModeEnabled)
+            if (!clean.preVehicleMinimalSnapshotJson.isNullOrBlank()) {
+                put("preVehicleMinimalSnapshotJson", clean.preVehicleMinimalSnapshotJson)
+            }
             put("configUpdatedAtMillis", clean.configUpdatedAtMillis)
         }.toString()
     }
@@ -425,6 +811,12 @@ object AppCustomizationEngine {
             val hiddenModes = readStringSet(obj.optJSONArray("hiddenCaseSearchModes"), def.hiddenCaseSearchModes)
             val hiddenDrawer = readStringSet(obj.optJSONArray("hiddenDrawerDestinations"), def.hiddenDrawerDestinations)
             val drawerOrder = readStringList(obj.optJSONArray("drawerOrder"), def.drawerOrder)
+            val hiddenVehicleTabs = readStringSet(obj.optJSONArray("hiddenVehicleTabs"), def.hiddenVehicleTabs)
+            val hiddenVehicleDrawer = readStringSet(
+                obj.optJSONArray("hiddenVehicleDrawerDestinations"),
+                def.hiddenVehicleDrawerDestinations
+            )
+            val vehicleDrawerOrder = readStringList(obj.optJSONArray("vehicleDrawerOrder"), def.vehicleDrawerOrder)
 
             sanitize(
                 AppCustomizationConfig(
@@ -472,6 +864,44 @@ object AppCustomizationEngine {
                     appScriptsEngineEnabled = obj.optBoolean("appScriptsEngineEnabled", def.appScriptsEngineEnabled),
                     minimalModeEnabled = obj.optBoolean("minimalModeEnabled", false),
                     preMinimalSnapshotJson = obj.optString("preMinimalSnapshotJson", "").takeIf { it.isNotBlank() },
+                    hiddenVehicleTabs = hiddenVehicleTabs,
+                    showVehicleHomeCarousel = obj.optBoolean("showVehicleHomeCarousel", def.showVehicleHomeCarousel),
+                    showVehicleHomePlateSearch = obj.optBoolean("showVehicleHomePlateSearch", def.showVehicleHomePlateSearch),
+                    showVehicleHomeTopFeatures = obj.optBoolean("showVehicleHomeTopFeatures", def.showVehicleHomeTopFeatures),
+                    showVehicleHomeGarageSummary = obj.optBoolean("showVehicleHomeGarageSummary", def.showVehicleHomeGarageSummary),
+                    showVehicleHomeAiPromo = obj.optBoolean("showVehicleHomeAiPromo", def.showVehicleHomeAiPromo),
+                    showVehicleTopBarCity = obj.optBoolean("showVehicleTopBarCity", def.showVehicleTopBarCity),
+                    showVehicleTopBarGaragePill = obj.optBoolean("showVehicleTopBarGaragePill", def.showVehicleTopBarGaragePill),
+                    showVehicleInsuranceHero = obj.optBoolean("showVehicleInsuranceHero", def.showVehicleInsuranceHero),
+                    showVehicleInsuranceQuickCards = obj.optBoolean("showVehicleInsuranceQuickCards", def.showVehicleInsuranceQuickCards),
+                    showVehicleInsuranceGaragePolicies = obj.optBoolean("showVehicleInsuranceGaragePolicies", def.showVehicleInsuranceGaragePolicies),
+                    showVehicleInsuranceGuides = obj.optBoolean("showVehicleInsuranceGuides", def.showVehicleInsuranceGuides),
+                    showGaragePodiumShowcase = obj.optBoolean("showGaragePodiumShowcase", def.showGaragePodiumShowcase),
+                    showGarageQuickActionPills = obj.optBoolean("showGarageQuickActionPills", def.showGarageQuickActionPills),
+                    showGarageAlertsSubTab = obj.optBoolean("showGarageAlertsSubTab", def.showGarageAlertsSubTab),
+                    showGarageDocumentsSubTab = obj.optBoolean("showGarageDocumentsSubTab", def.showGarageDocumentsSubTab),
+                    autoSyncLiveVehicleToGarage = obj.optBoolean("autoSyncLiveVehicleToGarage", def.autoSyncLiveVehicleToGarage),
+                    showServicesExclusiveCards = obj.optBoolean("showServicesExclusiveCards", def.showServicesExclusiveCards),
+                    showServicesOtherTools = obj.optBoolean("showServicesOtherTools", def.showServicesOtherTools),
+                    showServicesCarsGrid = obj.optBoolean("showServicesCarsGrid", def.showServicesCarsGrid),
+                    showServicesTwoWheelersGrid = obj.optBoolean("showServicesTwoWheelersGrid", def.showServicesTwoWheelersGrid),
+                    showVehicleAiHeroBanner = obj.optBoolean("showVehicleAiHeroBanner", def.showVehicleAiHeroBanner),
+                    showVehicleAiHistoryBar = obj.optBoolean("showVehicleAiHistoryBar", def.showVehicleAiHistoryBar),
+                    showVehicleAiThinkingBar = obj.optBoolean("showVehicleAiThinkingBar", def.showVehicleAiThinkingBar),
+                    showVehicleAiQuickChips = obj.optBoolean("showVehicleAiQuickChips", def.showVehicleAiQuickChips),
+                    showVehicleAiVoiceButton = obj.optBoolean("showVehicleAiVoiceButton", def.showVehicleAiVoiceButton),
+                    showVehicleAiAttachmentButton = obj.optBoolean("showVehicleAiAttachmentButton", def.showVehicleAiAttachmentButton),
+                    showVehicleAiFullScreenButton = obj.optBoolean("showVehicleAiFullScreenButton", def.showVehicleAiFullScreenButton),
+                    vehicleShowCaptchaPasteButton = obj.optBoolean("vehicleShowCaptchaPasteButton", def.vehicleShowCaptchaPasteButton),
+                    vehicleShowInteractivePortalSync = obj.optBoolean("vehicleShowInteractivePortalSync", def.vehicleShowInteractivePortalSync),
+                    vehicleAutoCacheLiveFetches = obj.optBoolean("vehicleAutoCacheLiveFetches", def.vehicleAutoCacheLiveFetches),
+                    vehicleShowVirtualCourtShortcuts = obj.optBoolean("vehicleShowVirtualCourtShortcuts", def.vehicleShowVirtualCourtShortcuts),
+                    vehicleAllowManualEntryFallback = obj.optBoolean("vehicleAllowManualEntryFallback", def.vehicleAllowManualEntryFallback),
+                    hiddenVehicleDrawerDestinations = hiddenVehicleDrawer,
+                    vehicleDrawerOrder = vehicleDrawerOrder,
+                    vehicleDrawerGroupedSections = obj.optBoolean("vehicleDrawerGroupedSections", def.vehicleDrawerGroupedSections),
+                    vehicleMinimalModeEnabled = obj.optBoolean("vehicleMinimalModeEnabled", false),
+                    preVehicleMinimalSnapshotJson = obj.optString("preVehicleMinimalSnapshotJson", "").takeIf { it.isNotBlank() },
                     configUpdatedAtMillis = obj.optLong("configUpdatedAtMillis", 0L)
                 )
             )

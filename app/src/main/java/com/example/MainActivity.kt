@@ -124,12 +124,17 @@ import com.example.ui.screens.DrawerToolScreen
 import com.example.ui.screens.ECourtsDrawerSheet
 import com.example.ui.screens.ExtensionConfirmationDialog
 import com.example.ui.screens.InjectedUiButtonsDock
+import com.example.data.ActiveVehicleToolModal
+import com.example.data.VehicleDrawerDestination
+import com.example.data.VehiclePortalKind
 import com.example.data.VehicleTab
 import com.example.ui.screens.InteractiveVehiclePortalDialog
 import com.example.ui.screens.LiveGovtPortalScreen
 import com.example.ui.screens.MyCasesScreen
 import com.example.ui.screens.VehicleAiChatScreen
+import com.example.ui.screens.VehicleDrawerSheet
 import com.example.ui.screens.VehicleInfoHubScreen
+import com.example.ui.screens.VehicleSettingsHubScreen
 import com.example.ui.theme.ECourtsAiTheme
 import com.example.viewmodel.ECourtsViewModel
 import com.example.widget.WidgetDeepLink
@@ -282,6 +287,7 @@ private fun AuthenticatedECourtsApp(
 
     val savedCases = (casesState as? UiState.Success)?.data.orEmpty()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val vehicleDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
 
     val stateLabels = remember(uiState.liveStates) { uiState.liveStates.map { it.label }.distinct() }
@@ -431,7 +437,163 @@ private fun AuthenticatedECourtsApp(
         readingFontScale = uiState.readingFontScale
     ) {
         if (uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO) {
+            val primaryGaragePlate = uiState.garageVehicles.firstOrNull()?.registrationNumber
+            val activeVehicleEngine = remember(uiState.vehicleThinkingMode, uiState.hasPersonalGeminiApiKey) {
+                viewModel.activeVehicleAiEngineLabel()
+            }
+            ModalNavigationDrawer(
+                drawerState = vehicleDrawerState,
+                gesturesEnabled = vehicleDrawerState.isOpen || uiState.interactiveVehiclePortal == null,
+                drawerContent = {
+                    VehicleDrawerSheet(
+                        userEmail = userEmail,
+                        userName = userName,
+                        selectedCity = uiState.selectedVehicleCity,
+                        garageVehiclesCount = uiState.garageVehicles.size,
+                        isSettingsOpen = uiState.isVehicleSettingsOpen,
+                        appConfig = uiState.appConfig,
+                        activeWorkspaceMode = uiState.activeWorkspaceMode,
+                        onSwitchWorkspace = { mode ->
+                            scope.launch { vehicleDrawerState.close() }
+                            viewModel.switchWorkspaceMode(mode)
+                        },
+                        onSelectDestination = { dest ->
+                            scope.launch { vehicleDrawerState.close() }
+                            when (dest) {
+                                VehicleDrawerDestination.LIVE_CHALLAN -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehiclePortal(VehiclePortalKind.ECHALLAN, primaryGaragePlate)
+                                }
+                                VehicleDrawerDestination.VAHAN_RC -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehiclePortal(VehiclePortalKind.VAHAN_RC, primaryGaragePlate)
+                                }
+                                VehicleDrawerDestination.PUCC_CHECK -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehiclePortal(VehiclePortalKind.PUCC, primaryGaragePlate)
+                                }
+                                VehicleDrawerDestination.VIRTUAL_COURT -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehiclePortal(VehiclePortalKind.VIRTUAL_COURT, primaryGaragePlate)
+                                }
+                                VehicleDrawerDestination.FASTAG_HUB -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehiclePortal(VehiclePortalKind.FASTAG_NHAI, primaryGaragePlate)
+                                }
+                                VehicleDrawerDestination.SARATHI_DL -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehiclePortal(VehiclePortalKind.SARATHI_DL, primaryGaragePlate)
+                                }
+                                VehicleDrawerDestination.DRIVING_EXAM -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.DRIVING_EXAM)
+                                }
+                                VehicleDrawerDestination.ROAD_SIGNS -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.ROAD_SIGNS)
+                                }
+                                VehicleDrawerDestination.TRAFFIC_PENALTIES -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.TRAFFIC_PENALTIES)
+                                }
+                                VehicleDrawerDestination.RTO_DIRECTORY -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.RTO_DIRECTORY)
+                                }
+                                VehicleDrawerDestination.RESALE_ESTIMATOR -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.RESALE_ESTIMATOR)
+                                }
+                                VehicleDrawerDestination.FUEL_PRICES -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.FUEL_PRICES)
+                                }
+                                VehicleDrawerDestination.VEHICLE_AI_CHAT -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.selectVehicleTab(VehicleTab.AI)
+                                }
+                                VehicleDrawerDestination.AI_MEMORY -> {
+                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                    viewModel.openDrawerDestination(DrawerDestination.AI_MEMORY)
+                                }
+                                VehicleDrawerDestination.APP_SCRIPTS -> {
+                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                    viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                                }
+                                VehicleDrawerDestination.SETTINGS -> {
+                                    viewModel.openVehicleSettings(null)
+                                }
+                                VehicleDrawerDestination.CITY_SELECTOR -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.CITY_PICKER)
+                                }
+                                VehicleDrawerDestination.REMINDERS -> {
+                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                    viewModel.selectTab(AppTab.MY_CASES)
+                                    viewModel.selectMyCasesSubView(MyCasesSubView.CALENDAR)
+                                }
+                                VehicleDrawerDestination.PROFILE -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.openVehicleToolModal(ActiveVehicleToolModal.PROFILE)
+                                }
+                            }
+                        }
+                    )
+                }
+            ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                if (uiState.isVehicleSettingsOpen) {
+                    VehicleSettingsHubScreen(
+                        activeSection = uiState.activeVehicleSettingsSection,
+                        onSelectSection = viewModel::selectVehicleSettingsSection,
+                        onClose = viewModel::closeVehicleSettings,
+                        preferences = preferences,
+                        userEmail = userEmail,
+                        vehicleThinkingMode = uiState.vehicleThinkingMode,
+                        activeVehicleEngineLabel = activeVehicleEngine,
+                        hasPersonalGeminiApiKey = uiState.hasPersonalGeminiApiKey,
+                        maskedPersonalGeminiApiKey = uiState.maskedPersonalGeminiApiKey,
+                        isTestingAiConnection = uiState.isTestingAiConnection,
+                        aiConnectionTestResult = uiState.aiConnectionTestResult,
+                        autoHearingAlarmConfig = uiState.autoHearingAlarmConfig,
+                        readingFontScale = uiState.readingFontScale,
+                        appConfig = uiState.appConfig,
+                        settingsCloudSynced = uiState.appConfig.configUpdatedAtMillis > 0L,
+                        memoriesCount = uiState.aiMemories.size,
+                        activeScriptsCount = uiState.appScripts.count { it.enabled },
+                        totalScriptsCount = uiState.appScripts.size,
+                        onUpdateAppConfig = viewModel::updateAppCustomizationConfig,
+                        onToggleVehicleTab = viewModel::toggleVehicleTabEnabled,
+                        onToggleVehicleDrawerItem = viewModel::toggleVehicleDrawerDestinationVisible,
+                        onMoveVehicleDrawerItem = viewModel::moveVehicleDrawerDestination,
+                        onApplyVehicleDrawerPreset = viewModel::applyVehicleDrawerPreset,
+                        onToggleVehicleMinimalMode = viewModel::toggleVehicleMinimalMode,
+                        onResetVehicleSection = viewModel::resetVehicleSettingsSection,
+                        onResetAllVehicleSettings = viewModel::resetAllVehicleSettings,
+                        onSelectVehicleThinkingMode = viewModel::selectVehicleThinkingMode,
+                        onSelectAiPersona = viewModel::updateAiPersona,
+                        onSavePreferences = viewModel::saveUserPreferences,
+                        onUpdateAutoHearingAlarmConfig = viewModel::updateAutoHearingAlarmConfig,
+                        onUpdateReadingFontScale = viewModel::updateReadingFontScale,
+                        onSavePersonalGeminiApiKey = viewModel::savePersonalGeminiApiKey,
+                        onClearPersonalGeminiApiKey = viewModel::clearPersonalGeminiApiKey,
+                        onTestAiConnection = viewModel::testAiConnection,
+                        onOpenECourtsSettings = {
+                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                            viewModel.openDrawerDestination(DrawerDestination.SETTINGS)
+                        },
+                        onOpenAiMemory = {
+                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                            viewModel.openDrawerDestination(DrawerDestination.AI_MEMORY)
+                        },
+                        onOpenAppScripts = {
+                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                            viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                        },
+                        onShowWhatsNew = viewModel::openWhatsNewV2,
+                        onSignOut = performSignOut
+                    )
+                } else {
                 VehicleInfoHubScreen(
                     activeTab = uiState.activeVehicleTab,
                     selectedCity = uiState.selectedVehicleCity,
@@ -482,13 +644,15 @@ private fun AuthenticatedECourtsApp(
                     onSaveManualDl = viewModel::saveManualDl,
                     onSchedulePuccReminderByPlate = viewModel::schedulePuccReminderByPlate,
                     onOpenInteractivePortal = viewModel::openInteractiveVehiclePortal,
+                    appConfig = uiState.appConfig,
+                    onOpenDrawer = { scope.launch { vehicleDrawerState.open() } },
                     vehicleAiContent = {
-                        val activeVehicleEngine = remember(uiState.vehicleThinkingMode, uiState.hasPersonalGeminiApiKey) {
-                            viewModel.activeVehicleAiEngineLabel()
-                        }
                         VehicleAiChatScreen(
                             messages = uiState.vehicleChatMessages,
                             sessions = uiState.vehicleChatSessions,
+                            activeSessionId = uiState.activeVehicleChatSessionId,
+                            selectedCity = uiState.selectedVehicleCity,
+                            garageVehiclesCount = uiState.garageVehicles.size,
                             isBusy = uiState.isVehicleAiBusy,
                             draftPrompt = uiState.vehicleAiPromptDraft,
                             thinkingMode = uiState.vehicleThinkingMode,
@@ -499,6 +663,9 @@ private fun AuthenticatedECourtsApp(
                             pendingAttachments = uiState.vehiclePendingAttachments,
                             isLoadingAttachments = uiState.isLoadingVehicleAttachments,
                             vehicleLiveState = uiState.vehicleLiveState,
+                            appConfig = uiState.appConfig,
+                            voiceAutoSend = preferences.voiceAutoSend,
+                            smartActionState = uiState.smartActionState,
                             onDraftChange = viewModel::updateVehicleAiPromptDraft,
                             onSendPrompt = viewModel::sendVehicleAiPrompt,
                             onSelectThinkingMode = viewModel::selectVehicleThinkingMode,
@@ -514,6 +681,10 @@ private fun AuthenticatedECourtsApp(
                             },
                             onDeleteMemory = viewModel::deleteAiMemory,
                             onRunAppScript = { scriptId -> viewModel.runAppScriptById(scriptId, context) },
+                            onOpenAppScripts = {
+                                viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                            },
                             onUpdateMessageText = viewModel::updateVehicleChatMessageText,
                             onOpenLiveCenterForPlate = viewModel::openVehiclePortal,
                             onOpenInteractivePortal = viewModel::openInteractiveVehiclePortal,
@@ -524,12 +695,22 @@ private fun AuthenticatedECourtsApp(
                             onStartNewChat = viewModel::startNewVehicleChat,
                             onOpenSession = viewModel::openVehicleChatSession,
                             onDeleteSession = viewModel::deleteVehicleChatSession,
+                            onRecordSmartActionUsed = viewModel::recordSmartActionUsed,
+                            onSelectSmartLauncherApp = viewModel::selectSmartLauncherApp,
+                            onToggleVoiceAutoSend = { enabled ->
+                                viewModel.saveUserPreferences(preferences.copy(voiceAutoSend = enabled))
+                            },
+                            onToggleAudioAutoRead = viewModel::updateAudioAutoRead,
+                            onAudioSpeechRateChange = viewModel::updateAudioSpeechRate,
+                            onVoiceLanguageTagChange = viewModel::updateVoiceLanguageTag,
                             onBackToVehicleHome = { viewModel.selectVehicleTab(VehicleTab.HOME) },
+                            onOpenDrawer = { scope.launch { vehicleDrawerState.open() } },
                             onSwitchToECourts = { viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS) },
                             onShowMessage = viewModel::showMessage
                         )
                     }
                 )
+                }
                 uiState.interactiveVehiclePortal?.let { portalReq ->
                     InteractiveVehiclePortalDialog(
                         request = portalReq,
@@ -543,6 +724,7 @@ private fun AuthenticatedECourtsApp(
                     hostState = snackbarHostState,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp)
                 )
+            }
             }
         } else {
         ModalNavigationDrawer(
@@ -1059,7 +1241,8 @@ private fun AuthenticatedECourtsApp(
                                             onOpenLivePortal = viewModel::openLivePortal,
                                             autoSwitchBanner = uiState.causeListAutoSwitchBanner,
                                             smartAutoSwitchEnabled = uiState.appConfig.smartCivilCriminalAutoSwitch,
-                                            onDismissAutoSwitchBanner = viewModel::dismissCauseListAutoSwitchBanner
+                                            onDismissAutoSwitchBanner = viewModel::dismissCauseListAutoSwitchBanner,
+                                            serverTodayIso = uiState.sessionDiagnostics.serverTodayIso
                                         )
 
                                         AppTab.MY_CASES -> MyCasesScreen(

@@ -16,6 +16,8 @@ import android.webkit.WebViewClient
 import com.example.data.CourtTier
 import com.example.data.ECourtsOption
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -32,8 +34,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 private const val TAG = "ECourtsWebViewBridge"
-private const val PAGE_LOAD_TIMEOUT_MS = 20_000L
-private const val JS_CALL_TIMEOUT_MS = 22_000L
+private const val PAGE_LOAD_TIMEOUT_MS = 30_000L
+private const val JS_CALL_TIMEOUT_MS = 26_000L
 
 enum class ECourtsPortalRoute(val tier: CourtTier, val url: String, val label: String) {
     DISTRICT_CAUSE_LIST(
@@ -63,7 +65,8 @@ data class WebViewTokenMeta(
     val tokenSource: String = "None",
     val tokenVersion: Int = 0,
     val cookieHeader: String = "",
-    val activeRoute: ECourtsPortalRoute? = null
+    val activeRoute: ECourtsPortalRoute? = null,
+    val serverTodayDisplay: String = ""
 )
 
 data class WebViewDropdownPayload(
@@ -1302,6 +1305,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     obj.appToken = obj.appToken || tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
+                    var di = document.getElementById('causelist_date') || document.querySelector('input[name="causelist_date"]');
+                    obj.serverTodayDisplay = di ? ((di.getAttribute('value') || di.defaultValue || di.value || '').trim()) : '';
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
                 function ensureOpt(sel, val) {
@@ -1451,7 +1456,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         courtLabel: String,
         displayDate: String,
         cicri: String,
-        captchaCode: String
+        captchaCode: String,
+        dateIso: String = "",
+        selPrevDays: String = "0"
     ): WebViewRawPayload = bridgeMutex.withLock {
         val route = ECourtsPortalRoute.DISTRICT_CAUSE_LIST
         val routeReloaded = ensureRouteLoadedLocked(route, forceReload = false)
@@ -1474,6 +1481,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val safeCourtCode = JSONObject.quote(courtCode)
         val safeCourtLabel = JSONObject.quote(courtLabel)
         val safeDate = JSONObject.quote(displayDate)
+        val safeDateIso = JSONObject.quote(dateIso.trim())
+        val safeSelPrevDays = JSONObject.quote(if (selPrevDays.trim() == "1") "1" else "0")
         val safeCicri = JSONObject.quote(cicri)
         val safeCaptcha = JSONObject.quote(captchaCode.trim())
 
@@ -1482,6 +1491,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 var reqId = %REQ_ID%;
                 var done = false;
                 var origAlert = window.alert;
+                var capturedServerToday = '';
                 function restoreAlert() {
                     try { window.alert = origAlert; } catch (ignore) {}
                 }
@@ -1493,6 +1503,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     obj.appToken = tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
+                    obj.serverTodayDisplay = capturedServerToday || '';
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
                 function clearStaleValidationModals() {
@@ -1544,11 +1555,51 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     opt.text = label || val;
                     sel.appendChild(opt);
                 }
-                function fallbackFetch() {
+                function pad2(n) { return n < 10 ? ('0' + n) : String(n); }
+                function parseYmdFromIsoOrDisplay(isoStr, dispStr) {
+                    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec((isoStr || '').trim());
+                    if (m) return { y: parseInt(m[1], 10), m: parseInt(m[2], 10), d: parseInt(m[3], 10) };
+                    var d = /^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/.exec((dispStr || '').trim());
+                    if (d) return { y: parseInt(d[3], 10), m: parseInt(d[2], 10), d: parseInt(d[1], 10) };
+                    return null;
+                }
+                function formatForPortalInput(ymd, dateInput, serverDefault) {
+                    if (!ymd) return $safeDate;
+                    var fmt = ((dateInput && (dateInput.getAttribute('data-date-format') || dateInput.getAttribute('placeholder'))) || '').toLowerCase();
+                    if (fmt.indexOf('yyyy-mm-dd') !== -1 || /^\d{4}-\d{2}-\d{2}$/.test(serverDefault)) {
+                        return ymd.y + '-' + pad2(ymd.m) + '-' + pad2(ymd.d);
+                    }
+                    if (fmt.indexOf('dd/mm/yyyy') !== -1 || /^\d{2}\/\d{2}\/\d{4}$/.test(serverDefault)) {
+                        return pad2(ymd.d) + '/' + pad2(ymd.m) + '/' + ymd.y;
+                    }
+                    return pad2(ymd.d) + '-' + pad2(ymd.m) + '-' + ymd.y;
+                }
+                function computeEffectiveSelPrevDays(ymd, serverDefault, fallbackVal) {
+                    var srv = parseYmdFromIsoOrDisplay('', serverDefault);
+                    if (!srv && /^\d{4}-\d{2}-\d{2}$/.test(serverDefault)) {
+                        srv = parseYmdFromIsoOrDisplay(serverDefault, '');
+                    }
+                    if (ymd && srv) {
+                        var reqKey = ymd.y * 10000 + ymd.m * 100 + ymd.d;
+                        var srvKey = srv.y * 10000 + srv.m * 100 + srv.d;
+                        return reqKey < srvKey ? '1' : '0';
+                    }
+                    return fallbackVal || '0';
+                }
+                function isOneMonthValidationMsg(msg) {
+                    var low = String(msg || '').toLowerCase();
+                    return low.indexOf('1 month') !== -1 || low.indexOf('one month') !== -1 || low.indexOf('month allowed') !== -1;
+                }
+
+                var reqYmd = parseYmdFromIsoOrDisplay($safeDateIso, $safeDate);
+                var effectiveDateStr = $safeDate;
+                var effectiveSelPrevDays = $safeSelPrevDays;
+
+                function fallbackFetch(overrideSelPrevDays) {
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     var sp = new URLSearchParams();
                     sp.append('CL_court_no', $safeCourtCode);
-                    sp.append('causelist_date', $safeDate);
+                    sp.append('causelist_date', effectiveDateStr);
                     sp.append('cause_list_captcha_code', $safeCaptcha);
                     sp.append('court_name_txt', $safeCourtLabel);
                     sp.append('state_code', $safeState);
@@ -1556,7 +1607,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     sp.append('court_complex_code', $safeComplexOnly);
                     sp.append('est_code', $safeEstCode);
                     sp.append('cicri', $safeCicri);
-                    sp.append('selprevdays', '0');
+                    sp.append('selprevdays', (overrideSelPrevDays !== undefined && overrideSelPrevDays !== null) ? String(overrideSelPrevDays) : effectiveSelPrevDays);
                     sp.append('ajax_req', 'true');
                     if (tInfo.token) sp.append('app_token', tInfo.token);
                     fetch('?p=cause_list/submitCauseList', {
@@ -1590,6 +1641,29 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     } catch (ignore) {}
                 }
 
+                function setCauseListDateSafely(dateEl, formattedVal, ymd) {
+                    if (!dateEl) return;
+                    var existing = (dateEl.value || '').trim();
+                    if (existing === formattedVal) {
+                        // Already matches server-rendered value; avoid firing synthetic change events
+                        // that can trigger buggy dd-mm-yyyy -> mm-dd-yyyy JS re-parsing.
+                        return;
+                    }
+                    dateEl.value = formattedVal;
+                    try {
+                        if (ymd && window.jQuery && typeof window.jQuery(dateEl).datepicker === 'function') {
+                            window.jQuery(dateEl).datepicker('setDate', new Date(ymd.y, ymd.m - 1, ymd.d));
+                            // Re-assert exact formatted string in case datepicker locale differs
+                            if ((dateEl.value || '').trim() !== formattedVal) {
+                                dateEl.value = formattedVal;
+                            }
+                        }
+                    } catch (ignore) {}
+                    try {
+                        dateEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    } catch (ignore) {}
+                }
+
                 try {
                     clearStaleValidationModals();
 
@@ -1600,22 +1674,56 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     var dateInput = document.getElementById('causelist_date') || document.querySelector('input[name="causelist_date"]');
                     var capInput = document.getElementById('cause_list_captcha_code') || document.querySelector('input[name="cause_list_captcha_code"]');
 
+                    if (dateInput) {
+                        capturedServerToday = (dateInput.getAttribute('value') || dateInput.defaultValue || '').trim();
+                        effectiveDateStr = formatForPortalInput(reqYmd, dateInput, capturedServerToday);
+                        effectiveSelPrevDays = computeEffectiveSelPrevDays(reqYmd, capturedServerToday, $safeSelPrevDays);
+                    }
+
+                    // Sync selprevdays DOM input(s) if present on the portal form
+                    var prevEls = document.querySelectorAll('#selprevdays, input[name="selprevdays"]');
+                    for (var pi = 0; pi < prevEls.length; pi++) {
+                        var pe = prevEls[pi];
+                        try {
+                            if (pe.type === 'radio') {
+                                pe.checked = (String(pe.value) === String(effectiveSelPrevDays));
+                            } else if (pe.type === 'checkbox') {
+                                pe.checked = (String(effectiveSelPrevDays) === '1');
+                            } else {
+                                pe.value = effectiveSelPrevDays;
+                            }
+                        } catch (ignore) {}
+                    }
+
                     if (stateSel) { ensureOpt(stateSel, $safeState); stateSel.value = $safeState; }
                     if (distSel) { ensureOpt(distSel, $safeDist); distSel.value = $safeDist; }
                     if (compSel) { ensureOpt(compSel, $safeRawComplex); compSel.value = $safeRawComplex; }
                     if (courtSel) { ensureOpt(courtSel, $safeCourtCode, $safeCourtLabel); courtSel.value = $safeCourtCode; }
-                    if (dateInput) { setFieldValue(dateInput, $safeDate); }
+                    if (dateInput) { setCauseListDateSafely(dateInput, effectiveDateStr, reqYmd); }
                     if (capInput) { setFieldValue(capInput, $safeCaptcha); }
 
                     var canInvokeNative = (typeof submit_causelist === 'function') || (typeof submitCauseList === 'function');
                     if (canInvokeNative && Array.isArray(window.__ecourtsCaptureQueue)) {
                         var prevTotalReq = (window.__ecourtsTotalRequests || 0);
                         var fallbackTriggered = false;
+                        function bypassClientMonthAlertOrFinish(msg) {
+                            var nowReq = (window.__ecourtsTotalRequests || 0);
+                            if (isOneMonthValidationMsg(msg) && nowReq <= prevTotalReq && !fallbackTriggered) {
+                                // Pure client-side JS date-picker validation misfire (no XHR sent, CAPTCHA still unspent).
+                                // Clear stale modal and submit directly to official ?p=cause_list/submitCauseList!
+                                fallbackTriggered = true;
+                                clearStaleValidationModals();
+                                restoreAlert();
+                                fallbackFetch(effectiveSelPrevDays);
+                                return;
+                            }
+                            finish({ ok: true, rawText: '', alertMessage: msg, viaNative: true });
+                        }
                         function handleCauseListTimeout() {
                             if (done || fallbackTriggered) return;
                             var modalMsg = readVisibleValidationModal();
                             if (modalMsg) {
-                                finish({ ok: true, rawText: '', alertMessage: modalMsg, viaNative: true });
+                                bypassClientMonthAlertOrFinish(modalMsg);
                                 return;
                             }
                             var nowReq = (window.__ecourtsTotalRequests || 0);
@@ -1639,7 +1747,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 return;
                             }
                             fallbackTriggered = true;
-                            fallbackFetch();
+                            fallbackFetch(effectiveSelPrevDays);
                         }
 
                         var fallbackTimer = setTimeout(handleCauseListTimeout, 3600);
@@ -1649,7 +1757,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             if (cleaned) {
                                 setTimeout(function() {
                                     if (!done) {
-                                        finish({ ok: true, rawText: '', alertMessage: cleaned, viaNative: true });
+                                        bypassClientMonthAlertOrFinish(cleaned);
                                     }
                                 }, 90);
                             } else {
@@ -1675,13 +1783,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             }
                         } catch (invokeErr) {
                             clearTimeout(fallbackTimer);
-                            fallbackFetch();
+                            fallbackFetch(effectiveSelPrevDays);
                         }
                     } else {
-                        fallbackFetch();
+                        fallbackFetch(effectiveSelPrevDays);
                     }
                 } catch (e) {
-                    fallbackFetch();
+                    fallbackFetch(effectiveSelPrevDays);
                 }
             })();
         """.trimIndent()
@@ -2467,13 +2575,102 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     poll();
                 }
 
+                function extractImgToDataUrl(imgEl) {
+                    try {
+                        if (!imgEl || !imgEl.complete) return '';
+                        var w = imgEl.naturalWidth || imgEl.width || 0;
+                        var h = imgEl.naturalHeight || imgEl.height || 0;
+                        if (w < 30 || h < 14) return '';
+                        var canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        var ctx = canvas.getContext('2d');
+                        if (!ctx) return '';
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, w, h);
+                        ctx.drawImage(imgEl, 0, 0, w, h);
+                        var url = canvas.toDataURL('image/png');
+                        if (url && url.indexOf('data:image/png;base64,') === 0 && url.length > 260) {
+                            return url;
+                        }
+                    } catch (ignore) {}
+                    return '';
+                }
+
+                function finishWithDataUrl(dataUrl) {
+                    syncDomCaptchaImgs(dataUrl);
+                    var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                        ok: true,
+                        dataUrl: dataUrl,
+                        appToken: tInfo.token || '',
+                        tokenSource: tInfo.source || 'None',
+                        tokenVersion: tInfo.version || 0
+                    }));
+                }
+
+                function loadViaImageElementFallback(candidates, doneCb) {
+                    var idx = 0;
+                    function nextImg() {
+                        if (idx >= candidates.length) {
+                            // Last resort: capture any already-rendered live CAPTCHA <img> from the DOM via Canvas
+                            var existingImgs = findActiveCaptchaImages();
+                            for (var ei = 0; ei < existingImgs.length; ei++) {
+                                var existingData = extractImgToDataUrl(existingImgs[ei]);
+                                if (existingData) {
+                                    doneCb(existingData);
+                                    return;
+                                }
+                            }
+                            doneCb('');
+                            return;
+                        }
+                        var base = candidates[idx++];
+                        var sep = base.indexOf('?') !== -1 ? '&' : '?';
+                        var url = base + sep + Date.now() + '_' + Math.floor(Math.random() * 10000);
+                        var probe = new Image();
+                        var settled = false;
+                        var timer = setTimeout(function() {
+                            if (settled) return;
+                            settled = true;
+                            nextImg();
+                        }, 6000);
+                        probe.onload = function() {
+                            if (settled) return;
+                            settled = true;
+                            clearTimeout(timer);
+                            var dataUrl = extractImgToDataUrl(probe);
+                            if (dataUrl) {
+                                doneCb(dataUrl);
+                            } else {
+                                nextImg();
+                            }
+                        };
+                        probe.onerror = function() {
+                            if (settled) return;
+                            settled = true;
+                            clearTimeout(timer);
+                            nextImg();
+                        };
+                        probe.src = url;
+                    }
+                    nextImg();
+                }
+
                 function startFetch() {
                     waitForDomCaptchaImgsSettled(1600, function() {
                         var candidates = buildCandidatesFromDom();
                         var idx = 0;
                         function tryNext() {
                             if (idx >= candidates.length) {
-                                ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'Could not load CAPTCHA image from official eCourts server.' }));
+                                // Direct fetch() blocked (e.g. HTTP 405/403 WAF rule) -> retry via native <img> + Canvas pipeline
+                                loadViaImageElementFallback(candidates, function(canvasDataUrl) {
+                                    if (canvasDataUrl) {
+                                        finishWithDataUrl(canvasDataUrl);
+                                    } else {
+                                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: 'Could not load CAPTCHA image from official eCourts server.' }));
+                                    }
+                                });
                                 return;
                             }
                             var base = candidates[idx++];
@@ -2505,15 +2702,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                     if (typeof dataUrl === 'string' &&
                                         dataUrl.indexOf('base64,') !== -1 &&
                                         (dataUrl.indexOf('data:image/') === 0 || dataUrl.indexOf('data:application/octet-stream') === 0)) {
-                                        syncDomCaptchaImgs(dataUrl);
-                                        var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
-                                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
-                                            ok: true,
-                                            dataUrl: dataUrl,
-                                            appToken: tInfo.token || '',
-                                            tokenSource: tInfo.source || 'None',
-                                            tokenVersion: tInfo.version || 0
-                                        }));
+                                        finishWithDataUrl(dataUrl);
                                     } else {
                                         tryNext();
                                     }
@@ -2826,20 +3015,29 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
         val firstLoadOk = runCatching {
             loadUrlAndWait(route)
-            waitForRouteDomReady(route, maxAttempts = 24)
+            waitForRouteDomReady(route, maxAttempts = 36)
         }.getOrDefault(false)
 
         if (!firstLoadOk) {
-            Log.w(TAG, "Initial WebView load did not become ready for ${route.label}; resetting WebView and retrying once.")
-            resetWebViewOnMain()
-            val retryOk = runCatching {
+            // First try a soft reload on the SAME WebView so any WAF clearance cookie just earned is preserved!
+            Log.w(TAG, "Initial WebView load did not become ready for ${route.label}; soft-reloading with existing cookies.")
+            val softReloadOk = runCatching {
                 loadUrlAndWait(route)
-                waitForRouteDomReady(route, maxAttempts = 24)
+                waitForRouteDomReady(route, maxAttempts = 30)
             }.getOrDefault(false)
-            if (!retryOk) {
-                pageReady = false
+
+            if (!softReloadOk) {
+                Log.w(TAG, "Soft reload did not become ready for ${route.label}; resetting WebView and retrying once.")
                 resetWebViewOnMain()
-                throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
+                val retryOk = runCatching {
+                    loadUrlAndWait(route)
+                    waitForRouteDomReady(route, maxAttempts = 36)
+                }.getOrDefault(false)
+                if (!retryOk) {
+                    pageReady = false
+                    resetWebViewOnMain()
+                    throw IOException("Official eCourts portal did not finish loading (WAF/network delay). Tap Retry.")
+                }
             }
         }
 
@@ -2864,19 +3062,54 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
     private suspend fun loadUrlAndWait(route: ECourtsPortalRoute) {
         withTimeout(PAGE_LOAD_TIMEOUT_MS) {
+            // Start navigation on Main thread, then race onPageFinished against live DOM readiness
+            // so a slow NIC banner/font/analytics asset NEVER stalls an already-interactive eCourts page!
             withContext(Dispatchers.Main) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    val wv = getOrCreateWebViewOnMain()
-                    pageReady = false
-                    loadedRoute = route
-                    pageLoadContinuation = cont
-                    cont.invokeOnCancellation {
-                        if (pageLoadContinuation === cont) {
-                            pageLoadContinuation = null
+                val wv = getOrCreateWebViewOnMain()
+                pageReady = false
+                loadedRoute = route
+                wv.stopLoading()
+                wv.loadUrl(route.url)
+            }
+            coroutineScope {
+                var finished = false
+                val pageFinishedDeferred = async(Dispatchers.Main) {
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        pageLoadContinuation = cont
+                        cont.invokeOnCancellation {
+                            if (pageLoadContinuation === cont) {
+                                pageLoadContinuation = null
+                            }
                         }
                     }
-                    wv.stopLoading()
-                    wv.loadUrl(route.url)
+                }
+                val startMs = System.currentTimeMillis()
+                try {
+                    while (!finished && (System.currentTimeMillis() - startMs) < PAGE_LOAD_TIMEOUT_MS - 1_000L) {
+                        if (pageFinishedDeferred.isCompleted) {
+                            // Propagate genuine main-frame network errors if DOM isn't ready
+                            val domAlreadyOk = runCatching { isRouteDomReady(route) }.getOrDefault(false)
+                            if (!domAlreadyOk) {
+                                pageFinishedDeferred.await()
+                            }
+                            finished = true
+                            break
+                        }
+                        if ((System.currentTimeMillis() - startMs) >= 1_200L) {
+                            val domReady = runCatching { isRouteDomReady(route) }.getOrDefault(false)
+                            if (domReady) {
+                                CookieManager.getInstance().flush()
+                                finished = true
+                                break
+                            }
+                        }
+                        delay(450L)
+                    }
+                } finally {
+                    pageFinishedDeferred.cancel()
+                    withContext(Dispatchers.Main) {
+                        pageLoadContinuation = null
+                    }
                 }
             }
         }
@@ -2895,7 +3128,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val expr = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) {
             "(function(){try{var c=document.getElementById('cino')||document.querySelector('input[name=\"cino\"]');var k=document.getElementById('fcaptcha_code')||document.querySelector('input[name=\"fcaptcha_code\"]');return !!(c||k);}catch(e){return false;}})()"
         } else {
-            "(function(){try{var s=document.getElementById('sess_state_code')||document.getElementById('state_code')||document.querySelector('select[name*=\"state\"]');return !!(s&&s.options&&s.options.length>1);}catch(e){return false;}})()"
+            "(function(){try{var s=document.getElementById('sess_state_code')||document.getElementById('state_code')||document.querySelector('select[name*=\"state\"]');if(s&&s.options&&s.options.length>1)return true;var img=document.querySelector('img#captcha_image, img[src*=\"securimage\"]');var sel=document.querySelector('select');return !!(img&&sel);}catch(e){return false;}})()"
         }
         return withTimeout(2_500L) {
             withContext(Dispatchers.Main) {
@@ -3166,11 +3399,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                var di = document.getElementById('causelist_date') || document.querySelector('input[name="causelist_date"]');
+                var serverToday = di ? ((di.getAttribute('value') || di.defaultValue || di.value || '').trim()) : '';
                 ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
                     ok: true,
                     appToken: tInfo.token || '',
                     tokenSource: tInfo.source || 'None',
-                    tokenVersion: tInfo.version || 0
+                    tokenVersion: tInfo.version || 0,
+                    serverTodayDisplay: serverToday
                 }));
             })();
         """.trimIndent()
@@ -3184,7 +3420,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             tokenSource = obj.optString("tokenSource", "None").ifBlank { "None" },
             tokenVersion = obj.optInt("tokenVersion", 0),
             cookieHeader = getCookiesForRoute(route),
-            activeRoute = route
+            activeRoute = route,
+            serverTodayDisplay = obj.optString("serverTodayDisplay").trim()
         )
 
     @SuppressLint("SetJavaScriptEnabled")

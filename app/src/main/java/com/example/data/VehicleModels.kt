@@ -520,3 +520,73 @@ fun parseInsurancePolicyType(raw: String?): InsurancePolicyType =
 fun parseChallanStatus(raw: String?): ChallanStatus =
     ChallanStatus.entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
         ?: ChallanStatus.UNCHECKED
+
+enum class VehicleDrawerDestination(val title: String) {
+    LIVE_CHALLAN("Live Traffic e-Challan"),
+    VAHAN_RC("Vahan RC Lookup"),
+    PUCC_CHECK("PUCC Verification"),
+    VIRTUAL_COURT("Virtual Traffic Court"),
+    FASTAG_HUB("FASTag Hub"),
+    SARATHI_DL("Sarathi Driving Licence"),
+    DRIVING_EXAM("Driving Exam Practice"),
+    ROAD_SIGNS("DL & Road Signs"),
+    TRAFFIC_PENALTIES("Traffic Rules & Fines"),
+    RTO_DIRECTORY("RTO Code Directory"),
+    RESALE_ESTIMATOR("Resale Value Estimator"),
+    FUEL_PRICES("Fuel & Trip Cost"),
+    VEHICLE_AI_CHAT("eVehicle AI Assistant"),
+    AI_MEMORY("AI Memory Bank"),
+    APP_SCRIPTS("App Scripts & Extensions"),
+    SETTINGS("eVehicle Settings"),
+    CITY_SELECTOR("Change City"),
+    REMINDERS("Expiry Reminders"),
+    PROFILE("Account & Garage Profile")
+}
+
+enum class VehicleDrawerGroup(val label: String) {
+    LIVE_TOOLS("Live RTO & Compliance"),
+    RTO_REFERENCE("Driving & RTO Tools"),
+    AI_AUTOMATION("AI & Automation"),
+    APP_AND_SETTINGS("Settings & Account")
+}
+
+enum class VehicleSettingsSection(val title: String, val subtitle: String) {
+    HOME_DASHBOARD("Home & Plate Search", "Carousel, IND plate bar, Top Features & top bar"),
+    INSURANCE("Insurance Hub", "Hero banner, Car/Bike compare, policies & guides"),
+    MY_GARAGE("My Garage", "Podium stage, action pills, alerts, docs & auto-sync"),
+    SERVICES("Services & RTO Tools", "Exclusive cards, Cars, Two Wheelers & calculators"),
+    VEHICLE_AI("eVehicle AI Assistant", "Hero stage, history bar, thinking, voice, persona & key"),
+    LIVE_PORTALS_CAPTCHA("Live Portals & CAPTCHA", "Paste button, Official Sync, caching & Virtual Court"),
+    SIDEBAR_DRAWER("eVehicle Sidebar & Drawer", "Presets, category grouping, item visibility & order"),
+    DISPLAY_ALERTS_SYSTEM("Theme, Alarms & System", "Light/Dark mode, font size, alarms, scripts & dev")
+}
+
+val DEFAULT_VEHICLE_DRAWER_ORDER: List<String> = listOf(
+    VehicleDrawerDestination.LIVE_CHALLAN.name,
+    VehicleDrawerDestination.VAHAN_RC.name,
+    VehicleDrawerDestination.PUCC_CHECK.name,
+    VehicleDrawerDestination.VIRTUAL_COURT.name,
+    VehicleDrawerDestination.FASTAG_HUB.name,
+    VehicleDrawerDestination.SARATHI_DL.name,
+    VehicleDrawerDestination.DRIVING_EXAM.name,
+    VehicleDrawerDestination.ROAD_SIGNS.name,
+    VehicleDrawerDestination.TRAFFIC_PENALTIES.name,
+    VehicleDrawerDestination.RTO_DIRECTORY.name,
+    VehicleDrawerDestination.RESALE_ESTIMATOR.name,
+    VehicleDrawerDestination.FUEL_PRICES.name,
+    VehicleDrawerDestination.VEHICLE_AI_CHAT.name,
+    VehicleDrawerDestination.AI_MEMORY.name,
+    VehicleDrawerDestination.APP_SCRIPTS.name,
+    VehicleDrawerDestination.SETTINGS.name,
+    VehicleDrawerDestination.REMINDERS.name,
+    VehicleDrawerDestination.CITY_SELECTOR.name,
+    VehicleDrawerDestination.PROFILE.name
+)
+
+val DEFAULT_HIDDEN_VEHICLE_DRAWER_DESTINATIONS: Set<String> = setOf(
+    VehicleDrawerDestination.FASTAG_HUB.name,
+    VehicleDrawerDestination.RESALE_ESTIMATOR.name,
+    VehicleDrawerDestination.FUEL_PRICES.name,
+    VehicleDrawerDestination.CITY_SELECTOR.name
+)
+

@@ -83,6 +83,7 @@ import com.example.data.CaseStatus
 import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
+import com.example.ui.components.CaptchaPasteSideButton
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
@@ -847,55 +848,66 @@ fun InlineAiCaseLookupCard(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = captchaInput,
-                        onValueChange = { raw -> onCaptchaInputChange(raw.filterNot(Char::isWhitespace)) },
-                        placeholder = { Text("Type CAPTCHA characters shown above") },
-                        singleLine = true,
-                        enabled = !pending.isSubmitting && !isSyncingOrRecovering,
-                        trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {
-                            {
-                                IconButton(
-                                    onClick = { onCaptchaInputChange("") },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("ai_clear_captcha_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear CAPTCHA",
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = captchaInput,
+                            onValueChange = { raw -> onCaptchaInputChange(raw.replace(Regex("[\\r\\n]+"), "")) },
+                            placeholder = { Text("Type CAPTCHA shown above", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true,
+                            enabled = !pending.isSubmitting && !isSyncingOrRecovering,
+                            trailingIcon = if (captchaInput.isNotEmpty() && !pending.isSubmitting && !isSyncingOrRecovering) {
+                                {
+                                    IconButton(
+                                        onClick = { onCaptchaInputChange("") },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("ai_clear_captcha_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear CAPTCHA",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
-                            }
-                        } else null,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                        ),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            capitalization = KeyboardCapitalization.None,
-                            autoCorrectEnabled = false,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {
-                                    onSubmit()
+                            } else null,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                capitalization = KeyboardCapitalization.None,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (isSessionReady && !pending.isSubmitting && captchaInput.isNotBlank()) {
+                                        onSubmit()
+                                    }
                                 }
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(captchaFocusRequester)
-                            .testTag("ai_inline_captcha_input")
-                    )
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(captchaFocusRequester)
+                                .testTag("ai_inline_captcha_input")
+                        )
+                        CaptchaPasteSideButton(
+                            onPasteText = { pasted -> onCaptchaInputChange(pasted) },
+                            enabled = !pending.isSubmitting && !isSyncingOrRecovering,
+                            testTagName = "ai_inline_captcha_paste_button"
+                        )
+                    }
 
                     if (!pending.errorMessage.isNullOrBlank()) {
                         Surface(

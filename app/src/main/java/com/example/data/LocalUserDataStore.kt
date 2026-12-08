@@ -28,6 +28,19 @@ class LocalUserDataStore private constructor(
     private fun chatSessionsFile(userId: String): File =
         File(appFilesDir, "ecourts_chat_sessions_${safeUserKey(userId)}.json")
 
+    private fun writeFileAtomically(target: File, content: String) {
+        val parent = target.parentFile
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs()
+        }
+        val tmp = File(parent ?: appFilesDir, "${target.name}.tmp")
+        tmp.writeText(content, Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(content, Charsets.UTF_8)
+            runCatching { tmp.delete() }
+        }
+    }
+
     // --- Calendar Reminders ---
 
     @Synchronized
@@ -88,7 +101,7 @@ class LocalUserDataStore private constructor(
                         }
                     )
                 }
-            remindersFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+            writeFileAtomically(remindersFile(userId), arr.toString())
         }
     }
 
@@ -279,7 +292,7 @@ class LocalUserDataStore private constructor(
                         }
                     )
                 }
-            chatSessionsFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+            writeFileAtomically(chatSessionsFile(userId), arr.toString())
         }
     }
 
@@ -1151,11 +1164,32 @@ class LocalUserDataStore private constructor(
                             val mObj = msgsArr.optJSONObject(mIdx) ?: continue
                             val mId = mObj.optString("id").trim()
                             if (mId.isBlank()) continue
+                            val actionsArr = mObj.optJSONArray("actions")
+                            val actions = buildList {
+                                if (actionsArr != null) {
+                                    for (aIdx in 0 until actionsArr.length()) {
+                                        val aObj = actionsArr.optJSONObject(aIdx) ?: continue
+                                        val targetTabRaw = aObj.optString("targetTab").takeIf { it.isNotBlank() }
+                                        val targetTab = targetTabRaw?.let { raw ->
+                                            AppTab.entries.firstOrNull { it.name == raw }
+                                        }
+                                        add(
+                                            ExecutedAction(
+                                                toolName = aObj.optString("toolName"),
+                                                label = aObj.optString("label"),
+                                                detail = aObj.optString("detail"),
+                                                targetTab = targetTab
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                             add(
                                 AiChatMessage(
                                     id = mId,
                                     isUser = mObj.optBoolean("isUser", false),
                                     text = mObj.optString("text"),
+                                    actions = actions,
                                     isStreaming = false,
                                     isError = mObj.optBoolean("isError", false),
                                     timestampMillis = mObj.optLong("timestampMillis", System.currentTimeMillis())
@@ -1186,6 +1220,17 @@ class LocalUserDataStore private constructor(
             sessions.sortedByDescending { it.updatedAtMillis }.take(MAX_STORED_SESSIONS).forEach { session ->
                 val msgsArr = JSONArray()
                 session.messages.takeLast(MAX_MESSAGES_PER_SESSION).forEach { msg ->
+                    val actionsArr = JSONArray()
+                    msg.actions.forEach { action ->
+                        actionsArr.put(
+                            JSONObject().apply {
+                                put("toolName", action.toolName)
+                                put("label", action.label)
+                                put("detail", action.detail)
+                                action.targetTab?.let { put("targetTab", it.name) }
+                            }
+                        )
+                    }
                     msgsArr.put(
                         JSONObject().apply {
                             put("id", msg.id)
@@ -1193,6 +1238,7 @@ class LocalUserDataStore private constructor(
                             put("text", msg.text.take(12_000))
                             put("isError", msg.isError)
                             put("timestampMillis", msg.timestampMillis)
+                            put("actions", actionsArr)
                         }
                     )
                 }
@@ -1208,7 +1254,7 @@ class LocalUserDataStore private constructor(
                     }
                 )
             }
-            vehicleChatSessionsFile(userId).writeText(arr.toString(), Charsets.UTF_8)
+            writeFileAtomically(vehicleChatSessionsFile(userId), arr.toString())
         }
     }
 

@@ -188,10 +188,10 @@ jobs:
             ## eCourts AI v${{ steps.release_meta.outputs.version }}
 
             ### Highlights
-            - **eCourts Legal & eVehicle Mobility Workspaces**: Switch cleanly between eCourts (AI Command Center, Case Status, Cause List, My Cases) and eVehicle (Live e-Challan, Vahan RC, PUCC, Virtual Traffic Court, Sarathi DL, My Garage, and dedicated eVehicle AI).
-            - **Hardened eVehicle CAPTCHA & Live Portal Fetch**: Non-destructive CAPTCHA capture (no session token invalidation), native JS alert interception, two-phase submit/poll resilient across full-page POST reloads, and calendar-row filtering.
-            - **Smooth AI Chat Keyboard Experience**: Clean IME layout handling when 1-Tap Minimal Mode is on or off, plus artifact-free Compose Canvas gradients.
-            - **Settings Hub & 5 Home Screen Widgets**: Category Hub with 1-Tap Minimal Mode, customizable tabs/search modes/drawer order, Today's Docket, AI Command Bar, Reminders Checklist, Pinned Case, and Scripts Dock widgets.
+            - **eVehicle Left Navigation Drawer & 8-Section Toggleable Settings Hub**: Full slide-out drawer with workspace switcher, category grouping, item reordering/presets, 1-Tap eVehicle Minimal Mode, cross-section search, and granular ON/OFF toggles for every Home, Insurance, My Garage, Services, AI, and Live Portal block.
+            - **Unified eCourts AI UI for eVehicle AI + Persistent Cloud Chat History**: Upgraded eVehicle AI to the exact eCourts AI Command Center design with real-time Firebase Firestore chat sync across logins and reinstalls for both eCourts AI and eVehicle AI.
+            - **App-Wide 1-Tap CAPTCHA Paste Button & Hardened eCourts/eVehicle Live Sync**: Added a side Paste button beside every CAPTCHA field app-wide, fixed eCourts HTTP 405 CAPTCHA & WAF district timeout errors with native canvas fallback and live DOM readiness racing.
+            - **5 Home Screen Widgets & Full Advocate Suite**: Today's Docket, AI Command Bar, Reminders Checklist, Pinned Case, and Scripts Dock widgets alongside Case Status, Cause List, My Cases, and My Garage.
 
             ---
             - Download `eCourts-AI-v${{ steps.release_meta.outputs.version }}-release.apk` (or `eCourts-AI-release.apk`) to install directly on your Android device.

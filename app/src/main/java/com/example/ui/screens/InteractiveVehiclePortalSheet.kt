@@ -57,6 +57,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.NativeVehicleServiceTab
 import com.example.data.normalizeIndianPlate
 import com.example.network.EVehicleLiveBridge
@@ -135,6 +139,7 @@ fun InteractiveVehiclePortalDialog(
     onExtractPayload: (NativeVehicleServiceTab, String, String, String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var currentUrl by remember { mutableStateOf(request.url) }
     var pageLoading by remember { mutableStateOf(true) }
@@ -246,6 +251,52 @@ fun InteractiveVehiclePortalDialog(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        OutlinedButton(
+                            onClick = {
+                                val wv = webViewRef ?: return@OutlinedButton
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clip = if (cm?.hasPrimaryClip() == true) cm.primaryClip else null
+                                val raw = if (clip != null && clip.itemCount > 0) {
+                                    clip.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                } else {
+                                    ""
+                                }
+                                val pasted = raw.replace(Regex("[\\r\\n]+"), " ").trim().take(64)
+                                if (pasted.isEmpty()) {
+                                    localHint = "Clipboard is empty."
+                                    return@OutlinedButton
+                                }
+                                val safeText = JSONObject.quote(pasted)
+                                val pasteJs = """
+                                    (function() {
+                                        var target = document.activeElement;
+                                        var isEditable = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') && !target.disabled && target.type !== 'hidden';
+                                        if (!isEditable) {
+                                            target = document.querySelector('input[id*="captcha" i], input[name*="captcha" i], input[placeholder*="captcha" i], input[id*="txt_ALPHA" i], input[id*="otp" i], input[name*="otp" i]');
+                                        }
+                                        if (!target) return 'NONE';
+                                        target.focus();
+                                        target.value = $safeText;
+                                        target.dispatchEvent(new Event('input', { bubbles: true }));
+                                        target.dispatchEvent(new Event('change', { bubbles: true }));
+                                        return 'PASTED';
+                                    })();
+                                """.trimIndent()
+                                wv.evaluateJavascript(pasteJs) { res ->
+                                    localHint = if (res?.contains("PASTED") == true) {
+                                        "Pasted clipboard text into portal field."
+                                    } else {
+                                        "Tap the CAPTCHA or input box first, then tap Paste."
+                                    }
+                                }
+                            },
+                            shape = CircleShape,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = "Paste", modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Paste", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         if (cleanPlate.isNotBlank() || request.dlNumber.isNotBlank()) {
                             OutlinedButton(
                                 onClick = {

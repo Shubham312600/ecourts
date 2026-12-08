@@ -1505,56 +1505,67 @@ fun LiveCaptchaCard(
                 }
             }
 
-            OutlinedTextField(
-                value = captchaInput,
-                onValueChange = { raw -> onCaptchaInputChange(raw.filterNot(Char::isWhitespace)) },
-                placeholder = { Text("Enter the CAPTCHA characters shown above") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = null,
-                        tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = if (captchaInput.isNotEmpty()) {
-                    {
-                        IconButton(
-                            onClick = { onCaptchaInputChange("") },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .testTag("${testTagPrefix}_clear_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear CAPTCHA",
-                                modifier = Modifier.size(18.dp)
-                            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = captchaInput,
+                    onValueChange = { raw -> onCaptchaInputChange(raw.replace(Regex("[\\r\\n]+"), "")) },
+                    placeholder = { Text("Enter CAPTCHA shown above", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                            tint = if (ecColors.isDark) CyanHighlight else DeepJudicialNavy,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (captchaInput.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { onCaptchaInputChange("") },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("${testTagPrefix}_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear CAPTCHA",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
-                } else null,
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Ascii,
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    imeAction = ImeAction.Done
-                ),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = RoyalBlue,
-                    unfocusedBorderColor = ecColors.cardBorder
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("${testTagPrefix}_input")
-            )
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done
+                    ),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = RoyalBlue,
+                        unfocusedBorderColor = ecColors.cardBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${testTagPrefix}_input")
+                )
+                CaptchaPasteSideButton(
+                    onPasteText = { pasted -> onCaptchaInputChange(pasted) },
+                    enabled = !isLoadingCaptcha,
+                    testTagName = "${testTagPrefix}_paste_button"
+                )
+            }
         }
     }
 }

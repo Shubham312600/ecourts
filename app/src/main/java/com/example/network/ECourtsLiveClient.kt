@@ -34,6 +34,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "ECourtsLiveClient"
@@ -63,7 +68,8 @@ data class ECourtsSessionDiagnostics(
     val tokenRotationCount: Int = 0,
     val cookiesStatus: String = "None",
     val captchaBinding: String = "Not loaded",
-    val lastRequestSummary: String = "Idle"
+    val lastRequestSummary: String = "Idle",
+    val serverTodayIso: String? = null
 )
 
 /**
@@ -91,6 +97,8 @@ class ECourtsLiveClient(
         var lastCaptchaFromWebView: Boolean = false
         @Volatile
         var lastCaptchaRoute: ECourtsPortalRoute? = null
+        @Volatile
+        var serverTodayIso: String? = null
     }
 
     private val dcSession = TierSession(DC_BASE)
@@ -215,6 +223,10 @@ class ECourtsLiveClient(
                 }
             }
         }
+        val parsedServerIso = parseServerDateToIso(meta.serverTodayDisplay)
+        if (!parsedServerIso.isNullOrBlank()) {
+            session.serverTodayIso = parsedServerIso
+        }
         val tokenStatus = when {
             tier == CourtTier.HIGH_COURT -> "High Court (Cookie Session)"
             meta.appToken.isNotBlank() -> "Synced"
@@ -231,7 +243,8 @@ class ECourtsLiveClient(
                 tokenRotationCount = meta.tokenVersion,
                 cookiesStatus = summarizeCookies(session),
                 captchaBinding = captchaBindingOverride ?: prev.captchaBinding,
-                lastRequestSummary = requestSummary
+                lastRequestSummary = requestSummary,
+                serverTodayIso = parsedServerIso ?: session.serverTodayIso ?: prev.serverTodayIso
             )
         }
     }
@@ -332,19 +345,32 @@ class ECourtsLiveClient(
             var primaryErr: Throwable? = null
             val bridge = webViewBridge
             if (bridge != null) {
-                try {
-                    val payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
-                        bridge.fetchDistricts(tier, stateCode, routeOverride = preferredRoute)
+                val routesToTry = if (tier == CourtTier.DISTRICT_COURT) {
+                    val primary = preferredRoute ?: ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                    val alt = if (primary == ECourtsPortalRoute.DISTRICT_CASE_STATUS) {
+                        ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                    } else {
+                        ECourtsPortalRoute.DISTRICT_CASE_STATUS
                     }
-                    absorbBridgeMeta(tier, payload.meta, "fillDistrict -> OK (${payload.options.size})")
-                    if (payload.options.isNotEmpty()) {
-                        return@runCatching payload.options
+                    listOf(primary, alt)
+                } else {
+                    listOf(ECourtsPortalRoute.HIGH_COURT_MAIN)
+                }
+                for (route in routesToTry) {
+                    try {
+                        val payload = runDropdownWithSessionRecovery(tier, route) {
+                            bridge.fetchDistricts(tier, stateCode, routeOverride = route)
+                        }
+                        absorbBridgeMeta(tier, payload.meta, "fillDistrict -> OK (${payload.options.size})")
+                        if (payload.options.isNotEmpty()) {
+                            return@runCatching payload.options
+                        }
+                        primaryErr = IOException("Official eCourts returned 0 districts.")
+                    } catch (e: Exception) {
+                        primaryErr = e
+                        recordDiagnosticError(tier, "fillDistrict (${route.label}) -> ${e.message}")
+                        Log.w(TAG, "Primary WebView fetchDistricts failed for state=$stateCode on ${route.label}: ${e.message}")
                     }
-                    primaryErr = IOException("Official eCourts returned 0 districts.")
-                } catch (e: Exception) {
-                    primaryErr = e
-                    recordDiagnosticError(tier, "fillDistrict -> ${e.message}")
-                    Log.w(TAG, "Primary WebView fetchDistricts failed for state=$stateCode: ${e.message}")
                 }
             }
 
@@ -389,19 +415,27 @@ class ECourtsLiveClient(
             var primaryErr: Throwable? = null
             val bridge = webViewBridge
             if (bridge != null) {
-                try {
-                    val payload = runDropdownWithSessionRecovery(tier, preferredRoute) {
-                        bridge.fetchComplexes(tier, stateCode, distCode, routeOverride = preferredRoute)
+                val primary = preferredRoute ?: ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                val alt = if (primary == ECourtsPortalRoute.DISTRICT_CASE_STATUS) {
+                    ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                } else {
+                    ECourtsPortalRoute.DISTRICT_CASE_STATUS
+                }
+                for (route in listOf(primary, alt)) {
+                    try {
+                        val payload = runDropdownWithSessionRecovery(tier, route) {
+                            bridge.fetchComplexes(tier, stateCode, distCode, routeOverride = route)
+                        }
+                        absorbBridgeMeta(tier, payload.meta, "fillcomplex -> OK (${payload.options.size})")
+                        if (payload.options.isNotEmpty()) {
+                            return@runCatching payload.options
+                        }
+                        primaryErr = IOException("Official eCourts returned 0 court complexes.")
+                    } catch (e: Exception) {
+                        primaryErr = e
+                        recordDiagnosticError(tier, "fillcomplex (${route.label}) -> ${e.message}")
+                        Log.w(TAG, "Primary WebView fetchComplexes failed for dist=$distCode on ${route.label}: ${e.message}")
                     }
-                    absorbBridgeMeta(tier, payload.meta, "fillcomplex -> OK (${payload.options.size})")
-                    if (payload.options.isNotEmpty()) {
-                        return@runCatching payload.options
-                    }
-                    primaryErr = IOException("Official eCourts returned 0 court complexes.")
-                } catch (e: Exception) {
-                    primaryErr = e
-                    recordDiagnosticError(tier, "fillcomplex -> ${e.message}")
-                    Log.w(TAG, "Primary WebView fetchComplexes failed for dist=$distCode: ${e.message}")
                 }
             }
 
@@ -674,64 +708,76 @@ class ECourtsLiveClient(
 
             val bridge = webViewBridge
             if (bridge != null) {
-                try {
-                    val payload = bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
-                    val bitmap = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
-                    if (bitmap != null) {
-                        session.lastCaptchaFromWebView = true
-                        session.lastCaptchaRoute = payload.meta.activeRoute
-                        absorbBridgeMeta(
-                            tier = tier,
-                            meta = payload.meta,
-                            requestSummary = "CAPTCHA -> OK (WebView)",
-                            captchaBindingOverride = "Bound to ${payload.meta.activeRoute?.label ?: "Browser"}"
-                        )
-                        return@runCatching bitmap
-                    }
-                    primaryErr = IOException("Could not decode CAPTCHA bitmap from browser session.")
-                } catch (e: Exception) {
-                    primaryErr = e
-                    recordDiagnosticError(tier, "CAPTCHA (WebView) -> ${e.message}")
-                    Log.w(TAG, "Primary WebView CAPTCHA fetch failed: ${e.message}")
-                }
-            }
-
-            ensureBootstrappedHttp(tier)
-            val ts = System.currentTimeMillis()
-            val candidateUrls = if (tier == CourtTier.DISTRICT_COURT) {
-                listOf(
-                    "${DC_BASE}vendor/securimage/securimage_show.php?$ts",
-                    "${DC_BASE}securimage/securimage_show.php?$ts"
-                )
-            } else {
-                listOf(
-                    "${HC_BASE}securimage/securimage_show.php?$ts",
-                    "${HC_BASE}vendor/securimage/securimage_show.php?$ts"
-                )
-            }
-
-            session.mutex.withLock {
-                var lastError: Throwable? = primaryErr
-                for (url in candidateUrls) {
+                for (attempt in 0..1) {
                     try {
-                        val bytes = executeGetBytes(session, url)
-                        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (attempt == 1) {
+                            Log.w(TAG, "Retrying WebView CAPTCHA after resetting session on ${preferredRoute?.label ?: tier.label}")
+                            val resetMeta = bridge.resetSession(tier, routeOverride = preferredRoute)
+                            absorbBridgeMeta(tier, resetMeta, "CAPTCHA -> session refreshed")
+                        }
+                        val payload = bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
+                        val bitmap = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
                         if (bitmap != null) {
-                            session.lastCaptchaFromWebView = false
-                            session.lastCaptchaRoute = null
-                            recordHttpDiagnostics(
+                            session.lastCaptchaFromWebView = true
+                            session.lastCaptchaRoute = payload.meta.activeRoute
+                            absorbBridgeMeta(
                                 tier = tier,
-                                summary = "CAPTCHA -> OK (HTTP Fallback)",
-                                captchaBindingOverride = "Bound to Direct HTTP"
+                                meta = payload.meta,
+                                requestSummary = "CAPTCHA -> OK (WebView)",
+                                captchaBindingOverride = "Bound to ${payload.meta.activeRoute?.label ?: "Browser"}"
                             )
                             return@runCatching bitmap
                         }
+                        primaryErr = IOException("Could not decode CAPTCHA bitmap from browser session.")
                     } catch (e: Exception) {
-                        lastError = e
-                        Log.w(TAG, "HTTP CAPTCHA attempt failed for $url: ${e.message}")
+                        primaryErr = e
+                        recordDiagnosticError(tier, "CAPTCHA (WebView attempt ${attempt + 1}) -> ${e.message}")
+                        Log.w(TAG, "WebView CAPTCHA fetch attempt ${attempt + 1} failed: ${e.message}")
                     }
                 }
-                throw lastError ?: IOException("Could not decode live CAPTCHA image from eCourts server.")
+            }
+
+            try {
+                ensureBootstrappedHttp(tier)
+                val ts = System.currentTimeMillis()
+                val candidateUrls = if (tier == CourtTier.DISTRICT_COURT) {
+                    listOf(
+                        "${DC_BASE}vendor/securimage/securimage_show.php?$ts",
+                        "${DC_BASE}securimage/securimage_show.php?$ts"
+                    )
+                } else {
+                    listOf(
+                        "${HC_BASE}securimage/securimage_show.php?$ts",
+                        "${HC_BASE}vendor/securimage/securimage_show.php?$ts"
+                    )
+                }
+
+                session.mutex.withLock {
+                    absorbWebViewCookies(session)
+                    var lastError: Throwable? = primaryErr
+                    for (url in candidateUrls) {
+                        try {
+                            val bytes = executeGetBytes(session, url, isHtmlPage = false)
+                            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            if (bitmap != null) {
+                                session.lastCaptchaFromWebView = false
+                                session.lastCaptchaRoute = null
+                                recordHttpDiagnostics(
+                                    tier = tier,
+                                    summary = "CAPTCHA -> OK (HTTP Fallback)",
+                                    captchaBindingOverride = "Bound to Direct HTTP"
+                                )
+                                return@runCatching bitmap
+                            }
+                        } catch (e: Exception) {
+                            lastError = e
+                            Log.w(TAG, "HTTP CAPTCHA attempt failed for $url: ${e.message}")
+                        }
+                    }
+                    throw lastError ?: IOException("Could not decode live CAPTCHA image from eCourts server.")
+                }
+            } catch (httpErr: Exception) {
+                throw formatCaptchaFetchError(httpErr, primaryErr)
             }
         }
     }
@@ -759,6 +805,7 @@ class ECourtsLiveClient(
             if (tier == CourtTier.DISTRICT_COURT) {
                 val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
                 val bridge = webViewBridge
+                val selPrevDays = computeCauseListSelPrevDays(dateIso, session.serverTodayIso)
                 val raw = if (bridge != null && session.lastCaptchaFromWebView) {
                     validateCaptchaRouteBinding(session.lastCaptchaRoute, ECourtsPortalRoute.DISTRICT_CAUSE_LIST)
                     val res = bridge.submitDistrictCauseListNative(
@@ -769,17 +816,28 @@ class ECourtsLiveClient(
                         courtLabel = courtLabel,
                         displayDate = displayDate,
                         cicri = cicri,
-                        captchaCode = cleanCaptcha
+                        captchaCode = cleanCaptcha,
+                        dateIso = dateIso,
+                        selPrevDays = selPrevDays
                     )
                     val modeTag = if (res.viaNativeHandler) "Native" else "Fetch"
                     absorbBridgeMeta(tier, res.meta, "submitCauseList ($modeTag) -> received")
                     if (!res.alertMessage.isNullOrBlank()) {
-                        throw normalizePortalAlertError(res.alertMessage)
+                        val normalized = normalizePortalAlertError(res.alertMessage)
+                        if (isOneMonthWindowMessage(normalized.message)) {
+                            throw normalizeCauseListOneMonthError(
+                                rawMsg = normalized.message.orEmpty(),
+                                requestedDateIso = dateIso,
+                                serverTodayIso = session.serverTodayIso
+                            )
+                        }
+                        throw normalized
                     }
                     checkDistrictSubmissionSessionOrThrow(res.rawText, ECourtsPortalRoute.DISTRICT_CAUSE_LIST)
                     res.rawText
                 } else {
                     ensureBootstrappedHttp(tier)
+                    val freshSelPrevDays = computeCauseListSelPrevDays(dateIso, session.serverTodayIso)
                     postDistrictAjaxHttp(
                         endpoint = "?p=cause_list/submitCauseList",
                         params = mapOf(
@@ -792,13 +850,24 @@ class ECourtsLiveClient(
                             "court_complex_code" to complexCode,
                             "est_code" to estCode,
                             "cicri" to cicri,
-                            "selprevdays" to "0"
+                            "selprevdays" to freshSelPrevDays
                         ),
                         allowRetryOnSessionError = false
                     )
                 }
 
-                val html = unwrapAjaxResponseOrThrow(raw, "case_data", "data_list", "con", "html")
+                val html = try {
+                    unwrapAjaxResponseOrThrow(raw, "case_data", "data_list", "con", "html")
+                } catch (e: IOException) {
+                    if (isOneMonthWindowMessage(e.message)) {
+                        throw normalizeCauseListOneMonthError(
+                            rawMsg = e.message.orEmpty(),
+                            requestedDateIso = dateIso,
+                            serverTodayIso = session.serverTodayIso
+                        )
+                    }
+                    throw e
+                }
                 val entries = ECourtsHtmlParser.parseCauseListHtml(
                     html = html,
                     tier = tier,
@@ -1434,8 +1503,14 @@ class ECourtsLiveClient(
             block()
         } catch (e: Exception) {
             val msg = e.message.orEmpty().lowercase()
-            if (webViewBridge != null && ("invalid request" in msg || "session expired" in msg)) {
-                Log.w(TAG, "Dropdown session expired on ${tier.label}; resetting WebView session once.")
+            val recoverable = "invalid request" in msg ||
+                "session expired" in msg ||
+                "http 405" in msg ||
+                "http 403" in msg ||
+                "waf" in msg ||
+                "did not finish loading" in msg
+            if (webViewBridge != null && recoverable) {
+                Log.w(TAG, "Dropdown session/WAF error on ${tier.label} ($msg); resetting WebView session once.")
                 val resetMeta = webViewBridge.resetSession(tier, routeOverride = routeOverride)
                 absorbBridgeMeta(tier, resetMeta, "Session reset -> retrying dropdown")
                 block()
@@ -1995,6 +2070,91 @@ class ECourtsLiveClient(
                     throw IOException("No case found matching that CNR number on official eCourts.")
             }
         }
+
+        internal fun formatCaptchaFetchError(httpErr: Throwable?, primaryErr: Throwable?): IOException {
+            val raw = (httpErr?.message ?: primaryErr?.message).orEmpty()
+            val lower = raw.lowercase()
+            return when {
+                "http 405" in lower || "http 403" in lower -> IOException(
+                    "Official eCourts firewall temporarily blocked the CAPTCHA request (HTTP ${if ("405" in lower) "405" else "403"}). Tap Refresh CAPTCHA to retry via live browser session."
+                )
+                "waf" in lower || "did not finish loading" in lower -> IOException(
+                    "Official eCourts portal is responding slowly right now. Tap Refresh CAPTCHA to retry."
+                )
+                raw.isNotBlank() -> IOException(raw)
+                else -> IOException("Could not load live CAPTCHA image from official eCourts server. Tap Refresh to try again.")
+            }
+        }
+
+        private val IST_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+        private val ISO_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+
+        internal fun parseServerDateToIso(rawServerDate: String?): String? {
+            val trimmed = rawServerDate?.trim().orEmpty()
+            if (trimmed.isBlank()) return null
+            val iso = IndianCourtDirectory.formatDisplayToIsoDate(trimmed)
+            return iso.takeIf { it.isNotBlank() }
+        }
+
+        internal fun computeCauseListSelPrevDays(
+            requestedDateIso: String,
+            referenceTodayIso: String? = null
+        ): String {
+            val requested = runCatching { LocalDate.parse(requestedDateIso.trim(), ISO_DATE_FMT) }.getOrNull()
+                ?: return "0"
+            val reference = referenceTodayIso?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { LocalDate.parse(it, ISO_DATE_FMT) }.getOrNull() }
+                ?: LocalDate.now(IST_ZONE)
+            return if (requested.isBefore(reference)) "1" else "0"
+        }
+
+        internal fun isWithinCauseListOneMonthWindow(
+            requestedDateIso: String,
+            referenceTodayIso: String? = null
+        ): Boolean {
+            val requested = runCatching { LocalDate.parse(requestedDateIso.trim(), ISO_DATE_FMT) }.getOrNull()
+                ?: return true
+            val reference = referenceTodayIso?.trim()?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { LocalDate.parse(it, ISO_DATE_FMT) }.getOrNull() }
+                ?: LocalDate.now(IST_ZONE)
+            val earliest = reference.minusMonths(1)
+            val latest = reference.plusMonths(1)
+            return !requested.isBefore(earliest) && !requested.isAfter(latest)
+        }
+
+        internal fun isOneMonthWindowMessage(rawMsg: String?): Boolean {
+            val low = rawMsg?.lowercase().orEmpty()
+            return "1 month" in low || "one month" in low || "month allowed" in low
+        }
+
+        internal fun normalizeCauseListOneMonthError(
+            rawMsg: String,
+            requestedDateIso: String,
+            serverTodayIso: String?
+        ): IOException {
+            val reqDisplay = IndianCourtDirectory.formatIsoToDisplayDate(requestedDateIso)
+            val srvIso = serverTodayIso?.trim()?.takeIf { it.isNotBlank() }
+            if (srvIso != null) {
+                val srvDisplay = IndianCourtDirectory.formatIsoToDisplayDate(srvIso)
+                val reqDate = runCatching { LocalDate.parse(requestedDateIso.trim(), ISO_DATE_FMT) }.getOrNull()
+                val srvDate = runCatching { LocalDate.parse(srvIso, ISO_DATE_FMT) }.getOrNull()
+                if (reqDate != null && srvDate != null) {
+                    val daysDiff = kotlin.math.abs(ChronoUnit.DAYS.between(srvDate, reqDate))
+                    if (daysDiff > 31) {
+                        return IOException(
+                            "eCourts server date is $srvDisplay (selected date $reqDisplay is $daysDiff days away — official portal allows only ±1 month). Tap \"Use Server Date ($srvDisplay)\" above and retry."
+                        )
+                    }
+                    return IOException(
+                        "Official eCourts server rejected $reqDisplay (\"Selection only upto 1 month allowed.\"). Server date is $srvDisplay — try refreshing CAPTCHA or selecting today's date ($srvDisplay)."
+                    )
+                }
+            }
+            return IOException(
+                rawMsg.ifBlank { "Selection only upto 1 month allowed." } +
+                    " Ensure your device date matches today's IST date and pick a Cause List date within 1 month."
+            )
+        }
     }
 
     private fun updateTokenFromJson(session: TierSession, json: JSONObject) {
@@ -2022,7 +2182,7 @@ class ECourtsLiveClient(
                 if (idx > 0) {
                     val name = pair.substring(0, idx).trim()
                     val value = pair.substring(idx + 1).trim()
-                    if (name.isNotBlank() && !session.cookies.containsKey(name)) {
+                    if (name.isNotBlank()) {
                         session.cookies[name] = value
                     }
                 }
@@ -2052,17 +2212,35 @@ class ECourtsLiveClient(
                 if (isHtmlPage) {
                     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
                 } else {
-                    "image/avif,image/webp,image/png,image/*,*/*;q=0.8"
+                    "image/avif,image/webp,image/apng,image/png,image/*,*/*;q=0.8"
                 }
             )
             setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
-            setRequestProperty("Upgrade-Insecure-Requests", "1")
+            if (isHtmlPage) {
+                setRequestProperty("Upgrade-Insecure-Requests", "1")
+                setRequestProperty("Sec-Fetch-Dest", "document")
+                setRequestProperty("Sec-Fetch-Mode", "navigate")
+            } else {
+                setRequestProperty("Sec-Fetch-Dest", "image")
+                setRequestProperty("Sec-Fetch-Mode", "no-cors")
+            }
+            setRequestProperty("Sec-Fetch-Site", "same-origin")
             setRequestProperty("Referer", session.baseUrl)
             attachCookies(session, this)
         }
         return try {
             val code = conn.responseCode
             storeCookies(session, conn)
+            val serverDateMillis = conn.date
+            if (serverDateMillis > 0L) {
+                val srvIso = runCatching {
+                    Instant.ofEpochMilli(serverDateMillis).atZone(IST_ZONE).toLocalDate().format(ISO_DATE_FMT)
+                }.getOrNull()
+                if (!srvIso.isNullOrBlank()) {
+                    session.serverTodayIso = srvIso
+                    _sessionDiagnostics.update { it.copy(serverTodayIso = srvIso) }
+                }
+            }
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val data = stream?.use { readAllBytes(it) } ?: ByteArray(0)
             if (code !in 200..299) {
