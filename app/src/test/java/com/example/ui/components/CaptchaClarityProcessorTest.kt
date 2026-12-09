@@ -273,4 +273,130 @@ class CaptchaClarityProcessorTest {
             }
         }
     }
+
+    @Test
+    fun preservesNaturalGrayLetterToneAndMArchWhileRemovingFloatingWavyLines() {
+        val w = 280
+        val h = 110
+        val white = rgb(255, 255, 255)
+        val letterGray = rgb(146, 146, 146)
+        val waveGray = rgb(128, 128, 128)
+
+        val pixels = IntArray(w * h) { white }
+        // Draw lowercase 'm' with two arches + 3 simple letters aligned on the same baseline
+        val topY = 48
+        val botY = 82
+        // 'm': 3 vertical stems + 2 top arches (5px thick bridges across stems)
+        drawRect(pixels, w, h, 36, topY, 41, botY, letterGray)
+        drawRect(pixels, w, h, 52, topY, 57, botY, letterGray)
+        drawRect(pixels, w, h, 68, topY, 73, botY, letterGray)
+        drawRect(pixels, w, h, 38, topY, 55, topY + 4, letterGray) // left arch of 'm'
+        drawRect(pixels, w, h, 54, topY, 71, topY + 4, letterGray) // right arch of 'm'
+        // Additional thick letters at the same topY..botY
+        for (i in 0 until 3) {
+            val bx = 96 + i * 44
+            drawRect(pixels, w, h, bx, topY, bx + 5, botY, letterGray)
+            drawRect(pixels, w, h, bx + 18, topY, bx + 23, botY, letterGray)
+            drawRect(pixels, w, h, bx, botY - 5, bx + 23, botY, letterGray)
+        }
+
+        val rawLetterInk = countDarkPixels(pixels, 210)
+
+        // Draw 3 thin floating wavy noise lines ABOVE the letters (just like eCourts mwr5k2)
+        for (lineIdx in 0..2) {
+            val baseY = 14 + lineIdx * 8
+            for (x in 16 until w - 16) {
+                val y = (baseY + sin(x * 0.11 + lineIdx * 1.4) * 3.0).roundToInt()
+                if (y in 0 until h) {
+                    pixels[y * w + x] = waveGray
+                    if (y + 1 < h) pixels[(y + 1) * w + x] = waveGray
+                }
+            }
+        }
+
+        val cleaned = CaptchaClarityProcessor.cleanPixels(pixels, w, h, CaptchaCleanMode.CLEAN)
+
+        // 1. Verify top margin above cropped letters is pure white (zero wavy lines survived)
+        var topBandDark = 0
+        for (y in 0 until (cleaned.height * 0.10f).toInt()) {
+            val row = y * cleaned.width
+            for (x in 0 until cleaned.width) {
+                val c = cleaned.pixels[row + x]
+                val lum = (((c ushr 16) and 0xFF) * 77 + ((c ushr 8) and 0xFF) * 150 + (c and 0xFF) * 29) ushr 8
+                if (lum < 210) topBandDark++
+            }
+        }
+        assertTrue("Expected floating wavy noise lines above letters to be erased (left=$topBandDark)", topBandDark == 0)
+        assertTrue(
+            "Expected substantial letter ink preserved (raw=$rawLetterInk, got=${countDarkPixels(cleaned.pixels, 210)})",
+            countDarkPixels(cleaned.pixels, 210) >= (rawLetterInk * 0.92).toInt()
+        )
+
+        // 2. Verify letters were NOT crushed/sharpened to dark navy (median ink luminance stays natural ~120..175!)
+        val inkLums = ArrayList<Int>()
+        for (c in cleaned.pixels) {
+            val lum = (((c ushr 16) and 0xFF) * 77 + ((c ushr 8) and 0xFF) * 150 + (c and 0xFF) * 29) ushr 8
+            if (lum < 210) inkLums.add(lum)
+        }
+        inkLums.sort()
+        assertTrue("Expected letter pixels to be preserved", inkLums.size > 800)
+        val medianInkLum = inkLums[inkLums.size / 2]
+        assertTrue(
+            "Expected natural untouched letter luminance (~146), not sharpened/recolored dark ink (got median=$medianInkLum)",
+            medianInkLum in 115..180
+        )
+    }
+
+    @Test
+    fun readabilityScorePrioritizesEasyCaptchasOverHeavilySlashedOnes() {
+        val w = 280
+        val h = 110
+        val white = rgb(255, 255, 255)
+        val letterGray = rgb(148, 148, 148)
+        val slashDark = rgb(85, 85, 85)
+
+        val easyPixels = IntArray(w * h) { white }
+        drawBlockCharacters(easyPixels, w, h, letterGray, count = 5)
+        val easyReport = CaptchaClarityProcessor.assessPixels(easyPixels, w, h)
+
+        val slashedPixels = IntArray(w * h) { white }
+        drawBlockCharacters(slashedPixels, w, h, letterGray, count = 5)
+        drawLine(slashedPixels, w, h, 18, 98, 128, 8, thickness = 3, color = slashDark)
+        drawLine(slashedPixels, w, h, 88, 98, 198, 8, thickness = 3, color = slashDark)
+        drawLine(slashedPixels, w, h, 158, 98, 268, 8, thickness = 3, color = slashDark)
+        drawLine(slashedPixels, w, h, 24, 12, 256, 94, thickness = 3, color = slashDark)
+        val slashedReport = CaptchaClarityProcessor.assessPixels(slashedPixels, w, h)
+
+        assertTrue("Clean CAPTCHA should be flagged easy to read (score=${easyReport.readabilityScore})", easyReport.isEasyToRead)
+        assertTrue(
+            "Clean CAPTCHA (${easyReport.readabilityScore}) must score higher than heavily slashed CAPTCHA (${slashedReport.readabilityScore})",
+            easyReport.readabilityScore > slashedReport.readabilityScore
+        )
+    }
+
+    @Test
+    fun realUserScreenshotMwr5k2PreservesNaturalLettersAndErasesWavyLinesOnly() {
+        val cropFile = File("/tmp/raw_captcha_mwr5k2.png")
+        if (!cropFile.exists()) return
+
+        val img = ImageIO.read(cropFile) ?: return
+        val w = img.width
+        val h = img.height
+        val raw = IntArray(w * h)
+        img.getRGB(0, 0, w, h, raw, 0, w)
+
+        val clean = CaptchaClarityProcessor.cleanPixels(raw, w, h, CaptchaCleanMode.CLEAN)
+        val report = CaptchaClarityProcessor.assessPixels(raw, w, h)
+
+        assertFalse("Real mwr5k2 CAPTCHA should not be blank", report.isCorruptedOrBlank)
+        assertTrue("Expected natural letters preserved (ink=${countDarkPixels(clean.pixels, 210)})", countDarkPixels(clean.pixels, 210) > 1200)
+
+        val dumpDir = System.getProperty("captcha.dumpDir") ?: System.getenv("CAPTCHA_DUMP_DIR")
+        if (!dumpDir.isNullOrBlank()) {
+            val out = BufferedImage(clean.width, clean.height, BufferedImage.TYPE_INT_ARGB)
+            out.setRGB(0, 0, clean.width, clean.height, clean.pixels, 0, clean.width)
+            ImageIO.write(out, "png", File(dumpDir, "captcha_mwr5k2_after_clean.png"))
+        }
+    }
 }
+

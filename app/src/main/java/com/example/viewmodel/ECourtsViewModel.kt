@@ -10227,10 +10227,11 @@ class ECourtsViewModel(
                 )
             )
         }
-        if (service != NativeVehicleServiceTab.FASTAG) {
+        // No-CAPTCHA-first ("Vehicle Info" style): only auto-load CAPTCHA on explicit Virtual Court tab.
+        // For e-Challan, Vahan RC, and PUCC, run instant zero-CAPTCHA RTO lookup first!
+        if (service == NativeVehicleServiceTab.VIRTUAL_COURT) {
             refreshLiveVehicleCaptcha()
-        }
-        if (plate.length >= 6 && service != NativeVehicleServiceTab.DRIVING_LICENCE) {
+        } else if (plate.length >= 6 && service != NativeVehicleServiceTab.DRIVING_LICENCE && service != NativeVehicleServiceTab.FASTAG) {
             instantLookupVehicleByPlate(plateRaw = plate, openLiveSheetOnMiss = false)
         }
     }
@@ -10272,8 +10273,19 @@ class ECourtsViewModel(
                 )
             )
         }
-        if (service != NativeVehicleServiceTab.FASTAG) {
+        if (service == NativeVehicleServiceTab.VIRTUAL_COURT) {
             refreshLiveVehicleCaptcha()
+        } else if (plate.length >= 6 && service in setOf(
+                NativeVehicleServiceTab.ECHALLAN,
+                NativeVehicleServiceTab.VAHAN_RC,
+                NativeVehicleServiceTab.PUCC
+            )
+        ) {
+            val st = _uiState.value.vehicleLiveState
+            val alreadyHasData = st.fetchedRcByPlate.containsKey(plate) || st.lastChallanCheckByPlate.containsKey(plate)
+            if (!alreadyHasData && !st.isInstantRtoLookupLoading) {
+                instantLookupVehicleByPlate(plateRaw = plate, openLiveSheetOnMiss = false)
+            }
         }
     }
 
@@ -10340,7 +10352,9 @@ class ECourtsViewModel(
         val live = _uiState.value.vehicleLiveState
         val usesVCourt = live.activeService == NativeVehicleServiceTab.VIRTUAL_COURT ||
             (live.activeService == NativeVehicleServiceTab.ECHALLAN && live.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY)
-        if (stateChanged && usesVCourt && (live.isSheetOpen || live.aiPendingLookupMessageId != null)) {
+        val captchaAlreadyActive = live.activeService == NativeVehicleServiceTab.VIRTUAL_COURT ||
+            live.captchaBitmap != null || live.isCaptchaLoading || live.aiPendingLookupMessageId != null
+        if (stateChanged && usesVCourt && captchaAlreadyActive && (live.isSheetOpen || live.aiPendingLookupMessageId != null)) {
             plateStateRefreshJob?.cancel()
             plateStateRefreshJob = viewModelScope.launch {
                 delay(450L)
@@ -10534,6 +10548,10 @@ class ECourtsViewModel(
                     preserveFeedback -> cur.errorMessage
                     else -> null
                 }
+                val rawPortalNote = result.portalNote ?: cur.portalNote
+                val dedupedPortalNote = rawPortalNote?.takeUnless { note ->
+                    !nextStatus.isNullOrBlank() && note.trim().equals(nextStatus.trim(), ignoreCase = true)
+                }
                 st.copy(
                     vehicleLiveState = cur.copy(
                         isCaptchaLoading = false,
@@ -10545,7 +10563,7 @@ class ECourtsViewModel(
                             null
                         },
                         requiresChassisOrEngine = if (usesVCourtForChallan) false else (result.requiresChassisOrEngine || service == NativeVehicleServiceTab.PUCC),
-                        portalNote = result.portalNote ?: cur.portalNote,
+                        portalNote = dedupedPortalNote,
                         virtualCourtDepartments = result.availableDepartments.ifEmpty { cur.virtualCourtDepartments },
                         selectedVirtualCourtDepartment = result.selectedDepartment.ifBlank { cur.selectedVirtualCourtDepartment },
                         statusMessage = nextStatus,
@@ -10955,8 +10973,21 @@ class ECourtsViewModel(
                         )
                     )
                 }
+                val liveNow = _uiState.value.vehicleLiveState
                 if (openLiveSheetOnMiss) {
                     openVehiclePortal(preferredPortalOnMiss, cleanPlate)
+                    refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
+                } else if (liveNow.isSheetOpen &&
+                    liveNow.activeService in setOf(
+                        NativeVehicleServiceTab.ECHALLAN,
+                        NativeVehicleServiceTab.VAHAN_RC,
+                        NativeVehicleServiceTab.PUCC
+                    ) &&
+                    liveNow.captchaBitmap == null &&
+                    !liveNow.isCaptchaLoading
+                ) {
+                    // Instant RTO mirror missed this specific vehicle — seamlessly prepare official govt fallback
+                    refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
                 }
             }
         }
@@ -11020,6 +11051,12 @@ class ECourtsViewModel(
                         )
                     )
                 }
+                val liveNow = _uiState.value.vehicleLiveState
+                if (liveNow.isSheetOpen && liveNow.activeService == NativeVehicleServiceTab.ECHALLAN &&
+                    liveNow.captchaBitmap == null && !liveNow.isCaptchaLoading
+                ) {
+                    refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
+                }
             }
         }
     }
@@ -11069,6 +11106,12 @@ class ECourtsViewModel(
                             instantRtoStatusBanner = result.message
                         )
                     )
+                }
+                val liveNow = _uiState.value.vehicleLiveState
+                if (liveNow.isSheetOpen && liveNow.activeService == NativeVehicleServiceTab.DRIVING_LICENCE &&
+                    liveNow.captchaBitmap == null && !liveNow.isCaptchaLoading
+                ) {
+                    refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
                 }
             }
         }

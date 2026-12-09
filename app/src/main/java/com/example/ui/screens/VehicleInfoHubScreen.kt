@@ -237,7 +237,12 @@ fun VehicleInfoHubScreen(
                         appConfig = appConfig,
                         onSearchPlate = { raw ->
                             val clean = normalizeIndianPlate(raw)
-                            quickActionInitialPlate = clean
+                            if (clean.length >= 6) {
+                                onInstantLookupPlate(clean)
+                                rcDossierPlate = clean
+                            } else {
+                                quickActionInitialPlate = clean
+                            }
                         },
                         onOpenPortal = { kind ->
                             val primaryPlate = garageVehicles.firstOrNull()?.registrationNumber.orEmpty()

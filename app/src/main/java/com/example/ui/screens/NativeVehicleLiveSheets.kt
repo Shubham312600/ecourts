@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Signpost
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -209,7 +213,7 @@ fun NativeVehicleLiveCenterDialog(
                                 color = Color.White
                             )
                             Text(
-                                text = "Live Official MoRTH/Parivahan Fetch • OTP Auto-Sync • AI Connected",
+                                text = "Instant RTO Lookup (No CAPTCHA) • Official Govt Fallback • AI",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFDBEAFE)
                             )
@@ -278,51 +282,6 @@ fun NativeVehicleLiveCenterDialog(
                         }
                     }
 
-                    // 1-Tap Official Portal Interactive Session & Auto-Sync Banner (handles Vahan Citizen OTP, e-Challan OTP, Sarathi state selection)
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (ecColors.isDark) Color(0xFF10244D) else Color(0xFFEFF6FF),
-                        border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.28f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (state.activeService == NativeVehicleServiceTab.VAHAN_RC) {
-                                        "Vahan RC requires Citizen Mobile + OTP"
-                                    } else {
-                                        "CAPTCHA slow or OTP requested?"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = VehicleRoyalBlue
-                                )
-                                Text(
-                                    text = "Complete official portal CAPTCHA/OTP in-app and extract real live records directly into eVehicle.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ecColors.secondaryText
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    onDismiss()
-                                    onOpenInteractivePortal(state.activeService)
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text("Official Sync", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
                     when (state.activeService) {
                         NativeVehicleServiceTab.ECHALLAN -> EChallanNativeSection(
                             state = state,
@@ -378,6 +337,7 @@ fun NativeVehicleLiveCenterDialog(
                             onUpdateCaptchaInput = onUpdateCaptchaInput,
                             onRefreshCaptcha = onRefreshCaptcha,
                             onSubmitLookup = onSubmitLookup,
+                            onInstantLookupPlate = onInstantLookupPlate,
                             onSyncLiveDataToGarage = onSyncLiveDataToGarage,
                             onSchedulePuccReminder = onSchedulePuccReminder,
                             onAskAi = { prompt ->
@@ -442,6 +402,47 @@ fun NativeVehicleLiveCenterDialog(
                             }
                         )
                     }
+
+                    // Compact Official Portal Interactive Sync footer (for OTP-gated portals when instant lookup misses)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (ecColors.isDark) Color(0xFF10244D) else Color(0xFFEFF6FF),
+                        border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Need direct Govt Portal / OTP login?",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VehicleRoyalBlue
+                                )
+                                Text(
+                                    text = "Open interactive Parivahan/Virtual Court session to sync directly into eVehicle.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ecColors.secondaryText
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenInteractivePortal(state.activeService)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("Official Sync", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -485,143 +486,39 @@ private fun EChallanNativeSection(
     val totalPendingFine = pendingList.sumOf { it.fineAmountInr }
     val isPlateOnlyEngine = state.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY
     val verifiedNote = if (normalizedPlate.isNotBlank()) state.lastChallanCheckByPlate[normalizedPlate] else null
+    val liveRcForPlate = if (normalizedPlate.isNotBlank()) state.fetchedRcByPlate[normalizedPlate] else null
+    var userExpandedFallback by remember { mutableStateOf(false) }
+    val fallbackExpanded = userExpandedFallback ||
+        state.captchaBitmap != null ||
+        state.isCaptchaLoading ||
+        !state.errorMessage.isNullOrBlank()
 
-    // 100% RTO-Verified Engine Selector: Plate-Only (No Chassis Needed!) vs Parivahan e-Challan
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (isPlateOnlyEngine) VehicleActiveGreen.copy(alpha = 0.14f) else ecColors.cardSurface,
-            border = BorderStroke(
-                if (isPlateOnlyEngine) 1.5.dp else 1.dp,
-                if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.cardBorder
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onSelectChallanEngine(ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY) }
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(
-                        Icons.Filled.VerifiedUser,
-                        contentDescription = null,
-                        tint = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.secondaryText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Plate Only",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.primaryText,
-                        maxLines = 1
-                    )
-                }
-                Text(
-                    text = "No Chassis • No OTP",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.secondaryText,
-                    maxLines = 1
-                )
-            }
-        }
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = if (!isPlateOnlyEngine) VehicleRoyalBlue.copy(alpha = 0.14f) else ecColors.cardSurface,
-            border = BorderStroke(
-                if (!isPlateOnlyEngine) 1.5.dp else 1.dp,
-                if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.cardBorder
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .clickable { onSelectChallanEngine(ChallanPortalEngine.PARIVAHAN_ECHALLAN) }
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(
-                        Icons.Filled.ReceiptLong,
-                        contentDescription = null,
-                        tint = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.secondaryText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Parivahan",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.primaryText,
-                        maxLines = 1
-                    )
-                }
-                Text(
-                    text = "Vehicle / Challan / DL",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.secondaryText,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-
-    if (isPlateOnlyEngine) {
-        // State selector (auto-selected from vehicle registration prefix, changeable anytime)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "State Virtual Traffic Court (${state.virtualCourtState}) • Only Vehicle No. + CAPTCHA",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = ecColors.primaryText
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                VIRTUAL_COURT_STATES.forEach { st ->
-                    FilterChip(
-                        selected = state.virtualCourtState.equals(st, ignoreCase = true),
-                        onClick = { onUpdateVirtualCourtState(st) },
-                        label = { Text(st, style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-            }
-            if (state.virtualCourtDepartments.size > 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    state.virtualCourtDepartments.forEach { dept ->
-                        FilterChip(
-                            selected = state.selectedVirtualCourtDepartment.equals(dept, ignoreCase = true),
-                            onClick = { onSelectVirtualCourtDepartment(dept) },
-                            label = { Text(dept, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-            }
-        }
-    } else {
-        // Parivahan Search Mode Switcher
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            listOf("VEHICLE" to "Vehicle RC No.", "CHALLAN" to "Challan No.", "DL" to "DL No.").forEach { (mode, label) ->
-                FilterChip(
-                    selected = state.challanSearchMode == mode,
-                    onClick = { onUpdateSearchMode(mode) },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
-                )
-            }
-        }
-    }
-
-    // Input Card
+    // Primary No-CAPTCHA-First Card (just like Play Store "Vehicle Info")
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ecColors.cardSurface,
-        border = BorderStroke(1.dp, ecColors.cardBorder),
+        border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Instant RTO Challan & RC Search • No CAPTCHA",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = VehicleActiveGreen
+                )
+            }
+
             if (isPlateOnlyEngine || state.challanSearchMode == "VEHICLE") {
                 OutlinedTextField(
                     value = state.registrationNumber,
                     onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
-                    label = { Text("Vehicle RC / Number Plate (e.g. HR30AG8437)") },
+                    label = { Text("Vehicle RC / Number Plate (e.g. HR30G2624)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     supportingText = {
@@ -634,18 +531,6 @@ private fun EChallanNativeSection(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                // Only show optional Last 5 Chassis in Parivahan mode (NEVER in Plate-Only mode!)
-                if (!isPlateOnlyEngine) {
-                    OutlinedTextField(
-                        value = state.last5ChassisOrEngine,
-                        onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)) },
-                        label = { Text("Last 5 Chassis / Engine No. (Optional — only if portal asks)") },
-                        placeholder = { Text("Leave blank or enter last 5 digits from RC") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
             } else if (state.challanSearchMode == "CHALLAN") {
                 OutlinedTextField(
                     value = state.challanNumberInput,
@@ -668,14 +553,14 @@ private fun EChallanNativeSection(
                 )
             }
 
-            // Tier-1 Instant Live RTO Lookup (No CAPTCHA / No Chassis Needed)
+            // Primary Hero CTA: Zero-CAPTCHA Instant Live RTO Lookup
             if (isPlateOnlyEngine || state.challanSearchMode == "VEHICLE" || state.challanSearchMode == "CHALLAN") {
                 val canInstant = if (!isPlateOnlyEngine && state.challanSearchMode == "CHALLAN") {
                     state.challanNumberInput.length >= 6
                 } else {
                     normalizedPlate.length >= 6
                 }
-                OutlinedButton(
+                Button(
                     onClick = {
                         if (!isPlateOnlyEngine && state.challanSearchMode == "CHALLAN") {
                             onInstantLookupChallanNumber(state.challanNumberInput)
@@ -684,18 +569,27 @@ private fun EChallanNativeSection(
                         }
                     },
                     enabled = canInstant && !state.isInstantRtoLookupLoading,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
-                    modifier = Modifier.fillMaxWidth()
+                    colors = ButtonDefaults.buttonColors(containerColor = VehicleActiveGreen, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
                     if (state.isInstantRtoLookupLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                         Spacer(Modifier.width(8.dp))
-                        Text("Fetching Instant RTO RC, Insurance & Challans…", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                        Text("Fetching Live RTO Challans & RC…", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Instant Live RTO Lookup (No CAPTCHA)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                        Text(
+                            text = if (!isPlateOnlyEngine && state.challanSearchMode == "CHALLAN") {
+                                "Instant Challan Lookup (No CAPTCHA)"
+                            } else {
+                                "Search Live Challans & RC (No CAPTCHA)"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 if (!state.instantRtoStatusBanner.isNullOrBlank()) {
@@ -706,75 +600,10 @@ private fun EChallanNativeSection(
                     )
                 }
             }
-
-            // Native Cleaned CAPTCHA (auto line removal + zoom!)
-            ClearCaptchaDisplaySection(
-                captchaBitmap = state.captchaBitmap,
-                isLoading = state.isCaptchaLoading,
-                loadingMessage = if (isPlateOnlyEngine) {
-                    "Connecting to ${state.virtualCourtState} Virtual Traffic Court…"
-                } else {
-                    "Connecting to Parivahan e-Challan…"
-                },
-                emptyMessage = if (isPlateOnlyEngine) {
-                    "Tap refresh to load ${state.virtualCourtState} Virtual Court CAPTCHA"
-                } else {
-                    "Tap refresh to load Parivahan e-Challan CAPTCHA"
-                },
-                onRefreshCaptcha = onRefreshCaptcha,
-                refreshEnabled = !state.isSubmitting
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = state.captchaInput,
-                    onValueChange = onUpdateCaptchaInput,
-                    label = { Text("Enter CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                CaptchaPasteSideButton(
-                    onPasteText = onUpdateCaptchaInput,
-                    enabled = !state.isSubmitting,
-                    testTagName = "echallan_captcha_paste_button"
-                )
-            }
-
-            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
-
-            Button(
-                onClick = onSubmitLookup,
-                enabled = !state.isSubmitting && !state.isCaptchaLoading && state.captchaInput.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isPlateOnlyEngine) VehicleActiveGreen else VehicleRoyalBlue,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) {
-                if (state.isSubmitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Fetching Live RTO Challans…", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                } else {
-                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isPlateOnlyEngine) "Fetch Live Challans (Plate Only)" else "Fetch Live Parivahan e-Challans",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
     }
 
-    // Summary & Results
+    // Show live RTO Challan Summary & Results immediately right below the search card!
     ChallanResultsBlock(
         plateLabel = if (normalizedPlate.isNotBlank()) formatIndianPlate(normalizedPlate) else "All Vehicles",
         challans = plateChallans,
@@ -790,6 +619,211 @@ private fun EChallanNativeSection(
         context = context
     )
 
+    if (liveRcForPlate != null) {
+        NativeDigitalRcCard(
+            rc = liveRcForPlate,
+            onSyncToGarage = { onSyncLiveDataToGarage(liveRcForPlate.registrationNumber) },
+            onAskAi = {
+                onAskAi("Review live RTO RC & insurance details for ${liveRcForPlate.registrationNumber} (Owner: ${liveRcForPlate.ownerName}, Model: ${liveRcForPlate.makerModel}, Insurance: ${liveRcForPlate.insuranceValidUpto}, PUCC: ${liveRcForPlate.puccValidUpto}).")
+            }
+        )
+    }
+
+    // Collapsible Official Govt Portal CAPTCHA Fallback (auto-expands only when instant lookup misses or user opens it)
+    OfficialPortalFallbackCard(
+        title = "Official Govt Portal Fallback (CAPTCHA)",
+        subtitle = "Use Virtual Traffic Court or Parivahan directly if instant lookup misses a vehicle",
+        expanded = fallbackExpanded,
+        onToggle = {
+            val next = !fallbackExpanded
+            userExpandedFallback = next
+            if (next && state.captchaBitmap == null && !state.isCaptchaLoading) {
+                onRefreshCaptcha()
+            }
+        }
+    ) {
+        // Plate-Only Virtual Court vs Parivahan e-Challan selector
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isPlateOnlyEngine) VehicleActiveGreen.copy(alpha = 0.14f) else ecColors.surfaceVariant,
+                border = BorderStroke(
+                    if (isPlateOnlyEngine) 1.5.dp else 1.dp,
+                    if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.cardBorder
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSelectChallanEngine(ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY) }
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Virtual Court (Plate Only)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "No Chassis • No OTP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isPlateOnlyEngine) VehicleActiveGreen else ecColors.secondaryText,
+                        maxLines = 1
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (!isPlateOnlyEngine) VehicleRoyalBlue.copy(alpha = 0.14f) else ecColors.surfaceVariant,
+                border = BorderStroke(
+                    if (!isPlateOnlyEngine) 1.5.dp else 1.dp,
+                    if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.cardBorder
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSelectChallanEngine(ChallanPortalEngine.PARIVAHAN_ECHALLAN) }
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Parivahan e-Challan",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Vehicle / Challan / DL",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (!isPlateOnlyEngine) VehicleRoyalBlue else ecColors.secondaryText,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (isPlateOnlyEngine) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "State Virtual Traffic Court (${state.virtualCourtState})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = ecColors.primaryText
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VIRTUAL_COURT_STATES.forEach { st ->
+                        FilterChip(
+                            selected = state.virtualCourtState.equals(st, ignoreCase = true),
+                            onClick = { onUpdateVirtualCourtState(st) },
+                            label = { Text(st, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                if (state.virtualCourtDepartments.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.virtualCourtDepartments.forEach { dept ->
+                            FilterChip(
+                                selected = state.selectedVirtualCourtDepartment.equals(dept, ignoreCase = true),
+                                onClick = { onSelectVirtualCourtDepartment(dept) },
+                                label = { Text(dept, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("VEHICLE" to "Vehicle RC No.", "CHALLAN" to "Challan No.", "DL" to "DL No.").forEach { (mode, label) ->
+                    FilterChip(
+                        selected = state.challanSearchMode == mode,
+                        onClick = { onUpdateSearchMode(mode) },
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
+                    )
+                }
+            }
+            if (state.challanSearchMode == "VEHICLE") {
+                OutlinedTextField(
+                    value = state.last5ChassisOrEngine,
+                    onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)) },
+                    label = { Text("Last 5 Chassis / Engine No. (Optional)") },
+                    placeholder = { Text("Leave blank or enter last 5 digits from RC") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        ClearCaptchaDisplaySection(
+            captchaBitmap = state.captchaBitmap,
+            isLoading = state.isCaptchaLoading,
+            loadingMessage = if (isPlateOnlyEngine) {
+                "Connecting to ${state.virtualCourtState} Virtual Traffic Court…"
+            } else {
+                "Connecting to Parivahan e-Challan…"
+            },
+            emptyMessage = if (isPlateOnlyEngine) {
+                "Tap refresh to load ${state.virtualCourtState} Virtual Court CAPTCHA"
+            } else {
+                "Tap refresh to load Parivahan e-Challan CAPTCHA"
+            },
+            onRefreshCaptcha = onRefreshCaptcha,
+            refreshEnabled = !state.isSubmitting
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = state.captchaInput,
+                onValueChange = onUpdateCaptchaInput,
+                label = { Text("Enter CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            CaptchaPasteSideButton(
+                onPasteText = onUpdateCaptchaInput,
+                enabled = !state.isSubmitting,
+                testTagName = "echallan_captcha_paste_button"
+            )
+        }
+
+        StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+
+        Button(
+            onClick = onSubmitLookup,
+            enabled = !state.isSubmitting && !state.isCaptchaLoading && state.captchaInput.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isPlateOnlyEngine) VehicleActiveGreen else VehicleRoyalBlue,
+                contentColor = Color.White
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+        ) {
+            if (state.isSubmitting) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Checking Official Portal…", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (isPlateOnlyEngine) "Verify on Virtual Traffic Court" else "Verify on Parivahan e-Challan",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -825,7 +859,7 @@ private fun ChallanResultsBlock(
                             pendingCount > 0 -> "$pendingCount pending challan(s) • Total ${formatInr(totalPendingFine)}"
                             challans.isNotEmpty() -> "All ${challans.size} recorded challan(s) settled!"
                             !verifiedCheckNote.isNullOrBlank() -> "RTO Verified: 0 pending challans found"
-                            else -> "Enter CAPTCHA above to fetch live RTO challans."
+                            else -> "Tap Search above for instant live RTO challans (no CAPTCHA needed)."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
@@ -1006,14 +1040,29 @@ private fun VahanRcNativeSection(
 ) {
     val ecColors = LocalECourtsColors.current
     val liveRc = state.fetchedRcByPlate[normalizedPlate]
+    var userExpandedFallback by remember { mutableStateOf(false) }
+    val fallbackExpanded = userExpandedFallback ||
+        state.captchaBitmap != null ||
+        state.isCaptchaLoading ||
+        !state.errorMessage.isNullOrBlank()
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ecColors.cardSurface,
-        border = BorderStroke(1.dp, ecColors.cardBorder),
+        border = BorderStroke(1.2.dp, VehicleRoyalBlue.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Instant RTO RC, Owner & Insurance • No CAPTCHA",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = VehicleActiveGreen
+                )
+            }
+
             OutlinedTextField(
                 value = state.registrationNumber,
                 onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
@@ -1045,21 +1094,21 @@ private fun VahanRcNativeSection(
                 }
             }
 
-            OutlinedButton(
+            Button(
                 onClick = { onInstantLookupPlate(normalizedPlate) },
                 enabled = normalizedPlate.length >= 6 && !state.isInstantRtoLookupLoading,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
+                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 if (state.isInstantRtoLookupLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                     Spacer(Modifier.width(8.dp))
-                    Text("Fetching Live RTO RC & Insurance…", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    Text("Fetching Live RTO RC & Insurance…", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
-                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Instant RTO RC, Insurance & Challan Lookup", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    Text("Search Live RC & Insurance (No CAPTCHA)", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (!state.instantRtoStatusBanner.isNullOrBlank()) {
@@ -1068,56 +1117,6 @@ private fun VahanRcNativeSection(
                     style = MaterialTheme.typography.labelSmall,
                     color = ecColors.secondaryText
                 )
-            }
-
-            ClearCaptchaDisplaySection(
-                captchaBitmap = state.captchaBitmap,
-                isLoading = state.isCaptchaLoading,
-                loadingMessage = "Connecting to MoRTH Vahan RC…",
-                emptyMessage = "Tap refresh to check live Vahan RC CAPTCHA",
-                onRefreshCaptcha = onRefreshCaptcha,
-                refreshEnabled = !state.isSubmitting
-            )
-
-            if (state.captchaBitmap != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = state.captchaInput,
-                        onValueChange = onUpdateCaptchaInput,
-                        label = { Text("Enter Vahan CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CaptchaPasteSideButton(
-                        onPasteText = onUpdateCaptchaInput,
-                        enabled = !state.isSubmitting,
-                        testTagName = "vahan_captcha_paste_button"
-                    )
-                }
-            }
-
-            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
-
-            Button(
-                onClick = onSubmitLookup,
-                enabled = !state.isSubmitting && !state.isCaptchaLoading && normalizedPlate.length >= 6 && state.captchaInput.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) {
-                if (state.isSubmitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Fetching Live Vahan RC…", fontWeight = FontWeight.Bold)
-                } else {
-                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Fetch Live Vahan RC Details", fontWeight = FontWeight.Bold)
-                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1143,6 +1142,69 @@ private fun VahanRcNativeSection(
                 onAskAi("Review the fetched Vahan RC details for ${liveRc.registrationNumber} (Owner: ${liveRc.ownerName}, Model: ${liveRc.makerModel}, Insurance: ${liveRc.insuranceValidUpto}, PUCC: ${liveRc.puccValidUpto}, Fitness: ${liveRc.fitnessValidUpto}) and tell me any upcoming compliance actions.")
             }
         )
+    }
+
+    OfficialPortalFallbackCard(
+        title = "Official MoRTH Vahan Portal Fallback (CAPTCHA)",
+        subtitle = "Only needed if instant lookup misses this vehicle",
+        expanded = fallbackExpanded,
+        onToggle = {
+            val next = !fallbackExpanded
+            userExpandedFallback = next
+            if (next && state.captchaBitmap == null && !state.isCaptchaLoading) {
+                onRefreshCaptcha()
+            }
+        }
+    ) {
+        ClearCaptchaDisplaySection(
+            captchaBitmap = state.captchaBitmap,
+            isLoading = state.isCaptchaLoading,
+            loadingMessage = "Connecting to MoRTH Vahan RC…",
+            emptyMessage = "Tap refresh to check live Vahan RC CAPTCHA",
+            onRefreshCaptcha = onRefreshCaptcha,
+            refreshEnabled = !state.isSubmitting
+        )
+
+        if (state.captchaBitmap != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = state.captchaInput,
+                    onValueChange = onUpdateCaptchaInput,
+                    label = { Text("Enter Vahan CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                CaptchaPasteSideButton(
+                    onPasteText = onUpdateCaptchaInput,
+                    enabled = !state.isSubmitting,
+                    testTagName = "vahan_captcha_paste_button"
+                )
+            }
+        }
+
+        StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+
+        Button(
+            onClick = onSubmitLookup,
+            enabled = !state.isSubmitting && !state.isCaptchaLoading && normalizedPlate.length >= 6 && state.captchaInput.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+        ) {
+            if (state.isSubmitting) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Fetching Live Vahan RC…", fontWeight = FontWeight.Bold)
+            } else {
+                Icon(Icons.Filled.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Verify on Official Vahan Portal", fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
@@ -1227,24 +1289,39 @@ private fun PuccNativeSection(
     onUpdateCaptchaInput: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
+    onInstantLookupPlate: (String) -> Unit,
     onSyncLiveDataToGarage: (String) -> Unit,
     onSchedulePuccReminder: (String, String) -> Unit,
     onAskAi: (String) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
     val livePucc = state.fetchedPuccByPlate[normalizedPlate]
+    var userExpandedFallback by remember { mutableStateOf(false) }
+    val fallbackExpanded = userExpandedFallback ||
+        state.captchaBitmap != null ||
+        state.isCaptchaLoading ||
+        !state.errorMessage.isNullOrBlank()
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ecColors.cardSurface,
-        border = BorderStroke(1.dp, ecColors.cardBorder),
+        border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Instant Live PUCC Status • No Chassis / No CAPTCHA",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = VehicleActiveGreen
+                )
+            }
             OutlinedTextField(
                 value = state.registrationNumber,
                 onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
-                label = { Text("Registration Number (e.g. HR30AB1234)") },
+                label = { Text("Registration Number (e.g. HR30G2624)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 supportingText = {
@@ -1252,57 +1329,29 @@ private fun PuccNativeSection(
                 },
                 modifier = Modifier.fillMaxWidth()
             )
-            OutlinedTextField(
-                value = state.last5ChassisOrEngine,
-                onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)) },
-                label = { Text("Last 5 Characters of Chassis Number*") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                modifier = Modifier.fillMaxWidth()
-            )
-            ClearCaptchaDisplaySection(
-                captchaBitmap = state.captchaBitmap,
-                isLoading = state.isCaptchaLoading,
-                loadingMessage = "Loading MoRTH PUCC CAPTCHA…",
-                emptyMessage = "Tap refresh to load Parivahan PUCC CAPTCHA",
-                onRefreshCaptcha = onRefreshCaptcha,
-                refreshEnabled = !state.isSubmitting
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = state.captchaInput,
-                    onValueChange = onUpdateCaptchaInput,
-                    label = { Text("Enter PUCC CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                CaptchaPasteSideButton(
-                    onPasteText = onUpdateCaptchaInput,
-                    enabled = !state.isSubmitting,
-                    testTagName = "pucc_captcha_paste_button"
-                )
-            }
-            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
             Button(
-                onClick = onSubmitLookup,
-                enabled = !state.isSubmitting && !state.isCaptchaLoading && normalizedPlate.length >= 6 && state.last5ChassisOrEngine.length >= 5 && state.captchaInput.isNotBlank(),
+                onClick = { onInstantLookupPlate(normalizedPlate) },
+                enabled = normalizedPlate.length >= 6 && !state.isInstantRtoLookupLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = VehicleActiveGreen, contentColor = Color.White),
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
-                if (state.isSubmitting) {
+                if (state.isInstantRtoLookupLoading) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Fetching Live PUCC…", fontWeight = FontWeight.Bold)
+                    Text("Checking Live PUCC Status…", fontWeight = FontWeight.Bold)
                 } else {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Fetch Live PUCC Certificate", fontWeight = FontWeight.Bold)
+                    Text("Check Live PUCC Validity (No CAPTCHA)", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+            if (!state.instantRtoStatusBanner.isNullOrBlank()) {
+                Text(
+                    text = state.instantRtoStatusBanner,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ecColors.secondaryText
+                )
             }
         }
     }
@@ -1357,6 +1406,72 @@ private fun PuccNativeSection(
                         Text("Ask AI", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+    }
+
+    OfficialPortalFallbackCard(
+        title = "Official Parivahan PUCC Portal (Chassis + CAPTCHA)",
+        subtitle = "Use if you need full emission readings or instant lookup misses",
+        expanded = fallbackExpanded,
+        onToggle = {
+            val next = !fallbackExpanded
+            userExpandedFallback = next
+            if (next && state.captchaBitmap == null && !state.isCaptchaLoading) {
+                onRefreshCaptcha()
+            }
+        }
+    ) {
+        OutlinedTextField(
+            value = state.last5ChassisOrEngine,
+            onValueChange = { onUpdateLast5Chassis(it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(20)) },
+            label = { Text("Last 5 Characters of Chassis Number*") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            modifier = Modifier.fillMaxWidth()
+        )
+        ClearCaptchaDisplaySection(
+            captchaBitmap = state.captchaBitmap,
+            isLoading = state.isCaptchaLoading,
+            loadingMessage = "Loading MoRTH PUCC CAPTCHA…",
+            emptyMessage = "Tap refresh to load Parivahan PUCC CAPTCHA",
+            onRefreshCaptcha = onRefreshCaptcha,
+            refreshEnabled = !state.isSubmitting
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = state.captchaInput,
+                onValueChange = onUpdateCaptchaInput,
+                label = { Text("Enter PUCC CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            CaptchaPasteSideButton(
+                onPasteText = onUpdateCaptchaInput,
+                enabled = !state.isSubmitting,
+                testTagName = "pucc_captcha_paste_button"
+            )
+        }
+        StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+        Button(
+            onClick = onSubmitLookup,
+            enabled = !state.isSubmitting && !state.isCaptchaLoading && normalizedPlate.length >= 6 && state.last5ChassisOrEngine.length >= 5 && state.captchaInput.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(containerColor = VehicleActiveGreen, contentColor = Color.White),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+        ) {
+            if (state.isSubmitting) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Fetching Live PUCC…", fontWeight = FontWeight.Bold)
+            } else {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Fetch Official PUCC Certificate", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1646,15 +1761,23 @@ private fun SarathiDlNativeSection(
     onAskAi: (String) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
+    var userExpandedFallback by remember { mutableStateOf(false) }
+    val fallbackExpanded = userExpandedFallback ||
+        state.captchaBitmap != null ||
+        state.isCaptchaLoading ||
+        !state.errorMessage.isNullOrBlank()
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ecColors.cardSurface,
-        border = BorderStroke(1.dp, ecColors.cardBorder),
+        border = BorderStroke(1.2.dp, VehicleRoyalBlue.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Live Sarathi Driving Licence Lookup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                Text("Instant Sarathi Driving Licence • No CAPTCHA", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = VehicleActiveGreen)
+            }
             OutlinedTextField(
                 value = state.dlNumberInput,
                 onValueChange = { onUpdateDlNumber(it.uppercase().take(20)) },
@@ -1672,21 +1795,21 @@ private fun SarathiDlNativeSection(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            OutlinedButton(
+            Button(
                 onClick = { onInstantLookupDl(state.dlNumberInput, state.dlDobInput) },
                 enabled = state.dlNumberInput.length >= 8 && !state.isInstantRtoLookupLoading,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
-                modifier = Modifier.fillMaxWidth()
+                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 if (state.isInstantRtoLookupLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
                     Spacer(Modifier.width(8.dp))
-                    Text("Verifying Live Sarathi DL…", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    Text("Verifying Live Sarathi DL…", fontWeight = FontWeight.Bold)
                 } else {
-                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Instant Live DL Lookup (No CAPTCHA)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    Text("Instant Live DL Lookup (No CAPTCHA)", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (!state.instantRtoStatusBanner.isNullOrBlank()) {
@@ -1695,51 +1818,6 @@ private fun SarathiDlNativeSection(
                     style = MaterialTheme.typography.labelSmall,
                     color = ecColors.secondaryText
                 )
-            }
-
-            ClearCaptchaDisplaySection(
-                captchaBitmap = state.captchaBitmap,
-                isLoading = state.isCaptchaLoading,
-                loadingMessage = "Connecting to MoRTH Sarathi DL…",
-                emptyMessage = "Tap refresh to load Sarathi DL CAPTCHA",
-                onRefreshCaptcha = onRefreshCaptcha,
-                refreshEnabled = !state.isSubmitting
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = state.captchaInput,
-                    onValueChange = onUpdateCaptchaInput,
-                    label = { Text("Enter Sarathi CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                CaptchaPasteSideButton(
-                    onPasteText = onUpdateCaptchaInput,
-                    enabled = !state.isSubmitting,
-                    testTagName = "sarathi_captcha_paste_button"
-                )
-            }
-            StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
-            Button(
-                onClick = onSubmitLookup,
-                enabled = !state.isSubmitting && !state.isCaptchaLoading && state.dlNumberInput.length >= 8 && state.dlDobInput.length >= 8 && state.captchaInput.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) {
-                if (state.isSubmitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Fetching Live DL Status…", fontWeight = FontWeight.Bold)
-                } else {
-                    Icon(Icons.Filled.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Verify on Official Sarathi Portal", fontWeight = FontWeight.Bold)
-                }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1753,6 +1831,64 @@ private fun SarathiDlNativeSection(
                     Spacer(Modifier.width(4.dp))
                     Text("Road Signs", style = MaterialTheme.typography.labelSmall)
                 }
+            }
+        }
+    }
+
+    OfficialPortalFallbackCard(
+        title = "Official Sarathi Portal Fallback (CAPTCHA)",
+        subtitle = "Only needed if instant DL verification misses your licence",
+        expanded = fallbackExpanded,
+        onToggle = {
+            val next = !fallbackExpanded
+            userExpandedFallback = next
+            if (next && state.captchaBitmap == null && !state.isCaptchaLoading) {
+                onRefreshCaptcha()
+            }
+        }
+    ) {
+        ClearCaptchaDisplaySection(
+            captchaBitmap = state.captchaBitmap,
+            isLoading = state.isCaptchaLoading,
+            loadingMessage = "Connecting to MoRTH Sarathi DL…",
+            emptyMessage = "Tap refresh to load Sarathi DL CAPTCHA",
+            onRefreshCaptcha = onRefreshCaptcha,
+            refreshEnabled = !state.isSubmitting
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = state.captchaInput,
+                onValueChange = onUpdateCaptchaInput,
+                label = { Text("Enter Sarathi CAPTCHA", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            CaptchaPasteSideButton(
+                onPasteText = onUpdateCaptchaInput,
+                enabled = !state.isSubmitting,
+                testTagName = "sarathi_captcha_paste_button"
+            )
+        }
+        StatusAndErrorBanners(state.statusMessage, state.errorMessage, state.portalNote)
+        Button(
+            onClick = onSubmitLookup,
+            enabled = !state.isSubmitting && !state.isCaptchaLoading && state.dlNumberInput.length >= 8 && state.dlDobInput.length >= 8 && state.captchaInput.isNotBlank(),
+            colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+        ) {
+            if (state.isSubmitting) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Fetching Live DL Status…", fontWeight = FontWeight.Bold)
+            } else {
+                Icon(Icons.Filled.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Verify on Official Sarathi Portal", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1791,6 +1927,78 @@ private fun SarathiDlNativeSection(
 }
 
 @Composable
+private fun OfficialPortalFallbackCard(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val ecColors = LocalECourtsColors.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ecColors.cardSurface,
+        border = BorderStroke(
+            width = if (expanded) 1.2.dp else 1.dp,
+            color = if (expanded) VehicleRoyalBlue.copy(alpha = 0.45f) else ecColors.cardBorder
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Security,
+                    contentDescription = null,
+                    tint = if (expanded) VehicleRoyalBlue else ecColors.secondaryText,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (expanded) VehicleRoyalBlue else ecColors.primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ecColors.secondaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = ecColors.secondaryText,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = ecColors.cardBorder)
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatusAndErrorBanners(
     statusMessage: String?,
     errorMessage: String?,
@@ -1822,7 +2030,12 @@ private fun StatusAndErrorBanners(
             }
         }
     }
-    if (!portalNote.isNullOrBlank()) {
+    val cleanStatus = statusMessage?.trim().orEmpty()
+    val cleanNote = portalNote?.trim().orEmpty()
+    val showPortalNote = cleanNote.isNotBlank() &&
+        !cleanNote.equals(cleanStatus, ignoreCase = true) &&
+        !(cleanStatus.isNotBlank() && cleanStatus.contains(cleanNote, ignoreCase = true))
+    if (showPortalNote) {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = VehicleWarningAmber.copy(alpha = 0.10f),
@@ -1830,7 +2043,7 @@ private fun StatusAndErrorBanners(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = portalNote,
+                text = cleanNote,
                 style = MaterialTheme.typography.bodySmall,
                 color = VehicleWarningAmber,
                 modifier = Modifier.padding(10.dp)

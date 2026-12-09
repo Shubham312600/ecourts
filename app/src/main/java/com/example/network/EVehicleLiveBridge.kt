@@ -1317,10 +1317,51 @@ class EVehicleLiveBridge(private val appContext: Context) {
         return true
     }
 
+    /**
+     * Rejects square/circular multicolor emblem logos (such as the Digital India tricolor icon)
+     * so a portal logo can never accidentally be displayed inside the CAPTCHA box.
+     */
+    private fun isLikelyLogoOrIconBitmap(bitmap: Bitmap): Boolean {
+        if (bitmap.width < 40 || bitmap.height < 14) return true
+        val aspect = bitmap.width.toFloat() / bitmap.height.toFloat()
+        if (aspect < 1.25f) return true
+        // Detect dense tricolor graphic emblems (simultaneous bright orange + green + blue)
+        var orangePx = 0
+        var greenPx = 0
+        var bluePx = 0
+        var totalSamples = 0
+        val stepX = (bitmap.width / 24).coerceAtLeast(1)
+        val stepY = (bitmap.height / 16).coerceAtLeast(1)
+        var y = 0
+        while (y < bitmap.height) {
+            var x = 0
+            while (x < bitmap.width) {
+                val px = bitmap.getPixel(x, y)
+                val a = (px ushr 24) and 0xFF
+                if (a >= 128) {
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    totalSamples++
+                    if (r > 190 && g in 65..175 && b < 75) orangePx++
+                    if (g > 115 && r < 105 && b < 110 && g - r > 35) greenPx++
+                    if (b > 135 && r < 90 && b - r > 55) bluePx++
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        if (totalSamples > 20 && aspect < 2.1f && orangePx >= 3 && greenPx >= 3 && bluePx >= 3) {
+            return true
+        }
+        return false
+    }
+
     private suspend fun resolveCaptchaBitmap(obj: JSONObject): Bitmap? {
         val fromDataUrl = decodeDataUrlBitmap(obj.optString("captchaDataUrl"))
         if (fromDataUrl != null &&
             !isBlankOrSolidBitmap(fromDataUrl) &&
+            !isLikelyLogoOrIconBitmap(fromDataUrl) &&
             !com.example.ui.components.CaptchaClarityProcessor.assessBitmap(fromDataUrl).isCorruptedOrBlank
         ) {
             return fromDataUrl
@@ -1328,6 +1369,7 @@ class EVehicleLiveBridge(private val appContext: Context) {
         val cropped = captureCaptchaRectFromWebView(obj.optJSONObject("captchaRect"))
         if (cropped != null &&
             !isBlankOrSolidBitmap(cropped) &&
+            !isLikelyLogoOrIconBitmap(cropped) &&
             !com.example.ui.components.CaptchaClarityProcessor.assessBitmap(cropped).isCorruptedOrBlank
         ) {
             return cropped

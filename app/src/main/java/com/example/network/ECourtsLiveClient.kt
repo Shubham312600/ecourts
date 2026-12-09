@@ -719,18 +719,28 @@ class ECourtsLiveClient(
                         var payload = bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
                         var bitmap = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
                         if (bitmap != null) {
-                            val quality = CaptchaClarityProcessor.assessBitmap(bitmap)
-                            if (quality.isCorruptedOrBlank || quality.isSevereClutter) {
-                                Log.i(TAG, "Fetched CAPTCHA had low clarity (${quality.clarityBadge}); requesting one fresher CAPTCHA")
+                            // Prioritize very easy-to-read CAPTCHAs (minimal slashes crossing letters).
+                            // IMPORTANT: eCourts PHP Securimage overwrites $_SESSION on each fetch, so we
+                            // stop immediately once an easy CAPTCHA arrives and ALWAYS return the latest
+                            // fetched valid bitmap so it 100% matches the live server session!
+                            var quality = CaptchaClarityProcessor.assessBitmap(bitmap)
+                            var easyRetries = 0
+                            while ((!quality.isEasyToRead || quality.isCorruptedOrBlank || quality.isSevereClutter) && easyRetries < 2) {
+                                easyRetries++
+                                Log.i(
+                                    TAG,
+                                    "CAPTCHA readability ${quality.readabilityScore}/100 (${quality.clarityBadge}); fetching easier CAPTCHA (try ${easyRetries + 1}/3)"
+                                )
                                 val retryPayload = runCatching {
                                     bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
-                                }.getOrNull()
-                                val retryBmp = retryPayload?.let {
-                                    BitmapFactory.decodeByteArray(it.bytes, 0, it.bytes.size)
-                                }
-                                if (retryBmp != null && !CaptchaClarityProcessor.assessBitmap(retryBmp).isCorruptedOrBlank) {
+                                }.getOrNull() ?: break
+                                val retryBmp = BitmapFactory.decodeByteArray(retryPayload.bytes, 0, retryPayload.bytes.size)
+                                    ?: break
+                                val retryQuality = CaptchaClarityProcessor.assessBitmap(retryBmp)
+                                if (!retryQuality.isCorruptedOrBlank) {
                                     payload = retryPayload
                                     bitmap = retryBmp
+                                    quality = retryQuality
                                 }
                             }
                             session.lastCaptchaFromWebView = true
@@ -738,7 +748,7 @@ class ECourtsLiveClient(
                             absorbBridgeMeta(
                                 tier = tier,
                                 meta = payload.meta,
-                                requestSummary = "CAPTCHA -> OK (WebView)",
+                                requestSummary = "CAPTCHA -> OK (WebView, clarity ${quality.readabilityScore}%)",
                                 captchaBindingOverride = "Bound to ${payload.meta.activeRoute?.label ?: "Browser"}"
                             )
                             return@runCatching bitmap
@@ -775,22 +785,26 @@ class ECourtsLiveClient(
                             val bytes = executeGetBytes(session, url, isHtmlPage = false)
                             var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                             if (bitmap != null) {
-                                val quality = CaptchaClarityProcessor.assessBitmap(bitmap)
-                                if (quality.isCorruptedOrBlank || quality.isSevereClutter) {
-                                    val retryUrl = url.substringBefore("?") + "?${System.currentTimeMillis() + 17L}"
+                                var quality = CaptchaClarityProcessor.assessBitmap(bitmap)
+                                var easyRetries = 0
+                                while ((!quality.isEasyToRead || quality.isCorruptedOrBlank || quality.isSevereClutter) && easyRetries < 2) {
+                                    easyRetries++
+                                    val retryUrl = url.substringBefore("?") + "?${System.currentTimeMillis() + easyRetries * 17L}"
                                     val retryBmp = runCatching {
                                         val retryBytes = executeGetBytes(session, retryUrl, isHtmlPage = false)
                                         BitmapFactory.decodeByteArray(retryBytes, 0, retryBytes.size)
-                                    }.getOrNull()
-                                    if (retryBmp != null && !CaptchaClarityProcessor.assessBitmap(retryBmp).isCorruptedOrBlank) {
+                                    }.getOrNull() ?: break
+                                    val retryQuality = CaptchaClarityProcessor.assessBitmap(retryBmp)
+                                    if (!retryQuality.isCorruptedOrBlank) {
                                         bitmap = retryBmp
+                                        quality = retryQuality
                                     }
                                 }
                                 session.lastCaptchaFromWebView = false
                                 session.lastCaptchaRoute = null
                                 recordHttpDiagnostics(
                                     tier = tier,
-                                    summary = "CAPTCHA -> OK (HTTP Fallback)",
+                                    summary = "CAPTCHA -> OK (HTTP Fallback, clarity ${quality.readabilityScore}%)",
                                     captchaBindingOverride = "Bound to Direct HTTP"
                                 )
                                 return@runCatching bitmap

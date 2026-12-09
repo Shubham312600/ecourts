@@ -175,27 +175,45 @@ object EVehicleSharedDomScripts {
           }
         }
 
-        function __evIsIgnoredCaptchaImg(el) {
+        function __evIsIgnoredCaptchaImg(el, isExplicitCaptchaMatch) {
           if (!el) return true;
-          var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.className || '') + ' ' + (el.alt || '') + ' ' + (el.title || '') + ' ' + (el.src || '')).toLowerCase();
-          if (/(refresh|reload|audio|sound|speaker|play|voice|hear|logo|emblem|ashoka|nic_logo|favicon|arrow|close|spinner|loader|loading|btn_|button|header|banner|flag)/.test(meta)) {
+          try {
+            if (el.closest('header, footer, nav, aside, .navbar, .header, .footer, .site-header, .site-footer, .brand, .logo, .emblem')) {
+              return true;
+            }
+          } catch (_cl) {}
+          var parentMeta = (el.parentElement ? ((el.parentElement.id || '') + ' ' + (el.parentElement.className || '')) : '');
+          var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.className || '') + ' ' + (el.alt || '') + ' ' + (el.title || '') + ' ' + (el.src || '') + ' ' + parentMeta).toLowerCase();
+          if (/(refresh|reload|audio|sound|speaker|play|voice|hear|logo|emblem|ashoka|satyamev|digital[\s_-]*india|digitalindia|di[\s_-]*logo|\/di\.(png|jpg|gif)|tricolor|nic[\s_-]*logo|ecourt|ministry|morth|parivahan[\s_-]*logo|favicon|arrow|close|spinner|loader|loading|btn_|button|header|footer|banner|flag|icon|badge|qr|seal|stamp|avatar|profile|social|facebook|twitter|youtube|g20|azadi|amrit|swachh|mygov)/.test(meta)) {
+            return true;
+          }
+          var srcLow = (el.src || '').toLowerCase();
+          if (!isExplicitCaptchaMatch && /\.svg(\?|$)/.test(srcLow)) {
             return true;
           }
           try {
             var r = el.getBoundingClientRect();
-            if (r.width < 48 || r.height < 16 || r.width > 460 || r.height > 190) return true;
-            if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0 && (el.naturalWidth < 40 || el.naturalHeight < 14)) {
-              return true;
+            if (r.width < 52 || r.height < 18 || r.width > 460 || r.height > 180) return true;
+            if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0) {
+              if (el.naturalWidth < 48 || el.naturalHeight < 16) return true;
+              var natRatio = el.naturalWidth / Math.max(1, el.naturalHeight);
+              // Real government CAPTCHAs are wide horizontal rectangles (typically 2.2:1 to 4.5:1);
+              // reject square/circular logos & icons (like Digital India ~1:1 icon)!
+              if (!isExplicitCaptchaMatch && natRatio < 1.45) return true;
+              if (isExplicitCaptchaMatch && natRatio < 1.15) return true;
             }
+            var boxRatio = r.width / Math.max(1, r.height);
+            if (!isExplicitCaptchaMatch && boxRatio < 1.40) return true;
           } catch (e) { return true; }
           return false;
         }
 
-        function __evFindCaptchaInScope(scope) {
+        function __evFindCaptchaInScope(scope, allowGenericFallback) {
           if (!scope) return null;
           var selectors = [
             'img#captcha_image',
             'img[src*="securimage_show" i]',
+            'img[src*="securimage" i]',
             'img[id*="captcha" i]',
             'img[name*="captcha" i]',
             'img[src*="captcha" i]',
@@ -206,7 +224,8 @@ object EVehicleSharedDomScripts {
             'img[src*="cap_img" i]',
             'img[src*="getcaptcha" i]',
             'img[src*="verifycode" i]',
-            'img[src*="securimage" i]',
+            'img[src*="vercode" i]',
+            'img[src*="jcaptcha" i]',
             'canvas[id*="captcha" i]',
             'canvas[class*="captcha" i]',
             'svg[id*="captcha" i]',
@@ -218,25 +237,28 @@ object EVehicleSharedDomScripts {
               for (var j = 0; j < list.length; j++) {
                 var el = list[j];
                 if (!__evIsVisible(el)) continue;
-                if (el.tagName === 'IMG' && __evIsIgnoredCaptchaImg(el)) continue;
+                if (el.tagName === 'IMG' && __evIsIgnoredCaptchaImg(el, true)) continue;
                 var r = el.getBoundingClientRect();
-                if (r.width >= 48 && r.height >= 16) return el;
+                if (r.width >= 52 && r.height >= 18) return el;
               }
             } catch (e) {}
           }
-          // Generic fallback inside scoped form/container: any qualifying image near captcha input
-          try {
-            var imgs = scope.querySelectorAll('img, canvas');
-            for (var i = 0; i < imgs.length; i++) {
-              var img = imgs[i];
-              if (!__evIsVisible(img)) continue;
-              if (img.tagName === 'IMG' && __evIsIgnoredCaptchaImg(img)) continue;
-              var rr = img.getBoundingClientRect();
-              if (rr.width >= 60 && rr.width <= 380 && rr.height >= 20 && rr.height <= 140) {
-                return img;
+          // Generic fallback ONLY inside a tight form/row container directly enclosing a CAPTCHA input!
+          // NEVER run generic <img> scan across document (prevents capturing Digital India / NIC logos).
+          if (allowGenericFallback && scope !== document && scope !== document.body && scope !== document.documentElement) {
+            try {
+              var imgs = scope.querySelectorAll('img, canvas');
+              for (var i = 0; i < imgs.length; i++) {
+                var img = imgs[i];
+                if (!__evIsVisible(img)) continue;
+                if (img.tagName === 'IMG' && __evIsIgnoredCaptchaImg(img, false)) continue;
+                var rr = img.getBoundingClientRect();
+                if (rr.width >= 70 && rr.width <= 380 && rr.height >= 22 && rr.height <= 120 && (rr.width / Math.max(1, rr.height)) >= 1.45) {
+                  return img;
+                }
               }
-            }
-          } catch (e) {}
+            } catch (e) {}
+          }
           return null;
         }
 
@@ -260,12 +282,12 @@ object EVehicleSharedDomScripts {
             ];
             for (var c = 0; c < containers.length; c++) {
               if (!containers[c]) continue;
-              var foundInBox = __evFindCaptchaInScope(containers[c]);
+              var foundInBox = __evFindCaptchaInScope(containers[c], true);
               if (foundInBox) return foundInBox;
             }
           }
-          // Priority 2: Search across the requested scope with strict icon filtering
-          var scoped = __evFindCaptchaInScope(scope);
+          // Priority 2: Explicit CAPTCHA selector match ONLY across the requested scope (NO generic img fallback!)
+          var scoped = __evFindCaptchaInScope(scope, false);
           if (scoped) return scoped;
 
           // Priority 3: Inline text/code CAPTCHA element (some state portals render styled span/div text)
