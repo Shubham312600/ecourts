@@ -19,6 +19,7 @@ import com.example.data.IndianCourtDirectory
 import com.example.data.InterimOrderEntry
 import com.example.data.LiveCaseHistoryArgs
 import com.example.data.PreTrialType
+import com.example.ui.components.CaptchaClarityProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -715,9 +716,23 @@ class ECourtsLiveClient(
                             val resetMeta = bridge.resetSession(tier, routeOverride = preferredRoute)
                             absorbBridgeMeta(tier, resetMeta, "CAPTCHA -> session refreshed")
                         }
-                        val payload = bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
-                        val bitmap = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
+                        var payload = bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
+                        var bitmap = BitmapFactory.decodeByteArray(payload.bytes, 0, payload.bytes.size)
                         if (bitmap != null) {
+                            val quality = CaptchaClarityProcessor.assessBitmap(bitmap)
+                            if (quality.isCorruptedOrBlank || quality.isSevereClutter) {
+                                Log.i(TAG, "Fetched CAPTCHA had low clarity (${quality.clarityBadge}); requesting one fresher CAPTCHA")
+                                val retryPayload = runCatching {
+                                    bridge.fetchCaptchaBytes(tier, preferredRoute = preferredRoute)
+                                }.getOrNull()
+                                val retryBmp = retryPayload?.let {
+                                    BitmapFactory.decodeByteArray(it.bytes, 0, it.bytes.size)
+                                }
+                                if (retryBmp != null && !CaptchaClarityProcessor.assessBitmap(retryBmp).isCorruptedOrBlank) {
+                                    payload = retryPayload
+                                    bitmap = retryBmp
+                                }
+                            }
                             session.lastCaptchaFromWebView = true
                             session.lastCaptchaRoute = payload.meta.activeRoute
                             absorbBridgeMeta(
@@ -758,8 +773,19 @@ class ECourtsLiveClient(
                     for (url in candidateUrls) {
                         try {
                             val bytes = executeGetBytes(session, url, isHtmlPage = false)
-                            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                             if (bitmap != null) {
+                                val quality = CaptchaClarityProcessor.assessBitmap(bitmap)
+                                if (quality.isCorruptedOrBlank || quality.isSevereClutter) {
+                                    val retryUrl = url.substringBefore("?") + "?${System.currentTimeMillis() + 17L}"
+                                    val retryBmp = runCatching {
+                                        val retryBytes = executeGetBytes(session, retryUrl, isHtmlPage = false)
+                                        BitmapFactory.decodeByteArray(retryBytes, 0, retryBytes.size)
+                                    }.getOrNull()
+                                    if (retryBmp != null && !CaptchaClarityProcessor.assessBitmap(retryBmp).isCorruptedOrBlank) {
+                                        bitmap = retryBmp
+                                    }
+                                }
                                 session.lastCaptchaFromWebView = false
                                 session.lastCaptchaRoute = null
                                 recordHttpDiagnostics(

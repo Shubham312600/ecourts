@@ -1319,11 +1319,17 @@ class EVehicleLiveBridge(private val appContext: Context) {
 
     private suspend fun resolveCaptchaBitmap(obj: JSONObject): Bitmap? {
         val fromDataUrl = decodeDataUrlBitmap(obj.optString("captchaDataUrl"))
-        if (fromDataUrl != null && !isBlankOrSolidBitmap(fromDataUrl)) {
+        if (fromDataUrl != null &&
+            !isBlankOrSolidBitmap(fromDataUrl) &&
+            !com.example.ui.components.CaptchaClarityProcessor.assessBitmap(fromDataUrl).isCorruptedOrBlank
+        ) {
             return fromDataUrl
         }
         val cropped = captureCaptchaRectFromWebView(obj.optJSONObject("captchaRect"))
-        if (cropped != null && !isBlankOrSolidBitmap(cropped)) {
+        if (cropped != null &&
+            !isBlankOrSolidBitmap(cropped) &&
+            !com.example.ui.components.CaptchaClarityProcessor.assessBitmap(cropped).isCorruptedOrBlank
+        ) {
             return cropped
         }
         return null

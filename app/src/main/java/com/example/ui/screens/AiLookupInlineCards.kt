@@ -84,6 +84,7 @@ import com.example.data.CaseStatusFilter
 import com.example.data.CourtTier
 import com.example.data.DirectoryCaseRecord
 import com.example.ui.components.CaptchaPasteSideButton
+import com.example.ui.components.ClearCaptchaDisplaySection
 import com.example.ui.components.SearchableDropdownField
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.EmeraldGrant
@@ -750,103 +751,22 @@ fun InlineAiCaseLookupCard(
                             CaptchaBoundsRegistry.unregister("ai_lookup_captcha_card")
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White,
-                            border = BorderStroke(1.2.dp, Color(0xFF94A3B8)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(60.dp)
-                                .onGloballyPositioned { coords ->
-                                    val rect = coords.boundsInWindow()
-                                    CaptchaBoundsRegistry.register(
-                                        key = "ai_lookup_captcha_card",
-                                        left = rect.left,
-                                        top = rect.top,
-                                        right = rect.right,
-                                        bottom = rect.bottom
-                                    )
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                when {
-                                    pending.syncState == AiSessionSyncState.RECOVERING_SESSION -> Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(horizontal = 8.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = JudicialNavy
-                                        )
-                                        Text(
-                                            text = "Re-syncing court session…",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.DarkGray,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    isSyncingOrRecovering || isLoadingCaptcha -> Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(horizontal = 8.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = JudicialNavy
-                                        )
-                                        Text(
-                                            text = "Syncing court token…",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.DarkGray,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    captchaBitmap != null -> Image(
-                                        bitmap = captchaBitmap.asImageBitmap(),
-                                        contentDescription = "Live eCourts CAPTCHA image",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    )
-
-                                    else -> Text(
-                                        text = "Tap refresh to load CAPTCHA",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.DarkGray
-                                    )
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = onRefreshCaptcha,
-                            enabled = !isLoadingCaptcha && !pending.isSubmitting && !isSyncingOrRecovering,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("ai_refresh_lookup_captcha_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh eCourts CAPTCHA"
-                            )
-                        }
-                    }
+                    ClearCaptchaDisplaySection(
+                        captchaBitmap = captchaBitmap,
+                        isLoading = isSyncingOrRecovering || isLoadingCaptcha,
+                        loadingMessage = if (pending.syncState == AiSessionSyncState.RECOVERING_SESSION) {
+                            "Re-syncing court session…"
+                        } else {
+                            "Syncing court token…"
+                        },
+                        emptyMessage = "Tap refresh to load CAPTCHA",
+                        onRefreshCaptcha = onRefreshCaptcha,
+                        refreshEnabled = !pending.isSubmitting && !isSyncingOrRecovering,
+                        boxHeight = 74.dp,
+                        testTagPrefix = "ai_lookup_captcha",
+                        refreshButtonTestTag = "ai_refresh_lookup_captcha_button",
+                        boundsRegistryKey = "ai_lookup_captcha_card"
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
