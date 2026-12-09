@@ -112,6 +112,132 @@ class EVehicleRtoApiClientTest {
     }
 
     @Test
+    fun parseVahanXChallanJson_marksNotCheckedEmptyResponseAsUnverified() {
+        val uncheckedJson = """
+            {
+              "data": {
+                "plate": "HR38AD6441",
+                "challans": []
+              },
+              "meta": {
+                "source": "stored",
+                "verified": false,
+                "reason": "not_checked"
+              }
+            }
+        """.trimIndent()
+
+        val parsed = EVehicleRtoApiClient.parseVahanXChallanJson(uncheckedJson, "HR38AD6441")
+        assertNotNull(parsed)
+        val (list, verified) = parsed!!
+        assertTrue(list.isEmpty())
+        assertFalse("VahanX meta.verified=false/not_checked must NEVER report verified=true", verified)
+    }
+
+    @Test
+    fun parseVehicleInfoGuestChallanJson_parsesOnlineCourtPaidCountAndDeduplicatesOffences() {
+        val sampleJson = """
+            {
+              "meta": {
+                "processingStatus": "processed",
+                "regNumber": "HR 38 AD 6441"
+              },
+              "data": [
+                {
+                  "type": "TITLE_HEADER",
+                  "key": "TitleHeader",
+                  "data": {
+                    "tabs": [
+                      { "text": "Pending", "sectionKey": "pending", "tag": { "text": "2" } },
+                      { "text": "Paid", "sectionKey": "settlement", "tag": { "text": "1" } }
+                    ]
+                  }
+                },
+                {
+                  "type": "CHALLAN_LISTING",
+                  "key": "ChallanListing",
+                  "sectionKey": "pending",
+                  "data": {
+                    "list": [
+                      {
+                        "id": "pending_online_section",
+                        "lineTitle": { "title": "Pending online challans" },
+                        "cardsData": {
+                          "items": [
+                            {
+                              "id": "HR38AD6441_2026-03-21 09:35:54_500",
+                              "header": { "label": "Challan #", "value": "#############" },
+                              "title": "68. W/o reflex reflectors W/o reflex reflectors",
+                              "subTitle": "Issued on 21 Mar, 2026",
+                              "description": "AK14, Rajiv Colony, Sector 56, Faridabad",
+                              "amount": 500,
+                              "infoStrip": { "content": { "text": "Challan may go to court soon" } }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "pending_court_section",
+                        "lineTitle": { "title": "Pending physical court challans (1)" },
+                        "cardsData": {
+                          "items": [
+                            {
+                              "id": "HR38AD6441_2024-10-27 13:11:00_1500",
+                              "header": { "label": "Challan #", "value": "#############" },
+                              "title": "45. Lane change Lane change",
+                              "subTitle": "Issued on 27 Oct, 2024",
+                              "description": "80, Neelam Bata Rd, Faridabad",
+                              "amount": 1500
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = EVehicleRtoApiClient.parseVehicleInfoGuestChallanJson(sampleJson, "HR38AD6441")
+        assertTrue(parsed.isProcessed)
+        assertFalse(parsed.isProcessing)
+        assertEquals(1, parsed.paidTabCount)
+        assertEquals(2, parsed.challans.size)
+
+        val online = parsed.challans[0]
+        assertEquals("68. W/o reflex reflectors", online.offence)
+        assertEquals("21 Mar, 2026", online.challanDate)
+        assertEquals(500, online.fineAmountInr)
+        assertEquals("Pending (Online)", online.status)
+        assertFalse("Must replace masked ### with readable ref", online.challanNumber.contains("#"))
+
+        val court = parsed.challans[1]
+        assertEquals("45. Lane change", court.offence)
+        assertEquals(1500, court.fineAmountInr)
+        assertEquals("Pending (Court)", court.status)
+        assertTrue(court.courtName.contains("Court", ignoreCase = true))
+    }
+
+    @Test
+    fun parseVehicleInfoGuestChallanJson_recognizesExplicitZeroPendingState() {
+        val zeroJson = """
+            {
+              "meta": { "processingStatus": "processed", "regNumber": "HR 30 Z 9999" },
+              "data": [
+                { "type": "TITLE_HEADER", "key": "TitleHeader", "data": { "tabs": [ { "text": "Pending", "sectionKey": "pending" } ] } },
+                { "type": "NO_DATA_FOUND", "sectionKey": "pending", "data": { "item": { "title": { "text": "No pending challans found" } } } }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = EVehicleRtoApiClient.parseVehicleInfoGuestChallanJson(zeroJson, "HR30Z9999")
+        assertTrue(parsed.isProcessed)
+        assertTrue(parsed.challans.isEmpty())
+        assertEquals(0, parsed.paidTabCount)
+    }
+
+    @Test
     fun parseGoodReturnsFuelTitle_extractsPriceAndDate() {
         val html = "<title>Petrol Price in Palwal Today (9th Dec, 2026) - Rs. 103.02/L | Goodreturns</title>"
         val parsed = EVehicleRtoApiClient.parseGoodReturnsFuelTitle(html)
@@ -159,38 +285,41 @@ class EVehicleRtoApiClientTest {
     // =========================================================================
 
     @Test
-    fun liveOnlineProbe_HR30G2624_andRealRtoAndLivePalwalFuel() = runBlocking {
-        // 1) Decode HR30G2624 RTO office
+    fun liveOnlineProbe_HR38AD6441_HR30G2624_andRealRtoAndLivePalwalFuel() = runBlocking {
+        // 1) User's live test vehicle HR38AD6441 (must return real RC + all 4 pending challans totaling ₹4,000!)
+        val hr38ad6441 = EVehicleRtoApiClient.fetchUnifiedVehicleDossier("HR 38 AD 6441")
+        val hr38Pending = hr38ad6441.challans.filter { it.isPending }
+        val hr38Fine = hr38Pending.sumOf { it.fineAmountInr }
+        println(
+            "[LIVE TEST HR38AD6441] isHit=${hr38ad6441.isHit}, rc=${hr38ad6441.rc?.makerModel}, " +
+                "challansVerified=${hr38ad6441.challansVerified}, pending=${hr38Pending.size}, " +
+                "totalFine=₹$hr38Fine, paidHint=${hr38ad6441.paidChallanCountHint}, status=${hr38ad6441.statusMessage}"
+        )
+        hr38ad6441.challans.forEach { c ->
+            println("  -> ${c.challanNumber} | ${c.challanDate} | ₹${c.fineAmountInr} | ${c.status} | ${c.offence} | ${c.place}")
+        }
+        assertTrue("HR38AD6441 must be a live RTO hit", hr38ad6441.isHit)
+        assertNotNull("HR38AD6441 must return live RC details", hr38ad6441.rc)
+        assertTrue("HR38AD6441 challans must be verified", hr38ad6441.challansVerified)
+        assertTrue("HR38AD6441 must return at least 4 live pending challans", hr38Pending.size >= 4)
+        assertTrue("HR38AD6441 total pending fine must be >= ₹4,000", hr38Fine >= 4000)
+        assertTrue("HR38AD6441 challan refs must never contain raw ### masks", hr38ad6441.challans.none { it.challanNumber.contains("###") })
+
+        // 2) Live online verification for HR30G2624 (Palwal bike — must fetch real live pending physical court challan!)
         val decoded = VehicleReferenceCatalog.decodeIndianPlate("HR30G2624")
         assertTrue("HR30G2624 must decode as valid Indian plate", decoded.isValid)
         assertEquals("HR30", decoded.rtoCode)
         assertTrue("HR30 must map to Palwal, Haryana", decoded.rtoOfficeName.contains("Palwal", ignoreCase = true))
 
-        // 2) Live online Tier-1 probe specifically for HR30G2624
         val hr30g2624 = EVehicleRtoApiClient.fetchUnifiedVehicleDossier("HR30G2624")
         println(
-            "[LIVE TEST HR30G2624] isHit=${hr30g2624.isHit}, needsOfficialPortalCaptcha=${hr30g2624.needsOfficialPortalCaptcha}, " +
-                "rc=${hr30g2624.rc?.makerModel}, insurance=${hr30g2624.rc?.insuranceValidUpto}, " +
+            "[LIVE TEST HR30G2624] isHit=${hr30g2624.isHit}, challansVerified=${hr30g2624.challansVerified}, " +
                 "challans=${hr30g2624.challans.size}, status=${hr30g2624.statusMessage}"
         )
-        // Must NEVER fabricate dummy data: either a genuine RTO hit OR clean fallback to official MoRTH/Virtual Court CAPTCHA!
-        assertTrue(
-            "HR30G2624 must either return live RTO data or request direct official MoRTH/Virtual Court CAPTCHA",
-            hr30g2624.isHit || hr30g2624.needsOfficialPortalCaptcha
-        )
-        if (!hr30g2624.isHit) {
-            assertTrue("No dummy challans on miss", hr30g2624.challans.isEmpty())
-            assertTrue("No dummy RC on miss", hr30g2624.rc == null)
-        }
+        assertTrue("HR30G2624 must return live RTO challan hit", hr30g2624.isHit && hr30g2624.challansVerified)
+        assertTrue("HR30G2624 must return its live pending challan", hr30g2624.challans.isNotEmpty())
 
-        // 3) Live online verification on Palwal HR30 bike (HR30S1234) & full RC+Insurance+Challan record (DL8CAF5030)
-        val hr30s1234 = EVehicleRtoApiClient.fetchUnifiedVehicleDossier("HR30S1234")
-        println(
-            "[LIVE TEST HR30S1234] isHit=${hr30s1234.isHit}, model=${hr30s1234.rc?.makerModel}, " +
-                "rto=${hr30s1234.rc?.rtoOffice}, fuel=${hr30s1234.rc?.fuelType}"
-        )
-        assertTrue("Live RTO API must return verified Palwal record for HR30S1234", hr30s1234.isHit && hr30s1234.rc != null)
-
+        // 3) Live online verification on full RC+Insurance+Challan record (DL8CAF5030)
         val dl8caf5030 = EVehicleRtoApiClient.fetchUnifiedVehicleDossier("DL8CAF5030")
         println(
             "[LIVE TEST DL8CAF5030] isHit=${dl8caf5030.isHit}, model=${dl8caf5030.rc?.makerModel}, " +

@@ -582,9 +582,9 @@ private fun EChallanNativeSection(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (!isPlateOnlyEngine && state.challanSearchMode == "CHALLAN") {
-                                "Instant Challan Lookup (No CAPTCHA)"
+                                "Search Challan by Number"
                             } else {
-                                "Search Live Challans & RC (No CAPTCHA)"
+                                "Search Live Challans & RC"
                             },
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -954,7 +954,7 @@ private fun ChallanResultsBlock(
                                 text = listOfNotNull(
                                     c.challanDate.takeIf { it.isNotBlank() },
                                     c.place.takeIf { it.isNotBlank() },
-                                    c.stateOrRto.takeIf { it.isNotBlank() },
+                                    c.courtName.takeIf { it.isNotBlank() },
                                     c.sourcePortal.takeIf { it.isNotBlank() }
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,

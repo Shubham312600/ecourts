@@ -10946,7 +10946,10 @@ class ECourtsViewModel(
                         cur.fetchedChallansByPlate
                     }
                     val nextChallanChecks = if (result.challansVerified) {
-                        cur.lastChallanCheckByPlate + (cleanPlate to "Verified via Live RTO Sync (${LocalDate.now()})")
+                        val paidSuffix = if (result.paidChallanCountHint > 0) {
+                            " • ${result.paidChallanCountHint} paid on RTO record"
+                        } else ""
+                        cur.lastChallanCheckByPlate + (cleanPlate to "Verified via Live RTO Sync (${LocalDate.now()})$paidSuffix")
                     } else {
                         cur.lastChallanCheckByPlate
                     }
@@ -10964,6 +10967,15 @@ class ECourtsViewModel(
                 }
                 snapshotToSave?.let(::persistVehicleLiveCache)
                 syncLiveVehicleDataToGarage(cleanPlate)
+                val liveNow = _uiState.value.vehicleLiveState
+                if (!result.challansVerified &&
+                    liveNow.isSheetOpen &&
+                    liveNow.activeService == NativeVehicleServiceTab.ECHALLAN &&
+                    liveNow.captchaBitmap == null &&
+                    !liveNow.isCaptchaLoading
+                ) {
+                    refreshLiveVehicleCaptcha(forceReload = true, preserveFeedback = true)
+                }
             } else {
                 _uiState.update { st ->
                     st.copy(
@@ -11987,7 +11999,10 @@ class ECourtsViewModel(
                                                 cur.fetchedChallansByPlate + (reg to instantDossier.challans)
                                             } else cur.fetchedChallansByPlate,
                                             lastChallanCheckByPlate = if (instantDossier.challansVerified) {
-                                                cur.lastChallanCheckByPlate + (reg to "Verified via Live RTO Sync (${LocalDate.now()})")
+                                                val paidSuffix = if (instantDossier.paidChallanCountHint > 0) {
+                                                    " • ${instantDossier.paidChallanCountHint} paid on RTO record"
+                                                } else ""
+                                                cur.lastChallanCheckByPlate + (reg to "Verified via Live RTO Sync (${LocalDate.now()})$paidSuffix")
                                             } else cur.lastChallanCheckByPlate
                                         )
                                         snapshotToSave = next
@@ -12008,14 +12023,25 @@ class ECourtsViewModel(
                                         )
                                     )
                                     val rc = instantDossier.rc
-                                    val pendingCount = instantDossier.challans.count { it.isPending }
+                                    val pendingList = instantDossier.challans.filter { it.isPending }
+                                    val pendingFine = pendingList.sumOf { it.fineAmountInr }
+                                    val paidNote = if (instantDossier.paidChallanCountHint > 0) {
+                                        " (+ ${instantDossier.paidChallanCountHint} paid challan(s) on RTO record)"
+                                    } else ""
                                     val challanSummary = if (instantDossier.challansVerified) {
-                                        if (instantDossier.challans.isEmpty()) "0 challans found"
-                                        else "${instantDossier.challans.size} challan(s) ($pendingCount pending): " +
-                                            instantDossier.challans.take(5).joinToString("; ") {
-                                                "${it.challanNumber} (₹${it.fineAmountInr}, ${it.status}, ${it.offence.ifBlank { "Traffic violation" }})"
-                                            }
-                                    } else "Challan check available via Virtual Court"
+                                        if (instantDossier.challans.isEmpty()) {
+                                            "0 pending challans found in live RTO registry$paidNote"
+                                        } else {
+                                            "${pendingList.size} pending challan(s) totaling ₹$pendingFine$paidNote: " +
+                                                instantDossier.challans.take(12).joinToString(" | ") { c ->
+                                                    val loc = c.place.ifBlank { c.stateOrRto }
+                                                    "${c.challanNumber} | Date=${c.challanDate.ifBlank { "N/A" }} | Fine=₹${c.fineAmountInr} | Status=${c.status} | Offence=${c.offence.ifBlank { "Traffic violation" }}" +
+                                                        if (loc.isNotBlank()) " | Place=$loc" else ""
+                                                }
+                                        }
+                                    } else {
+                                        "Challan registry check pending — user can verify live via Virtual Traffic Court CAPTCHA."
+                                    }
                                     reports.add(
                                         buildString {
                                             append("LIVE RTO VERIFIED for ${decoded.formattedPlate} (${decoded.rtoCode} ${decoded.rtoOfficeName}): ")

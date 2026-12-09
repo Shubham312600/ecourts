@@ -9,12 +9,14 @@ import com.example.data.normalizeIndianPlate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
@@ -29,10 +31,18 @@ data class UnifiedVehicleLookupResult(
     val pucc: LivePuccRecord? = null,
     val challans: List<LiveChallanRecord> = emptyList(),
     val challansVerified: Boolean = false,
+    val paidChallanCountHint: Int = 0,
     val isHit: Boolean = false,
     val needsOfficialPortalCaptcha: Boolean = false,
     val sourceLabel: String = "",
     val statusMessage: String = ""
+)
+
+data class GuestChallanParseResult(
+    val challans: List<LiveChallanRecord> = emptyList(),
+    val isProcessed: Boolean = false,
+    val isProcessing: Boolean = false,
+    val paidTabCount: Int = 0
 )
 
 data class InstantDlLookupResult(
@@ -71,12 +81,17 @@ object EVehicleRtoApiClient {
     private const val VAHANX_API_BASE = "https://vahanx.in/api/v1"
     private const val VAHANX_ORIGIN = "https://vahanx.in"
     private const val VAHANX_FUEL_URL = "https://vahanx.in/fuel-price"
+    private const val VEHICLEINFO_GUEST_CHALLAN_URL =
+        "https://api-c24.vehicleinfo.app/gw/plt/bffsvc/api/v1/pages/challan/guest/search"
+    private const val VEHICLEINFO_ORIGIN = "https://www.vehicleinfo.app"
     private const val GOODRETURNS_BASE = "https://www.goodreturns.in"
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 14_000
+    private const val GUEST_CHALLAN_MAX_POLLS = 4
+    private const val GUEST_CHALLAN_POLL_DELAY_MS = 1_800L
 
     private val GOODRETURNS_CITY_SLUGS: Map<String, String> = mapOf(
         "new delhi" to "new-delhi",
@@ -170,15 +185,22 @@ object EVehicleRtoApiClient {
         }
     }
 
-    private fun httpGetText(urlString: String): HttpResult {
+    private fun httpGetText(
+        urlString: String,
+        accept: String = "text/html,application/xhtml+xml,application/json,*/*;q=0.8",
+        origin: String? = null,
+        referer: String? = null
+    ): HttpResult {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json,*/*;q=0.8")
+            setRequestProperty("Accept", accept)
             setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
+            if (!origin.isNullOrBlank()) setRequestProperty("Origin", origin)
+            if (!referer.isNullOrBlank()) setRequestProperty("Referer", referer)
         }
         return try {
             val code = conn.responseCode
@@ -208,16 +230,20 @@ object EVehicleRtoApiClient {
         coroutineScope {
             val rcDeferred = async { runCatching { fetchRtoRcRaw(cleanPlate) }.getOrNull() }
             val insDeferred = async { runCatching { fetchRtoInsuranceRaw(cleanPlate) }.getOrNull() }
-            val challanDeferred = async { runCatching { fetchRtoChallansRaw(cleanPlate) }.getOrNull() }
+            val guestChallanDeferred = async { runCatching { fetchVehicleInfoGuestChallansRaw(cleanPlate) }.getOrNull() }
+            val vahanXChallanDeferred = async { runCatching { fetchRtoChallansRaw(cleanPlate) }.getOrNull() }
 
             val rcPair = rcDeferred.await()
             val insRecord = insDeferred.await()
-            val challanPair = challanDeferred.await()
+            val guestChallanRes = guestChallanDeferred.await()
+            val vahanXChallanPair = vahanXChallanDeferred.await()
 
             val mergedRc = mergeRcWithInsurance(rcPair?.first, insRecord, cleanPlate)
             val pucc = rcPair?.second
-            val challans = challanPair?.first.orEmpty()
-            val challansVerified = challanPair?.second == true
+            val mergedChallanOutcome = mergeChallanSources(guestChallanRes, vahanXChallanPair)
+            val challans = mergedChallanOutcome.challans
+            val challansVerified = mergedChallanOutcome.isProcessed
+            val paidHint = mergedChallanOutcome.paidTabCount
 
             val hasAnyRealData = mergedRc != null || pucc != null || challansVerified
             if (hasAnyRealData) {
@@ -230,8 +256,22 @@ object EVehicleRtoApiClient {
                         }
                     }
                     if (challansVerified) {
-                        val pending = challans.count { it.isPending }
-                        add("Challans: ${challans.size} ($pending pending)")
+                        val pendingList = challans.filter { it.isPending }
+                        val pendingFine = pendingList.sumOf { it.fineAmountInr }
+                        val challanText = buildString {
+                            if (pendingList.isNotEmpty()) {
+                                append("Challans: ${pendingList.size} pending")
+                                if (pendingFine > 0) append(" (₹$pendingFine)")
+                            } else if (challans.isNotEmpty()) {
+                                append("Challans: ${challans.size} settled")
+                            } else {
+                                append("Challans: 0 pending")
+                            }
+                            if (paidHint > 0) append(" • $paidHint paid")
+                        }
+                        add(challanText)
+                    } else {
+                        add("Challans: verify via official portal")
                     }
                 }
                 UnifiedVehicleLookupResult(
@@ -240,9 +280,10 @@ object EVehicleRtoApiClient {
                     pucc = pucc,
                     challans = challans,
                     challansVerified = challansVerified,
+                    paidChallanCountHint = paidHint,
                     isHit = true,
-                    needsOfficialPortalCaptcha = false,
-                    sourceLabel = "RTO Registry Sync (Vahan / Parivahan)",
+                    needsOfficialPortalCaptcha = !challansVerified,
+                    sourceLabel = "Live RTO Registry Sync (Vahan / e-Challan)",
                     statusMessage = "Live RTO data verified for $cleanPlate • ${summaryParts.joinToString(" • ")}"
                 )
             } else {
@@ -275,6 +316,30 @@ object EVehicleRtoApiClient {
         return parseVahanXChallanJson(res.body, cleanPlate)
     }
 
+    private suspend fun fetchVehicleInfoGuestChallansRaw(cleanPlate: String): GuestChallanParseResult? {
+        val encoded = URLEncoder.encode(cleanPlate, StandardCharsets.UTF_8.name())
+        val url = "$VEHICLEINFO_GUEST_CHALLAN_URL?regNumber=$encoded"
+        var latest: GuestChallanParseResult? = null
+        for (attempt in 0..GUEST_CHALLAN_MAX_POLLS) {
+            val res = httpGetText(
+                urlString = url,
+                accept = "application/json",
+                origin = VEHICLEINFO_ORIGIN,
+                referer = "$VEHICLEINFO_ORIGIN/"
+            )
+            if (res.statusCode !in 200..299 || res.body.isBlank()) return latest
+            val parsed = parseVehicleInfoGuestChallanJson(res.body, cleanPlate)
+            latest = parsed
+            if (parsed.isProcessed || !parsed.isProcessing) {
+                return parsed
+            }
+            if (attempt < GUEST_CHALLAN_MAX_POLLS) {
+                delay(GUEST_CHALLAN_POLL_DELAY_MS)
+            }
+        }
+        return latest
+    }
+
     suspend fun fetchLiveChallanByNumber(challanNoRaw: String): InstantChallanNumberLookupResult = withContext(Dispatchers.IO) {
         val cleanNo = challanNoRaw.trim().uppercase()
         if (cleanNo.length < 4) {
@@ -299,7 +364,9 @@ object EVehicleRtoApiClient {
             val finalChallans = if (directList.isNotEmpty()) {
                 directList
             } else if (resolvedPlate.length >= 6) {
-                fetchRtoChallansRaw(resolvedPlate)?.first.orEmpty()
+                val guestRes = runCatching { fetchVehicleInfoGuestChallansRaw(resolvedPlate) }.getOrNull()
+                val vxRes = runCatching { fetchRtoChallansRaw(resolvedPlate) }.getOrNull()
+                mergeChallanSources(guestRes, vxRes).challans
             } else {
                 emptyList()
             }
@@ -674,7 +741,313 @@ object EVehicleRtoApiClient {
                 )
             )
         }
-        return out to true
+        // CRITICAL: Never falsely claim "0 verified challans" when VahanX explicitly reports
+        // meta.verified == false or meta.reason == "not_checked" (stored placeholder without live RTO query).
+        val meta = root.optJSONObject("meta")
+        val metaVerified = if (meta != null && meta.has("verified") && !meta.isNull("verified")) {
+            meta.optBoolean("verified", true)
+        } else {
+            true
+        }
+        val metaReason = meta?.optString("reason").orEmpty().trim().lowercase()
+        val isExplicitlyUnchecked = !metaVerified ||
+            metaReason == "not_checked" ||
+            metaReason == "unchecked" ||
+            metaReason == "error" ||
+            metaReason == "unavailable"
+
+        val verifiedFlag = out.isNotEmpty() || !isExplicitlyUnchecked
+        return out to verifiedFlag
+    }
+
+    fun parseVehicleInfoGuestChallanJson(rawJson: String, fallbackPlate: String): GuestChallanParseResult {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return GuestChallanParseResult()
+        if (root.has("errorCode") && !root.isNull("errorCode")) {
+            return GuestChallanParseResult(isProcessed = false, isProcessing = false)
+        }
+        val meta = root.optJSONObject("meta")
+        val status = meta?.optString("processingStatus").orEmpty().trim().lowercase()
+        if (status == "processing") {
+            return GuestChallanParseResult(isProcessed = false, isProcessing = true)
+        }
+        if (status.isNotBlank() && status != "processed") {
+            return GuestChallanParseResult(isProcessed = false, isProcessing = false)
+        }
+
+        val resolvedPlate = normalizeIndianPlate(
+            meta?.optString("regNumber").orEmpty().ifBlank { fallbackPlate }
+        )
+        val sections = root.optJSONArray("data") ?: return GuestChallanParseResult()
+
+        var paidTabCount = 0
+        var hasTitleHeader = false
+        var hasExplicitZeroPending = false
+        var hasErrorBanner = false
+        val out = mutableListOf<LiveChallanRecord>()
+        var globalIdx = 0
+
+        for (si in 0 until sections.length()) {
+            val sec = sections.optJSONObject(si) ?: continue
+            val secType = sec.optString("type").trim().uppercase()
+            val secKey = sec.optString("key").trim()
+            val secSectionKey = sec.optString("sectionKey").trim().lowercase()
+            val secData = sec.optJSONObject("data") ?: continue
+
+            if (secType == "TITLE_HEADER" || secKey.equals("TitleHeader", ignoreCase = true)) {
+                hasTitleHeader = true
+                val tabs = secData.optJSONArray("tabs")
+                if (tabs != null) {
+                    for (ti in 0 until tabs.length()) {
+                        val tab = tabs.optJSONObject(ti) ?: continue
+                        val tabKey = tab.optString("sectionKey").trim().lowercase()
+                        val tabText = tab.optString("text").trim().lowercase()
+                        if (tabKey == "settlement" || tabText == "paid") {
+                            val tagText = tab.optJSONObject("tag")?.optString("text").orEmpty().trim()
+                            paidTabCount = tagText.filter { it.isDigit() }.toIntOrNull() ?: paidTabCount
+                        }
+                    }
+                }
+            } else if (secType == "NO_DATA_FOUND") {
+                val itemObj = secData.optJSONObject("item")
+                val titleText = itemObj?.optJSONObject("title")?.optString("text").orEmpty().trim()
+                val subtitleText = itemObj?.optJSONObject("subtitle")?.optString("text").orEmpty().trim()
+                val combined = "$titleText $subtitleText".lowercase()
+                if (combined.contains("something went wrong") || combined.contains("try again") || combined.contains("temporarily")) {
+                    hasErrorBanner = true
+                } else if (secSectionKey == "pending" && (combined.contains("no pending challan") || combined.contains("no outstanding fine"))) {
+                    hasExplicitZeroPending = true
+                }
+            } else if (secType == "CHALLAN_LISTING" || secKey.equals("ChallanListing", ignoreCase = true)) {
+                val groups = secData.optJSONArray("list") ?: continue
+                for (gi in 0 until groups.length()) {
+                    val group = groups.optJSONObject(gi) ?: continue
+                    val groupId = group.optString("id").trim().lowercase()
+                    val groupTitle = group.optJSONObject("lineTitle")?.optString("title").orEmpty().trim()
+                    val isCourtGroup = groupId.contains("court") || groupTitle.contains("court", ignoreCase = true)
+                    val isPaidGroup = groupId.contains("paid") || groupId.contains("settled") ||
+                        groupTitle.contains("paid", ignoreCase = true) || groupTitle.contains("settled", ignoreCase = true)
+
+                    val items = group.optJSONObject("cardsData")?.optJSONArray("items") ?: continue
+                    for (ii in 0 until items.length()) {
+                        val item = items.optJSONObject(ii) ?: continue
+                        globalIdx++
+                        val rawId = item.optString("id").trim()
+                        val headerVal = item.optJSONObject("header")?.optString("value").orEmpty().trim()
+                        val isMaskedHeader = headerVal.isBlank() || headerVal.all { it == '#' || it == '*' || it == '-' || it == ' ' }
+
+                        // Extract ISO timestamp from id like "HR38AD6441_2026-03-21 09:35:54_500"
+                        val idParts = rawId.split("_")
+                        val isoDateTime = idParts.getOrNull(1)?.trim().orEmpty()
+                        val subTitleRaw = item.optString("subTitle").trim()
+                        val displayDate = subTitleRaw
+                            .removePrefix("Issued on ")
+                            .removePrefix("Issued On ")
+                            .trim()
+                            .ifBlank { isoDateTime }
+
+                        val displayChallanNo = if (!isMaskedHeader) {
+                            headerVal
+                        } else {
+                            buildReadableChallanRef(
+                                isoDateTime = isoDateTime,
+                                isCourt = isCourtGroup,
+                                index = globalIdx
+                            )
+                        }
+
+                        val rawTitle = item.optString("title").trim()
+                        val cleanOffence = deduplicateOffenceText(rawTitle).ifBlank { "Traffic Violation" }
+                        val sectionMatch = Regex("\\b(1[0-9]{2}(?:\\([0-9a-zA-Z]+\\))*)\\b").find(cleanOffence)?.value.orEmpty()
+                        val place = item.optString("description").trim()
+                        val amountDirect = item.optInt("amount", 0).coerceAtLeast(0)
+                        val amountDisplay = item.optJSONObject("priceSection")
+                            ?.optString("displayAmount").orEmpty()
+                            .replace(",", "")
+                            .let { Regex("([0-9]+)").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0 }
+                        val fineInr = if (amountDirect > 0) amountDirect else amountDisplay
+
+                        val infoHint = item.optJSONObject("infoStrip")
+                            ?.optJSONObject("content")
+                            ?.optString("text").orEmpty().trim()
+                            .ifBlank {
+                                item.optJSONObject("infoStrip1")
+                                    ?.optJSONObject("content")
+                                    ?.optString("text").orEmpty().trim()
+                            }
+
+                        val statusText = when {
+                            isPaidGroup -> "Paid"
+                            isCourtGroup -> "Pending (Court)"
+                            else -> "Pending (Online)"
+                        }
+                        val courtLabel = when {
+                            isCourtGroup -> "Physical / Virtual Traffic Court"
+                            infoHint.contains("court", ignoreCase = true) -> infoHint
+                            else -> ""
+                        }
+
+                        out.add(
+                            LiveChallanRecord(
+                                id = if (rawId.isNotBlank()) "vi_$rawId" else "vi_${resolvedPlate}_$globalIdx",
+                                challanNumber = displayChallanNo,
+                                vehicleNumber = resolvedPlate,
+                                challanDate = displayDate,
+                                offence = cleanOffence,
+                                section = sectionMatch,
+                                place = place,
+                                stateOrRto = resolvedPlate.take(2),
+                                fineAmountInr = fineInr,
+                                status = statusText,
+                                isPending = !isPaidGroup,
+                                courtName = courtLabel,
+                                sourcePortal = if (isCourtGroup) "Live RTO Traffic Court" else "Live RTO e-Challan"
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        val isVerifiedProcessed = when {
+            out.isNotEmpty() -> true
+            hasErrorBanner -> false
+            status == "processed" && (hasExplicitZeroPending || hasTitleHeader) -> true
+            else -> false
+        }
+
+        return GuestChallanParseResult(
+            challans = out,
+            isProcessed = isVerifiedProcessed,
+            isProcessing = false,
+            paidTabCount = paidTabCount
+        )
+    }
+
+    internal fun deduplicateOffenceText(raw: String): String {
+        val normalized = raw.replace(Regex("\\s+"), " ").trim()
+        if (normalized.isBlank()) return ""
+
+        // Strip leading offence code prefix temporarily to inspect duplicated phrase body
+        // e.g. "68. W/o reflex reflectors W/o reflex reflectors" -> prefix="68. ", body="W/o reflex reflectors W/o reflex reflectors"
+        val prefixMatch = Regex("^([0-9]{1,3}\\.\\s+)(.+)$").find(normalized)
+        val prefix = prefixMatch?.groupValues?.getOrNull(1).orEmpty()
+        val body = prefixMatch?.groupValues?.getOrNull(2)?.trim() ?: normalized
+
+        // Exact half-split duplication: "Lane change Lane change" -> "Lane change"
+        val words = body.split(" ").filter { it.isNotBlank() }
+        if (words.size >= 2 && words.size % 2 == 0) {
+            val half = words.size / 2
+            val firstHalf = words.subList(0, half).joinToString(" ")
+            val secondHalf = words.subList(half, words.size).joinToString(" ")
+            if (firstHalf.equals(secondHalf, ignoreCase = true)) {
+                return (prefix + firstHalf).trim()
+            }
+        }
+
+        // Prefix-echo duplication (common in Hindi/English bilingual RTO offences):
+        // e.g. "Driving at excess speed (LMV) 183(1)(i) <hindi> 183(1)(i) Driving at excess speed..."
+        if (words.size >= 6) {
+            val lead3 = words.take(3).joinToString(" ")
+            val repeatIdx = body.indexOf(lead3, startIndex = lead3.length, ignoreCase = true)
+            if (repeatIdx > lead3.length) {
+                val trimmed = body.substring(0, repeatIdx).trim().trimEnd('-', '|', ',', ';')
+                if (trimmed.length >= 6) return (prefix + trimmed).trim()
+            }
+        }
+
+        return normalized
+    }
+
+    private fun buildReadableChallanRef(isoDateTime: String, isCourt: Boolean, index: Int): String {
+        val tag = if (isCourt) "COURT" else "RTO"
+        val digits = isoDateTime.filter { it.isDigit() }
+        return if (digits.length >= 12) {
+            "$tag-${digits.substring(0, 8)}-${digits.substring(8, 12)}"
+        } else if (digits.length >= 8) {
+            "$tag-${digits.substring(0, 8)}-$index"
+        } else {
+            "$tag-CHALLAN-$index"
+        }
+    }
+
+    internal fun mergeChallanSources(
+        guest: GuestChallanParseResult?,
+        vahanX: Pair<List<LiveChallanRecord>, Boolean>?
+    ): GuestChallanParseResult {
+        val guestList = guest?.challans.orEmpty()
+        val vxList = vahanX?.first.orEmpty()
+        val guestVerified = guest?.isProcessed == true
+        val vxVerified = vahanX?.second == true
+        val paidHint = guest?.paidTabCount ?: 0
+
+        if (guestList.isEmpty() && vxList.isEmpty()) {
+            return GuestChallanParseResult(
+                challans = emptyList(),
+                isProcessed = guestVerified || vxVerified,
+                paidTabCount = paidHint
+            )
+        }
+        if (guestList.isEmpty()) {
+            return GuestChallanParseResult(
+                challans = vxList,
+                isProcessed = true,
+                paidTabCount = paidHint
+            )
+        }
+        if (vxList.isEmpty()) {
+            return GuestChallanParseResult(
+                challans = guestList,
+                isProcessed = true,
+                paidTabCount = paidHint
+            )
+        }
+
+        // Both sources returned challans: enrich guest items with unmasked VahanX challan numbers
+        // when fine amount & date match, and append any additional unique VahanX records (such as paid ones).
+        val usedVxIndices = mutableSetOf<Int>()
+        val merged = mutableListOf<LiveChallanRecord>()
+        for (g in guestList) {
+            val matchIdx = vxList.indices.firstOrNull { idx ->
+                idx !in usedVxIndices &&
+                    vxList[idx].fineAmountInr == g.fineAmountInr &&
+                    challanDatesLikelyMatch(g.challanDate, vxList[idx].challanDate)
+            }
+            if (matchIdx != null) {
+                usedVxIndices.add(matchIdx)
+                val vx = vxList[matchIdx]
+                merged.add(
+                    g.copy(
+                        challanNumber = vx.challanNumber.ifBlank { g.challanNumber },
+                        violatorName = vx.violatorName.ifBlank { g.violatorName },
+                        section = vx.section.ifBlank { g.section },
+                        place = g.place.ifBlank { vx.place }
+                    )
+                )
+            } else {
+                merged.add(g)
+            }
+        }
+        vxList.forEachIndexed { idx, vx ->
+            if (idx !in usedVxIndices) merged.add(vx)
+        }
+        return GuestChallanParseResult(
+            challans = merged,
+            isProcessed = true,
+            paidTabCount = paidHint
+        )
+    }
+
+    private fun challanDatesLikelyMatch(dateA: String, dateB: String): Boolean {
+        val a = dateA.lowercase().trim()
+        val b = dateB.lowercase().trim()
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b || a.contains(b) || b.contains(a)) return true
+        val yearA = Regex("20[0-9]{2}").find(a)?.value ?: return false
+        val yearB = Regex("20[0-9]{2}").find(b)?.value ?: return false
+        if (yearA != yearB) return false
+        val dayA = Regex("\\b(0?[1-9]|[12][0-9]|3[01])\\b").find(a)?.value?.trimStart('0')
+        val dayB = Regex("\\b(0?[1-9]|[12][0-9]|3[01])\\b").find(b)?.value?.trimStart('0')
+        return dayA != null && dayA == dayB
     }
 
     fun parseVahanXDlJson(rawJson: String, fallbackDl: String, fallbackDob: String): LiveDlRecord? {
