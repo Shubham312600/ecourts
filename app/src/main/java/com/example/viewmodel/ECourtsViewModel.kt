@@ -1163,6 +1163,13 @@ class ECourtsViewModel(
     private fun currentPortalRoute(): ECourtsPortalRoute {
         val st = _uiState.value
         if (st.courtTier == CourtTier.HIGH_COURT) return ECourtsPortalRoute.HIGH_COURT_MAIN
+        if (st.courtTier == CourtTier.SUPREME_COURT) {
+            return if (st.activeTab == AppTab.CAUSE_LIST) {
+                ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
+            } else {
+                ECourtsPortalRoute.SUPREME_COURT_MAIN
+            }
+        }
         return when (st.activeTab) {
             AppTab.AI -> st.pendingAiLookup?.let { routeForAiLookup(it) } ?: ECourtsPortalRoute.DISTRICT_CAUSE_LIST
             AppTab.CASE_STATUS -> if (st.activeSearchMode == CaseSearchMode.CNR_NUMBER) {
@@ -1191,10 +1198,10 @@ class ECourtsViewModel(
         )
         val st = _uiState.value
         if (tab == AppTab.CAUSE_LIST && cascadeJob?.isActive != true) {
-            val route = if (st.courtTier == CourtTier.HIGH_COURT) {
-                ECourtsPortalRoute.HIGH_COURT_MAIN
-            } else {
-                ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+            val route = when (st.courtTier) {
+                CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
+                CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
             }
             modePrepJob?.cancel()
             modePrepJob = viewModelScope.launch {
@@ -1294,10 +1301,10 @@ class ECourtsViewModel(
                 loadedPoliceStationsComplexKey = ""
                 modePrepJob?.cancel()
                 modePrepJob = viewModelScope.launch {
-                    val targetRoute = if (st.courtTier == CourtTier.HIGH_COURT) {
-                        ECourtsPortalRoute.HIGH_COURT_MAIN
-                    } else {
-                        ECourtsPortalRoute.DISTRICT_CASE_STATUS
+                    val targetRoute = when (st.courtTier) {
+                        CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                        CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_MAIN
+                        CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CASE_STATUS
                     }
                     liveClient.alignRoute(targetRoute)
                     loadCaseStatusModeDropdownsOnDemand(
@@ -1439,12 +1446,12 @@ class ECourtsViewModel(
 
             liveClient.fetchStates(tier, forceRefresh = forceRefresh)
                 .onSuccess { states ->
-                    // Only auto-select a State if the user has a remembered or explicitly requested State.
-                    // Otherwise let the user pick their State instead of locking onto Andaman & Nicobar.
-                    val chosenState = if (!preferredState.isNullOrBlank()) {
-                        pickBestOption(states, preferredState)
-                    } else {
-                        null
+                    // Only auto-select a State if the user has a remembered or explicitly requested State,
+                    // OR when only one court exists (Supreme Court of India).
+                    val chosenState = when {
+                        !preferredState.isNullOrBlank() -> pickBestOption(states, preferredState) ?: states.takeIf { it.size == 1 }?.firstOrNull()
+                        tier == CourtTier.SUPREME_COURT || states.size == 1 -> states.firstOrNull()
+                        else -> null
                     }
                     _uiState.update {
                         it.copy(
@@ -1725,10 +1732,10 @@ class ECourtsViewModel(
             }
 
         // Load live CAPTCHA LAST inside the exact same settled Cause List session
-        val causeRoute = if (tier == CourtTier.HIGH_COURT) {
-            ECourtsPortalRoute.HIGH_COURT_MAIN
-        } else {
-            ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+        val causeRoute = when (tier) {
+            CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+            CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
+            CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
         }
         refreshCaptcha(causeRoute)
     }
@@ -1803,6 +1810,7 @@ class ECourtsViewModel(
     fun refreshCaptcha(routeOverride: ECourtsPortalRoute?, settleDelayMs: Long = 0L) {
         captchaJob?.cancel()
         val tier = _uiState.value.courtTier
+        val activeSearchMode = _uiState.value.activeSearchMode
         val targetRoute = routeOverride ?: currentPortalRoute()
         captchaJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCaptcha = true, captchaInput = "") }
@@ -1810,7 +1818,7 @@ class ECourtsViewModel(
                 delay(settleDelayMs)
             }
             liveClient.waitForAiSessionIdle(tier, targetRoute)
-            liveClient.fetchCaptchaBitmap(tier, preferredRoute = targetRoute)
+            liveClient.fetchCaptchaBitmap(tier, preferredRoute = targetRoute, searchMode = activeSearchMode)
                 .onSuccess { bmp ->
                     val isRefresh = hasEverLoadedCaptcha
                     hasEverLoadedCaptcha = true
@@ -1965,6 +1973,7 @@ class ECourtsViewModel(
         val st = _uiState.value
         val targetRoute = when {
             st.courtTier == CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+            st.courtTier == CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_MAIN
             mode == CaseSearchMode.CNR_NUMBER -> ECourtsPortalRoute.DISTRICT_CNR_HOME
             else -> ECourtsPortalRoute.DISTRICT_CASE_STATUS
         }
@@ -1984,6 +1993,7 @@ class ECourtsViewModel(
             }
             val currentAfter = _uiState.value
             if (routeChanged ||
+                currentAfter.courtTier == CourtTier.SUPREME_COURT ||
                 currentAfter.captchaBitmap == null ||
                 !liveClient.isCaptchaBoundToRoute(currentAfter.courtTier, targetRoute)
             ) {
@@ -2138,6 +2148,10 @@ class ECourtsViewModel(
         val y = st.caseStatusYear.trim()
         val captcha = st.captchaInput.trim()
 
+        val isScInstantDirect = st.courtTier == CourtTier.SUPREME_COURT && (
+            mode == CaseSearchMode.FILING_NUMBER ||
+                (mode == CaseSearchMode.CNR_NUMBER && q.uppercase().startsWith("SCIN"))
+            )
         val errorMsg = when {
             mode != CaseSearchMode.CNR_NUMBER && st.selectedStateCode.isBlank() ->
                 "Wait for official States to sync or tap Refresh."
@@ -2145,7 +2159,7 @@ class ECourtsViewModel(
                 "Please select a District / Bench."
             mode != CaseSearchMode.CNR_NUMBER && st.selectedComplexCode.isBlank() ->
                 "Please select a Court Complex."
-            captcha.isBlank() -> "Please enter the live CAPTCHA code shown below."
+            captcha.isBlank() && !isScInstantDirect -> "Please enter the live CAPTCHA code shown below."
             else -> when (mode) {
                 CaseSearchMode.CASE_NUMBER -> when {
                     st.selectedCaseTypeCode.isBlank() -> "Please select a Case Type."
@@ -2238,6 +2252,7 @@ class ECourtsViewModel(
             )
             val submitRoute = when {
                 st.courtTier == CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                st.courtTier == CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_MAIN
                 mode == CaseSearchMode.CNR_NUMBER -> ECourtsPortalRoute.DISTRICT_CNR_HOME
                 else -> ECourtsPortalRoute.DISTRICT_CASE_STATUS
             }
@@ -2554,11 +2569,16 @@ class ECourtsViewModel(
                         debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "CauseList(${type.label}:${entries.size})")
                     )
                 }
+                val listDisplayLabel = if (activeState.courtTier == CourtTier.SUPREME_COURT) {
+                    if (type == CauseListType.CRIMINAL) "Regular List" else "Misc. List"
+                } else {
+                    type.label
+                }
                 showMessage(
-                    fallbackBanner ?: "Synced ${entries.size} live ${type.label} case(s) from eCourts."
+                    fallbackBanner ?: "Synced ${entries.size} live $listDisplayLabel case(s) from ${if (activeState.courtTier == CourtTier.SUPREME_COURT) "Supreme Court" else "eCourts"}."
                 )
                 val clVars = mapOf(
-                    "list_type" to type.label,
+                    "list_type" to listDisplayLabel,
                     "cause_list_count" to entries.size.toString(),
                     "court" to activeState.selectedCourtHall.ifBlank { activeState.selectedComplex }
                 )
@@ -2579,10 +2599,10 @@ class ECourtsViewModel(
                     vars = clVars + ("mode" to "CAUSE_LIST"),
                     context = appContext
                 )
-                val causeRoute = if (activeState.courtTier == CourtTier.HIGH_COURT) {
-                    ECourtsPortalRoute.HIGH_COURT_MAIN
-                } else {
-                    ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                val causeRoute = when (activeState.courtTier) {
+                    CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                    CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
+                    CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
                 }
                 refreshCaptcha(causeRoute, settleDelayMs = 250L)
             }.onFailure { failure ->
@@ -2599,10 +2619,10 @@ class ECourtsViewModel(
                     vars = mapOf("mode" to "CAUSE_LIST", "error" to failMsg),
                     context = appContext
                 )
-                val causeRoute = if (activeState.courtTier == CourtTier.HIGH_COURT) {
-                    ECourtsPortalRoute.HIGH_COURT_MAIN
-                } else {
-                    ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                val causeRoute = when (activeState.courtTier) {
+                    CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                    CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
+                    CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
                 }
                 refreshCaptcha(causeRoute, settleDelayMs = 450L)
             }
@@ -3332,6 +3352,7 @@ class ECourtsViewModel(
 
     private fun routeForAiLookup(pending: AiPendingCaseLookup): ECourtsPortalRoute = when {
         pending.courtTier == CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+        pending.courtTier == CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_MAIN
         pending.mode == CaseSearchMode.CNR_NUMBER -> ECourtsPortalRoute.DISTRICT_CNR_HOME
         else -> ECourtsPortalRoute.DISTRICT_CASE_STATUS
     }
@@ -3484,11 +3505,13 @@ class ECourtsViewModel(
 
     private fun buildAiSyncedBadgeLabel(tier: CourtTier): String {
         val diag = _uiState.value.sessionDiagnostics
-        return if (tier == CourtTier.HIGH_COURT) {
-            "Session Synced • Cookie Ready"
-        } else {
-            val prefix = diag.tokenPrefix.takeIf { it.isNotBlank() && it != "None" }
-            if (prefix != null) "Session Synced • Token Ready ($prefix)" else "Session Synced • Token Ready"
+        return when (tier) {
+            CourtTier.SUPREME_COURT -> "Supreme Court • sci.gov.in Ready"
+            CourtTier.HIGH_COURT -> "Session Synced • Cookie Ready"
+            CourtTier.DISTRICT_COURT -> {
+                val prefix = diag.tokenPrefix.takeIf { it.isNotBlank() && it != "None" }
+                if (prefix != null) "Session Synced • Token Ready ($prefix)" else "Session Synced • Token Ready"
+            }
         }
     }
 
@@ -3612,7 +3635,7 @@ class ECourtsViewModel(
                 } else null
 
                 // 3. Synchronously fetch a brand-new official CAPTCHA bound to this settled session & token
-                val captchaResult = liveClient.fetchCaptchaBitmap(targetTier, preferredRoute = targetRoute)
+                val captchaResult = liveClient.fetchCaptchaBitmap(targetTier, preferredRoute = targetRoute, searchMode = pending.mode)
                 val bmp = captchaResult.getOrNull()
                 val captchaErr = captchaResult.exceptionOrNull()?.localizedMessage
 
@@ -3691,7 +3714,7 @@ class ECourtsViewModel(
                 )
             }
             liveClient.waitForAiSessionIdle(targetTier, route)
-            val result = liveClient.fetchCaptchaBitmap(targetTier, preferredRoute = route)
+            val result = liveClient.fetchCaptchaBitmap(targetTier, preferredRoute = route, searchMode = pending.mode)
             val bmp = result.getOrNull()
             val errMsg = result.exceptionOrNull()?.localizedMessage
             _uiState.update { current ->
@@ -3928,6 +3951,10 @@ class ECourtsViewModel(
         val resolvedActCode = pending.actCode.ifBlank { st.selectedActCode }
         val resolvedActLabel = pending.actName.ifBlank { st.selectedActName }
 
+        val isScInstantDirect = pending.courtTier == CourtTier.SUPREME_COURT && (
+            mode == CaseSearchMode.FILING_NUMBER ||
+                (mode == CaseSearchMode.CNR_NUMBER && q.uppercase().startsWith("SCIN"))
+            )
         val validationError = when {
             mode != CaseSearchMode.CNR_NUMBER && st.selectedStateCode.isBlank() ->
                 "Please select a State first."
@@ -3935,7 +3962,7 @@ class ECourtsViewModel(
                 "Please select a District / Bench first."
             mode != CaseSearchMode.CNR_NUMBER && st.selectedComplexCode.isBlank() ->
                 "Please select a Court Complex first."
-            captcha.isBlank() ->
+            captcha.isBlank() && !isScInstantDirect ->
                 "Please enter the live eCourts CAPTCHA characters shown above."
             else -> when (mode) {
                 CaseSearchMode.CASE_NUMBER -> when {
@@ -4177,7 +4204,7 @@ class ECourtsViewModel(
                         }
                         delay(450L)
                         liveClient.waitForAiSessionIdle(pending.courtTier, targetRoute)
-                        val freshCaptcha = liveClient.fetchCaptchaBitmap(pending.courtTier, preferredRoute = targetRoute).getOrNull()
+                        val freshCaptcha = liveClient.fetchCaptchaBitmap(pending.courtTier, preferredRoute = targetRoute, searchMode = pending.mode).getOrNull()
                         _uiState.update { current ->
                             current.copy(
                                 captchaBitmap = freshCaptcha ?: current.captchaBitmap,
@@ -6351,10 +6378,11 @@ class ECourtsViewModel(
                         cnrNumber = cnrInPrompt,
                         query = prompt,
                         wantsOrder = true,
-                        courtTier = if (prompt.contains("high court", ignoreCase = true)) {
-                            CourtTier.HIGH_COURT.name
-                        } else {
-                            CourtTier.DISTRICT_COURT.name
+                        courtTier = when {
+                            cnrInPrompt.startsWith("SCIN", ignoreCase = true) ||
+                                prompt.contains("supreme court", ignoreCase = true) -> CourtTier.SUPREME_COURT.name
+                            prompt.contains("high court", ignoreCase = true) -> CourtTier.HIGH_COURT.name
+                            else -> CourtTier.DISTRICT_COURT.name
                         }
                     )
                     val (actionBadge, reportLine) = executeAiToolCall(directCall, pendingAiId, prompt, context)
@@ -6400,10 +6428,11 @@ class ECourtsViewModel(
                         year = compositeDirectMatch.groupValues[3],
                         query = prompt,
                         wantsOrder = true,
-                        courtTier = if (prompt.contains("high court", ignoreCase = true)) {
-                            CourtTier.HIGH_COURT.name
-                        } else {
-                            _uiState.value.courtTier.name
+                        courtTier = when {
+                            prompt.contains("supreme court", ignoreCase = true) ||
+                                compositeDirectMatch.groupValues[1].uppercase().startsWith("SLP") -> CourtTier.SUPREME_COURT.name
+                            prompt.contains("high court", ignoreCase = true) -> CourtTier.HIGH_COURT.name
+                            else -> _uiState.value.courtTier.name
                         }
                     )
                     val (actionBadge, reportLine) = executeAiToolCall(directCaseCall, pendingAiId, prompt, context)
@@ -6870,7 +6899,13 @@ class ECourtsViewModel(
             resolvedMode = CaseSearchMode.CASE_NUMBER
         }
 
-        val targetTier = call.courtTier?.let { parseCourtTier(it) } ?: st.courtTier
+        val targetTier = when {
+            call.courtTier != null -> parseCourtTier(call.courtTier)
+            cnrCandidate?.startsWith("SCIN", ignoreCase = true) == true ||
+                userPrompt.contains("supreme court", ignoreCase = true) -> CourtTier.SUPREME_COURT
+            userPrompt.contains("high court", ignoreCase = true) -> CourtTier.HIGH_COURT
+            else -> st.courtTier
+        }
 
         // Extract primary query & 4-digit year deterministically from both AI tool args AND raw userPrompt
         val rawPrimary = when (resolvedMode) {
@@ -7055,7 +7090,7 @@ class ECourtsViewModel(
         val hasActiveCodes = st.courtTier == targetTier &&
             st.selectedStateCode.isNotBlank() &&
             st.selectedDistrictCode.isNotBlank() &&
-            (targetTier == CourtTier.HIGH_COURT || st.selectedComplexCode.isNotBlank())
+            (targetTier != CourtTier.DISTRICT_COURT || st.selectedComplexCode.isNotBlank())
 
         val preferredState = call.state?.takeIf { it.isNotBlank() }
             ?: st.selectedState.takeIf { st.courtTier == targetTier && it.isNotBlank() }

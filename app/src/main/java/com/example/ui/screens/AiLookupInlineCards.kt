@@ -342,9 +342,17 @@ fun InlineAiCaseLookupCard(
                     )
 
                     SearchableDropdownField(
-                        label = if (pending.courtTier == CourtTier.HIGH_COURT) "Bench / High Court" else "District",
+                        label = when (pending.courtTier) {
+                            CourtTier.HIGH_COURT -> "Bench / High Court"
+                            CourtTier.SUPREME_COURT -> "Principal Seat"
+                            CourtTier.DISTRICT_COURT -> "District"
+                        },
                         selectedValue = currentDistrict,
-                        placeholder = if (pending.courtTier == CourtTier.HIGH_COURT) "Select Bench" else "Select District",
+                        placeholder = when (pending.courtTier) {
+                            CourtTier.HIGH_COURT -> "Select Bench"
+                            CourtTier.SUPREME_COURT -> "Select Seat"
+                            CourtTier.DISTRICT_COURT -> "Select District"
+                        },
                         options = districts,
                         onSelect = onSelectDistrict,
                         isLoading = isLoadingDistricts,
@@ -370,7 +378,7 @@ fun InlineAiCaseLookupCard(
                         !isLoadingStates &&
                         !isLoadingDistricts &&
                         !isLoadingComplexes &&
-                        (pending.courtTier == CourtTier.HIGH_COURT || currentComplex.isNotBlank() || complexes.isEmpty())
+                        (pending.courtTier != CourtTier.DISTRICT_COURT || currentComplex.isNotBlank() || complexes.isEmpty())
 
                     Button(
                         onClick = onConfirmCourt,

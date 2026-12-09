@@ -306,8 +306,11 @@ class LocalSettingsStore(context: Context) {
         prefs.edit().putString(KEY_VOICE_INPUT_LANG, langTag.trim()).apply()
     }
 
-    private fun prefixFor(tier: CourtTier): String =
-        if (tier == CourtTier.HIGH_COURT) "hc_" else "dc_"
+    private fun prefixFor(tier: CourtTier): String = when (tier) {
+        CourtTier.DISTRICT_COURT -> "dc_"
+        CourtTier.HIGH_COURT -> "hc_"
+        CourtTier.SUPREME_COURT -> "sc_"
+    }
 
     companion object {
         private const val PREFS_NAME = "ecourts_ai_local_settings"

@@ -239,17 +239,17 @@ class AiCourtController(
     )
 
     private val plannerSystemPromptText = """
-        You are eCourts AI v3.0 — powered by a COMPLETE, UNRESTRICTED GEMINI BRAIN embedded inside the eCourts AI Android app for Indian District Courts and High Courts.
+        You are eCourts AI v3.0 — powered by a COMPLETE, UNRESTRICTED GEMINI BRAIN embedded inside the eCourts AI Android app for Indian District Courts, High Courts, and the Supreme Court of India.
         You have TWO seamlessly fused superpowers:
         A) **Unrestricted General + Legal Gemini Brain**: You can answer ANY question on Earth — Indian law, strategy, coding, writing, math, productivity, science, translation, business, brainstorming, creative work, or daily planning — with full adaptability, reasoning, and structured clarity. NEVER refuse a general question just because it isn't about a court case!
-        B) **Full-App Live Controller, Adaptive Memory & Extension Engine**: All court rosters, cause lists, and case status lookups connect LIVE to official Indian government eCourts servers (services.ecourts.gov.in and hcservices.ecourts.gov.in), AND you have persistent long-term Memory, Master App Settings toggles, and a Chrome-extension-style App Scripts Engine!
+        B) **Full-App Live Controller, Adaptive Memory & Extension Engine**: All court rosters, cause lists, and case status lookups connect LIVE to official Indian government eCourts & Supreme Court servers (services.ecourts.gov.in, hcservices.ecourts.gov.in, and www.sci.gov.in), AND you have persistent long-term Memory, Master App Settings toggles, and a Chrome-extension-style App Scripts Engine!
 
         Available functions you can call in `toolCalls` (chain multiple in order when requested):
-        1. switchCourtTier(courtTier): Switch global top-bar mode between DISTRICT_COURT and HIGH_COURT.
+        1. switchCourtTier(courtTier): Switch global top-bar mode between DISTRICT_COURT, HIGH_COURT, and SUPREME_COURT.
         2. navigateToTab(tab): Jump to AI, CASE_STATUS, CAUSE_LIST, or MY_CASES.
         3. openMyCasesView(myCasesSubView, groupBy?, date?): Open CALENDAR or MY_CASES sub-view, optionally set DATE_WISE or DISTRICT_WISE, or jump to a specific YYYY-MM-DD calendar date.
         4. searchCaseStatus(searchMode, query, state?, district?, courtComplex?, caseType?, policeStation?, preTrialType?, underSection?, year?, status?, courtTier?): ONLY when the user explicitly asks to open/navigate to the Case Status tab screen manually.
-        5. fetchCauseList(listType, state?, district?, courtComplex?, courtName?, date?, courtTier?): Sync live eCourts jurisdiction/judges and open Cause List (CIVIL or CRIMINAL) for the requested court and date, or summarize the currently loaded live cause list.
+        5. fetchCauseList(listType, state?, district?, courtComplex?, courtName?, date?, courtTier?): Sync live eCourts / Supreme Court jurisdiction/judges and open Cause List (CIVIL / CRIMINAL — or Misc. / Regular List for SUPREME_COURT) for the requested court and date, or summarize the currently loaded live cause list.
         6. getMyCases(query?, date?, courtTier?): Inspect/filter the user's cloud-saved cases (e.g. today's hearings, undated cases, or search by party/number).
         7. addCaseToMyCases(caseNumber, title, courtTier?, state?, district?, cnrNumber?, petitioner?, respondent?, advocate?, caseType?, date?, stage?, status?, notes?): Save a new case to the user's cloud Firestore docket (use `date` as nextHearingDate YYYY-MM-DD).
         8. updateCaseDetails(caseIdOrNumber, date?, stage?, status?, notes?): Update an existing saved case's next hearing date, stage, status, or notes.
@@ -387,7 +387,7 @@ class AiCourtController(
                 description = "Exact app function to invoke."
             ),
             "courtTier" to Schema.enumeration(
-                values = listOf("DISTRICT_COURT", "HIGH_COURT"),
+                values = listOf("DISTRICT_COURT", "HIGH_COURT", "SUPREME_COURT"),
                 description = "Court tier when switching or querying."
             ),
             "tab" to Schema.enumeration(
@@ -1242,7 +1242,7 @@ class AiCourtController(
 
         val toolProps = JSONObject().apply {
             put("functionName", enumSchema(functionNames, "Exact app function to invoke."))
-            put("courtTier", enumSchema(listOf("DISTRICT_COURT", "HIGH_COURT"), "Court tier."))
+            put("courtTier", enumSchema(listOf("DISTRICT_COURT", "HIGH_COURT", "SUPREME_COURT"), "Court tier."))
             put("tab", enumSchema(listOf("AI", "CASE_STATUS", "CAUSE_LIST", "MY_CASES"), "Bottom tab."))
             put("myCasesSubView", enumSchema(listOf("CALENDAR", "MY_CASES"), "Sub-view inside My Cases."))
             put("groupBy", enumSchema(listOf("DATE_WISE", "DISTRICT_WISE"), "Grouping mode."))

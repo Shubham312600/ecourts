@@ -288,12 +288,12 @@ fun ECourtsTopBar(
                                             )
                                         )
                                         .clickable { onSelectCourtTier(tier) }
-                                        .padding(vertical = 8.dp, horizontal = 6.dp)
+                                        .padding(vertical = 8.dp, horizontal = 4.dp)
                                         .testTag("tier_${tier.name.lowercase()}"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = tier.label,
+                                        text = tier.shortLabel,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = pillTextColor,
@@ -1923,7 +1923,11 @@ fun AddCaseDialog(
                     color = MaterialTheme.colorScheme.primary
                 )
                 CourtDropdownSelector(
-                    label = if (defaultTier == CourtTier.HIGH_COURT) "Select High Court" else "Select State",
+                    label = when (defaultTier) {
+                        CourtTier.HIGH_COURT -> "Select High Court"
+                        CourtTier.SUPREME_COURT -> "Supreme Court"
+                        CourtTier.DISTRICT_COURT -> "Select State"
+                    },
                     selectedValue = selectedState,
                     options = allStates,
                     onSelect = { st ->
@@ -1933,7 +1937,11 @@ fun AddCaseDialog(
                     testTagName = "add_case_state_dropdown"
                 )
                 CourtDropdownSelector(
-                    label = if (defaultTier == CourtTier.HIGH_COURT) "Select Bench" else "Select District",
+                    label = when (defaultTier) {
+                        CourtTier.HIGH_COURT -> "Select Bench"
+                        CourtTier.SUPREME_COURT -> "Seat"
+                        CourtTier.DISTRICT_COURT -> "Select District"
+                    },
                     selectedValue = selectedDistrict,
                     options = allDistricts,
                     onSelect = { selectedDistrict = it },

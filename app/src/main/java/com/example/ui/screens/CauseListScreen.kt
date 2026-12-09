@@ -299,10 +299,10 @@ fun CauseListScreen(
                         shadowElevation = 2.dp,
                         modifier = Modifier
                             .clickable {
-                                val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                    LivePortalSection.HIGH_COURT
-                                } else {
-                                    LivePortalSection.CAUSE_LIST
+                                val section = when (courtTier) {
+                                    CourtTier.HIGH_COURT -> LivePortalSection.HIGH_COURT
+                                    CourtTier.SUPREME_COURT -> LivePortalSection.SUPREME_COURT_CAUSE_LIST
+                                    CourtTier.DISTRICT_COURT -> LivePortalSection.CAUSE_LIST
                                 }
                                 onOpenLivePortal(
                                     LivePortalRequest(
@@ -350,7 +350,11 @@ fun CauseListScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 CourtDropdownSelector(
-                    label = if (courtTier == CourtTier.HIGH_COURT) "Select High Court" else "Select State",
+                    label = when (courtTier) {
+                        CourtTier.HIGH_COURT -> "Select High Court"
+                        CourtTier.SUPREME_COURT -> "Supreme Court"
+                        CourtTier.DISTRICT_COURT -> "Select State"
+                    },
                     selectedValue = selectedState,
                     options = states,
                     onSelect = onSelectState,
@@ -361,7 +365,11 @@ fun CauseListScreen(
                     testTagName = "cause_list_state_dropdown"
                 )
                 CourtDropdownSelector(
-                    label = if (courtTier == CourtTier.HIGH_COURT) "Select Bench" else "Select District",
+                    label = when (courtTier) {
+                        CourtTier.HIGH_COURT -> "Select Bench"
+                        CourtTier.SUPREME_COURT -> "Principal Seat"
+                        CourtTier.DISTRICT_COURT -> "Select District"
+                    },
                     selectedValue = selectedDistrict,
                     options = districts,
                     onSelect = onSelectDistrict,
@@ -412,9 +420,9 @@ fun CauseListScreen(
                     )
 
                     GroupedCourtDropdownField(
-                        label = "Select court",
+                        label = if (courtTier == CourtTier.SUPREME_COURT) "Select Court Room / Judge" else "Select court",
                         selectedValue = selectedCourtHall,
-                        placeholder = "Select Court / Judge",
+                        placeholder = if (courtTier == CourtTier.SUPREME_COURT) "All Courts / Hon'ble Judge" else "Select Court / Judge",
                         items = groupedCourts,
                         onSelect = onSelectCourtHall,
                         required = true,
@@ -594,7 +602,7 @@ fun CauseListScreen(
                         }
                     }
 
-                    if (smartAutoSwitchEnabled) {
+                    if (smartAutoSwitchEnabled && courtTier == CourtTier.DISTRICT_COURT) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -622,7 +630,7 @@ fun CauseListScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         JudicialGradientButton(
-                            text = "CIVIL",
+                            text = if (courtTier == CourtTier.SUPREME_COURT) "MISC. LIST" else "CIVIL",
                             onClick = { onFetchCauseList(CauseListType.CIVIL) },
                             enabled = !isSubmitting && !isAnySyncing,
                             isLoading = isSubmitting && selectedType == CauseListType.CIVIL,
@@ -637,7 +645,7 @@ fun CauseListScreen(
                             modifier = Modifier.weight(1f)
                         )
                         JudicialGradientButton(
-                            text = "CRIMINAL",
+                            text = if (courtTier == CourtTier.SUPREME_COURT) "REGULAR LIST" else "CRIMINAL",
                             onClick = { onFetchCauseList(CauseListType.CRIMINAL) },
                             enabled = !isSubmitting && !isAnySyncing,
                             isLoading = isSubmitting && selectedType == CauseListType.CRIMINAL,

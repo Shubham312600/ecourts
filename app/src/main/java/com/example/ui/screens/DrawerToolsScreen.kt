@@ -2161,7 +2161,7 @@ private fun PersonalizeToolContent(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = t.label,
+                                text = t.shortLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = if (active) PureWhite else if (ecColors.isDark) PureWhite else DeepJudicialNavy,
@@ -2172,7 +2172,11 @@ private fun PersonalizeToolContent(
                 }
 
                 CourtDropdownSelector(
-                    label = if (tier == CourtTier.HIGH_COURT) "Default High Court" else "Default State",
+                    label = when (tier) {
+                        CourtTier.HIGH_COURT -> "Default High Court"
+                        CourtTier.SUPREME_COURT -> "Default Supreme Court"
+                        CourtTier.DISTRICT_COURT -> "Default State"
+                    },
                     selectedValue = state,
                     options = states,
                     onSelect = { s ->
@@ -2182,7 +2186,11 @@ private fun PersonalizeToolContent(
                     }
                 )
                 CourtDropdownSelector(
-                    label = if (tier == CourtTier.HIGH_COURT) "Default Bench" else "Default District",
+                    label = when (tier) {
+                        CourtTier.HIGH_COURT -> "Default Bench"
+                        CourtTier.SUPREME_COURT -> "Default Seat"
+                        CourtTier.DISTRICT_COURT -> "Default District"
+                    },
                     selectedValue = district,
                     options = districts,
                     onSelect = { d ->

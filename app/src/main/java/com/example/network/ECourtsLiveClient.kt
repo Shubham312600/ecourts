@@ -104,12 +104,16 @@ class ECourtsLiveClient(
 
     private val dcSession = TierSession(DC_BASE)
     private val hcSession = TierSession(HC_BASE)
+    private val scSession = TierSession(SupremeCourtLiveClient.SCI_BASE + "/")
 
     private val _sessionDiagnostics = MutableStateFlow(ECourtsSessionDiagnostics())
     val sessionDiagnostics: StateFlow<ECourtsSessionDiagnostics> = _sessionDiagnostics.asStateFlow()
 
-    private fun sessionFor(tier: CourtTier): TierSession =
-        if (tier == CourtTier.HIGH_COURT) hcSession else dcSession
+    private fun sessionFor(tier: CourtTier): TierSession = when (tier) {
+        CourtTier.DISTRICT_COURT -> dcSession
+        CourtTier.HIGH_COURT -> hcSession
+        CourtTier.SUPREME_COURT -> scSession
+    }
 
     fun release() {
         webViewBridge?.destroy()
@@ -121,6 +125,21 @@ class ECourtsLiveClient(
      */
     suspend fun alignRoute(route: ECourtsPortalRoute): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
+            if (route.tier == CourtTier.SUPREME_COURT) {
+                val changed = scSession.lastCaptchaRoute != route
+                scSession.bootstrapped = true
+                _sessionDiagnostics.update { prev ->
+                    prev.copy(
+                        tierLabel = CourtTier.SUPREME_COURT.label,
+                        activeRoute = route.label,
+                        transportMode = "Direct Official SCI HTTPS",
+                        tokenStatus = "Synced (sci.gov.in)",
+                        tokenSource = "Direct-SCI",
+                        lastRequestSummary = "Route aligned -> ${route.label}"
+                    )
+                }
+                return@runCatching changed
+            }
             val bridge = webViewBridge ?: return@runCatching false
             val previous = bridge.currentRoute()
             val meta = bridge.ensureRoute(route, forceReload = false)
@@ -131,6 +150,9 @@ class ECourtsLiveClient(
 
     fun isCaptchaBoundToRoute(tier: CourtTier, expectedRoute: ECourtsPortalRoute): Boolean {
         val session = sessionFor(tier)
+        if (tier == CourtTier.SUPREME_COURT) {
+            return session.lastCaptchaRoute == expectedRoute
+        }
         if (!session.lastCaptchaFromWebView) return false
         return session.lastCaptchaRoute == expectedRoute
     }
@@ -151,6 +173,19 @@ class ECourtsLiveClient(
         mode: CaseSearchMode? = null
     ): Result<WebViewTokenMeta> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tier == CourtTier.SUPREME_COURT) {
+                scSession.bootstrapped = true
+                _sessionDiagnostics.update { prev ->
+                    prev.copy(
+                        tierLabel = tier.label,
+                        activeRoute = route.label,
+                        transportMode = "Direct Official SCI HTTPS",
+                        tokenStatus = "Synced (sci.gov.in)",
+                        lastRequestSummary = "AI Session Synced -> ${route.label}"
+                    )
+                }
+                return@runCatching WebViewTokenMeta(activeRoute = route)
+            }
             val bridge = webViewBridge ?: return@runCatching WebViewTokenMeta(activeRoute = route)
             val (tabIds, tabLabel) = mode?.let { districtTabInfoForMode(it) } ?: (emptyList<String>() to "")
             val meta = if (route == ECourtsPortalRoute.DISTRICT_CASE_STATUS &&
@@ -183,6 +218,9 @@ class ECourtsLiveClient(
     suspend fun waitForAiSessionIdle(tier: CourtTier, route: ECourtsPortalRoute): Result<WebViewTokenMeta> =
         withContext(Dispatchers.IO) {
             runCatching {
+                if (tier == CourtTier.SUPREME_COURT) {
+                    return@runCatching WebViewTokenMeta(activeRoute = route)
+                }
                 val bridge = webViewBridge ?: return@runCatching WebViewTokenMeta(activeRoute = route)
                 val meta = bridge.waitForNetworkIdle(route)
                 absorbBridgeMeta(tier, meta, "AI Session Settled -> ${route.label}")
@@ -285,6 +323,20 @@ class ECourtsLiveClient(
         forceRefresh: Boolean = false
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tier == CourtTier.SUPREME_COURT) {
+                val states = SupremeCourtLiveClient.defaultStates()
+                scSession.cachedStates = states
+                scSession.bootstrapped = true
+                _sessionDiagnostics.update { prev ->
+                    prev.copy(
+                        tierLabel = tier.label,
+                        transportMode = "Direct Official SCI HTTPS",
+                        tokenStatus = "Synced (sci.gov.in)",
+                        lastRequestSummary = "Supreme Court ready (sci.gov.in)"
+                    )
+                }
+                return@runCatching states
+            }
             val session = sessionFor(tier)
             if (!forceRefresh && session.bootstrapped && session.cachedStates.isNotEmpty()) {
                 return@runCatching session.cachedStates
@@ -343,6 +395,9 @@ class ECourtsLiveClient(
         preferredRoute: ECourtsPortalRoute? = null
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tier == CourtTier.SUPREME_COURT) {
+                return@runCatching SupremeCourtLiveClient.defaultDistricts()
+            }
             var primaryErr: Throwable? = null
             val bridge = webViewBridge
             if (bridge != null) {
@@ -410,6 +465,9 @@ class ECourtsLiveClient(
         preferredRoute: ECourtsPortalRoute? = null
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tier == CourtTier.SUPREME_COURT) {
+                return@runCatching SupremeCourtLiveClient.defaultComplexes()
+            }
             if (tier == CourtTier.HIGH_COURT) {
                 return@runCatching listOf(ECourtsOption(code = distCode, label = "Selected High Court Bench", isHeader = false))
             }
@@ -468,6 +526,20 @@ class ECourtsLiveClient(
         complexRawCode: String
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tier == CourtTier.SUPREME_COURT) {
+                val courts = SupremeCourtLiveClient.fetchCauseListCourts()
+                val selectableCount = courts.count { !it.isHeader }
+                _sessionDiagnostics.update { prev ->
+                    prev.copy(
+                        tierLabel = tier.label,
+                        activeRoute = ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST.label,
+                        transportMode = "Direct Official SCI HTTPS",
+                        tokenStatus = "Synced (sci.gov.in)",
+                        lastRequestSummary = "SCI Cause List Roster -> OK ($selectableCount courts & judges)"
+                    )
+                }
+                return@runCatching courts
+            }
             var primaryErr: Throwable? = null
             val bridge = webViewBridge
             val causeRoute = if (tier == CourtTier.HIGH_COURT) {
@@ -539,6 +611,19 @@ class ECourtsLiveClient(
         complexRawCode: String
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tier == CourtTier.SUPREME_COURT) {
+                val types = SupremeCourtLiveClient.fetchCaseTypes()
+                _sessionDiagnostics.update { prev ->
+                    prev.copy(
+                        tierLabel = tier.label,
+                        activeRoute = ECourtsPortalRoute.SUPREME_COURT_MAIN.label,
+                        transportMode = "Direct Official SCI HTTPS",
+                        tokenStatus = "Synced (sci.gov.in)",
+                        lastRequestSummary = "SCI Case Types -> OK (${types.size})"
+                    )
+                }
+                return@runCatching types
+            }
             val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
             val bridge = webViewBridge
             val route = if (tier == CourtTier.HIGH_COURT) {
@@ -605,7 +690,7 @@ class ECourtsLiveClient(
         complexRawCode: String
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
-            if (tier == CourtTier.HIGH_COURT) return@runCatching emptyList()
+            if (tier == CourtTier.HIGH_COURT || tier == CourtTier.SUPREME_COURT) return@runCatching emptyList()
             val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
             val bridge = webViewBridge
             if (bridge != null) {
@@ -655,7 +740,7 @@ class ECourtsLiveClient(
         searchText: String = ""
     ): Result<List<ECourtsOption>> = withContext(Dispatchers.IO) {
         runCatching {
-            if (tier == CourtTier.HIGH_COURT) return@runCatching emptyList()
+            if (tier == CourtTier.HIGH_COURT || tier == CourtTier.SUPREME_COURT) return@runCatching emptyList()
             val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
             val bridge = webViewBridge
             if (bridge != null) {
@@ -701,9 +786,33 @@ class ECourtsLiveClient(
 
     suspend fun fetchCaptchaBitmap(
         tier: CourtTier,
-        preferredRoute: ECourtsPortalRoute? = null
+        preferredRoute: ECourtsPortalRoute? = null,
+        searchMode: CaseSearchMode? = null
     ): Result<Bitmap> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tier == CourtTier.SUPREME_COURT) {
+                val pagePath = if (preferredRoute == ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST) {
+                    SupremeCourtLiveClient.PATH_CAUSE_LIST
+                } else {
+                    SupremeCourtLiveClient.pagePathForSearchMode(searchMode)
+                }
+                val bytes = SupremeCourtLiveClient.fetchCaptchaBytes(pagePath)
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw IOException("Could not decode Supreme Court CAPTCHA image. Please tap Refresh.")
+                scSession.lastCaptchaFromWebView = false
+                scSession.lastCaptchaRoute = preferredRoute ?: ECourtsPortalRoute.SUPREME_COURT_MAIN
+                _sessionDiagnostics.update { prev ->
+                    prev.copy(
+                        tierLabel = tier.label,
+                        activeRoute = (preferredRoute ?: ECourtsPortalRoute.SUPREME_COURT_MAIN).label,
+                        transportMode = "Direct Official SCI HTTPS",
+                        tokenStatus = "Synced (sci.gov.in)",
+                        captchaBinding = "Bound to sci.gov.in$pagePath",
+                        lastRequestSummary = "SCI CAPTCHA -> OK ($pagePath)"
+                    )
+                }
+                return@runCatching bitmap
+            }
             val session = sessionFor(tier)
             var primaryErr: Throwable? = null
 
@@ -841,6 +950,23 @@ class ECourtsLiveClient(
             val cleanCaptcha = sanitizeCaptchaInput(captchaCode)
             val displayDate = IndianCourtDirectory.formatIsoToDisplayDate(dateIso)
             val cicri = if (listType == CauseListType.CRIMINAL) "cri" else "civ"
+
+            if (tier == CourtTier.SUPREME_COURT) {
+                val entries = SupremeCourtLiveClient.submitCauseList(
+                    courtCodeRaw = courtCode,
+                    courtLabel = courtLabel,
+                    dateIso = dateIso,
+                    listType = listType,
+                    captchaCode = cleanCaptcha
+                )
+                _sessionDiagnostics.update {
+                    it.copy(
+                        tierLabel = tier.label,
+                        lastRequestSummary = "SCI Cause List -> OK (${entries.size} rows)"
+                    )
+                }
+                return@runCatching entries
+            }
 
             if (tier == CourtTier.DISTRICT_COURT) {
                 val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
@@ -982,6 +1108,27 @@ class ECourtsLiveClient(
                 CaseStatusFilter.PENDING -> "Pending"
                 CaseStatusFilter.DISPOSED -> "Disposed"
                 CaseStatusFilter.BOTH -> "Both"
+            }
+
+            if (params.courtTier == CourtTier.SUPREME_COURT) {
+                val outcome = SupremeCourtLiveClient.submitCaseStatus(
+                    params = params,
+                    caseTypeCode = caseTypeCode,
+                    captchaCode = captcha
+                )
+                val summary = if (outcome.directHistory != null) {
+                    "SCI ${params.mode.name} -> OK (Full Case History)"
+                } else {
+                    "SCI ${params.mode.name} -> OK (${outcome.records.size} rows)"
+                }
+                _sessionDiagnostics.update {
+                    it.copy(
+                        tierLabel = CourtTier.SUPREME_COURT.label,
+                        transportMode = "Direct Official SCI HTTPS",
+                        lastRequestSummary = summary
+                    )
+                }
+                return@runCatching outcome
             }
 
             if (params.courtTier == CourtTier.DISTRICT_COURT) {
@@ -1354,6 +1501,20 @@ class ECourtsLiveClient(
         fallbackCaseNumber: String
     ): Result<CaseHistoryRecord> = withContext(Dispatchers.IO) {
         runCatching {
+            if (args.tier == CourtTier.SUPREME_COURT) {
+                val diaryPair = SupremeCourtLiveClient.parseDiaryInput(args.caseNo, "")
+                    ?: SupremeCourtLiveClient.parseSupremeCourtCnrToDiary(args.cino)
+                    ?: SupremeCourtLiveClient.parseDiaryInput(fallbackCaseNumber, "")
+                    ?: throw IOException("Could not determine Supreme Court Diary No./Year for ${fallbackCaseNumber.ifBlank { args.cino }}.")
+                val history = SupremeCourtLiveClient.fetchCaseHistoryByDiary(diaryPair.first, diaryPair.second)
+                _sessionDiagnostics.update {
+                    it.copy(
+                        tierLabel = CourtTier.SUPREME_COURT.label,
+                        lastRequestSummary = "SCI Case History -> OK (${history.interimOrders.size} orders)"
+                    )
+                }
+                return@runCatching history
+            }
             val html = if (args.tier == CourtTier.DISTRICT_COURT) {
                 val bridge = webViewBridge
                 val params = mapOf(
@@ -1449,7 +1610,7 @@ class ECourtsLiveClient(
                 } else {
                     session.baseUrl + directHref.removePrefix("/")
                 }
-                if (bridge != null) {
+                if (bridge != null && tier != CourtTier.SUPREME_COURT) {
                     val bin = runCatching { bridge.fetchBinaryViaWebView(tier, resolvedUrl) }.getOrNull()
                     if (bin != null && looksLikePdf(bin.bytes)) return@runCatching bin.bytes
                 }

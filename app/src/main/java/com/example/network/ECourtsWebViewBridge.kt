@@ -57,6 +57,16 @@ enum class ECourtsPortalRoute(val tier: CourtTier, val url: String, val label: S
         tier = CourtTier.HIGH_COURT,
         url = "https://hcservices.ecourts.gov.in/hcservices/main.php",
         label = "High Court (hcservices/main.php)"
+    ),
+    SUPREME_COURT_MAIN(
+        tier = CourtTier.SUPREME_COURT,
+        url = "https://www.sci.gov.in/case-status-case-no/",
+        label = "Supreme Court of India (sci.gov.in)"
+    ),
+    SUPREME_COURT_CAUSE_LIST(
+        tier = CourtTier.SUPREME_COURT,
+        url = "https://www.sci.gov.in/cause-list/",
+        label = "Supreme Court Cause List (sci.gov.in/cause-list)"
     )
 }
 

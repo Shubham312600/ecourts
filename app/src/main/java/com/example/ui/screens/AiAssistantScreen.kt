@@ -505,8 +505,16 @@ fun AiAssistantScreen(
             iconTint = RoyalBlue
         ),
         QuickCommand(
-            label = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
-            prompt = "Switch to ${if (courtTier == CourtTier.DISTRICT_COURT) "High Court" else "District Court"}",
+            label = when (courtTier) {
+                CourtTier.DISTRICT_COURT -> "Switch to High Court"
+                CourtTier.HIGH_COURT -> "Switch to Supreme Court"
+                CourtTier.SUPREME_COURT -> "Switch to District Court"
+            },
+            prompt = when (courtTier) {
+                CourtTier.DISTRICT_COURT -> "Switch to High Court"
+                CourtTier.HIGH_COURT -> "Switch to Supreme Court"
+                CourtTier.SUPREME_COURT -> "Switch to District Court"
+            },
             icon = Icons.Filled.SwapHoriz,
             iconTint = TurquoiseAccent
         )

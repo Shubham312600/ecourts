@@ -229,8 +229,16 @@ fun CaseStatusScreen(
         }
     }
 
-    val stateLabel = if (courtTier == CourtTier.HIGH_COURT) "Select High Court" else "Select State"
-    val districtLabel = if (courtTier == CourtTier.HIGH_COURT) "Select Bench" else "Select District"
+    val stateLabel = when (courtTier) {
+        CourtTier.HIGH_COURT -> "Select High Court"
+        CourtTier.SUPREME_COURT -> "Supreme Court"
+        CourtTier.DISTRICT_COURT -> "Select State"
+    }
+    val districtLabel = when (courtTier) {
+        CourtTier.HIGH_COURT -> "Select Bench"
+        CourtTier.SUPREME_COURT -> "Principal Seat"
+        CourtTier.DISTRICT_COURT -> "Select District"
+    }
 
     if (activeSearchMode != null) {
         BackHandler { onCloseMode() }
@@ -362,10 +370,10 @@ fun CaseStatusScreen(
                                 shadowElevation = 2.dp,
                                 modifier = Modifier
                                     .clickable {
-                                        val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                            LivePortalSection.HIGH_COURT
-                                        } else {
-                                            LivePortalSection.CASE_STATUS
+                                        val section = when (courtTier) {
+                                            CourtTier.HIGH_COURT -> LivePortalSection.HIGH_COURT
+                                            CourtTier.SUPREME_COURT -> LivePortalSection.SUPREME_COURT
+                                            CourtTier.DISTRICT_COURT -> LivePortalSection.CASE_STATUS
                                         }
                                         onOpenLivePortal(
                                             LivePortalRequest(
@@ -475,7 +483,22 @@ fun CaseStatusScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        val modesToShow = visibleSearchModes.ifEmpty { CaseSearchMode.entries }
+                        val baseModes = visibleSearchModes.ifEmpty { CaseSearchMode.entries }
+                        val modesToShow = if (courtTier == CourtTier.SUPREME_COURT) {
+                            baseModes.filter {
+                                it in setOf(
+                                    CaseSearchMode.CASE_NUMBER,
+                                    CaseSearchMode.FILING_NUMBER,
+                                    CaseSearchMode.PARTY_NAME,
+                                    CaseSearchMode.ADVOCATE,
+                                    CaseSearchMode.CNR_NUMBER,
+                                    CaseSearchMode.CASE_TYPE,
+                                    CaseSearchMode.CAVEAT
+                                )
+                            }
+                        } else {
+                            baseModes
+                        }
                         itemsIndexed(modesToShow, key = { _, m -> m.name }) { idx, mode ->
                             StaggeredEntranceItem(
                                 index = idx,
@@ -507,10 +530,10 @@ fun CaseStatusScreen(
                         border = BorderStroke(1.dp, ecColors.cardBorder),
                         shadowElevation = 2.dp,
                         modifier = Modifier.clickable {
-                            val section = if (courtTier == CourtTier.HIGH_COURT) {
-                                LivePortalSection.HIGH_COURT
-                            } else {
-                                LivePortalSection.CASE_STATUS
+                            val section = when (courtTier) {
+                                CourtTier.HIGH_COURT -> LivePortalSection.HIGH_COURT
+                                CourtTier.SUPREME_COURT -> LivePortalSection.SUPREME_COURT
+                                CourtTier.DISTRICT_COURT -> LivePortalSection.CASE_STATUS
                             }
                             val hint = buildLivePortalQueryHint(
                                 mode = currentSearchMode,
@@ -693,10 +716,14 @@ fun CaseStatusScreen(
 
                             CaseSearchMode.FILING_NUMBER -> {
                                 ECourtsLabeledTextField(
-                                    label = "Filing Number",
+                                    label = if (courtTier == CourtTier.SUPREME_COURT) "Diary / Filing Number" else "Filing Number",
                                     value = query,
                                     onValueChange = onQueryChange,
-                                    placeholder = "Enter filing number",
+                                    placeholder = if (courtTier == CourtTier.SUPREME_COURT) {
+                                        "Enter Diary No. (e.g. 1 or 1/2024 — Instant Lookup)"
+                                    } else {
+                                        "Enter filing number"
+                                    },
                                     required = true,
                                     testTagName = "case_status_query_input"
                                 )
@@ -811,10 +838,18 @@ fun CaseStatusScreen(
                                     }
                                 } else {
                                     ECourtsLabeledTextField(
-                                        label = selectedAdvocateSearchBy.inputLabel,
+                                        label = if (courtTier == CourtTier.SUPREME_COURT) {
+                                            "AOR Code / Advocate Name"
+                                        } else {
+                                            selectedAdvocateSearchBy.inputLabel
+                                        },
                                         value = query,
                                         onValueChange = onQueryChange,
-                                        placeholder = selectedAdvocateSearchBy.placeholder,
+                                        placeholder = if (courtTier == CourtTier.SUPREME_COURT) {
+                                            "Enter AOR Code (e.g. 2217) or Advocate Name"
+                                        } else {
+                                            selectedAdvocateSearchBy.placeholder
+                                        },
                                         required = true,
                                         testTagName = "case_status_query_input"
                                     )
@@ -1046,7 +1081,11 @@ fun CaseStatusScreen(
                                     label = "CNR Number",
                                     value = query,
                                     onValueChange = onQueryChange,
-                                    placeholder = "Enter 16-char CNR (e.g. HRPL010105672026)",
+                                    placeholder = if (courtTier == CourtTier.SUPREME_COURT) {
+                                        "Enter 16-char CNR (e.g. SCIN010000012024)"
+                                    } else {
+                                        "Enter 16-char CNR (e.g. HRPL010105672026)"
+                                    },
                                     required = true,
                                     testTagName = "case_status_query_input"
                                 )
@@ -1100,10 +1139,10 @@ fun CaseStatusScreen(
                     advocateDateDisplay = advocateDateDisplay,
                     district = selectedDistrict
                 )
-                val livePortalSection = if (courtTier == CourtTier.HIGH_COURT) {
-                    LivePortalSection.HIGH_COURT
-                } else {
-                    LivePortalSection.CASE_STATUS
+                val livePortalSection = when (courtTier) {
+                    CourtTier.HIGH_COURT -> LivePortalSection.HIGH_COURT
+                    CourtTier.SUPREME_COURT -> LivePortalSection.SUPREME_COURT
+                    CourtTier.DISTRICT_COURT -> LivePortalSection.CASE_STATUS
                 }
 
                 if (hasSearched) {

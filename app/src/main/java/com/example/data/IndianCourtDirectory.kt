@@ -51,11 +51,13 @@ object IndianCourtDirectory {
     fun fallbackStatesForTier(tier: CourtTier): List<String> = when (tier) {
         CourtTier.DISTRICT_COURT -> IndiaStatesAndDistricts.statesAndDistricts.keys.toList()
         CourtTier.HIGH_COURT -> IndiaStatesAndDistricts.highCourtsAndBenches.keys.toList()
+        CourtTier.SUPREME_COURT -> listOf("Supreme Court of India")
     }
 
     fun fallbackDistrictsFor(tier: CourtTier, state: String): List<String> = when (tier) {
         CourtTier.DISTRICT_COURT -> IndiaStatesAndDistricts.statesAndDistricts[state].orEmpty()
         CourtTier.HIGH_COURT -> IndiaStatesAndDistricts.highCourtsAndBenches[state].orEmpty()
+        CourtTier.SUPREME_COURT -> listOf("New Delhi (Principal Seat)")
     }
 
     fun buildCaseHistory(record: DirectoryCaseRecord): CaseHistoryRecord {

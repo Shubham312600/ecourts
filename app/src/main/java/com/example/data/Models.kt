@@ -7,9 +7,10 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-enum class CourtTier(val label: String) {
-    DISTRICT_COURT("DISTRICT COURT"),
-    HIGH_COURT("HIGH COURT")
+enum class CourtTier(val label: String, val shortLabel: String) {
+    DISTRICT_COURT("DISTRICT COURT", "DISTRICT"),
+    HIGH_COURT("HIGH COURT", "HIGH"),
+    SUPREME_COURT("SUPREME COURT", "SUPREME")
 }
 
 enum class CaseStatus(val label: String) {
@@ -117,6 +118,8 @@ enum class LivePortalSection(val label: String, val url: String) {
     CAUSE_LIST("Cause List", "https://services.ecourts.gov.in/ecourtindia_v6/?p=cause_list/index"),
     COURT_ORDERS("Court Orders", "https://services.ecourts.gov.in/ecourtindia_v6/?p=courtorder/index"),
     HIGH_COURT("High Court", "https://hcservices.ecourts.gov.in/hcservices/"),
+    SUPREME_COURT("Supreme Court", "https://www.sci.gov.in/case-status-case-no/"),
+    SUPREME_COURT_CAUSE_LIST("SC Cause List", "https://www.sci.gov.in/cause-list/"),
     OFFICIAL_HOME("eCourts India", "https://services.ecourts.gov.in/ecourtindia_v6/")
 }
 
@@ -155,9 +158,18 @@ data class LiveCaseHistoryArgs(
     val rawOnClickJs: String? = null
 )
 
-fun parseCourtTier(raw: String?): CourtTier =
-    CourtTier.entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
-        ?: CourtTier.DISTRICT_COURT
+fun parseCourtTier(raw: String?): CourtTier {
+    val clean = raw?.trim().orEmpty()
+    if (clean.isBlank()) return CourtTier.DISTRICT_COURT
+    CourtTier.entries.firstOrNull { it.name.equals(clean, ignoreCase = true) || it.label.equals(clean, ignoreCase = true) }
+        ?.let { return it }
+    val upper = clean.uppercase()
+    return when {
+        upper.contains("SUPREME") || upper == "SC" || upper == "SCI" -> CourtTier.SUPREME_COURT
+        upper.contains("HIGH") || upper == "HC" -> CourtTier.HIGH_COURT
+        else -> CourtTier.DISTRICT_COURT
+    }
+}
 
 fun parseCaseStatus(raw: String?): CaseStatus =
     CaseStatus.entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
