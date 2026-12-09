@@ -102,6 +102,14 @@ class ECourtsLiveClient(
         var serverTodayIso: String? = null
         @Volatile
         var lastCauseListCascadeKey: String = ""
+        @Volatile
+        var componentsJsUrl: String = "${DC_BASE}js/components.js"
+        @Volatile
+        var antiBotDelimeter: String = ""
+        @Volatile
+        var antiBotHeaderSpec: Map<String, String?> = emptyMap()
+        @Volatile
+        var capturedAntiBotHeaders: Map<String, String> = emptyMap()
     }
 
     private val dcSession = TierSession(DC_BASE)
@@ -265,6 +273,12 @@ class ECourtsLiveClient(
                         session.cookies[name] = value
                     }
                 }
+            }
+        }
+        if (meta.antiBotHeaders.isNotEmpty() && tier == CourtTier.DISTRICT_COURT) {
+            val filtered = DistrictAntiBotHeaders.filterCapturedAntiBotHeaders(meta.antiBotHeaders)
+            if (filtered.isNotEmpty()) {
+                session.capturedAntiBotHeaders = filtered
             }
         }
         val parsedServerIso = parseServerDateToIso(meta.serverTodayDisplay)
@@ -668,7 +682,8 @@ class ECourtsLiveClient(
                                     "state_code" to stateCode,
                                     "dist_code" to distCode,
                                     "court_complex_code" to httpComplexCode.ifBlank { complexCode },
-                                    "est_code" to estCandidate
+                                    "est_code" to estCandidate,
+                                    "search_act" to ""
                                 ),
                                 allowRetryOnSessionError = false
                             )
@@ -2133,12 +2148,36 @@ class ECourtsLiveClient(
                 listOf("${HC_BASE}main.php")
             }
             var lastError: Throwable? = null
+            var loadedHtml = ""
             for (url in urlsToTry) {
                 try {
                     val html = executeGetString(session, url)
+                    loadedHtml = html
                     val token = ECourtsHtmlParser.extractAppToken(html)
                     if (!token.isNullOrBlank()) {
                         session.appToken = token
+                    }
+                    if (tier == CourtTier.DISTRICT_COURT) {
+                        refreshDistrictAntiBotHeadersLocked(session, homeHtml = html, forceBust = force)
+                        if (session.appToken.isBlank()) {
+                            runCatching {
+                                val initHeaders = DistrictAntiBotHeaders.buildRequestHeaders(
+                                    delimeter = session.antiBotDelimeter,
+                                    spec = session.antiBotHeaderSpec,
+                                    capturedLiveHeaders = session.capturedAntiBotHeaders
+                                )
+                                val resp = executePostForm(
+                                    session = session,
+                                    url = "${DC_BASE}?p=casestatus/getCaptcha",
+                                    params = mapOf("ajax_req" to "true"),
+                                    referer = "${DC_BASE}?p=cause_list/",
+                                    extraHeaders = initHeaders
+                                )
+                                ECourtsHtmlParser.extractAppToken(resp)?.let { fresh ->
+                                    session.appToken = fresh
+                                }
+                            }
+                        }
                     }
                     val selectHtml = ECourtsHtmlParser.extractSelectBlockById(html, "sess_state_code")
                         .ifBlank { ECourtsHtmlParser.extractSelectBlockById(html, "state_code") }
@@ -2148,7 +2187,7 @@ class ECourtsLiveClient(
                         session.bootstrapped = true
                         Log.d(
                             TAG,
-                            "HTTP Bootstrapped ${tier.label} via $url: ${states.size} states, tokenPresent=${session.appToken.isNotBlank()}, cookies=${session.cookies.keys}"
+                            "HTTP Bootstrapped ${tier.label} via $url: ${states.size} states, tokenPresent=${session.appToken.isNotBlank()}, antiBotHeaders=${session.antiBotHeaderSpec.size + session.capturedAntiBotHeaders.size}, cookies=${session.cookies.keys}"
                         )
                         return
                     }
@@ -2157,11 +2196,61 @@ class ECourtsLiveClient(
                     Log.w(TAG, "HTTP bootstrap attempt failed for $url: ${e.message}")
                 }
             }
+            if (tier == CourtTier.DISTRICT_COURT && session.antiBotDelimeter.isBlank() && session.capturedAntiBotHeaders.isEmpty()) {
+                refreshDistrictAntiBotHeadersLocked(session, homeHtml = loadedHtml, forceBust = force)
+            }
             if (session.cachedStates.isEmpty() && lastError != null) {
                 throw lastError
             }
             session.bootstrapped = true
         }
+    }
+
+    private fun refreshDistrictAntiBotHeadersLocked(
+        session: TierSession,
+        homeHtml: String = "",
+        forceBust: Boolean = false
+    ): Boolean {
+        val prevSnapshot = DistrictAntiBotHeaders.buildRequestHeaders(
+            delimeter = session.antiBotDelimeter,
+            spec = session.antiBotHeaderSpec,
+            capturedLiveHeaders = session.capturedAntiBotHeaders
+        )
+        val resolvedUrl = if (homeHtml.isNotBlank()) {
+            DistrictAntiBotHeaders.resolveComponentsJsUrl(homeHtml, DC_BASE).also {
+                session.componentsJsUrl = it
+            }
+        } else {
+            session.componentsJsUrl.ifBlank { "${DC_BASE}js/components.js" }
+        }
+        val fetchUrl = if (forceBust) {
+            val sep = if ('?' in resolvedUrl) "&" else "?"
+            "$resolvedUrl${sep}_cb=${System.currentTimeMillis()}"
+        } else {
+            resolvedUrl
+        }
+        if (forceBust) {
+            session.capturedAntiBotHeaders = emptyMap()
+        }
+        runCatching {
+            val jsSource = executeGetString(session, fetchUrl)
+            val parsedSpec = DistrictAntiBotHeaders.parseAjaxHeaderSpec(jsSource)
+            if (parsedSpec.isNotEmpty()) {
+                session.antiBotHeaderSpec = parsedSpec
+            }
+            val parsedDelimeter = DistrictAntiBotHeaders.parseDelimeter(jsSource)
+            if (parsedDelimeter.isNotBlank()) {
+                session.antiBotDelimeter = parsedDelimeter
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Could not fetch District components.js ($fetchUrl): ${err.message}")
+        }
+        val nextSnapshot = DistrictAntiBotHeaders.buildRequestHeaders(
+            delimeter = session.antiBotDelimeter,
+            spec = session.antiBotHeaderSpec,
+            capturedLiveHeaders = session.capturedAntiBotHeaders
+        )
+        return nextSnapshot.isNotEmpty() && nextSnapshot != prevSnapshot
     }
 
     private suspend fun postDistrictAjaxHttp(
@@ -2171,6 +2260,14 @@ class ECourtsLiveClient(
     ): String {
         val session = dcSession
         val response = session.mutex.withLock {
+            if (session.antiBotDelimeter.isBlank() && session.capturedAntiBotHeaders.isEmpty()) {
+                refreshDistrictAntiBotHeadersLocked(session)
+            }
+            val antiBotHeaders = DistrictAntiBotHeaders.buildRequestHeaders(
+                delimeter = session.antiBotDelimeter,
+                spec = session.antiBotHeaderSpec,
+                capturedLiveHeaders = session.capturedAntiBotHeaders
+            )
             val fullParams = linkedMapOf<String, String>().apply {
                 putAll(params)
                 put("ajax_req", "true")
@@ -2182,7 +2279,8 @@ class ECourtsLiveClient(
                 session = session,
                 url = DC_BASE + endpoint.removePrefix("/"),
                 params = fullParams,
-                referer = "${DC_BASE}?p=cause_list/"
+                referer = "${DC_BASE}?p=cause_list/",
+                extraHeaders = antiBotHeaders
             )
             ECourtsHtmlParser.extractAppToken(resp)?.let { fresh ->
                 session.appToken = fresh
@@ -2192,8 +2290,13 @@ class ECourtsLiveClient(
 
         val lower = response.lowercase()
         if (allowRetryOnSessionError && ("invalid request" in lower || "session expired" in lower)) {
-            Log.w(TAG, "District HTTP session expired on $endpoint — re-bootstrapping once.")
-            bootstrapSessionHttp(CourtTier.DISTRICT_COURT, force = true)
+            Log.w(TAG, "District HTTP request rejected on $endpoint — refreshing anti-bot headers / session once.")
+            val headersRotated = session.mutex.withLock {
+                refreshDistrictAntiBotHeadersLocked(session, forceBust = true)
+            }
+            if (!headersRotated) {
+                bootstrapSessionHttp(CourtTier.DISTRICT_COURT, force = true, absorbWebViewSession = false)
+            }
             return postDistrictAjaxHttp(endpoint, params, allowRetryOnSessionError = false)
         }
         return response
@@ -2486,8 +2589,8 @@ class ECourtsLiveClient(
                 when (estFlag) {
                     "N" -> {
                         add("null")
-                        if (estPart.isNotBlank()) add(estPart)
                         add("")
+                        if (estPart.isNotBlank()) add(estPart)
                     }
                     "Y" -> {
                         if (firstIndividualEst.isNotBlank()) add(firstIndividualEst)
@@ -2711,7 +2814,8 @@ class ECourtsLiveClient(
         session: TierSession,
         url: String,
         params: Map<String, String>,
-        referer: String
+        referer: String,
+        extraHeaders: Map<String, String> = emptyMap()
     ): String {
         val targetUrl = URL(url)
         val encodedBody = params.entries.joinToString("&") { (k, v) ->
@@ -2732,6 +2836,11 @@ class ECourtsLiveClient(
             setRequestProperty("Referer", referer)
             setRequestProperty("Origin", "${targetUrl.protocol}://${targetUrl.host}")
             setRequestProperty("Content-Length", bodyBytes.size.toString())
+            extraHeaders.forEach { (headerName, headerValue) ->
+                if (headerName.isNotBlank() && headerValue.isNotBlank()) {
+                    setRequestProperty(headerName, headerValue)
+                }
+            }
             attachCookies(session, this)
         }
 

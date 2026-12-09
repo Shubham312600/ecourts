@@ -76,7 +76,8 @@ data class WebViewTokenMeta(
     val tokenVersion: Int = 0,
     val cookieHeader: String = "",
     val activeRoute: ECourtsPortalRoute? = null,
-    val serverTodayDisplay: String = ""
+    val serverTodayDisplay: String = "",
+    val antiBotHeaders: Map<String, String> = emptyMap()
 )
 
 data class WebViewDropdownPayload(
@@ -1320,6 +1321,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     obj.tokenVersion = tInfo.version || 0;
                     var di = document.getElementById('causelist_date') || document.querySelector('input[name="causelist_date"]');
                     obj.serverTodayDisplay = di ? ((di.getAttribute('value') || di.defaultValue || di.value || '').trim()) : '';
+                    obj.antiBotHeaders = window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {};
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
                 function ensureOpt(sel, val) {
@@ -1436,6 +1438,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     sp.append('dist_code', $safeDist);
                     sp.append('court_complex_code', $complexOnly);
                     sp.append('est_code', estVal);
+                    sp.append('search_act', '');
                     sp.append('ajax_req', 'true');
                     if (tInfo.token) sp.append('app_token', tInfo.token);
                     fetch('?p=cause_list/fillCauseList', {
@@ -1471,12 +1474,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     });
                 }
 
-                function startManualFetchAfterIdle() {
+                function startManualFetchAfterIdle(forceRefreshAntiBot) {
                     if (done) return;
-                    if (capturedInvalidErrorText) {
-                        finish({ ok: true, rawText: capturedInvalidErrorText });
-                        return;
-                    }
                     var runFetch = function() {
                         if (done) return;
                         var domOpts = readCourtOptions();
@@ -1484,11 +1483,18 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             finish({ ok: true, options: domOpts });
                             return;
                         }
-                        if (capturedInvalidErrorText) {
-                            finish({ ok: true, rawText: capturedInvalidErrorText });
-                            return;
-                        }
-                        doFetchSequence(buildEstCandidatesWithDom(), 0, '');
+                        var prep = (typeof window.__ecourtsEnsureAntiBotHeaders === 'function')
+                            ? window.__ecourtsEnsureAntiBotHeaders(!!forceRefreshAntiBot)
+                            : Promise.resolve({});
+                        prep.then(function() {
+                            if (!done) {
+                                doFetchSequence(buildEstCandidatesWithDom(), 0, capturedInvalidErrorText || '');
+                            }
+                        }).catch(function() {
+                            if (!done) {
+                                doFetchSequence(buildEstCandidatesWithDom(), 0, capturedInvalidErrorText || '');
+                            }
+                        });
                     };
                     if (typeof window.__ecourtsWaitIdle === 'function') {
                         window.__ecourtsWaitIdle(1400, runFetch);
@@ -1597,7 +1603,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 if (capturedInvalidErrorText && attempts >= 3) {
                                     clearInterval(pollTimer);
                                     pollTimer = null;
-                                    finish({ ok: true, rawText: capturedInvalidErrorText });
+                                    startManualFetchAfterIdle(true);
                                     return;
                                 }
                                 if (!triggeredEst && attempts >= 4) {
@@ -3302,7 +3308,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             break
                         }
                         if ((System.currentTimeMillis() - startMs) >= 1_200L) {
-                            val domReady = runCatching { isRouteDomReady(route) }.getOrDefault(false)
+                            val elapsed = System.currentTimeMillis() - startMs
+                            // For District Court, wait up to 6.5s for js/components.js & portal handlers so
+                            // rotating anti-bot headers and fillDistrict/get_est_code are ready before interaction.
+                            val requireScripts = route.tier == CourtTier.DISTRICT_COURT && elapsed < 6_500L
+                            val domReady = runCatching {
+                                isRouteDomReady(route, requireScriptsReady = requireScripts)
+                            }.getOrDefault(false)
                             if (domReady) {
                                 CookieManager.getInstance().flush()
                                 finished = true
@@ -3323,18 +3335,24 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
     private suspend fun waitForRouteDomReady(route: ECourtsPortalRoute, maxAttempts: Int): Boolean {
         for (attempt in 0 until maxAttempts) {
-            val ready = runCatching { isRouteDomReady(route) }.getOrDefault(false)
+            val requireScripts = route.tier == CourtTier.DISTRICT_COURT && attempt < 12
+            val ready = runCatching { isRouteDomReady(route, requireScriptsReady = requireScripts) }.getOrDefault(false)
             if (ready) return true
             delay(350L)
         }
         return false
     }
 
-    private suspend fun isRouteDomReady(route: ECourtsPortalRoute): Boolean {
-        val expr = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) {
-            "(function(){try{var c=document.getElementById('cino')||document.querySelector('input[name=\"cino\"]');var k=document.getElementById('fcaptcha_code')||document.querySelector('input[name=\"fcaptcha_code\"]');return !!(c||k);}catch(e){return false;}})()"
+    private suspend fun isRouteDomReady(route: ECourtsPortalRoute, requireScriptsReady: Boolean = false): Boolean {
+        val scriptGate = if (requireScriptsReady && route.tier == CourtTier.DISTRICT_COURT) {
+            "(document.readyState==='complete'||typeof window.ajaxCall==='function'||typeof window.fillDistrict==='function'||typeof window.delimeter==='string')"
         } else {
-            "(function(){try{var s=document.getElementById('sess_state_code')||document.getElementById('state_code')||document.querySelector('select[name*=\"state\"]');if(s&&s.options&&s.options.length>1)return true;var img=document.querySelector('img#captcha_image, img[src*=\"securimage\"]');var sel=document.querySelector('select');return !!(img&&sel);}catch(e){return false;}})()"
+            "true"
+        }
+        val expr = if (route == ECourtsPortalRoute.DISTRICT_CNR_HOME) {
+            "(function(){try{var c=document.getElementById('cino')||document.querySelector('input[name=\"cino\"]');var k=document.getElementById('fcaptcha_code')||document.querySelector('input[name=\"fcaptcha_code\"]');return !!((c||k)&&$scriptGate);}catch(e){return false;}})()"
+        } else {
+            "(function(){try{if(!($scriptGate))return false;var s=document.getElementById('sess_state_code')||document.getElementById('state_code')||document.querySelector('select[name*=\"state\"]');if(s&&s.options&&s.options.length>1)return true;var img=document.querySelector('img#captcha_image, img[src*=\"securimage\"]');var sel=document.querySelector('select');return !!(img&&sel);}catch(e){return false;}})()"
         }
         return withTimeout(2_500L) {
             withContext(Dispatchers.Main) {
@@ -3511,11 +3529,175 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             return { token: '', source: 'None', version: 0 };
                         };
 
+                        window.__ecourtsCapturedAntiBotHeaders = {};
+                        window.__ecourtsParsedAntiBotHeaders = {};
+                        window.__ecourtsAntiBotLoaded = false;
+                        window.__ecourtsAntiBotPromise = null;
+
+                        var ignoredCapturedHeaderSet = {
+                            'accept': true,
+                            'accept-encoding': true,
+                            'accept-language': true,
+                            'authorization': true,
+                            'cache-control': true,
+                            'connection': true,
+                            'content-length': true,
+                            'content-type': true,
+                            'cookie': true,
+                            'host': true,
+                            'origin': true,
+                            'pragma': true,
+                            'referer': true,
+                            'user-agent': true,
+                            'x-requested-with': true
+                        };
+
+                        function isDistrictPortalHost() {
+                            try {
+                                return (location.hostname || '').toLowerCase().indexOf('services.ecourts.gov.in') !== -1;
+                            } catch (e) {
+                                return false;
+                            }
+                        }
+
+                        function parseComponentsJsAntiBot(jsText) {
+                            var out = {};
+                            if (!jsText || typeof jsText !== 'string') return out;
+                            var dm = jsText.match(/(?:var|let|const)\s+delimeter\s*=\s*["']([^"']+)["']/);
+                            var secret = (dm && dm[1]) ? dm[1].trim() : ((typeof window.delimeter === 'string' && window.delimeter.trim()) ? window.delimeter.trim() : '');
+                            var blockRe = /headers\s*:\s*\{([^{}]*)\}/g;
+                            var entryRe = /(?:["']([A-Za-z0-9_-]+)["']|([A-Za-z_][A-Za-z0-9_-]*))\s*:\s*(?:["']([^"']*)["']|([A-Za-z_][A-Za-z0-9_]*))/g;
+                            var bm;
+                            var foundSpec = null;
+                            while ((bm = blockRe.exec(jsText)) !== null) {
+                                var block = bm[1] || '';
+                                var spec = {};
+                                var hasSecretRef = false;
+                                var em;
+                                entryRe.lastIndex = 0;
+                                while ((em = entryRe.exec(block)) !== null) {
+                                    var key = (em[1] || em[2] || '').trim();
+                                    var lit = em[3];
+                                    var ident = (em[4] || '').trim();
+                                    if (!key) continue;
+                                    if (!ident) {
+                                        spec[key] = lit || '';
+                                    } else if (ident === 'delimeter') {
+                                        spec[key] = null;
+                                        hasSecretRef = true;
+                                    }
+                                }
+                                if (hasSecretRef) {
+                                    foundSpec = spec;
+                                    break;
+                                }
+                            }
+                            if (foundSpec) {
+                                Object.keys(foundSpec).forEach(function(k) {
+                                    var v = (foundSpec[k] === null) ? secret : foundSpec[k];
+                                    if (v) out[k] = v;
+                                });
+                            } else if (secret) {
+                                out['delimeter'] = secret;
+                                out['Xgy786trbsd7y'] = secret;
+                            }
+                            return out;
+                        }
+
+                        function getEffectiveAntiBotHeaders() {
+                            var merged = {};
+                            var parsed = window.__ecourtsParsedAntiBotHeaders || {};
+                            Object.keys(parsed).forEach(function(k) {
+                                if (parsed[k]) merged[k] = parsed[k];
+                            });
+                            var captured = window.__ecourtsCapturedAntiBotHeaders || {};
+                            Object.keys(captured).forEach(function(k) {
+                                if (captured[k]) merged[k] = captured[k];
+                            });
+                            if (Object.keys(merged).length === 0 && typeof window.delimeter === 'string' && window.delimeter.trim()) {
+                                var sec = window.delimeter.trim();
+                                merged['delimeter'] = sec;
+                                merged['Xgy786trbsd7y'] = sec;
+                            }
+                            return merged;
+                        }
+
+                        window.__ecourtsGetAntiBotHeaders = getEffectiveAntiBotHeaders;
+
+                        var rawOrigFetch = (typeof window.fetch === 'function') ? window.fetch.bind(window) : null;
+
+                        function resolveComponentsJsUrl(forceBust) {
+                            var src = 'js/components.js';
+                            try {
+                                var scripts = document.querySelectorAll('script[src*="components.js"]');
+                                for (var i = 0; i < scripts.length; i++) {
+                                    var s = scripts[i].getAttribute('src') || scripts[i].src || '';
+                                    if (s) { src = s; break; }
+                                }
+                            } catch (ignore) {}
+                            if (forceBust) {
+                                var sep = src.indexOf('?') !== -1 ? '&' : '?';
+                                src = src + sep + '_cb=' + Date.now();
+                            }
+                            return src;
+                        }
+
+                        function ensureAntiBotHeaders(forceRefresh) {
+                            if (!isDistrictPortalHost() || !rawOrigFetch) {
+                                return Promise.resolve(getEffectiveAntiBotHeaders());
+                            }
+                            var existing = getEffectiveAntiBotHeaders();
+                            if (!forceRefresh && window.__ecourtsAntiBotLoaded && Object.keys(existing).length > 0) {
+                                return Promise.resolve(existing);
+                            }
+                            if (!forceRefresh && window.__ecourtsAntiBotPromise) {
+                                return window.__ecourtsAntiBotPromise;
+                            }
+                            if (forceRefresh) {
+                                window.__ecourtsCapturedAntiBotHeaders = {};
+                            }
+                            var url = resolveComponentsJsUrl(!!forceRefresh);
+                            var p = rawOrigFetch(url, {
+                                method: 'GET',
+                                credentials: 'include',
+                                cache: 'no-store'
+                            }).then(function(r) {
+                                return r.ok ? r.text() : '';
+                            }).then(function(jsText) {
+                                var parsed = parseComponentsJsAntiBot(jsText);
+                                if (Object.keys(parsed).length > 0) {
+                                    window.__ecourtsParsedAntiBotHeaders = parsed;
+                                    window.__ecourtsAntiBotLoaded = true;
+                                }
+                                window.__ecourtsAntiBotPromise = null;
+                                return getEffectiveAntiBotHeaders();
+                            }).catch(function() {
+                                window.__ecourtsAntiBotPromise = null;
+                                return getEffectiveAntiBotHeaders();
+                            });
+                            window.__ecourtsAntiBotPromise = p;
+                            return p;
+                        }
+
+                        window.__ecourtsEnsureAntiBotHeaders = ensureAntiBotHeaders;
+
                         var origOpen = XMLHttpRequest.prototype.open;
                         var origSend = XMLHttpRequest.prototype.send;
+                        var origSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
                         XMLHttpRequest.prototype.open = function(method, url) {
                             this.__ecUrl = String(url || '');
                             return origOpen.apply(this, arguments);
+                        };
+                        XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+                            try {
+                                var n = String(name || '').trim();
+                                var v = String(value || '').trim();
+                                if (n && v && !ignoredCapturedHeaderSet[n.toLowerCase()] && isDistrictPortalHost()) {
+                                    window.__ecourtsCapturedAntiBotHeaders[n] = v;
+                                    window.__ecourtsAntiBotLoaded = true;
+                                }
+                            } catch (ignore) {}
+                            return origSetRequestHeader.apply(this, arguments);
                         };
                         XMLHttpRequest.prototype.send = function(body) {
                             var xhr = this;
@@ -3551,15 +3733,110 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             return origSend.apply(this, arguments);
                         };
 
+                        function buildMergedFetchInit(origInit, antiBotMap, updateBodyToken) {
+                            var nextInit = {};
+                            if (origInit) {
+                                Object.keys(origInit).forEach(function(k) { nextInit[k] = origInit[k]; });
+                            }
+                            var hdrs = {};
+                            if (origInit && origInit.headers) {
+                                if (typeof origInit.headers.forEach === 'function') {
+                                    origInit.headers.forEach(function(v, k) { hdrs[k] = v; });
+                                } else {
+                                    Object.keys(origInit.headers).forEach(function(k) { hdrs[k] = origInit.headers[k]; });
+                                }
+                            }
+                            Object.keys(antiBotMap || {}).forEach(function(k) {
+                                if (antiBotMap[k]) hdrs[k] = antiBotMap[k];
+                            });
+                            nextInit.headers = hdrs;
+                            if (updateBodyToken && typeof nextInit.body === 'string') {
+                                var latestTok = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken().token : '';
+                                if (latestTok) {
+                                    if (/(?:^|&)app_token=/.test(nextInit.body)) {
+                                        nextInit.body = nextInit.body.replace(/((?:^|&)app_token=)[^&]*/, '$1' + encodeURIComponent(latestTok));
+                                    } else {
+                                        nextInit.body = nextInit.body + '&app_token=' + encodeURIComponent(latestTok);
+                                    }
+                                }
+                            }
+                            return nextInit;
+                        }
+
                         if (typeof window.fetch === 'function') {
                             var origFetch = window.fetch;
                             window.fetch = function(input, init) {
                                 var urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
-                                var counted = urlStr.indexOf('securimage') === -1;
+                                var methodStr = (init && init.method) ? String(init.method).toUpperCase() : 'GET';
+                                var isDistrictAjaxPost = isDistrictPortalHost() &&
+                                    methodStr === 'POST' &&
+                                    urlStr.indexOf('?p=') !== -1 &&
+                                    urlStr.indexOf('securimage') === -1 &&
+                                    urlStr.indexOf('components.js') === -1;
+                                var counted = urlStr.indexOf('securimage') === -1 && urlStr.indexOf('components.js') === -1;
                                 if (counted) {
                                     window.__ecourtsActiveRequests = (window.__ecourtsActiveRequests || 0) + 1;
                                     window.__ecourtsTotalRequests = (window.__ecourtsTotalRequests || 0) + 1;
                                 }
+
+                                function releaseActive() {
+                                    if (counted) {
+                                        window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
+                                        counted = false;
+                                    }
+                                }
+
+                                if (isDistrictAjaxPost) {
+                                    return ensureAntiBotHeaders(false).then(function(antiBotMap) {
+                                        var beforeSnap = JSON.stringify(antiBotMap || {});
+                                        var mergedInit = buildMergedFetchInit(init, antiBotMap, false);
+                                        return origFetch.call(window, input, mergedInit).then(function(resp) {
+                                            var ct = (resp.headers && resp.headers.get('content-type')) || '';
+                                            if (ct.indexOf('image/') !== -1 || ct.indexOf('pdf') !== -1 || ct.indexOf('octet-stream') !== -1) {
+                                                releaseActive();
+                                                return resp;
+                                            }
+                                            return resp.clone().text().then(function(txt) {
+                                                var tok = extractTokenFromText(txt);
+                                                if (tok) recordLiveToken(tok, 'Fetch-Live', urlStr);
+                                                var lowerTxt = String(txt || '').toLowerCase();
+                                                if (lowerTxt.indexOf('invalid request') !== -1) {
+                                                    return ensureAntiBotHeaders(true).then(function(refreshedMap) {
+                                                        var afterSnap = JSON.stringify(refreshedMap || {});
+                                                        if (Object.keys(refreshedMap || {}).length > 0 && (afterSnap !== beforeSnap || !!tok)) {
+                                                            var retryInit = buildMergedFetchInit(init, refreshedMap, true);
+                                                            return origFetch.call(window, input, retryInit).then(function(retryResp) {
+                                                                return retryResp.clone().text().then(function(retryTxt) {
+                                                                    var retryTok = extractTokenFromText(retryTxt);
+                                                                    if (retryTok) recordLiveToken(retryTok, 'Fetch-Live', urlStr);
+                                                                    notifyCaptures(urlStr, retryResp.status || 0, retryTxt);
+                                                                    releaseActive();
+                                                                    return retryResp;
+                                                                }).catch(function() {
+                                                                    releaseActive();
+                                                                    return retryResp;
+                                                                });
+                                                            });
+                                                        }
+                                                        notifyCaptures(urlStr, resp.status || 0, txt);
+                                                        releaseActive();
+                                                        return resp;
+                                                    });
+                                                }
+                                                notifyCaptures(urlStr, resp.status || 0, txt);
+                                                releaseActive();
+                                                return resp;
+                                            }).catch(function() {
+                                                releaseActive();
+                                                return resp;
+                                            });
+                                        });
+                                    }).catch(function(err) {
+                                        releaseActive();
+                                        throw err;
+                                    });
+                                }
+
                                 return origFetch.apply(this, arguments).then(function(resp) {
                                     try {
                                         var ct = (resp.headers && resp.headers.get('content-type')) || '';
@@ -3568,24 +3845,16 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                                 var tok = extractTokenFromText(txt);
                                                 if (tok) recordLiveToken(tok, 'Fetch-Live', urlStr);
                                                 notifyCaptures(urlStr, resp.status || 0, txt);
-                                            }).catch(function() {}).finally(function() {
-                                                if (counted) {
-                                                    window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
-                                                }
-                                            });
-                                        } else if (counted) {
-                                            window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
+                                            }).catch(function() {}).finally(releaseActive);
+                                        } else {
+                                            releaseActive();
                                         }
                                     } catch (ignore) {
-                                        if (counted) {
-                                            window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
-                                        }
+                                        releaseActive();
                                     }
                                     return resp;
                                 }, function(err) {
-                                    if (counted) {
-                                        window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
-                                    }
+                                    releaseActive();
                                     throw err;
                                 });
                             };
@@ -3597,19 +3866,34 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             window.__ecourtsTokenState.source = initInfo.source;
                         }
                     }
-                    var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
-                    ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
-                        ok: true,
-                        appToken: latest.token || '',
-                        tokenSource: latest.source || 'None',
-                        tokenVersion: latest.version || 0
-                    }));
+                    var warmPromise = (typeof window.__ecourtsEnsureAntiBotHeaders === 'function')
+                        ? window.__ecourtsEnsureAntiBotHeaders(false)
+                        : Promise.resolve({});
+                    warmPromise.then(function(antiBot) {
+                        var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                            ok: true,
+                            appToken: latest.token || '',
+                            tokenSource: latest.source || 'None',
+                            tokenVersion: latest.version || 0,
+                            antiBotHeaders: antiBot || {}
+                        }));
+                    }).catch(function() {
+                        var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                            ok: true,
+                            appToken: latest.token || '',
+                            tokenSource: latest.source || 'None',
+                            tokenVersion: latest.version || 0,
+                            antiBotHeaders: window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {}
+                        }));
+                    });
                 } catch (e) {
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(e) }));
                 }
             })();
         """.trimIndent()
-        runCatching { executeJs(js, timeoutMs = 5_000L) }
+        runCatching { executeJs(js, timeoutMs = 8_000L) }
     }
 
     private suspend fun readTokenMetaLocked(route: ECourtsPortalRoute): WebViewTokenMeta {
@@ -3619,12 +3903,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                 var di = document.getElementById('causelist_date') || document.querySelector('input[name="causelist_date"]');
                 var serverToday = di ? ((di.getAttribute('value') || di.defaultValue || di.value || '').trim()) : '';
+                var antiBot = window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {};
                 ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
                     ok: true,
                     appToken: tInfo.token || '',
                     tokenSource: tInfo.source || 'None',
                     tokenVersion: tInfo.version || 0,
-                    serverTodayDisplay: serverToday
+                    serverTodayDisplay: serverToday,
+                    antiBotHeaders: antiBot
                 }));
             })();
         """.trimIndent()
@@ -3632,15 +3918,29 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         return if (obj != null) extractMetaFromJson(route, obj) else WebViewTokenMeta(activeRoute = route)
     }
 
-    private fun extractMetaFromJson(route: ECourtsPortalRoute, obj: JSONObject): WebViewTokenMeta =
-        WebViewTokenMeta(
+    private fun extractMetaFromJson(route: ECourtsPortalRoute, obj: JSONObject): WebViewTokenMeta {
+        val antiBotMap = linkedMapOf<String, String>()
+        val hdrObj = obj.optJSONObject("antiBotHeaders")
+        if (hdrObj != null) {
+            val iter = hdrObj.keys()
+            while (iter.hasNext()) {
+                val k = iter.next()
+                val v = hdrObj.optString(k).trim()
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    antiBotMap[k] = v
+                }
+            }
+        }
+        return WebViewTokenMeta(
             appToken = obj.optString("appToken").trim(),
             tokenSource = obj.optString("tokenSource", "None").ifBlank { "None" },
             tokenVersion = obj.optInt("tokenVersion", 0),
             cookieHeader = getCookiesForRoute(route),
             activeRoute = route,
-            serverTodayDisplay = obj.optString("serverTodayDisplay").trim()
+            serverTodayDisplay = obj.optString("serverTodayDisplay").trim(),
+            antiBotHeaders = antiBotMap
         )
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun getOrCreateWebViewOnMain(): WebView {

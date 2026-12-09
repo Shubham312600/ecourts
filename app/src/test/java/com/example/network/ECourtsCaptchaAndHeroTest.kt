@@ -119,7 +119,7 @@ class ECourtsCaptchaAndHeroTest {
     @Test
     fun buildCauseListEstCodeCandidates_ordersCandidatesByEstFlagAndDomSelection() {
         assertEquals(
-            listOf("null", "1,2,3", ""),
+            listOf("null", "", "1,2,3"),
             ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@1,2,3@N")
         )
         assertEquals(
@@ -215,6 +215,76 @@ class ECourtsCaptchaAndHeroTest {
             "Failed to load court/judge names: Connection timed out",
             ECourtsLiveClient.formatDropdownSyncError(genericErr, "court/judge names")
         )
+    }
+
+    @Test
+    fun districtAntiBotHeaders_resolvesCacheBustedComponentsJsUrl() {
+        val html = """<script src="/ecourtindia_v6/js/components.js?v=20260823"></script>"""
+        assertEquals(
+            "https://services.ecourts.gov.in/ecourtindia_v6/js/components.js?v=20260823",
+            DistrictAntiBotHeaders.resolveComponentsJsUrl(html)
+        )
+        assertEquals(
+            "https://services.ecourts.gov.in/ecourtindia_v6/js/components.js",
+            DistrictAntiBotHeaders.resolveComponentsJsUrl("<html><body>No scripts</body></html>")
+        )
+    }
+
+    @Test
+    fun districtAntiBotHeaders_parsesDelimeterAndRotatedHeaderSpecFromComponentsJs() {
+        val js = """
+            var delimeter = "9a8b7c6d5e4f";
+            function otherCall() {
+                $.ajax({ headers: { "Content-Type": "application/json" } });
+            }
+            function ajaxCall(data) {
+                $.ajax({
+                    type: "POST",
+                    headers: {
+                        delimeter: delimeter,
+                        "X-Custom-Rot-99": delimeter,
+                        "X-Static-Flag": "v6"
+                    }
+                });
+            }
+        """.trimIndent()
+
+        val secret = DistrictAntiBotHeaders.parseDelimeter(js)
+        assertEquals("9a8b7c6d5e4f", secret)
+
+        val spec = DistrictAntiBotHeaders.parseAjaxHeaderSpec(js)
+        assertEquals(3, spec.size)
+        assertEquals(null, spec["delimeter"])
+        assertEquals(null, spec["X-Custom-Rot-99"])
+        assertEquals("v6", spec["X-Static-Flag"])
+
+        val built = DistrictAntiBotHeaders.buildRequestHeaders(delimeter = secret, spec = spec)
+        assertEquals(
+            mapOf(
+                "delimeter" to "9a8b7c6d5e4f",
+                "X-Custom-Rot-99" to "9a8b7c6d5e4f",
+                "X-Static-Flag" to "v6"
+            ),
+            built
+        )
+    }
+
+    @Test
+    fun districtAntiBotHeaders_prefersCapturedLiveHeadersAndFiltersStandardOnes() {
+        val built = DistrictAntiBotHeaders.buildRequestHeaders(
+            delimeter = "oldSecret",
+            spec = emptyMap(),
+            capturedLiveHeaders = mapOf(
+                "Content-Type" to "application/x-www-form-urlencoded",
+                "X-Requested-With" to "XMLHttpRequest",
+                "delimeter" to "freshWireSecret",
+                "Xgy786trbsd7y" to "freshWireSecret"
+            )
+        )
+        assertFalse(built.containsKey("Content-Type"))
+        assertFalse(built.containsKey("X-Requested-With"))
+        assertEquals("freshWireSecret", built["delimeter"])
+        assertEquals("freshWireSecret", built["Xgy786trbsd7y"])
     }
 }
 
