@@ -1298,19 +1298,22 @@ class ECourtsWebViewBridge(private val appContext: Context) {
         val safeDist = JSONObject.quote(distCode)
         val safeRawComplex = JSONObject.quote(complexRawCode)
         val parts = complexRawCode.split("@")
-        val complexOnly = JSONObject.quote(parts.getOrElse(0) { complexRawCode }.trim())
-        val estPart = parts.getOrElse(1) { "" }.trim()
-        val estFlag = parts.getOrElse(2) { "" }.trim().uppercase()
-        val primaryEstCode = JSONObject.quote(if (estFlag == "N" || estPart.isBlank()) "null" else estPart)
-        val secondaryEstCode = JSONObject.quote(if (estFlag == "N") "" else estPart)
+        val complexOnlyRaw = parts.getOrElse(0) { complexRawCode }.trim()
+        val complexOnly = JSONObject.quote(complexOnlyRaw)
+        val estCandidatesJson = JSONArray(
+            ECourtsLiveClient.buildCauseListEstCodeCandidates(complexRawCode)
+        ).toString()
 
         val js = """
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
+                var pollTimer = null;
+                var capturedInvalidErrorText = '';
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = obj.appToken || tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
@@ -1329,9 +1332,33 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     opt.text = val;
                     sel.appendChild(opt);
                 }
+                function selectMatchingComplexOption(sel, rawCode, complexPrefix) {
+                    if (!sel) return rawCode;
+                    for (var i = 0; i < sel.options.length; i++) {
+                        if (sel.options[i].value === rawCode) {
+                            sel.selectedIndex = i;
+                            return sel.options[i].value;
+                        }
+                    }
+                    if (complexPrefix) {
+                        var prefixWithAt = complexPrefix + '@';
+                        for (var j = 0; j < sel.options.length; j++) {
+                            var v = sel.options[j].value || '';
+                            if (v === complexPrefix || v.indexOf(prefixWithAt) === 0) {
+                                sel.selectedIndex = j;
+                                return v;
+                            }
+                        }
+                    }
+                    ensureOpt(sel, rawCode);
+                    sel.value = rawCode;
+                    return rawCode;
+                }
 
                 function readCourtOptions() {
-                    var s = document.getElementById('CL_court_no') || document.querySelector('select[name="CL_court_no"]');
+                    var s = document.getElementById('CL_court_no') ||
+                        document.querySelector('select[name="CL_court_no"]') ||
+                        document.getElementById('court_no');
                     if (!s) return [];
                     var arr = [];
                     for (var i = 0; i < s.options.length; i++) {
@@ -1351,14 +1378,64 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     return c;
                 }
 
-                function doFetch(estVal, retryWithAlt) {
+                function isSessionInvalidText(txt) {
+                    var low = String(txt || '').toLowerCase();
+                    return low.indexOf('invalid request') !== -1 || low.indexOf('session expired') !== -1;
+                }
+
+                function hasSelectableOptionHtml(txt) {
+                    if (!txt) return false;
+                    var lower = txt.toLowerCase();
+                    if (lower.indexOf('<option') === -1) return false;
+                    var matches = txt.match(/<option\b/gi) || [];
+                    if (matches.length > 1) return true;
+                    return lower.indexOf('select court') === -1 && lower.indexOf('select judge') === -1;
+                }
+
+                function buildEstCandidatesWithDom() {
+                    var list = [];
+                    var seen = {};
+                    function add(v) {
+                        var s = (v === null || v === undefined) ? '' : String(v).trim();
+                        if (!seen[s]) { seen[s] = true; list.push(s); }
+                    }
+                    var estSel = document.getElementById('court_est_code') || document.querySelector('select[name="court_est_code"]');
+                    if (estSel) {
+                        var curVal = (estSel.value || '').trim();
+                        if (curVal && curVal !== '0') add(curVal);
+                        if (estSel.options) {
+                            for (var i = 0; i < estSel.options.length; i++) {
+                                var ov = (estSel.options[i].value || '').trim();
+                                if (ov && ov !== '0') { add(ov); break; }
+                            }
+                        }
+                    }
+                    var baseCandidates = $estCandidatesJson;
+                    for (var k = 0; k < baseCandidates.length; k++) {
+                        add(baseCandidates[k]);
+                    }
+                    return list;
+                }
+
+                function doFetchSequence(candidates, idx, lastText) {
+                    if (done) return;
+                    // Re-check DOM in case a slightly delayed XHR already populated #CL_court_no
+                    var domOpts = readCourtOptions();
+                    if (countSelectable(domOpts) > 0) {
+                        finish({ ok: true, options: domOpts });
+                        return;
+                    }
+                    if (idx >= candidates.length) {
+                        finish({ ok: true, rawText: lastText || capturedInvalidErrorText || '' });
+                        return;
+                    }
+                    var estVal = candidates[idx];
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     var sp = new URLSearchParams();
                     sp.append('state_code', $safeState);
                     sp.append('dist_code', $safeDist);
                     sp.append('court_complex_code', $complexOnly);
                     sp.append('est_code', estVal);
-                    sp.append('search_act', 'undefined');
                     sp.append('ajax_req', 'true');
                     if (tInfo.token) sp.append('app_token', tInfo.token);
                     fetch('?p=cause_list/fillCauseList', {
@@ -1370,82 +1447,201 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         },
                         body: sp.toString()
                     }).then(function(r) { return r.text(); }).then(function(txt) {
+                        var fresh = '';
                         if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
-                            var fresh = window.__ecourtsExtractToken(txt);
+                            fresh = window.__ecourtsExtractToken(txt) || '';
                             if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', '?p=cause_list/fillCauseList');
                         }
-                        var hasOption = txt && txt.toLowerCase().indexOf('<option') !== -1;
-                        if (!hasOption && retryWithAlt && estVal !== $secondaryEstCode) {
-                            doFetch($secondaryEstCode, false);
-                        } else {
+                        if (hasSelectableOptionHtml(txt)) {
                             finish({ ok: true, rawText: txt });
+                            return;
                         }
+                        if (isSessionInvalidText(txt) && !fresh) {
+                            // Session rejected without rotating token — stop immediately so native layer resets cleanly
+                            finish({ ok: true, rawText: txt });
+                            return;
+                        }
+                        doFetchSequence(candidates, idx + 1, txt || lastText);
                     }).catch(function(err) {
-                        finish({ ok: false, error: 'Fetch failed: ' + String(err) });
+                        if (idx + 1 < candidates.length) {
+                            doFetchSequence(candidates, idx + 1, lastText);
+                        } else {
+                            finish({ ok: false, error: 'Fetch failed: ' + String(err) });
+                        }
                     });
                 }
 
-                try {
-                    var stateSel = document.getElementById('sess_state_code');
-                    var distSel = document.getElementById('sess_dist_code');
-                    var compSel = document.getElementById('court_complex_code');
-                    var courtSel = document.getElementById('CL_court_no') || document.querySelector('select[name="CL_court_no"]');
-
-                    if (stateSel && distSel && compSel && courtSel) {
-                        ensureOpt(stateSel, $safeState);
-                        stateSel.value = $safeState;
-                        ensureOpt(distSel, $safeDist);
-                        distSel.value = $safeDist;
-                        ensureOpt(compSel, $safeRawComplex);
-                        compSel.value = $safeRawComplex;
-                        courtSel.innerHTML = '<option value="0">Select Court Name</option>';
-
-                        try {
-                            if (typeof set_data === 'function') {
-                                set_data();
-                            } else if (typeof get_est_code === 'function') {
-                                get_est_code();
-                            } else {
-                                compSel.dispatchEvent(new Event('change', { bubbles: true }));
-                            }
-                        } catch (ignore) {
-                            compSel.dispatchEvent(new Event('change', { bubbles: true }));
+                function startManualFetchAfterIdle() {
+                    if (done) return;
+                    if (capturedInvalidErrorText) {
+                        finish({ ok: true, rawText: capturedInvalidErrorText });
+                        return;
+                    }
+                    var runFetch = function() {
+                        if (done) return;
+                        var domOpts = readCourtOptions();
+                        if (countSelectable(domOpts) > 0) {
+                            finish({ ok: true, options: domOpts });
+                            return;
                         }
+                        if (capturedInvalidErrorText) {
+                            finish({ ok: true, rawText: capturedInvalidErrorText });
+                            return;
+                        }
+                        doFetchSequence(buildEstCandidatesWithDom(), 0, '');
+                    };
+                    if (typeof window.__ecourtsWaitIdle === 'function') {
+                        window.__ecourtsWaitIdle(1400, runFetch);
+                    } else {
+                        runFetch();
+                    }
+                }
 
-                        var triggeredEst = false;
-                        var attempts = 0;
-                        var timer = setInterval(function() {
-                            attempts++;
-                            var opts = readCourtOptions();
-                            if (countSelectable(opts) > 0) {
-                                clearInterval(timer);
-                                finish({ ok: true, options: opts });
-                                return;
+                function triggerComplexSelection() {
+                    try {
+                        var stateSel = document.getElementById('sess_state_code');
+                        var distSel = document.getElementById('sess_dist_code');
+                        var compSel = document.getElementById('court_complex_code');
+                        var courtSel = document.getElementById('CL_court_no') ||
+                            document.querySelector('select[name="CL_court_no"]') ||
+                            document.getElementById('court_no');
+
+                        if (stateSel && distSel && compSel && courtSel) {
+                            ensureOpt(stateSel, $safeState);
+                            stateSel.value = $safeState;
+                            ensureOpt(distSel, $safeDist);
+                            distSel.value = $safeDist;
+                            var effectiveCompVal = selectMatchingComplexOption(compSel, $safeRawComplex, $complexOnly);
+                            courtSel.innerHTML = '<option value="0">Select Court Name</option>';
+
+                            if (Array.isArray(window.__ecourtsCaptureQueue)) {
+                                window.__ecourtsCaptureQueue.push({
+                                    matchAny: ['cause_list/fillcauselist', 'fillcauselist'],
+                                    excludeSubstr: ['securimage', 'captcha'],
+                                    resolve: function(res) {
+                                        var txt = (res && res.text) ? String(res.text) : '';
+                                        if (hasSelectableOptionHtml(txt)) {
+                                            setTimeout(function() {
+                                                if (done) return;
+                                                var optsNow = readCourtOptions();
+                                                if (countSelectable(optsNow) > 0) {
+                                                    finish({ ok: true, options: optsNow });
+                                                } else {
+                                                    finish({ ok: true, rawText: txt });
+                                                }
+                                            }, 120);
+                                        } else if (isSessionInvalidText(txt)) {
+                                            capturedInvalidErrorText = txt;
+                                        }
+                                    }
+                                });
                             }
-                            if (!triggeredEst && attempts >= 5) {
-                                var estSel = document.getElementById('court_est_code');
-                                if (estSel && estSel.options && estSel.options.length > 1) {
-                                    for (var j = 0; j < estSel.options.length; j++) {
-                                        var ev = (estSel.options[j].value || '').trim();
-                                        if (ev && ev !== '0') {
-                                            triggeredEst = true;
-                                            estSel.value = ev;
-                                            estSel.dispatchEvent(new Event('change', { bubbles: true }));
-                                            break;
+
+                            var reqBefore = (window.__ecourtsTotalRequests || 0);
+                            // 1. Trigger the official DOM element's real onchange handler FIRST
+                            try {
+                                compSel.dispatchEvent(new Event('change', { bubbles: true }));
+                            } catch (ignore) {}
+
+                            // 2. If native change did not fire any XHR, try jQuery change, then portal JS handlers
+                            setTimeout(function() {
+                                if (done) return;
+                                if (countSelectable(readCourtOptions()) > 0) {
+                                    finish({ ok: true, options: readCourtOptions() });
+                                    return;
+                                }
+                                if ((window.__ecourtsTotalRequests || 0) === reqBefore) {
+                                    try {
+                                        if (window.jQuery) {
+                                            window.jQuery(compSel).val(effectiveCompVal).trigger('change');
+                                        }
+                                    } catch (ignore) {}
+                                }
+                            }, 140);
+
+                            setTimeout(function() {
+                                if (done) return;
+                                if (countSelectable(readCourtOptions()) > 0) {
+                                    finish({ ok: true, options: readCourtOptions() });
+                                    return;
+                                }
+                                if ((window.__ecourtsTotalRequests || 0) === reqBefore) {
+                                    try {
+                                        if (typeof get_est_code === 'function') {
+                                            get_est_code(effectiveCompVal);
+                                        } else if (typeof fillCauseList === 'function') {
+                                            fillCauseList(effectiveCompVal);
+                                        } else if (typeof set_data === 'function') {
+                                            set_data();
+                                        }
+                                    } catch (ignore) {}
+                                }
+                            }, 380);
+
+                            var triggeredEst = false;
+                            var attempts = 0;
+                            pollTimer = setInterval(function() {
+                                if (done) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    return;
+                                }
+                                attempts++;
+                                var opts = readCourtOptions();
+                                if (countSelectable(opts) > 0) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    finish({ ok: true, options: opts });
+                                    return;
+                                }
+                                if (capturedInvalidErrorText && attempts >= 3) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    finish({ ok: true, rawText: capturedInvalidErrorText });
+                                    return;
+                                }
+                                if (!triggeredEst && attempts >= 4) {
+                                    var estSel = document.getElementById('court_est_code') || document.querySelector('select[name="court_est_code"]');
+                                    if (estSel && estSel.options && estSel.options.length > 1) {
+                                        for (var j = 0; j < estSel.options.length; j++) {
+                                            var ev = (estSel.options[j].value || '').trim();
+                                            if (ev && ev !== '0') {
+                                                triggeredEst = true;
+                                                estSel.value = ev;
+                                                var estReqBefore = (window.__ecourtsTotalRequests || 0);
+                                                try { estSel.dispatchEvent(new Event('change', { bubbles: true })); } catch (ignore) {}
+                                                setTimeout(function() {
+                                                    if (!done && (window.__ecourtsTotalRequests || 0) === estReqBefore) {
+                                                        try {
+                                                            if (window.jQuery) window.jQuery(estSel).val(ev).trigger('change');
+                                                            else if (typeof fillCauseList === 'function') fillCauseList(ev);
+                                                        } catch (ignore) {}
+                                                    }
+                                                }, 160);
+                                                break;
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            if (attempts >= 18) {
-                                clearInterval(timer);
-                                doFetch($primaryEstCode, true);
-                            }
-                        }, 250);
-                    } else {
-                        doFetch($primaryEstCode, true);
+                                if (attempts >= 16) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    startManualFetchAfterIdle();
+                                }
+                            }, 250);
+                        } else {
+                            startManualFetchAfterIdle();
+                        }
+                    } catch (e) {
+                        finish({ ok: false, error: String(e) });
                     }
-                } catch (e) {
-                    finish({ ok: false, error: String(e) });
+                }
+
+                // Wait for any in-flight fillDistrict / fillCourtComplex XHR to settle before touching #court_complex_code
+                if (typeof window.__ecourtsWaitIdle === 'function') {
+                    window.__ecourtsWaitIdle(1600, triggerComplexSelection);
+                } else {
+                    triggerComplexSelection();
                 }
             })();
         """.trimIndent()
@@ -3204,8 +3400,9 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             var tok = '';
                             try {
                                 var trimmed = txt.trim();
-                                if (trimmed.charAt(0) === '{') {
-                                    var obj = JSON.parse(trimmed);
+                                var jsonStart = trimmed.indexOf('{');
+                                if (jsonStart !== -1) {
+                                    var obj = JSON.parse(trimmed.substring(jsonStart));
                                     if (obj && obj.app_token && obj.app_token !== 'undefined' && obj.app_token !== 'null') {
                                         tok = String(obj.app_token).trim();
                                     }
@@ -3214,6 +3411,10 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             if (!tok) {
                                 var m = txt.match(/["']?app_token["']?\s*[:=]\s*["']([a-zA-Z0-9_-]{8,})["']/);
                                 if (m && m[1]) tok = m[1].trim();
+                            }
+                            if (!tok && txt.toLowerCase().indexOf('invalid request') === -1) {
+                                var qm = txt.match(/[?&]app_token=([a-zA-Z0-9_-]{8,})/);
+                                if (qm && qm[1]) tok = qm[1].trim();
                             }
                             return tok;
                         }
@@ -3275,16 +3476,23 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         window.__ecourtsExtractToken = extractTokenFromText;
                         window.__ecourtsRecordToken = recordLiveToken;
                         window.__ecourtsGetLiveToken = function() {
+                            var el = document.getElementById('app_token') || document.querySelector('input[name="app_token"]');
+                            var domTok = (el && el.value && el.value !== 'undefined' && el.value !== 'null' && el.value.length > 6)
+                                ? el.value.trim() : '';
                             if (window.__ecourtsTokenState && window.__ecourtsTokenState.version > 0 && window.__ecourtsTokenState.token) {
+                                if (domTok && domTok !== window.__ecourtsTokenState.token) {
+                                    window.__ecourtsTokenState.token = domTok;
+                                    window.__ecourtsTokenState.source = 'DOM-Sync';
+                                    window.__ecourtsTokenState.version++;
+                                }
                                 return {
                                     token: window.__ecourtsTokenState.token,
                                     source: window.__ecourtsTokenState.source,
                                     version: window.__ecourtsTokenState.version
                                 };
                             }
-                            var el = document.getElementById('app_token') || document.querySelector('input[name="app_token"]');
-                            if (el && el.value && el.value !== 'undefined' && el.value !== 'null' && el.value.length > 6) {
-                                return { token: el.value.trim(), source: 'DOM-Input', version: window.__ecourtsTokenState.version };
+                            if (domTok) {
+                                return { token: domTok, source: 'DOM-Input', version: window.__ecourtsTokenState.version };
                             }
                             if (typeof window.app_token === 'string' && window.app_token.length > 6 && window.app_token !== 'undefined') {
                                 return { token: window.app_token.trim(), source: 'Window-Var', version: window.__ecourtsTokenState.version };
@@ -3609,39 +3817,12 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     }
 
     private fun extractHtmlFromPossibleJson(rawText: String): String {
-        val trimmed = rawText.trim()
-        if (!trimmed.startsWith("{")) {
-            val lower = trimmed.lowercase()
-            if ("invalid request" in lower || "session expired" in lower) {
-                throw IOException("eCourts session expired (Invalid Request). Tap Retry Sync.")
-            }
-            return trimmed
-        }
-        return runCatching {
-            val json = JSONObject(trimmed)
-            val err = json.optString("errormsg").ifBlank { json.optString("error") }.trim()
-            val candidateKeys = listOf(
-                "dist_list", "district_list", "complex_list", "cause_list",
-                "court_list", "casetype_list", "case_type_list", "police_st_list",
-                "police_station_list", "act_list", "data_list", "con", "html"
-            )
-            for (k in candidateKeys) {
-                val v = json.optString(k)
-                if (v.isNotBlank()) return@runCatching v
-            }
-            val keyIter = json.keys()
-            while (keyIter.hasNext()) {
-                val k = keyIter.next()
-                val v = json.optString(k)
-                if (v.contains("<option", ignoreCase = true)) return@runCatching v
-            }
-            if (err.isNotBlank()) {
-                throw IOException(ECourtsHtmlParser.unescapeInline(err))
-            }
-            trimmed
-        }.getOrElse { ex ->
-            if (ex is IOException) throw ex
-            trimmed
-        }
+        val (html, _) = ECourtsLiveClient.extractDropdownHtmlFromPayload(
+            rawText,
+            "dist_list", "district_list", "complex_list", "cause_list",
+            "court_list", "casetype_list", "case_type_list", "police_st_list",
+            "police_station_list", "act_list", "data_list", "con", "html"
+        )
+        return html
     }
 }

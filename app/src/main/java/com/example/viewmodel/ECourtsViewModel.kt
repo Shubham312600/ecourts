@@ -1559,7 +1559,7 @@ class ECourtsViewModel(
                 _uiState.update {
                     it.copy(
                         isLoadingDistricts = false,
-                        liveSyncError = "Failed to load districts from eCourts: ${err.localizedMessage ?: "Network error"}"
+                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "districts")
                     )
                 }
             }
@@ -1633,7 +1633,7 @@ class ECourtsViewModel(
                 _uiState.update {
                     it.copy(
                         isLoadingComplexes = false,
-                        liveSyncError = "Failed to load court complexes from eCourts: ${err.localizedMessage ?: "Network error"}"
+                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "court complexes")
                     )
                 }
             }
@@ -1726,7 +1726,7 @@ class ECourtsViewModel(
                     it.copy(
                         isLoadingCourts = false,
                         isLoadingComplexMetadata = false,
-                        liveSyncError = "Failed to load court/judge names: ${err.localizedMessage ?: "Network error"}"
+                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "court/judge names")
                     )
                 }
             }

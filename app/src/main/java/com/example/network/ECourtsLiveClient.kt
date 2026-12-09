@@ -100,6 +100,8 @@ class ECourtsLiveClient(
         var lastCaptchaRoute: ECourtsPortalRoute? = null
         @Volatile
         var serverTodayIso: String? = null
+        @Volatile
+        var lastCauseListCascadeKey: String = ""
     }
 
     private val dcSession = TierSession(DC_BASE)
@@ -143,6 +145,9 @@ class ECourtsLiveClient(
             val bridge = webViewBridge ?: return@runCatching false
             val previous = bridge.currentRoute()
             val meta = bridge.ensureRoute(route, forceReload = false)
+            if (previous != route && route.tier == CourtTier.DISTRICT_COURT) {
+                dcSession.lastCauseListCascadeKey = ""
+            }
             absorbBridgeMeta(route.tier, meta, "Route aligned -> ${route.label}", transport = "Headless Browser (Primary)")
             previous != route
         }
@@ -487,6 +492,9 @@ class ECourtsLiveClient(
                         }
                         absorbBridgeMeta(tier, payload.meta, "fillcomplex -> OK (${payload.options.size})")
                         if (payload.options.isNotEmpty()) {
+                            if (route == ECourtsPortalRoute.DISTRICT_CAUSE_LIST) {
+                                dcSession.lastCauseListCascadeKey = "$stateCode|$distCode"
+                            }
                             return@runCatching payload.options
                         }
                         primaryErr = IOException("Official eCourts returned 0 court complexes.")
@@ -549,14 +557,73 @@ class ECourtsLiveClient(
             }
             if (bridge != null) {
                 try {
-                    val payload = runDropdownWithSessionRecovery(tier, causeRoute) {
-                        bridge.fetchCauseListCourts(tier, stateCode, distCode, complexRawCode)
+                    val expectedCascadeKey = "$stateCode|$distCode"
+                    var effectiveComplexCode = complexRawCode
+
+                    // If we switched routes (e.g. from Case Status or CNR) or haven't hydrated
+                    // State -> District -> Complex on ?p=cause_list/ yet, run the authentic cascade
+                    // first so PHP $_SESSION and DOM options match the live Cause List page.
+                    if (tier == CourtTier.DISTRICT_COURT &&
+                        (bridge.currentRoute() != ECourtsPortalRoute.DISTRICT_CAUSE_LIST ||
+                            dcSession.lastCauseListCascadeKey != expectedCascadeKey)
+                    ) {
+                        effectiveComplexCode = hydrateDistrictCauseListCascade(
+                            bridge = bridge,
+                            stateCode = stateCode,
+                            distCode = distCode,
+                            complexRawCode = complexRawCode,
+                            forceReset = false
+                        )
                     }
-                    val selectableCount = payload.options.count { !it.isHeader }
-                    absorbBridgeMeta(tier, payload.meta, "fillCauseList -> OK ($selectableCount courts)")
+
+                    val payload = try {
+                        bridge.fetchCauseListCourts(tier, stateCode, distCode, effectiveComplexCode)
+                    } catch (e: Exception) {
+                        if (tier == CourtTier.DISTRICT_COURT && isRecoverableDropdownSessionError(e.message)) {
+                            Log.w(
+                                TAG,
+                                "Cause List courts session rejected (${e.message}); resetting ?p=cause_list/ and replaying State -> District -> Complex cascade."
+                            )
+                            val refreshedComplex = hydrateDistrictCauseListCascade(
+                                bridge = bridge,
+                                stateCode = stateCode,
+                                distCode = distCode,
+                                complexRawCode = complexRawCode,
+                                forceReset = true
+                            )
+                            bridge.fetchCauseListCourts(tier, stateCode, distCode, refreshedComplex)
+                        } else if (isRecoverableDropdownSessionError(e.message)) {
+                            val resetMeta = bridge.resetSession(tier, routeOverride = causeRoute)
+                            absorbBridgeMeta(tier, resetMeta, "Session reset -> retrying fillCauseList")
+                            bridge.fetchCauseListCourts(tier, stateCode, distCode, effectiveComplexCode)
+                        } else {
+                            throw e
+                        }
+                    }
+
+                    var selectableCount = payload.options.count { !it.isHeader }
                     if (selectableCount > 0) {
+                        absorbBridgeMeta(tier, payload.meta, "fillCauseList -> OK ($selectableCount courts)")
                         return@runCatching payload.options
                     }
+
+                    // If 0 courts came back on District Cause List, do one clean full-cascade replay before failing
+                    if (tier == CourtTier.DISTRICT_COURT) {
+                        val refreshedComplex = hydrateDistrictCauseListCascade(
+                            bridge = bridge,
+                            stateCode = stateCode,
+                            distCode = distCode,
+                            complexRawCode = complexRawCode,
+                            forceReset = true
+                        )
+                        val retryPayload = bridge.fetchCauseListCourts(tier, stateCode, distCode, refreshedComplex)
+                        selectableCount = retryPayload.options.count { !it.isHeader }
+                        absorbBridgeMeta(tier, retryPayload.meta, "fillCauseList (retry) -> OK ($selectableCount courts)")
+                        if (selectableCount > 0) {
+                            return@runCatching retryPayload.options
+                        }
+                    }
+
                     primaryErr = IOException("Official eCourts returned 0 court/judge names for this complex.")
                 } catch (e: Exception) {
                     primaryErr = e
@@ -565,22 +632,61 @@ class ECourtsLiveClient(
                 }
             }
 
-            val (complexCode, estCode) = parseComplexRawCode(complexRawCode)
+            val (complexCode, _) = parseComplexRawCode(complexRawCode)
             try {
-                ensureBootstrappedHttp(tier)
+                // Use an isolated fresh HTTP session on fallback so we never clobber the WebView's PHPSESSID token
+                bootstrapSessionHttp(tier, force = true, absorbWebViewSession = (bridge == null))
                 val list = if (tier == CourtTier.DISTRICT_COURT) {
-                    val body = postDistrictAjaxHttp(
-                        endpoint = "?p=cause_list/fillCauseList",
-                        params = mapOf(
-                            "state_code" to stateCode,
-                            "dist_code" to distCode,
-                            "court_complex_code" to complexCode,
-                            "est_code" to estCode,
-                            "search_act" to "undefined"
+                    // Hydrate District & Complex in this HTTP session so PHP $_SESSION is initialized
+                    runCatching {
+                        postDistrictAjaxHttp(
+                            endpoint = "?p=casestatus/fillDistrict",
+                            params = mapOf("state_code" to stateCode),
+                            allowRetryOnSessionError = false
                         )
-                    )
-                    val html = extractDropdownHtmlOrThrow(body, "cause_list", "court_list", "data_list", "con", "html")
-                    ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = true)
+                    }
+                    val refreshedComplexRaw = runCatching {
+                        val compBody = postDistrictAjaxHttp(
+                            endpoint = "?p=casestatus/fillcomplex",
+                            params = mapOf("state_code" to stateCode, "dist_code" to distCode),
+                            allowRetryOnSessionError = false
+                        )
+                        val compHtml = extractDropdownHtmlOrThrow(compBody, "complex_list", "data_list", "con", "html")
+                        val compOpts = ECourtsHtmlParser.parseSelectOptions(compHtml, includeHeaders = false)
+                        resolveRefreshedComplexCode(complexRawCode, compOpts)
+                    }.getOrDefault(complexRawCode)
+
+                    val (httpComplexCode, _) = parseComplexRawCode(refreshedComplexRaw)
+                    val estCandidates = buildCauseListEstCodeCandidates(refreshedComplexRaw)
+                    var parsed: List<ECourtsOption> = emptyList()
+                    var lastHttpErr: Exception? = null
+                    for (estCandidate in estCandidates) {
+                        try {
+                            val body = postDistrictAjaxHttp(
+                                endpoint = "?p=cause_list/fillCauseList",
+                                params = mapOf(
+                                    "state_code" to stateCode,
+                                    "dist_code" to distCode,
+                                    "court_complex_code" to httpComplexCode.ifBlank { complexCode },
+                                    "est_code" to estCandidate
+                                ),
+                                allowRetryOnSessionError = false
+                            )
+                            val html = extractDropdownHtmlOrThrow(body, "cause_list", "court_list", "data_list", "con", "html")
+                            val opts = ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = true)
+                            if (opts.any { !it.isHeader }) {
+                                parsed = opts
+                                break
+                            }
+                        } catch (ex: Exception) {
+                            lastHttpErr = ex
+                            if (isRecoverableDropdownSessionError(ex.message)) {
+                                break
+                            }
+                        }
+                    }
+                    if (parsed.isEmpty() && lastHttpErr != null) throw lastHttpErr
+                    parsed
                 } else {
                     val body = postHighCourtAjaxHttp(
                         params = mapOf(
@@ -602,6 +708,32 @@ class ECourtsLiveClient(
 
             throw primaryErr ?: IOException("Could not load court/judge names from official eCourts server. Tap Retry Sync.")
         }
+    }
+
+    private suspend fun hydrateDistrictCauseListCascade(
+        bridge: ECourtsWebViewBridge,
+        stateCode: String,
+        distCode: String,
+        complexRawCode: String,
+        forceReset: Boolean
+    ): String {
+        val causeRoute = ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+        if (forceReset) {
+            dcSession.lastCauseListCascadeKey = ""
+            val resetMeta = bridge.resetSession(CourtTier.DISTRICT_COURT, routeOverride = causeRoute)
+            absorbBridgeMeta(CourtTier.DISTRICT_COURT, resetMeta, "Session reset -> replaying Cause List cascade")
+        } else {
+            val alignMeta = bridge.ensureRoute(causeRoute, forceReload = false)
+            absorbBridgeMeta(CourtTier.DISTRICT_COURT, alignMeta, "Hydrating Cause List cascade")
+        }
+        val distPayload = bridge.fetchDistricts(CourtTier.DISTRICT_COURT, stateCode, routeOverride = causeRoute)
+        absorbBridgeMeta(CourtTier.DISTRICT_COURT, distPayload.meta, "Cascade fillDistrict -> OK (${distPayload.options.size})")
+        val compPayload = bridge.fetchComplexes(CourtTier.DISTRICT_COURT, stateCode, distCode, routeOverride = causeRoute)
+        absorbBridgeMeta(CourtTier.DISTRICT_COURT, compPayload.meta, "Cascade fillcomplex -> OK (${compPayload.options.size})")
+        if (compPayload.options.isNotEmpty()) {
+            dcSession.lastCauseListCascadeKey = "$stateCode|$distCode"
+        }
+        return resolveRefreshedComplexCode(complexRawCode, compPayload.options)
     }
 
     suspend fun fetchCaseTypes(
@@ -1703,15 +1835,11 @@ class ECourtsLiveClient(
         return try {
             block()
         } catch (e: Exception) {
-            val msg = e.message.orEmpty().lowercase()
-            val recoverable = "invalid request" in msg ||
-                "session expired" in msg ||
-                "http 405" in msg ||
-                "http 403" in msg ||
-                "waf" in msg ||
-                "did not finish loading" in msg
-            if (webViewBridge != null && recoverable) {
-                Log.w(TAG, "Dropdown session/WAF error on ${tier.label} ($msg); resetting WebView session once.")
+            if (webViewBridge != null && isRecoverableDropdownSessionError(e.message)) {
+                Log.w(TAG, "Dropdown session/WAF error on ${tier.label} (${e.message}); resetting WebView session once.")
+                if (tier == CourtTier.DISTRICT_COURT) {
+                    dcSession.lastCauseListCascadeKey = ""
+                }
                 val resetMeta = webViewBridge.resetSession(tier, routeOverride = routeOverride)
                 absorbBridgeMeta(tier, resetMeta, "Session reset -> retrying dropdown")
                 block()
@@ -1983,13 +2111,22 @@ class ECourtsLiveClient(
         }
     }
 
-    private suspend fun bootstrapSessionHttp(tier: CourtTier, force: Boolean) {
+    private suspend fun bootstrapSessionHttp(
+        tier: CourtTier,
+        force: Boolean,
+        absorbWebViewSession: Boolean = true
+    ) {
         val session = sessionFor(tier)
         session.mutex.withLock {
             if (!force && session.bootstrapped && (tier == CourtTier.HIGH_COURT || session.appToken.isNotBlank())) {
                 return
             }
-            absorbWebViewCookies(session)
+            if (force && !absorbWebViewSession) {
+                session.cookies.clear()
+                session.appToken = ""
+            } else if (absorbWebViewSession) {
+                absorbWebViewCookies(session)
+            }
             val urlsToTry = if (tier == CourtTier.DISTRICT_COURT) {
                 listOf("${DC_BASE}?p=cause_list/", "${DC_BASE}?p=casestatus/index")
             } else {
@@ -2079,40 +2216,11 @@ class ECourtsLiveClient(
     }
 
     private fun extractDropdownHtmlOrThrow(raw: String, vararg keys: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isBlank()) {
-            throw IOException("Official eCourts returned an empty dropdown response.")
+        val (html, freshToken) = extractDropdownHtmlFromPayload(raw, *keys)
+        if (!freshToken.isNullOrBlank()) {
+            dcSession.appToken = freshToken
         }
-        if (!trimmed.startsWith("{")) {
-            val lower = trimmed.lowercase()
-            if ("invalid request" in lower || "session expired" in lower) {
-                throw IOException("eCourts session expired (Invalid Request).")
-            }
-            return trimmed
-        }
-        val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: return trimmed
-        updateTokenFromJson(dcSession, json)
-
-        for (key in keys) {
-            val value = json.optString(key)
-            if (value.isNotBlank()) return value
-        }
-        val keyIter = json.keys()
-        while (keyIter.hasNext()) {
-            val k = keyIter.next()
-            val v = json.optString(k)
-            if (v.contains("<option", ignoreCase = true)) {
-                return v
-            }
-        }
-        val errormsg = json.optString("errormsg").ifBlank { json.optString("error") }.trim()
-        if (errormsg.isNotBlank()) {
-            throw IOException(ECourtsHtmlParser.unescapeInline(errormsg))
-        }
-        if (json.optInt("status", 1) == 0) {
-            throw IOException("eCourts server rejected the dropdown request (status=0).")
-        }
-        return trimmed
+        return html
     }
 
     private fun unwrapAjaxResponseOrThrow(raw: String, vararg dataKeys: String): String {
@@ -2355,6 +2463,152 @@ class ECourtsLiveClient(
                 rawMsg.ifBlank { "Selection only upto 1 month allowed." } +
                     " Ensure your device date matches today's IST date and pick a Cause List date within 1 month."
             )
+        }
+
+        internal fun buildCauseListEstCodeCandidates(
+            complexRawCode: String,
+            domSelectedEstCode: String = ""
+        ): List<String> {
+            val parts = complexRawCode.split("@")
+            val estPart = parts.getOrElse(1) { "" }.trim()
+            val estFlag = parts.getOrElse(2) { "" }.trim().uppercase()
+            val firstIndividualEst = estPart
+                .split(",")
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() && it != "0" }
+                .orEmpty()
+
+            return linkedSetOf<String>().apply {
+                val domClean = domSelectedEstCode.trim()
+                if (domClean.isNotBlank() && domClean != "0") {
+                    add(domClean)
+                }
+                when (estFlag) {
+                    "N" -> {
+                        add("null")
+                        if (estPart.isNotBlank()) add(estPart)
+                        add("")
+                    }
+                    "Y" -> {
+                        if (firstIndividualEst.isNotBlank()) add(firstIndividualEst)
+                        if (estPart.isNotBlank()) add(estPart)
+                        add("null")
+                        add("")
+                    }
+                    else -> {
+                        if (estPart.isNotBlank()) add(estPart)
+                        add("null")
+                        add("")
+                    }
+                }
+            }.toList()
+        }
+
+        internal fun resolveRefreshedComplexCode(
+            requestedRawCode: String,
+            refreshedComplexes: List<ECourtsOption>
+        ): String {
+            val requested = requestedRawCode.trim()
+            if (requested.isBlank() || refreshedComplexes.isEmpty()) return requested
+            refreshedComplexes.firstOrNull { it.code.trim() == requested }?.let { return it.code.trim() }
+            val prefix = requested.substringBefore("@").trim()
+            if (prefix.isNotBlank()) {
+                refreshedComplexes.firstOrNull { opt ->
+                    val code = opt.code.trim()
+                    code == prefix || code.startsWith("$prefix@")
+                }?.let { return it.code.trim() }
+            }
+            return requested
+        }
+
+        internal fun isRecoverableDropdownSessionError(message: String?): Boolean {
+            val msg = message.orEmpty().lowercase()
+            return "invalid request" in msg ||
+                "session expired" in msg ||
+                "something wrong" in msg ||
+                "http 405" in msg ||
+                "http 403" in msg ||
+                "waf" in msg ||
+                "did not finish loading" in msg
+        }
+
+        internal fun extractDropdownHtmlFromPayload(
+            raw: String,
+            vararg keys: String
+        ): Pair<String, String?> {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) {
+                throw IOException("Official eCourts returned an empty dropdown response.")
+            }
+            val jsonStart = trimmed.indexOf('{')
+            val jsonCandidate = if (jsonStart >= 0 && trimmed.endsWith("}")) {
+                trimmed.substring(jsonStart)
+            } else {
+                null
+            }
+            if (jsonCandidate == null) {
+                val lower = trimmed.lowercase()
+                if ("invalid request" in lower || "session expired" in lower || "something wrong" in lower) {
+                    throw IOException("eCourts session expired (Invalid Request). Tap Retry Live Sync.")
+                }
+                return trimmed to null
+            }
+
+            val json = runCatching { JSONObject(jsonCandidate) }.getOrNull()
+                ?: return trimmed to null
+            val freshToken = if (json.isNull("app_token")) {
+                null
+            } else {
+                json.optString("app_token").trim().takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            }
+
+            for (key in keys) {
+                if (!json.isNull(key)) {
+                    val value = json.optString(key).trim()
+                    if (value.isNotBlank() && !value.equals("null", ignoreCase = true)) {
+                        return value to freshToken
+                    }
+                }
+            }
+            val keyIter = json.keys()
+            while (keyIter.hasNext()) {
+                val k = keyIter.next()
+                if (json.isNull(k)) continue
+                val v = json.optString(k).trim()
+                if (v.contains("<option", ignoreCase = true)) {
+                    return v to freshToken
+                }
+            }
+            val errormsg = listOf("errormsg", "error", "error_msg")
+                .firstNotNullOfOrNull { key ->
+                    if (json.isNull(key)) null
+                    else json.optString(key).trim().takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                }
+                .orEmpty()
+            if (errormsg.isNotBlank()) {
+                throw IOException(ECourtsHtmlParser.unescapeInline(errormsg))
+            }
+            if (!json.isNull("status") && json.optInt("status", 1) == 0) {
+                throw IOException("eCourts server rejected the dropdown request (status=0).")
+            }
+            return trimmed to freshToken
+        }
+
+        internal fun formatDropdownSyncError(err: Throwable, subject: String): String {
+            val raw = err.localizedMessage?.trim().orEmpty()
+            val lower = raw.lowercase()
+            return when {
+                "invalid request" in lower || "something wrong" in lower || "session expired" in lower ->
+                    "eCourts server session expired while loading $subject. Tap Retry Live Sync to reconnect."
+                "http 405" in lower || "http 403" in lower ->
+                    "Official eCourts firewall temporarily blocked loading $subject. Tap Retry Live Sync."
+                "waf" in lower || "did not finish loading" in lower ->
+                    "Official eCourts portal is responding slowly right now. Tap Retry Live Sync."
+                raw.isNotBlank() ->
+                    "Failed to load $subject: $raw"
+                else ->
+                    "Failed to load $subject: Network error"
+            }
         }
     }
 

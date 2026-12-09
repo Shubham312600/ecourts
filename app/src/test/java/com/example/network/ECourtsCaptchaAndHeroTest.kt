@@ -1,5 +1,6 @@
 package com.example.network
 
+import com.example.data.ECourtsOption
 import com.example.ui.components.computeAiJudgeHeroLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,4 +115,106 @@ class ECourtsCaptchaAndHeroTest {
         assertTrue(normalHero.judgeScale in 0.9f..1.38f)
         assertTrue(normalHero.auraRadius > 100f)
     }
+
+    @Test
+    fun buildCauseListEstCodeCandidates_ordersCandidatesByEstFlagAndDomSelection() {
+        assertEquals(
+            listOf("null", "1,2,3", ""),
+            ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@1,2,3@N")
+        )
+        assertEquals(
+            listOf("2", "1", "1,2,3", "null", ""),
+            ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@1,2,3@Y", domSelectedEstCode = "2")
+        )
+        assertEquals(
+            listOf("1", "1,2,3", "null", ""),
+            ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@1,2,3@Y", domSelectedEstCode = "0")
+        )
+        assertEquals(
+            listOf("4", "null", ""),
+            ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@4")
+        )
+        assertEquals(
+            listOf("null", ""),
+            ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015")
+        )
+    }
+
+    @Test
+    fun resolveRefreshedComplexCode_matchesExactOrPrefixBeforeAtSign() {
+        val refreshed = listOf(
+            ECourtsOption(code = "1050015@1,2@N", label = "District Court, Palwal"),
+            ECourtsOption(code = "1050016@3@Y", label = "Sub Division Court, Hodal")
+        )
+        assertEquals(
+            "1050015@1,2@N",
+            ECourtsLiveClient.resolveRefreshedComplexCode("1050015@1,2@N", refreshed)
+        )
+        assertEquals(
+            "1050015@1,2@N",
+            ECourtsLiveClient.resolveRefreshedComplexCode("1050015@9@Y", refreshed)
+        )
+        assertEquals(
+            "1050016@3@Y",
+            ECourtsLiveClient.resolveRefreshedComplexCode("1050016", refreshed)
+        )
+        assertEquals(
+            "9999999@1@N",
+            ECourtsLiveClient.resolveRefreshedComplexCode("9999999@1@N", refreshed)
+        )
+    }
+
+    @Test
+    fun isRecoverableDropdownSessionError_detectsInvalidRequestAndFirewallErrors() {
+        assertTrue(
+            ECourtsLiveClient.isRecoverableDropdownSessionError(
+                "Oops! There is something wrong......!!!, Invalid Request...!Try once again Click here to go Home Page"
+            )
+        )
+        assertTrue(ECourtsLiveClient.isRecoverableDropdownSessionError("Session Expired! Please reload."))
+        assertTrue(ECourtsLiveClient.isRecoverableDropdownSessionError("eCourts server returned HTTP 405"))
+        assertTrue(ECourtsLiveClient.isRecoverableDropdownSessionError("WAF challenge did not finish loading"))
+        assertFalse(ECourtsLiveClient.isRecoverableDropdownSessionError("No records found"))
+        assertFalse(ECourtsLiveClient.isRecoverableDropdownSessionError(null))
+    }
+
+    @Test
+    fun extractDropdownHtmlFromPayload_extractsOptionsAndTokenEvenWithLeadingPhpNotice() {
+        val raw = """
+            <b>Notice</b>: Undefined index: search_act in /var/www/cause_list.php on line 42
+            {"status":1,"cause_list":"<option value='0'>Select Court Name</option><option value='1^1'>1-Principal District Judge</option>","app_token":"abc123token"}
+        """.trimIndent()
+        val (html, token) = ECourtsLiveClient.extractDropdownHtmlFromPayload(raw, "cause_list", "court_list")
+        assertTrue(html.contains("Principal District Judge"))
+        assertEquals("abc123token", token)
+    }
+
+    @Test
+    fun extractDropdownHtmlFromPayload_skipsJsonNullFieldAndThrowsErrorMsg() {
+        val raw = """{"status":0,"cause_list":null,"errormsg":"Oops! There is something wrong......!!!, Invalid Request...!Try once again <a href='/'>Click here to go Home Page</a>","app_token":null}"""
+        val thrown = runCatching {
+            ECourtsLiveClient.extractDropdownHtmlFromPayload(raw, "cause_list")
+        }.exceptionOrNull()
+        assertTrue(thrown is IOException)
+        assertTrue(thrown?.message.orEmpty().contains("Invalid Request", ignoreCase = true))
+        assertFalse(thrown?.message.orEmpty().contains("<a href", ignoreCase = true))
+    }
+
+    @Test
+    fun formatDropdownSyncError_replacesRawInvalidRequestHtmlWithCleanMessage() {
+        val rawErr = IOException(
+            "Oops! There is something wrong......!!!, Invalid Request...!Try once again Click here to go Home Page"
+        )
+        val formatted = ECourtsLiveClient.formatDropdownSyncError(rawErr, "court/judge names")
+        assertTrue(formatted.contains("session expired", ignoreCase = true))
+        assertTrue(formatted.contains("Retry Live Sync", ignoreCase = true))
+        assertFalse(formatted.contains("Click here to go Home Page", ignoreCase = true))
+
+        val genericErr = IOException("Connection timed out")
+        assertEquals(
+            "Failed to load court/judge names: Connection timed out",
+            ECourtsLiveClient.formatDropdownSyncError(genericErr, "court/judge names")
+        )
+    }
 }
+
