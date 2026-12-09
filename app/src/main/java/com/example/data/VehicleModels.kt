@@ -173,12 +173,12 @@ enum class VehiclePortalKind(
     SARATHI_DL(
         title = "Sarathi Parivahan DL Portal",
         subtitle = "Official Learner & Driving Licence Services",
-        url = "https://parivahan.gov.in/rcdlstatus/?pur_cd=101"
+        url = "https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do"
     ),
     FASTAG_NHAI(
         title = "NHAI / IHMCL FASTag Services",
         subtitle = "Official FASTag Status, KYC & Recharge Guidance",
-        url = "https://ihmcl.co.in/fastag/"
+        url = "https://ihmcl.co.in/fastag-user/"
     ),
     VIRTUAL_COURT(
         title = "eCourts Virtual Traffic Court",
@@ -265,7 +265,22 @@ data class LiveVahanRcRecord(
     val financer: String = "",
     val chassisMasked: String = "",
     val engineMasked: String = "",
+    val blacklistStatus: String = "",
+    val ownershipSerial: String = "",
+    val vehicleAge: String = "",
+    val colour: String = "",
+    val cubicCapacity: String = "",
     val fetchedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class LiveCityFuelRate(
+    val city: String,
+    val state: String = "",
+    val petrolInr: Double,
+    val dieselInr: Double,
+    val cngInr: Double? = null,
+    val asOfDate: String = "",
+    val sourceLabel: String = ""
 )
 
 data class LivePuccRecord(
@@ -347,7 +362,14 @@ data class VehicleLiveFetchState(
     val fetchedPuccByPlate: Map<String, LivePuccRecord> = emptyMap(),
     val savedDlRecords: List<LiveDlRecord> = emptyList(),
     val savedChassisLast5ByPlate: Map<String, String> = emptyMap(),
-    val aiPendingLookupMessageId: String? = null
+    val aiPendingLookupMessageId: String? = null,
+    val isInstantRtoLookupLoading: Boolean = false,
+    val instantRtoStatusBanner: String? = null,
+    val liveFuelRates: List<LiveCityFuelRate> = emptyList(),
+    val liveFuelRatesLoading: Boolean = false,
+    val liveFuelRatesError: String? = null,
+    val liveFuelRatesAsOf: String? = null,
+    val liveFuelRatesSource: String? = null
 )
 
 data class DecodedIndianPlate(

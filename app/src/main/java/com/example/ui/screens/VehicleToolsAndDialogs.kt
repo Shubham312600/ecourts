@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +71,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,9 +100,14 @@ import com.example.data.VehicleReferenceCatalog
 import com.example.data.VehicleType
 import com.example.data.formatIndianPlate
 import com.example.data.normalizeIndianPlate
+import com.example.data.parseFlexibleIndianDateToIso
+import com.example.data.parseVehicleType
+import com.example.network.EVehicleRtoApiClient
 import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.RoyalBlue
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
+import java.time.LocalDate
 import java.util.Locale
 
 internal val VehicleRoyalBlue = Color(0xFF1F54DD)
@@ -409,6 +416,9 @@ fun AddEditVehicleDialog(
     var notes by remember { mutableStateOf(initialVehicle?.notes ?: "") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showBrandPicker by remember { mutableStateOf(false) }
+    var isFetchingLiveRto by remember { mutableStateOf(false) }
+    var liveRtoFeedback by remember { mutableStateOf<String?>(null) }
+    val dialogScope = rememberCoroutineScope()
 
     val decoded = remember(regNo) { VehicleReferenceCatalog.decodeIndianPlate(regNo) }
     val isoDateRegex = remember { Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") }
@@ -470,8 +480,9 @@ fun AddEditVehicleDialog(
                         onValueChange = {
                             regNo = normalizeIndianPlate(it)
                             errorMsg = null
+                            liveRtoFeedback = null
                         },
-                        label = { Text("Registration Number* (e.g. HR30AB1234)") },
+                        label = { Text("Registration Number* (e.g. HR30G2624)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         supportingText = {
@@ -484,6 +495,58 @@ fun AddEditVehicleDialog(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    OutlinedButton(
+                        onClick = {
+                            if (regNo.length < 6) {
+                                errorMsg = "Enter a valid Indian registration number first."
+                                return@OutlinedButton
+                            }
+                            isFetchingLiveRto = true
+                            liveRtoFeedback = null
+                            dialogScope.launch {
+                                val res = EVehicleRtoApiClient.fetchUnifiedVehicleDossier(regNo)
+                                isFetchingLiveRto = false
+                                if (res.isHit && res.rc != null) {
+                                    val rc = res.rc
+                                    if (rc.makerModel.isNotBlank()) brandModel = rc.makerModel
+                                    if (rc.vehicleClass.isNotBlank()) vehicleType = parseVehicleType(rc.vehicleClass)
+                                    if (rc.ownerName.isNotBlank()) ownerName = rc.ownerName
+                                    if (rc.fuelType.isNotBlank()) fuelType = rc.fuelType
+                                    if (rc.insuranceCompany.isNotBlank()) insuranceProvider = rc.insuranceCompany
+                                    if (rc.insurancePolicyNo.isNotBlank()) insurancePolicyNo = rc.insurancePolicyNo
+                                    parseFlexibleIndianDateToIso(rc.insuranceValidUpto)?.let { insuranceExpiry = it }
+                                    parseFlexibleIndianDateToIso(res.pucc?.validUpto ?: rc.puccValidUpto)?.let { puccExpiry = it }
+                                    (res.pucc?.certificateNumber?.takeIf { it.isNotBlank() } ?: rc.puccNumber.takeIf { it.isNotBlank() })?.let {
+                                        puccCertNo = it
+                                    }
+                                    if (res.challansVerified) {
+                                        challanStatus = if (res.challans.any { it.isPending }) ChallanStatus.PENDING else ChallanStatus.SETTLED
+                                    }
+                                    liveRtoFeedback = "Auto-filled live RTO details for ${formatIndianPlate(regNo)}!"
+                                } else {
+                                    liveRtoFeedback = res.statusMessage
+                                }
+                            }
+                        },
+                        enabled = regNo.length >= 6 && !isFetchingLiveRto,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isFetchingLiveRto) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Fetching Live RTO Details…", fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                        } else {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Fetch Live RTO RC & Insurance Auto-Fill", fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                        }
+                    }
+                    liveRtoFeedback?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.labelSmall, color = VehicleRoyalBlue)
+                    }
 
                     Text("Vehicle Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
                     Row(
@@ -1175,14 +1238,17 @@ fun RtoDirectoryDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
+fun ResaleEstimatorDialog(
+    garageVehicles: List<GarageVehicle> = emptyList(),
+    onDismiss: () -> Unit
+) {
     val ecColors = LocalECourtsColors.current
-    var vehicleType by remember { mutableStateOf(VehicleType.CAR) }
+    var vehicleType by remember { mutableStateOf(VehicleType.BIKE) }
     var selectedBrandModel by remember { mutableStateOf("") }
     var showBrandPicker by remember { mutableStateOf(false) }
-    var priceText by remember { mutableStateOf("800000") }
+    var priceText by remember { mutableStateOf("") }
     var ageYears by remember { mutableFloatStateOf(3f) }
-    var odometerKm by remember { mutableFloatStateOf(32000f) }
+    var odometerKm by remember { mutableFloatStateOf(25000f) }
     var conditionTier by remember { mutableIntStateOf(1) }
 
     if (showBrandPicker) {
@@ -1192,27 +1258,22 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
             onSelected = { brand, model, suggestedType ->
                 selectedBrandModel = "$brand $model"
                 vehicleType = suggestedType
-                priceText = when (suggestedType) {
-                    VehicleType.CAR -> "900000"
-                    VehicleType.COMMERCIAL -> "1150000"
-                    VehicleType.SCOOTER -> "95000"
-                    VehicleType.BIKE -> "115000"
-                }
                 showBrandPicker = false
             }
         )
     }
 
-    val estimate = remember(vehicleType, priceText, ageYears, odometerKm, conditionTier) {
-        val base = priceText.toIntOrNull()?.coerceAtLeast(30_000)
-            ?: if (vehicleType == VehicleType.CAR) 800_000 else 85_000
-        VehicleReferenceCatalog.estimateResaleValue(
-            vehicleType = vehicleType,
-            exShowroomPriceInr = base,
-            ageYears = ageYears.toInt(),
-            odometerKm = odometerKm.toInt(),
-            conditionTier = conditionTier
-        )
+    val enteredPrice = priceText.toIntOrNull()?.takeIf { it >= 10_000 }
+    val estimate = remember(vehicleType, enteredPrice, ageYears, odometerKm, conditionTier) {
+        enteredPrice?.let { base ->
+            VehicleReferenceCatalog.estimateResaleValue(
+                vehicleType = vehicleType,
+                exShowroomPriceInr = base,
+                ageYears = ageYears.toInt(),
+                odometerKm = odometerKm.toInt(),
+                conditionTier = conditionTier
+            )
+        }
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1220,7 +1281,7 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
             shape = RoundedCornerShape(24.dp),
             color = ecColors.cardSurface,
             border = BorderStroke(1.dp, ecColors.cardBorder),
-            modifier = Modifier.fillMaxWidth(0.95f).heightIn(max = 680.dp)
+            modifier = Modifier.fillMaxWidth(0.95f).heightIn(max = 690.dp)
         ) {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Row(
@@ -1228,11 +1289,38 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Resale Value Estimator", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                    Column {
+                        Text("IRDAI GR-8 IDV & Resale Calculator", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Indian Motor Tariff Statutory Depreciation", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
+                    }
                     IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White) }
                 }
 
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (garageVehicles.isNotEmpty()) {
+                        Text("Pick from My Garage (RTO-Synced)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleRoyalBlue)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            garageVehicles.forEach { gv ->
+                                FilterChip(
+                                    selected = selectedBrandModel.contains(gv.registrationNumber, ignoreCase = true),
+                                    onClick = {
+                                        selectedBrandModel = "${gv.brandModel} (${formatIndianPlate(gv.registrationNumber)})"
+                                        vehicleType = gv.vehicleType
+                                        gv.odometerKm?.let { odometerKm = it.toFloat().coerceIn(1000f, 150000f) }
+                                        gv.registrationDate?.take(4)?.toIntOrNull()?.let { regYear ->
+                                            val years = (LocalDate.now().year - regYear).coerceIn(0, 15)
+                                            ageYears = years.toFloat()
+                                        }
+                                    },
+                                    label = { Text(formatIndianPlate(gv.registrationNumber), style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1240,10 +1328,7 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
                         listOf(VehicleType.CAR, VehicleType.BIKE, VehicleType.SCOOTER).forEach { vt ->
                             FilterChip(
                                 selected = vehicleType == vt,
-                                onClick = {
-                                    vehicleType = vt
-                                    priceText = if (vt == VehicleType.CAR) "800000" else "90000"
-                                },
+                                onClick = { vehicleType = vt },
                                 label = { Text(vt.label) }
                             )
                         }
@@ -1255,7 +1340,7 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = if (selectedBrandModel.isBlank()) "Select Brand & Model (Step 1 → Step 2)" else "Selected: $selectedBrandModel (Change)",
+                            text = if (selectedBrandModel.isBlank()) "Select Brand & Model (Optional)" else "Selected: $selectedBrandModel (Change)",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
@@ -1264,7 +1349,8 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
                     OutlinedTextField(
                         value = priceText,
                         onValueChange = { priceText = it.filter { ch -> ch.isDigit() }.take(8) },
-                        label = { Text("Original Ex-Showroom Price (₹)") },
+                        label = { Text("Your Invoice / Ex-Showroom Price (₹)*") },
+                        placeholder = { Text("Enter actual purchase ex-showroom price") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1283,28 +1369,43 @@ fun ResaleEstimatorDialog(onDismiss: () -> Unit) {
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = VehicleRoyalBlue.copy(alpha = 0.1f),
-                        border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Estimated Resale Range", style = MaterialTheme.typography.labelMedium, color = VehicleRoyalBlue, fontWeight = FontWeight.Bold)
+                    if (estimate != null) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = VehicleRoyalBlue.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("IRDAI GR-8 Estimated Resale / IDV Range", style = MaterialTheme.typography.labelMedium, color = VehicleRoyalBlue, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "${formatInr(estimate.lowPriceInr)} – ${formatInr(estimate.highPriceInr)}",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ecColors.primaryText
+                                )
+                                Text(
+                                    text = "Fair Market Midpoint: ${formatInr(estimate.fairPriceInr)} (${estimate.depreciationPercent}% depreciation)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = VehicleActiveGreen
+                                )
+                                Text(estimate.notes, style = MaterialTheme.typography.bodySmall, color = ecColors.secondaryText)
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ecColors.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
-                                text = "${formatInr(estimate.lowPriceInr)} – ${formatInr(estimate.highPriceInr)}",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = ecColors.primaryText
-                            )
-                            Text(
-                                text = "Fair Market Midpoint: ${formatInr(estimate.fairPriceInr)} (${estimate.depreciationPercent}% depreciation)",
+                                text = "Enter your vehicle's actual ex-showroom / invoice price above (min ₹10,000) to compute IRDAI GR-8 statutory depreciation without dummy placeholder values.",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = VehicleActiveGreen
+                                color = ecColors.secondaryText,
+                                modifier = Modifier.padding(14.dp)
                             )
-                            Text(estimate.notes, style = MaterialTheme.typography.bodySmall, color = ecColors.secondaryText)
                         }
                     }
                 }

@@ -1041,11 +1041,11 @@ class EVehicleLiveBridge(private val appContext: Context) {
             "https://vcourts.gov.in/virtualcourt/"
         )
         NativeVehicleServiceTab.DRIVING_LICENCE -> listOf(
-            "https://parivahan.gov.in/rcdlstatus/?pur_cd=101",
-            "https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do"
+            "https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do",
+            "https://sarathi.parivahan.gov.in/sarathiservice/sarathiHomePublic.do?stCode=HR"
         )
         NativeVehicleServiceTab.FASTAG -> listOf(
-            "https://ihmcl.co.in/fastag/"
+            "https://ihmcl.co.in/fastag-user/"
         )
     }
 
@@ -2453,30 +2453,68 @@ class EVehicleLiveBridge(private val appContext: Context) {
                         return;
                     }
 
-                    // Priority 1: Visible tab/nav/menu/button whose text explicitly says Challan / Vehicle No.
+                    // Expand any collapsed mobile Bootstrap navbar or dropdown first so nav items become accessible
+                    try {
+                        var togglers = document.querySelectorAll('.navbar-toggler, button[data-toggle="collapse"], button[data-bs-toggle="collapse"], .dropdown-toggle');
+                        for (var tg = 0; tg < togglers.length; tg++) {
+                            var tBtn = togglers[tg];
+                            if (tBtn.getAttribute('aria-expanded') === 'false' || tBtn.classList.contains('collapsed')) {
+                                try { tBtn.click(); } catch (_tce) {}
+                            }
+                        }
+                        var collapsedMenus = document.querySelectorAll('.navbar-collapse.collapse, .collapse:not(.show)');
+                        for (var cm = 0; cm < collapsedMenus.length; cm++) {
+                            try { collapsedMenus[cm].classList.add('show'); } catch (_cme) {}
+                        }
+                    } catch (_expErr) {}
+
+                    // Priority 1: Tab/nav/menu/dropdown item whose text explicitly says Challan / Vehicle No.
+                    // NOTE: Allow elements inside collapsed Bootstrap navbars (do NOT reject merely because
+                    // the mobile drawer was collapsed), only skip footer & explicit display:none modals.
                     var tabEl = null;
-                    var candidates = document.querySelectorAll('a, button, li, .nav-link, .tab, [role="tab"]');
+                    var fallbackTabEl = null;
+                    var candidates = document.querySelectorAll('a, button, li, .nav-link, .dropdown-item, .tab, [role="tab"]');
                     for (var l = 0; l < candidates.length; l++) {
                         var el = candidates[l];
-                        if (!__evIsVisible(el)) continue;
                         if (el.closest('footer')) continue;
                         var lt = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                        if (!lt || lt.length > 55) continue;
-                        if (lt.indexOf('challan / vehicle') !== -1 || lt.indexOf('challan/vehicle') !== -1 ||
+                        if (!lt || lt.length > 65) continue;
+                        var isChallanVehicle = (
+                            lt.indexOf('challan / vehicle') !== -1 || lt.indexOf('challan/vehicle') !== -1 ||
                             lt.indexOf('vehicle number') !== -1 || lt.indexOf('vehicle no') !== -1 ||
-                            (lt.indexOf('challan') !== -1 && lt.indexOf('vehicle') !== -1)) {
-                            tabEl = (el.tagName === 'LI' && el.querySelector('a, button')) ? el.querySelector('a, button') : el;
-                            break;
+                            lt.indexOf('challan no') !== -1 ||
+                            (lt.indexOf('challan') !== -1 && lt.indexOf('vehicle') !== -1)
+                        );
+                        if (isChallanVehicle) {
+                            var target = (el.tagName === 'LI' && el.querySelector('a, button')) ? el.querySelector('a, button') : el;
+                            if (__evIsVisible(el) || __evIsVisible(target)) {
+                                tabEl = target;
+                                break;
+                            } else if (!fallbackTabEl) {
+                                fallbackTabEl = target;
+                            }
                         }
                     }
-                    // Priority 2: Explicit onclick/href/data-target selectors for Challan / Vehicle
+                    if (!tabEl) tabEl = fallbackTabEl;
+                    // Priority 2: Explicit onclick/href/data-target selectors for Challan / Vehicle (visible or inside navbar)
                     if (!tabEl) {
-                        tabEl = __evFindVisible([
+                        var directSelectors = [
                             'a[onclick*="challan" i]', 'a[onclick*="vehicle" i]',
                             'button[onclick*="challan" i]', 'button[onclick*="vehicle" i]',
                             'a[data-target*="challan" i]', 'a[data-bs-target*="challan" i]',
-                            'a[href*="challan" i]', '#menu3', '#menu2'
-                        ]);
+                            'a[href*="challan" i]', 'a[href*="vehicle" i]',
+                            '#menu3', '#menu2', 'a[href="#challan_no"]'
+                        ];
+                        tabEl = __evFindVisible(directSelectors);
+                        if (!tabEl) {
+                            for (var ds = 0; ds < directSelectors.length; ds++) {
+                                var found = document.querySelector(directSelectors[ds]);
+                                if (found && !found.closest('footer')) {
+                                    tabEl = found;
+                                    break;
+                                }
+                            }
+                        }
                     }
                     if (tabEl) {
                         EVehicleAndroidBridge.onResult(reqId, JSON.stringify({
@@ -2485,7 +2523,21 @@ class EVehicleLiveBridge(private val appContext: Context) {
                             tabText: (tabEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60)
                         }));
                         setTimeout(function() {
-                            try { tabEl.click(); } catch (_tc) {}
+                            try {
+                                tabEl.click();
+                                var hrefAttr = (tabEl.getAttribute('href') || '').trim();
+                                if (hrefAttr && hrefAttr.indexOf('javascript:') === 0) {
+                                    // already triggered via click, fallback no-op
+                                } else if (hrefAttr && hrefAttr.length > 2 && hrefAttr.charAt(0) !== '#') {
+                                    setTimeout(function() {
+                                        try {
+                                            if (window.location.href.indexOf(hrefAttr) === -1) {
+                                                window.location.href = hrefAttr;
+                                            }
+                                        } catch (_nh) {}
+                                    }, 350);
+                                }
+                            } catch (_tc) {}
                         }, 40);
                         return;
                     }
@@ -2840,12 +2892,96 @@ class EVehicleLiveBridge(private val appContext: Context) {
     }
 
     // =========================================================================
-    // 5. SARATHI DRIVING LICENCE STATUS (parivahan.gov.in/rcdlstatus/?pur_cd=101)
+    // 5. SARATHI DRIVING LICENCE STATUS (sarathi.parivahan.gov.in)
     // =========================================================================
 
-    suspend fun prepareSarathiDlSession(forceReload: Boolean = true): VehicleCaptchaSessionResult = bridgeMutex.withLock {
+    suspend fun prepareSarathiDlSession(
+        forceReload: Boolean = true,
+        stateCodeHint: String = "HR"
+    ): VehicleCaptchaSessionResult = bridgeMutex.withLock {
         return try {
+            val cleanState = stateCodeHint.trim().uppercase().take(2).ifBlank { "HR" }
+            val safeState = JSONObject.quote(cleanState)
             loadPageLocked(NativeVehicleServiceTab.DRIVING_LICENCE, forceReload = forceReload)
+
+            // Phase 1: If landed on Sarathi stateSelection.do, select the state to open Sarathi state home
+            val beforeNavCount = pageFinishCounter.get()
+            val selectStateJs = """
+                (function() {
+                    var reqId = %REQ_ID%;
+                    var stCode = $safeState;
+                    var sel = document.querySelector('select[name*="stName" i], select[id*="stfName" i], select[name*="state" i], select');
+                    if (sel && sel.options && sel.options.length > 5 && window.location.href.toLowerCase().indexOf('dlsearch') === -1) {
+                        var matched = false;
+                        for (var i = 0; i < sel.options.length; i++) {
+                            var optVal = (sel.options[i].value || '').trim().toUpperCase();
+                            if (optVal === stCode) {
+                                sel.selectedIndex = i;
+                                sel.value = sel.options[i].value;
+                                sel.dispatchEvent(new Event('change', { bubbles: true }));
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (!matched) {
+                            window.location.href = 'https://sarathi.parivahan.gov.in/sarathiservice/sarathiHomePublic.do?stCode=' + encodeURIComponent(stCode);
+                        }
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ navigated: true }));
+                        return;
+                    }
+                    EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ navigated: false }));
+                })();
+            """.trimIndent()
+            val phase1 = runCatching { evalBridgeJsLocked(selectStateJs, timeoutMs = 6_000L) }.getOrNull()
+            if (phase1?.optBoolean("navigated", false) == true) {
+                val waitStart = System.currentTimeMillis()
+                while (System.currentTimeMillis() - waitStart < 7_000L) {
+                    if (pageFinishCounter.get() > beforeNavCount && !isPageNavigating) break
+                    delay(250)
+                }
+                delay(400)
+            }
+
+            // Phase 2: Navigate to dlSearch.do if not already on a DL search form
+            val beforeDlCount = pageFinishCounter.get()
+            val openDlSearchJs = """
+                (function() {
+                    var reqId = %REQ_ID%;
+                    $sharedDomHelperJs
+                    var hasDlIn = !!__evFindVisible(['input[id*="dlno" i]', 'input[name*="dlno" i]', 'input[id*="tf_dlNO" i]']);
+                    if (hasDlIn && __evFindCaptchaEl()) {
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ navigated: false }));
+                        return;
+                    }
+                    if (window.location.href.toLowerCase().indexOf('dlsearch') === -1) {
+                        // Dismiss any Sarathi contactless modal first
+                        try {
+                            var closeBtns = document.querySelectorAll('button.close, .modal button[data-dismiss="modal"], .btn-close');
+                            for (var c = 0; c < closeBtns.length; c++) { try { closeBtns[c].click(); } catch (_ce) {} }
+                        } catch (_m) {}
+                        var dlLink = document.querySelector('a[href*="dlSearch" i], a[href*="dlsearch" i]');
+                        if (dlLink) {
+                            dlLink.click();
+                        } else {
+                            window.location.href = 'https://sarathi.parivahan.gov.in/sarathiservice/dlSearch.do';
+                        }
+                        EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ navigated: true }));
+                        return;
+                    }
+                    EVehicleAndroidBridge.onResult(reqId, JSON.stringify({ navigated: false }));
+                })();
+            """.trimIndent()
+            val phase2 = runCatching { evalBridgeJsLocked(openDlSearchJs, timeoutMs = 6_000L) }.getOrNull()
+            if (phase2?.optBoolean("navigated", false) == true) {
+                val waitStart = System.currentTimeMillis()
+                while (System.currentTimeMillis() - waitStart < 7_000L) {
+                    if (pageFinishCounter.get() > beforeDlCount && !isPageNavigating) break
+                    delay(250)
+                }
+                delay(400)
+            }
+
+            // Phase 3: Poll for Sarathi DL Search CAPTCHA
             val js = """
                 (function() {
                     var reqId = %REQ_ID%;

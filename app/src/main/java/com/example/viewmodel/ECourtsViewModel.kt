@@ -143,6 +143,7 @@ import com.example.data.DrawerPreset
 import com.example.data.GarageSubTab
 import com.example.data.GarageVehicle
 import com.example.data.LiveChallanRecord
+import com.example.data.LiveCityFuelRate
 import com.example.data.LiveDlRecord
 import com.example.data.LivePuccRecord
 import com.example.data.LiveVahanRcRecord
@@ -168,6 +169,7 @@ import com.example.network.ECourtsSessionDiagnostics
 import com.example.network.ECourtsSessionResetException
 import com.example.network.EVehicleLiveBridge
 import com.example.network.EVehicleResponseParser
+import com.example.network.EVehicleRtoApiClient
 import com.example.ui.screens.InteractiveVehiclePortalRequest
 import com.example.ui.screens.officialPortalRequestFor
 import com.example.pdf.CourtOrderPdfExporter
@@ -10044,6 +10046,9 @@ class ECourtsViewModel(
 
     fun openVehicleToolModal(modal: ActiveVehicleToolModal?) {
         _uiState.update { it.copy(activeVehicleToolModal = modal) }
+        if (modal == ActiveVehicleToolModal.FUEL_PRICES) {
+            refreshLiveFuelPrices()
+        }
     }
 
     private fun persistGarageVehicles(vehicles: List<GarageVehicle>) {
@@ -10224,6 +10229,9 @@ class ECourtsViewModel(
         }
         if (service != NativeVehicleServiceTab.FASTAG) {
             refreshLiveVehicleCaptcha()
+        }
+        if (plate.length >= 6 && service != NativeVehicleServiceTab.DRIVING_LICENCE) {
+            instantLookupVehicleByPlate(plateRaw = plate, openLiveSheetOnMiss = false)
         }
     }
 
@@ -10499,7 +10507,14 @@ class ECourtsViewModel(
                     departmentHint = latest.selectedVirtualCourtDepartment,
                     forceReload = forceReload
                 )
-                service == NativeVehicleServiceTab.DRIVING_LICENCE -> bridge.prepareSarathiDlSession(forceReload = forceReload)
+                service == NativeVehicleServiceTab.DRIVING_LICENCE -> {
+                    val dlStateCode = latest.dlNumberInput.trim().uppercase().take(2)
+                        .takeIf { it.length == 2 && it.all(Char::isLetter) }
+                        ?: latest.registrationNumber.trim().uppercase().take(2)
+                            .takeIf { it.length == 2 && it.all(Char::isLetter) }
+                        ?: "HR"
+                    bridge.prepareSarathiDlSession(forceReload = forceReload, stateCodeHint = dlStateCode)
+                }
                 else -> return@launch
             }
 
@@ -10867,23 +10882,270 @@ class ECourtsViewModel(
         }
     }
 
-    fun addManualChallan(plate: String, challan: LiveChallanRecord) {
-        val cleanPlate = normalizeIndianPlate(plate.ifBlank { challan.vehicleNumber })
-        if (cleanPlate.isBlank()) return
-        var snapshotToSave: VehicleLiveFetchState? = null
-        _uiState.update { st ->
-            val current = st.vehicleLiveState.fetchedChallansByPlate[cleanPlate].orEmpty()
-            val updated = listOf(challan.copy(vehicleNumber = cleanPlate)) + current.filterNot {
-                it.challanNumber.equals(challan.challanNumber, ignoreCase = true)
-            }
-            val next = st.vehicleLiveState.copy(
-                fetchedChallansByPlate = st.vehicleLiveState.fetchedChallansByPlate + (cleanPlate to updated)
-            )
-            snapshotToSave = next
-            st.copy(vehicleLiveState = next)
+    /**
+     * Tier-1 instant live RTO lookup (no CAPTCHA / no chassis digits required).
+     * Fetches RC, owner, insurance, PUCC, and challans concurrently from live RTO-backed endpoints.
+     * On cache miss for a specific vehicle, either surfaces clear status or seamlessly opens the
+     * official MoRTH / eCourts Virtual Traffic Court CAPTCHA session when [openLiveSheetOnMiss] is true.
+     */
+    fun instantLookupVehicleByPlate(
+        plateRaw: String,
+        openLiveSheetOnMiss: Boolean = false,
+        preferredPortalOnMiss: VehiclePortalKind = VehiclePortalKind.ECHALLAN
+    ) {
+        val cleanPlate = normalizeIndianPlate(plateRaw)
+        if (cleanPlate.length < 6) {
+            showMessage("Enter a valid Indian vehicle number (e.g. HR30G2624).")
+            return
         }
-        snapshotToSave?.let(::persistVehicleLiveCache)
-        showMessage("Saved challan ${challan.challanNumber} for ${formatIndianPlate(cleanPlate)}.")
+        viewModelScope.launch {
+            _uiState.update { st ->
+                st.copy(
+                    vehicleLiveState = st.vehicleLiveState.copy(
+                        isInstantRtoLookupLoading = true,
+                        instantRtoStatusBanner = "Fetching live RTO RC, Insurance & Challans for ${formatIndianPlate(cleanPlate)}…"
+                    )
+                )
+            }
+            val result = EVehicleRtoApiClient.fetchUnifiedVehicleDossier(cleanPlate)
+            if (result.isHit) {
+                var snapshotToSave: VehicleLiveFetchState? = null
+                _uiState.update { st ->
+                    val cur = st.vehicleLiveState
+                    val nextRc = if (result.rc != null) {
+                        cur.fetchedRcByPlate + (cleanPlate to result.rc)
+                    } else {
+                        cur.fetchedRcByPlate
+                    }
+                    val nextPucc = if (result.pucc != null) {
+                        cur.fetchedPuccByPlate + (cleanPlate to result.pucc)
+                    } else {
+                        cur.fetchedPuccByPlate
+                    }
+                    val nextChallans = if (result.challansVerified) {
+                        cur.fetchedChallansByPlate + (cleanPlate to result.challans)
+                    } else {
+                        cur.fetchedChallansByPlate
+                    }
+                    val nextChallanChecks = if (result.challansVerified) {
+                        cur.lastChallanCheckByPlate + (cleanPlate to "Verified via Live RTO Sync (${LocalDate.now()})")
+                    } else {
+                        cur.lastChallanCheckByPlate
+                    }
+                    val next = cur.copy(
+                        isInstantRtoLookupLoading = false,
+                        instantRtoStatusBanner = result.statusMessage,
+                        statusMessage = result.statusMessage,
+                        fetchedRcByPlate = nextRc,
+                        fetchedPuccByPlate = nextPucc,
+                        fetchedChallansByPlate = nextChallans,
+                        lastChallanCheckByPlate = nextChallanChecks
+                    )
+                    snapshotToSave = next
+                    st.copy(vehicleLiveState = next)
+                }
+                snapshotToSave?.let(::persistVehicleLiveCache)
+                syncLiveVehicleDataToGarage(cleanPlate)
+            } else {
+                _uiState.update { st ->
+                    st.copy(
+                        vehicleLiveState = st.vehicleLiveState.copy(
+                            isInstantRtoLookupLoading = false,
+                            instantRtoStatusBanner = result.statusMessage
+                        )
+                    )
+                }
+                if (openLiveSheetOnMiss) {
+                    openVehiclePortal(preferredPortalOnMiss, cleanPlate)
+                }
+            }
+        }
+    }
+
+    /**
+     * Live RTO lookup by Challan Number (Tier-1 instant -> official Parivahan e-Challan CAPTCHA fallback).
+     */
+    fun instantLookupChallanByNumber(challanNoRaw: String) {
+        val cleanNo = challanNoRaw.trim().uppercase()
+        if (cleanNo.length < 6) {
+            showMessage("Enter a valid Traffic Challan number.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { st ->
+                st.copy(
+                    vehicleLiveState = st.vehicleLiveState.copy(
+                        isInstantRtoLookupLoading = true,
+                        instantRtoStatusBanner = "Checking live RTO challan $cleanNo…"
+                    )
+                )
+            }
+            val result = EVehicleRtoApiClient.fetchLiveChallanByNumber(cleanNo)
+            if (result.ok) {
+                val targetPlate = result.resolvedPlate.ifBlank {
+                    normalizeIndianPlate(_uiState.value.vehicleLiveState.registrationNumber)
+                }
+                var snapshotToSave: VehicleLiveFetchState? = null
+                _uiState.update { st ->
+                    val cur = st.vehicleLiveState
+                    val nextChallans = if (targetPlate.isNotBlank() && result.challans.isNotEmpty()) {
+                        cur.fetchedChallansByPlate + (targetPlate to result.challans)
+                    } else {
+                        cur.fetchedChallansByPlate
+                    }
+                    val nextChecks = if (targetPlate.isNotBlank()) {
+                        cur.lastChallanCheckByPlate + (targetPlate to "Verified via Live RTO Sync (${LocalDate.now()})")
+                    } else {
+                        cur.lastChallanCheckByPlate
+                    }
+                    val next = cur.copy(
+                        isInstantRtoLookupLoading = false,
+                        registrationNumber = targetPlate.ifBlank { cur.registrationNumber },
+                        instantRtoStatusBanner = result.message,
+                        statusMessage = result.message,
+                        fetchedChallansByPlate = nextChallans,
+                        lastChallanCheckByPlate = nextChecks
+                    )
+                    snapshotToSave = next
+                    st.copy(vehicleLiveState = next)
+                }
+                snapshotToSave?.let(::persistVehicleLiveCache)
+                if (targetPlate.isNotBlank()) syncLiveVehicleDataToGarage(targetPlate)
+            } else {
+                _uiState.update { st ->
+                    st.copy(
+                        vehicleLiveState = st.vehicleLiveState.copy(
+                            isInstantRtoLookupLoading = false,
+                            instantRtoStatusBanner = result.message
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Live Sarathi Driving Licence lookup (Tier-1 instant -> official Sarathi Parivahan CAPTCHA fallback).
+     */
+    fun instantLookupDrivingLicence(dlNumberRaw: String, dobRaw: String) {
+        val cleanDl = dlNumberRaw.trim().uppercase()
+        if (cleanDl.length < 8) {
+            showMessage("Enter a valid Indian Driving Licence number.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { st ->
+                st.copy(
+                    vehicleLiveState = st.vehicleLiveState.copy(
+                        isInstantRtoLookupLoading = true,
+                        instantRtoStatusBanner = "Verifying live Sarathi Driving Licence $cleanDl…"
+                    )
+                )
+            }
+            val result = EVehicleRtoApiClient.fetchLiveRtoDl(cleanDl, dobRaw)
+            if (result.ok && result.record != null) {
+                var snapshotToSave: VehicleLiveFetchState? = null
+                _uiState.update { st ->
+                    val cur = st.vehicleLiveState
+                    val updated = listOf(result.record) + cur.savedDlRecords.filterNot {
+                        it.dlNumber.equals(result.record.dlNumber, ignoreCase = true)
+                    }
+                    val next = cur.copy(
+                        isInstantRtoLookupLoading = false,
+                        instantRtoStatusBanner = result.message,
+                        statusMessage = result.message,
+                        savedDlRecords = updated
+                    )
+                    snapshotToSave = next
+                    st.copy(vehicleLiveState = next)
+                }
+                snapshotToSave?.let(::persistVehicleLiveCache)
+                showMessage(result.message)
+            } else {
+                _uiState.update { st ->
+                    st.copy(
+                        vehicleLiveState = st.vehicleLiveState.copy(
+                            isInstantRtoLookupLoading = false,
+                            instantRtoStatusBanner = result.message
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches live daily Indian Petrol, Diesel & CNG rates from GoodReturns + VahanX (zero hardcoded dummy rates).
+     */
+    fun refreshLiveFuelPrices(cityOverride: String? = null) {
+        val targetCity = (cityOverride ?: _uiState.value.selectedVehicleCity).trim().ifBlank { "New Delhi" }
+        viewModelScope.launch {
+            _uiState.update { st ->
+                st.copy(
+                    vehicleLiveState = st.vehicleLiveState.copy(
+                        liveFuelRatesLoading = true,
+                        liveFuelRatesError = null
+                    )
+                )
+            }
+            val result = EVehicleRtoApiClient.fetchLiveFuelRates(targetCity)
+            _uiState.update { st ->
+                st.copy(
+                    vehicleLiveState = st.vehicleLiveState.copy(
+                        liveFuelRatesLoading = false,
+                        liveFuelRates = if (result.ok) result.rates else st.vehicleLiveState.liveFuelRates,
+                        liveFuelRatesAsOf = if (result.ok) result.asOfLabel else st.vehicleLiveState.liveFuelRatesAsOf,
+                        liveFuelRatesSource = if (result.ok) result.sourceLabel else st.vehicleLiveState.liveFuelRatesSource,
+                        liveFuelRatesError = if (result.ok) null else result.errorMessage
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Fetches today's live Petrol/Diesel/CNG rate for ANY Indian city typed by the user (e.g. Palwal, Gurgaon, Jaipur).
+     */
+    fun searchSingleCityLiveFuelPrice(cityName: String) {
+        val cleanCity = cityName.trim()
+        if (cleanCity.length < 2) return
+        viewModelScope.launch {
+            _uiState.update { st ->
+                st.copy(
+                    vehicleLiveState = st.vehicleLiveState.copy(
+                        liveFuelRatesLoading = true,
+                        liveFuelRatesError = null
+                    )
+                )
+            }
+            val singleRate = EVehicleRtoApiClient.fetchLiveFuelRateForSingleCity(cleanCity)
+            if (singleRate != null) {
+                _uiState.update { st ->
+                    val existing = st.vehicleLiveState.liveFuelRates.filterNot {
+                        it.city.equals(singleRate.city, ignoreCase = true)
+                    }
+                    st.copy(
+                        selectedVehicleCity = singleRate.city,
+                        vehicleLiveState = st.vehicleLiveState.copy(
+                            liveFuelRatesLoading = false,
+                            liveFuelRates = listOf(singleRate) + existing,
+                            liveFuelRatesAsOf = singleRate.asOfDate.ifBlank { st.vehicleLiveState.liveFuelRatesAsOf.orEmpty() },
+                            liveFuelRatesSource = singleRate.sourceLabel.ifBlank { st.vehicleLiveState.liveFuelRatesSource.orEmpty() },
+                            liveFuelRatesError = null
+                        )
+                    )
+                }
+            } else {
+                _uiState.update { st ->
+                    st.copy(
+                        vehicleLiveState = st.vehicleLiveState.copy(
+                            liveFuelRatesLoading = false,
+                            liveFuelRatesError = "No live fuel price page found for '$cleanCity'. Try a nearby Indian city or district HQ."
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun markChallanSettled(plate: String, challanId: String) {
@@ -10959,41 +11221,6 @@ class ECourtsViewModel(
             updatedAtMillis = System.currentTimeMillis()
         )
         saveGarageVehicle(merged)
-    }
-
-    fun saveFastagForVehicle(plate: String, bankName: String, balanceNote: String) {
-        val cleanPlate = normalizeIndianPlate(plate)
-        if (cleanPlate.isBlank()) {
-            showMessage("Enter a vehicle registration number first.")
-            return
-        }
-        val existing = _uiState.value.garageVehicles.firstOrNull { it.registrationNumber.equals(cleanPlate, ignoreCase = true) }
-        val updated = (existing ?: GarageVehicle(
-            userId = currentUserId,
-            registrationNumber = cleanPlate,
-            vehicleType = VehicleType.CAR,
-            brandModel = formatIndianPlate(cleanPlate)
-        )).copy(
-            fastagBank = bankName.trim().takeIf { it.isNotBlank() },
-            fastagBalanceNote = balanceNote.trim().takeIf { it.isNotBlank() },
-            updatedAtMillis = System.currentTimeMillis()
-        )
-        saveGarageVehicle(updated)
-    }
-
-    fun saveManualDl(record: LiveDlRecord) {
-        val cleanDl = record.dlNumber.trim().uppercase()
-        if (cleanDl.isBlank()) return
-        var snapshotToSave: VehicleLiveFetchState? = null
-        _uiState.update { st ->
-            val updated = listOf(record.copy(dlNumber = cleanDl)) +
-                st.vehicleLiveState.savedDlRecords.filterNot { it.dlNumber.equals(cleanDl, ignoreCase = true) }
-            val next = st.vehicleLiveState.copy(savedDlRecords = updated)
-            snapshotToSave = next
-            st.copy(vehicleLiveState = next)
-        }
-        snapshotToSave?.let(::persistVehicleLiveCache)
-        showMessage("Saved Driving Licence $cleanDl.")
     }
 
     fun updateVehicleAiPromptDraft(value: String) {
@@ -11696,22 +11923,94 @@ class ECourtsViewModel(
                             if (reg.isNotBlank()) {
                                 val decoded = VehicleReferenceCatalog.decodeIndianPlate(reg)
                                 val nativeSvc = portalKind.toNativeServiceTab()
-                                attachedVehicleCard = buildAiVehicleCardForPlate(
-                                    plateRaw = reg,
-                                    highlightedPortal = portalKind,
-                                    pendingService = nativeSvc
-                                )
-                                prepareInlineVehicleLookupForChat(assistantMsgId, portalKind, reg)
-                                executedActions.add(
-                                    ExecutedAction(
-                                        toolName = "lookupVehicleInfo",
-                                        label = "Live ${nativeSvc.label}",
-                                        detail = "${decoded.formattedPlate} (${decoded.rtoOfficeName.ifBlank { decoded.stateName }})"
+                                // Tier-1: Instant RTO-backed lookup (no CAPTCHA needed when indexed!)
+                                val instantDossier = if (portalKind != VehiclePortalKind.SARATHI_DL) {
+                                    EVehicleRtoApiClient.fetchUnifiedVehicleDossier(reg)
+                                } else null
+
+                                if (instantDossier != null && instantDossier.isHit) {
+                                    var snapshotToSave: VehicleLiveFetchState? = null
+                                    _uiState.update { st ->
+                                        val cur = st.vehicleLiveState
+                                        val next = cur.copy(
+                                            instantRtoStatusBanner = instantDossier.statusMessage,
+                                            fetchedRcByPlate = if (instantDossier.rc != null) {
+                                                cur.fetchedRcByPlate + (reg to instantDossier.rc)
+                                            } else cur.fetchedRcByPlate,
+                                            fetchedPuccByPlate = if (instantDossier.pucc != null) {
+                                                cur.fetchedPuccByPlate + (reg to instantDossier.pucc)
+                                            } else cur.fetchedPuccByPlate,
+                                            fetchedChallansByPlate = if (instantDossier.challansVerified) {
+                                                cur.fetchedChallansByPlate + (reg to instantDossier.challans)
+                                            } else cur.fetchedChallansByPlate,
+                                            lastChallanCheckByPlate = if (instantDossier.challansVerified) {
+                                                cur.lastChallanCheckByPlate + (reg to "Verified via Live RTO Sync (${LocalDate.now()})")
+                                            } else cur.lastChallanCheckByPlate
+                                        )
+                                        snapshotToSave = next
+                                        st.copy(vehicleLiveState = next)
+                                    }
+                                    snapshotToSave?.let(::persistVehicleLiveCache)
+                                    syncLiveVehicleDataToGarage(reg)
+                                    attachedVehicleCard = buildAiVehicleCardForPlate(
+                                        plateRaw = reg,
+                                        highlightedPortal = portalKind,
+                                        pendingService = null
                                     )
-                                )
-                                reports.add(
-                                    "Loaded live ${portalKind.title} inline CAPTCHA card for ${decoded.formattedPlate} (${decoded.rtoCode} ${decoded.rtoOfficeName}). User can solve CAPTCHA right in chat or tap Official Sync."
-                                )
+                                    executedActions.add(
+                                        ExecutedAction(
+                                            toolName = "lookupVehicleInfo",
+                                            label = "Live RTO Verified",
+                                            detail = "${decoded.formattedPlate} (${instantDossier.rc?.makerModel.orEmpty().ifBlank { decoded.rtoOfficeName }})"
+                                        )
+                                    )
+                                    val rc = instantDossier.rc
+                                    val pendingCount = instantDossier.challans.count { it.isPending }
+                                    val challanSummary = if (instantDossier.challansVerified) {
+                                        if (instantDossier.challans.isEmpty()) "0 challans found"
+                                        else "${instantDossier.challans.size} challan(s) ($pendingCount pending): " +
+                                            instantDossier.challans.take(5).joinToString("; ") {
+                                                "${it.challanNumber} (₹${it.fineAmountInr}, ${it.status}, ${it.offence.ifBlank { "Traffic violation" }})"
+                                            }
+                                    } else "Challan check available via Virtual Court"
+                                    reports.add(
+                                        buildString {
+                                            append("LIVE RTO VERIFIED for ${decoded.formattedPlate} (${decoded.rtoCode} ${decoded.rtoOfficeName}): ")
+                                            if (rc != null) {
+                                                if (rc.ownerName.isNotBlank()) append("Owner=${rc.ownerName}; ")
+                                                if (rc.makerModel.isNotBlank()) append("Model=${rc.makerModel}; ")
+                                                if (rc.vehicleClass.isNotBlank()) append("Class=${rc.vehicleClass}; ")
+                                                if (rc.fuelType.isNotBlank()) append("Fuel=${rc.fuelType}; ")
+                                                if (rc.registrationDate.isNotBlank()) append("RegDate=${rc.registrationDate}; ")
+                                                if (rc.fitnessValidUpto.isNotBlank()) append("Fitness=${rc.fitnessValidUpto}; ")
+                                                if (rc.insuranceCompany.isNotBlank()) append("Insurer=${rc.insuranceCompany}; ")
+                                                if (rc.insuranceValidUpto.isNotBlank()) append("InsValidUpto=${rc.insuranceValidUpto}; ")
+                                                if (rc.puccValidUpto.isNotBlank()) append("PUCC=${rc.puccValidUpto}; ")
+                                                if (rc.financer.isNotBlank()) append("Financer=${rc.financer}; ")
+                                                if (rc.rcStatus.isNotBlank()) append("RCStatus=${rc.rcStatus}; ")
+                                            }
+                                            append("Challans=[$challanSummary].")
+                                        }
+                                    )
+                                } else {
+                                    // Tier-2: Direct official MoRTH / Virtual Traffic Court live CAPTCHA card right in chat!
+                                    attachedVehicleCard = buildAiVehicleCardForPlate(
+                                        plateRaw = reg,
+                                        highlightedPortal = portalKind,
+                                        pendingService = nativeSvc
+                                    )
+                                    prepareInlineVehicleLookupForChat(assistantMsgId, portalKind, reg)
+                                    executedActions.add(
+                                        ExecutedAction(
+                                            toolName = "lookupVehicleInfo",
+                                            label = "Live ${nativeSvc.label}",
+                                            detail = "${decoded.formattedPlate} (${decoded.rtoOfficeName.ifBlank { decoded.stateName }})"
+                                        )
+                                    )
+                                    reports.add(
+                                        "Vehicle ${decoded.formattedPlate} (${decoded.rtoCode} ${decoded.rtoOfficeName}) requires direct official ${portalKind.title} verification — loaded live CAPTCHA card right in chat so user can enter CAPTCHA for 100% live RTO data."
+                                    )
+                                }
                             }
                         }
 

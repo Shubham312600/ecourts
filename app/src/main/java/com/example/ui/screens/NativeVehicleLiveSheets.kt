@@ -86,6 +86,7 @@ import com.example.data.ActiveVehicleToolModal
 import com.example.data.ChallanPortalEngine
 import com.example.data.GarageVehicle
 import com.example.data.LiveChallanRecord
+import com.example.data.LiveCityFuelRate
 import com.example.data.LiveDlRecord
 import com.example.data.LivePuccRecord
 import com.example.data.LiveVahanRcRecord
@@ -158,11 +159,11 @@ fun NativeVehicleLiveCenterDialog(
     onUpdateCaptchaInput: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
-    onAddManualChallan: (String, LiveChallanRecord) -> Unit,
+    onInstantLookupPlate: (String) -> Unit = {},
+    onInstantLookupChallanNumber: (String) -> Unit = {},
+    onInstantLookupDl: (String, String) -> Unit = { _, _ -> },
     onMarkChallanSettled: (String, String) -> Unit,
     onSyncLiveDataToGarage: (String) -> Unit,
-    onSaveFastagForVehicle: (String, String, String) -> Unit,
-    onSaveManualDl: (LiveDlRecord) -> Unit,
     onSchedulePuccReminder: (String, String) -> Unit,
     onOpenTool: (ActiveVehicleToolModal) -> Unit,
     onAskAi: (String) -> Unit,
@@ -338,7 +339,8 @@ fun NativeVehicleLiveCenterDialog(
                             onUpdateCaptchaInput = onUpdateCaptchaInput,
                             onRefreshCaptcha = onRefreshCaptcha,
                             onSubmitLookup = onSubmitLookup,
-                            onAddManualChallan = onAddManualChallan,
+                            onInstantLookupPlate = onInstantLookupPlate,
+                            onInstantLookupChallanNumber = onInstantLookupChallanNumber,
                             onMarkChallanSettled = onMarkChallanSettled,
                             onSyncLiveDataToGarage = onSyncLiveDataToGarage,
                             onAskAi = { prompt ->
@@ -357,6 +359,7 @@ fun NativeVehicleLiveCenterDialog(
                             onUpdateCaptchaInput = onUpdateCaptchaInput,
                             onRefreshCaptcha = onRefreshCaptcha,
                             onSubmitLookup = onSubmitLookup,
+                            onInstantLookupPlate = onInstantLookupPlate,
                             onSwitchToChallan = { onSelectService(NativeVehicleServiceTab.ECHALLAN) },
                             onSwitchToPucc = { onSelectService(NativeVehicleServiceTab.PUCC) },
                             onSyncLiveDataToGarage = onSyncLiveDataToGarage,
@@ -404,9 +407,11 @@ fun NativeVehicleLiveCenterDialog(
                         )
 
                         NativeVehicleServiceTab.FASTAG -> FastagNativeSection(
+                            state = state,
                             garageVehicles = garageVehicles,
                             activePlate = normalizedPlate,
-                            onSaveFastag = onSaveFastagForVehicle,
+                            onInstantVerifyPlate = onInstantLookupPlate,
+                            onOpenOfficialFastagPortal = { onOpenInteractivePortal(NativeVehicleServiceTab.FASTAG) },
                             onAskAi = { prompt ->
                                 onDismiss()
                                 onAskAi(prompt)
@@ -422,7 +427,7 @@ fun NativeVehicleLiveCenterDialog(
                             onUpdateCaptchaInput = onUpdateCaptchaInput,
                             onRefreshCaptcha = onRefreshCaptcha,
                             onSubmitLookup = onSubmitLookup,
-                            onSaveManualDl = onSaveManualDl,
+                            onInstantLookupDl = onInstantLookupDl,
                             onOpenDrivingExam = {
                                 onDismiss()
                                 onOpenTool(ActiveVehicleToolModal.DRIVING_EXAM)
@@ -459,7 +464,8 @@ private fun EChallanNativeSection(
     onUpdateCaptchaInput: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
-    onAddManualChallan: (String, LiveChallanRecord) -> Unit,
+    onInstantLookupPlate: (String) -> Unit,
+    onInstantLookupChallanNumber: (String) -> Unit,
     onMarkChallanSettled: (String, String) -> Unit,
     onSyncLiveDataToGarage: (String) -> Unit,
     onAskAi: (String) -> Unit,
@@ -467,11 +473,6 @@ private fun EChallanNativeSection(
     context: Context
 ) {
     val ecColors = LocalECourtsColors.current
-    var showManualAdd by remember { mutableStateOf(false) }
-    var manualChallanNo by remember { mutableStateOf("") }
-    var manualOffence by remember { mutableStateOf("") }
-    var manualAmount by remember { mutableStateOf("") }
-    var manualDate by remember { mutableStateOf("") }
 
     val plateChallans = remember(state.fetchedChallansByPlate, normalizedPlate) {
         if (normalizedPlate.isNotBlank()) {
@@ -667,6 +668,45 @@ private fun EChallanNativeSection(
                 )
             }
 
+            // Tier-1 Instant Live RTO Lookup (No CAPTCHA / No Chassis Needed)
+            if (isPlateOnlyEngine || state.challanSearchMode == "VEHICLE" || state.challanSearchMode == "CHALLAN") {
+                val canInstant = if (!isPlateOnlyEngine && state.challanSearchMode == "CHALLAN") {
+                    state.challanNumberInput.length >= 6
+                } else {
+                    normalizedPlate.length >= 6
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (!isPlateOnlyEngine && state.challanSearchMode == "CHALLAN") {
+                            onInstantLookupChallanNumber(state.challanNumberInput)
+                        } else {
+                            onInstantLookupPlate(normalizedPlate)
+                        }
+                    },
+                    enabled = canInstant && !state.isInstantRtoLookupLoading,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (state.isInstantRtoLookupLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Fetching Instant RTO RC, Insurance & Challans…", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    } else {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Instant Live RTO Lookup (No CAPTCHA)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    }
+                }
+                if (!state.instantRtoStatusBanner.isNullOrBlank()) {
+                    Text(
+                        text = state.instantRtoStatusBanner,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ecColors.secondaryText
+                    )
+                }
+            }
+
             // Native Cleaned CAPTCHA (auto line removal + zoom!)
             ClearCaptchaDisplaySection(
                 captchaBitmap = state.captchaBitmap,
@@ -750,94 +790,6 @@ private fun EChallanNativeSection(
         context = context
     )
 
-    // Manual Challan Entry (offline/OTP fallback so user always has 100% control)
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ecColors.cardSurface,
-        border = BorderStroke(1.dp, ecColors.cardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { showManualAdd = !showManualAdd },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "+ Record Challan Notice Manually (AI Synced)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = VehicleRoyalBlue
-                )
-                Icon(Icons.Filled.Add, contentDescription = null, tint = VehicleRoyalBlue, modifier = Modifier.size(18.dp))
-            }
-            if (showManualAdd) {
-                OutlinedTextField(
-                    value = manualChallanNo,
-                    onValueChange = { manualChallanNo = it.uppercase() },
-                    label = { Text("Challan Number") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = manualOffence,
-                    onValueChange = { manualOffence = it },
-                    label = { Text("Offence (e.g. Over Speeding Sec 183)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = manualAmount,
-                        onValueChange = { manualAmount = it.filter { c -> c.isDigit() } },
-                        label = { Text("Fine (₹)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = manualDate,
-                        onValueChange = { manualDate = it },
-                        label = { Text("Date (YYYY-MM-DD)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Button(
-                    onClick = {
-                        val targetPlate = normalizedPlate.ifBlank { "UNKNOWN" }
-                        if (manualChallanNo.isBlank() && manualOffence.isBlank()) {
-                            onShowMessage("Enter a Challan Number or Offence description.")
-                            return@Button
-                        }
-                        onAddManualChallan(
-                            targetPlate,
-                            LiveChallanRecord(
-                                challanNumber = manualChallanNo.ifBlank { "CH-${System.currentTimeMillis() % 100000}" },
-                                vehicleNumber = targetPlate,
-                                challanDate = manualDate.ifBlank { java.time.LocalDate.now().toString() },
-                                offence = manualOffence.ifBlank { "Traffic Violation" },
-                                fineAmountInr = manualAmount.toIntOrNull() ?: 0,
-                                status = "Pending",
-                                isPending = true,
-                                sourcePortal = "Recorded in eVehicle"
-                            )
-                        )
-                        manualChallanNo = ""
-                        manualOffence = ""
-                        manualAmount = ""
-                        manualDate = ""
-                        showManualAdd = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Save Challan to eVehicle & AI Memory", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -1046,6 +998,7 @@ private fun VahanRcNativeSection(
     onUpdateCaptchaInput: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
+    onInstantLookupPlate: (String) -> Unit,
     onSwitchToChallan: () -> Unit,
     onSwitchToPucc: () -> Unit,
     onSyncLiveDataToGarage: (String) -> Unit,
@@ -1065,7 +1018,7 @@ private fun VahanRcNativeSection(
                 value = state.registrationNumber,
                 onValueChange = { onUpdatePlate(normalizeIndianPlate(it)) },
                 label = { Text("Enter Vehicle Registration Number") },
-                placeholder = { Text("e.g. HR30AB1234 or 24BH1234AA") },
+                placeholder = { Text("e.g. HR30G2624 or 24BH1234AA") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                 modifier = Modifier.fillMaxWidth()
@@ -1090,6 +1043,31 @@ private fun VahanRcNativeSection(
                         Text("Region: ${decoded.cityOrDistrict} · ${decoded.stateName}", style = MaterialTheme.typography.labelSmall, color = ecColors.secondaryText)
                     }
                 }
+            }
+
+            OutlinedButton(
+                onClick = { onInstantLookupPlate(normalizedPlate) },
+                enabled = normalizedPlate.length >= 6 && !state.isInstantRtoLookupLoading,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (state.isInstantRtoLookupLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Fetching Live RTO RC & Insurance…", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                } else {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Instant RTO RC, Insurance & Challan Lookup", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                }
+            }
+            if (!state.instantRtoStatusBanner.isNullOrBlank()) {
+                Text(
+                    text = state.instantRtoStatusBanner,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ecColors.secondaryText
+                )
             }
 
             ClearCaptchaDisplaySection(
@@ -1197,17 +1175,26 @@ private fun NativeDigitalRcCard(
             }
             HorizontalDivider(color = ecColors.cardBorder)
             if (rc.ownerName.isNotBlank()) LiveKvRow("Owner Name", rc.ownerName)
+            if (rc.ownershipSerial.isNotBlank()) LiveKvRow("Ownership", rc.ownershipSerial)
             if (rc.makerModel.isNotBlank()) LiveKvRow("Maker / Model", rc.makerModel)
             if (rc.vehicleClass.isNotBlank()) LiveKvRow("Vehicle Class", rc.vehicleClass)
             if (rc.fuelType.isNotBlank()) LiveKvRow("Fuel / Norms", listOf(rc.fuelType, rc.emissionNorms).filter { it.isNotBlank() }.joinToString(" · "))
+            if (rc.colour.isNotBlank() || rc.cubicCapacity.isNotBlank()) {
+                LiveKvRow("Specs", listOf(rc.colour, rc.cubicCapacity).filter { it.isNotBlank() }.joinToString(" · "))
+            }
             if (rc.rtoOffice.isNotBlank()) LiveKvRow("Registering RTO", rc.rtoOffice)
-            if (rc.registrationDate.isNotBlank()) LiveKvRow("Regn. Date", rc.registrationDate)
+            if (rc.registrationDate.isNotBlank()) LiveKvRow("Regn. Date", listOf(rc.registrationDate, rc.vehicleAge).filter { it.isNotBlank() }.joinToString(" · "))
             if (rc.fitnessValidUpto.isNotBlank()) LiveKvRow("Fitness / RC Valid", rc.fitnessValidUpto)
             if (rc.mvTaxValidUpto.isNotBlank()) LiveKvRow("MV Tax Valid", rc.mvTaxValidUpto)
             if (rc.insuranceCompany.isNotBlank()) LiveKvRow("Insurer", rc.insuranceCompany)
+            if (rc.insurancePolicyNo.isNotBlank()) LiveKvRow("Policy No.", rc.insurancePolicyNo, mono = true)
             if (rc.insuranceValidUpto.isNotBlank()) LiveKvRow("Insurance Valid", rc.insuranceValidUpto)
+            if (rc.puccNumber.isNotBlank()) LiveKvRow("PUCC No.", rc.puccNumber, mono = true)
             if (rc.puccValidUpto.isNotBlank()) LiveKvRow("PUCC Valid", rc.puccValidUpto)
+            if (rc.chassisMasked.isNotBlank()) LiveKvRow("Chassis No.", rc.chassisMasked, mono = true)
+            if (rc.engineMasked.isNotBlank()) LiveKvRow("Engine No.", rc.engineMasked, mono = true)
             if (rc.financer.isNotBlank()) LiveKvRow("Financer / Hypoth.", rc.financer)
+            if (rc.blacklistStatus.isNotBlank()) LiveKvRow("Blacklist Status", rc.blacklistStatus)
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Button(
@@ -1513,17 +1500,19 @@ private fun VirtualCourtNativeSection(
 
 @Composable
 private fun FastagNativeSection(
+    state: VehicleLiveFetchState,
     garageVehicles: List<GarageVehicle>,
     activePlate: String,
-    onSaveFastag: (String, String, String) -> Unit,
+    onInstantVerifyPlate: (String) -> Unit,
+    onOpenOfficialFastagPortal: () -> Unit,
     onAskAi: (String) -> Unit,
     onShowMessage: (String) -> Unit,
     context: Context
 ) {
     val ecColors = LocalECourtsColors.current
     var selectedBank by remember { mutableStateOf(FASTAG_BANK_DIRECTORY.first()) }
-    var balanceNoteInput by remember { mutableStateOf("") }
     val targetPlate = activePlate.ifBlank { garageVehicles.firstOrNull()?.registrationNumber.orEmpty() }
+    val liveRc = state.fetchedRcByPlate[targetPlate]
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1535,8 +1524,46 @@ private fun FastagNativeSection(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.CreditCard, contentDescription = null, tint = Color(0xFF0284C7))
                 Column {
-                    Text("Native FASTag Control & UPI Recharge", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
-                    Text("NHAI / IHMCL Toll-Free Dispute Helpline: 1033", style = MaterialTheme.typography.labelSmall, color = VehicleActiveGreen, fontWeight = FontWeight.SemiBold)
+                    Text("Live FASTag Verification & NETC UPI", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+                    Text("NHAI / IHMCL Toll-Free Helpline: 1033", style = MaterialTheme.typography.labelSmall, color = VehicleActiveGreen, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (targetPlate.isNotBlank()) {
+                OutlinedButton(
+                    onClick = { onInstantVerifyPlate(targetPlate) },
+                    enabled = !state.isInstantRtoLookupLoading,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (state.isInstantRtoLookupLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Verifying Live RTO Status for ${formatIndianPlate(targetPlate)}…", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    } else {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Verify Live RTO Class & Blacklist (${formatIndianPlate(targetPlate)})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                    }
+                }
+            }
+
+            if (liveRc != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = VehicleActiveGreen.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, VehicleActiveGreen.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Live RTO FASTag Eligibility Snapshot", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                        LiveKvRow("Plate", formatIndianPlate(liveRc.registrationNumber), mono = true)
+                        if (liveRc.vehicleClass.isNotBlank()) LiveKvRow("Vehicle Class", liveRc.vehicleClass)
+                        LiveKvRow("RC Status", liveRc.rcStatus.ifBlank { "ACTIVE" })
+                        if (liveRc.blacklistStatus.isNotBlank()) LiveKvRow("Blacklist Status", liveRc.blacklistStatus)
+                        if (liveRc.fitnessValidUpto.isNotBlank()) LiveKvRow("Fitness Valid", liveRc.fitnessValidUpto)
+                    }
                 }
             }
 
@@ -1579,28 +1606,15 @@ private fun FastagNativeSection(
                 }
             }
 
-            if (targetPlate.isNotBlank()) {
-                OutlinedTextField(
-                    value = balanceNoteInput,
-                    onValueChange = { balanceNoteInput = it },
-                    label = { Text("Balance / Tag Status Note for ${formatIndianPlate(targetPlate)}") },
-                    placeholder = { Text("e.g. Active • ₹650 balance • KYV Done") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = {
-                        onSaveFastag(targetPlate, selectedBank.bankName, balanceNoteInput.ifBlank { "Active • ${selectedBank.bankName}" })
-                        balanceNoteInput = ""
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Save FASTag Bank & Status to My Garage", fontWeight = FontWeight.Bold)
-                }
+            Button(
+                onClick = onOpenOfficialFastagPortal,
+                colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.CreditCard, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Check Official IHMCL / NHAI FASTag Status", fontWeight = FontWeight.Bold)
             }
 
             OutlinedButton(
@@ -1616,29 +1630,6 @@ private fun FastagNativeSection(
             }
         }
     }
-
-    if (garageVehicles.isNotEmpty()) {
-        Text("Your Garage FASTag Vault", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
-        garageVehicles.forEach { v ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = ecColors.cardSurface,
-                border = BorderStroke(1.dp, ecColors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${v.brandModel} (${formatIndianPlate(v.registrationNumber)})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
-                        Text("Issuer: ${v.fastagBank ?: "Not linked yet"}", style = MaterialTheme.typography.labelSmall, color = ecColors.secondaryText)
-                        v.fastagBalanceNote?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, style = MaterialTheme.typography.labelSmall, color = VehicleActiveGreen, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    Icon(Icons.Filled.CreditCard, contentDescription = null, tint = Color(0xFF0284C7))
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -1649,16 +1640,12 @@ private fun SarathiDlNativeSection(
     onUpdateCaptchaInput: (String) -> Unit,
     onRefreshCaptcha: () -> Unit,
     onSubmitLookup: () -> Unit,
-    onSaveManualDl: (LiveDlRecord) -> Unit,
+    onInstantLookupDl: (String, String) -> Unit,
     onOpenDrivingExam: () -> Unit,
     onOpenRoadSigns: () -> Unit,
     onAskAi: (String) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    var showManualDl by remember { mutableStateOf(false) }
-    var manualHolder by remember { mutableStateOf("") }
-    var manualValidUpto by remember { mutableStateOf("") }
-    var manualClasses by remember { mutableStateOf("MCWG, LMV") }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1684,6 +1671,32 @@ private fun SarathiDlNativeSection(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            OutlinedButton(
+                onClick = { onInstantLookupDl(state.dlNumberInput, state.dlDobInput) },
+                enabled = state.dlNumberInput.length >= 8 && !state.isInstantRtoLookupLoading,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, VehicleActiveGreen.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (state.isInstantRtoLookupLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VehicleActiveGreen)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Verifying Live Sarathi DL…", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                } else {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = VehicleActiveGreen, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Instant Live DL Lookup (No CAPTCHA)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = VehicleActiveGreen)
+                }
+            }
+            if (!state.instantRtoStatusBanner.isNullOrBlank()) {
+                Text(
+                    text = state.instantRtoStatusBanner,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ecColors.secondaryText
+                )
+            }
+
             ClearCaptchaDisplaySection(
                 captchaBitmap = state.captchaBitmap,
                 isLoading = state.isCaptchaLoading,
@@ -1725,7 +1738,7 @@ private fun SarathiDlNativeSection(
                 } else {
                     Icon(Icons.Filled.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Fetch Live Driving Licence Details", fontWeight = FontWeight.Bold)
+                    Text("Verify on Official Sarathi Portal", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -1745,7 +1758,7 @@ private fun SarathiDlNativeSection(
     }
 
     if (state.savedDlRecords.isNotEmpty()) {
-        Text("Saved Driving Licence Vault", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
+        Text("RTO-Verified Driving Licences", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ecColors.primaryText)
         state.savedDlRecords.forEach { dl ->
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -1762,57 +1775,15 @@ private fun SarathiDlNativeSection(
                     }
                     if (dl.holderName.isNotBlank()) LiveKvRow("Holder Name", dl.holderName)
                     if (dl.vehicleClasses.isNotBlank()) LiveKvRow("Vehicle Classes", dl.vehicleClasses)
+                    if (dl.issueDate.isNotBlank()) LiveKvRow("Issue Date", dl.issueDate)
                     if (dl.nonTransportValidUpto.isNotBlank()) LiveKvRow("Valid Upto (NT)", dl.nonTransportValidUpto)
+                    if (dl.transportValidUpto.isNotBlank()) LiveKvRow("Valid Upto (TR)", dl.transportValidUpto)
                     if (dl.rtoOffice.isNotBlank()) LiveKvRow("Issuing RTO", dl.rtoOffice)
                     TextButton(
                         onClick = { onAskAi("Explain Driving Licence renewal rules, Form 1A medical certificate requirements, and grace period for my DL ${dl.dlNumber} (valid till ${dl.nonTransportValidUpto}).") }
                     ) {
                         Text("Ask eVehicle AI about DL Renewal →", fontWeight = FontWeight.Bold, color = VehicleRoyalBlue)
                     }
-                }
-            }
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ecColors.cardSurface,
-        border = BorderStroke(1.dp, ecColors.cardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { showManualDl = !showManualDl },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("+ Save Driving Licence in Vault Manually", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = VehicleRoyalBlue)
-                Icon(Icons.Filled.Add, contentDescription = null, tint = VehicleRoyalBlue, modifier = Modifier.size(18.dp))
-            }
-            if (showManualDl) {
-                OutlinedTextField(value = manualHolder, onValueChange = { manualHolder = it }, label = { Text("Holder Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = manualClasses, onValueChange = { manualClasses = it }, label = { Text("Classes (e.g. MCWG, LMV)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = manualValidUpto, onValueChange = { manualValidUpto = it }, label = { Text("Valid Upto (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(
-                    onClick = {
-                        if (state.dlNumberInput.isBlank()) return@Button
-                        onSaveManualDl(
-                            LiveDlRecord(
-                                dlNumber = state.dlNumberInput.trim().uppercase(),
-                                holderName = manualHolder.trim(),
-                                dobInput = state.dlDobInput.trim(),
-                                nonTransportValidUpto = manualValidUpto.trim(),
-                                vehicleClasses = manualClasses.trim().ifBlank { "MCWG, LMV" },
-                                status = "ACTIVE"
-                            )
-                        )
-                        showManualDl = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Save Driving Licence", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1891,55 +1862,38 @@ private fun LiveKvRow(label: String, value: String, mono: Boolean = false) {
     }
 }
 
-private data class CityFuelRate(val city: String, val petrol: Double, val diesel: Double, val cng: Double)
-
-private val INDIA_CITY_FUEL_RATES = listOf(
-    CityFuelRate("New Delhi", 94.77, 87.67, 75.09),
-    CityFuelRate("Palwal", 95.88, 88.72, 81.90),
-    CityFuelRate("Faridabad", 95.50, 88.35, 81.62),
-    CityFuelRate("Gurugram", 95.19, 88.05, 81.62),
-    CityFuelRate("Noida", 94.87, 88.01, 84.70),
-    CityFuelRate("Ghaziabad", 94.65, 87.75, 84.70),
-    CityFuelRate("Mumbai", 103.44, 89.97, 75.00),
-    CityFuelRate("Pune", 104.08, 90.61, 87.50),
-    CityFuelRate("Bengaluru", 102.86, 88.94, 85.00),
-    CityFuelRate("Hyderabad", 107.41, 95.65, 92.00),
-    CityFuelRate("Chennai", 100.80, 92.39, 91.50),
-    CityFuelRate("Kolkata", 104.95, 91.76, 87.00),
-    CityFuelRate("Jaipur", 104.88, 90.36, 91.40),
-    CityFuelRate("Chandigarh", 94.24, 82.40, 89.00),
-    CityFuelRate("Lucknow", 94.65, 87.76, 94.00),
-    CityFuelRate("Ahmedabad", 94.44, 90.11, 78.26),
-    CityFuelRate("Indore", 106.50, 91.89, 92.40),
-    CityFuelRate("Patna", 105.18, 92.04, 89.00)
-)
-
 /**
- * 100% Native Fuel Prices & Trip Cost Calculator Dialog (zero WebView).
+ * 100% Live Daily Indian Fuel Prices & Trip Cost Calculator Dialog.
+ * Fetches today's live OMC Petrol, Diesel & CNG prices online (zero hardcoded dummy rates).
  */
 @Composable
 fun NativeFuelPricesDialog(
     selectedCity: String,
+    liveRates: List<LiveCityFuelRate>,
+    isLoading: Boolean,
+    asOfLabel: String,
+    sourceLabel: String,
+    errorMessage: String?,
     onDismiss: () -> Unit,
-    onSelectCity: (String) -> Unit
+    onSelectCity: (String) -> Unit,
+    onRefreshLiveRates: () -> Unit,
+    onSearchCityLiveRate: (String) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    val rate = remember(selectedCity) {
-        INDIA_CITY_FUEL_RATES.firstOrNull { it.city.equals(selectedCity, ignoreCase = true) }
-            ?: INDIA_CITY_FUEL_RATES.first()
+    var citySearchQuery by remember { mutableStateOf("") }
+    val activeRate = remember(selectedCity, liveRates) {
+        liveRates.firstOrNull { it.city.equals(selectedCity, ignoreCase = true) }
+            ?: liveRates.firstOrNull()
     }
     var fuelChoice by remember { mutableStateOf("Petrol") }
     var distanceKm by remember { mutableFloatStateOf(120f) }
     var mileageKmpl by remember { mutableFloatStateOf(18f) }
 
     val unitPrice = when (fuelChoice) {
-        "Diesel" -> rate.diesel
-        "CNG" -> rate.cng
-        else -> rate.petrol
+        "Diesel" -> activeRate?.dieselInr
+        "CNG" -> activeRate?.cngInr
+        else -> activeRate?.petrolInr
     }
-    val litresNeeded = (distanceKm / mileageKmpl.coerceAtLeast(1f))
-    val oneWayCost = (litresNeeded * unitPrice).roundToInt()
-    val costPerKm = (unitPrice / mileageKmpl.coerceAtLeast(1f))
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1953,83 +1907,179 @@ fun NativeFuelPricesDialog(
         ) {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                         Icon(Icons.Filled.LocalGasStation, contentDescription = null, tint = VehicleRoyalBlue)
-                        Text("Fuel Rates & Trip Calculator", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = ecColors.primaryText)
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = ecColors.secondaryText)
-                    }
-                }
-
-                // City Switcher Chips
-                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    INDIA_CITY_FUEL_RATES.forEach { c ->
-                        FilterChip(
-                            selected = c.city.equals(rate.city, ignoreCase = true),
-                            onClick = { onSelectCity(c.city) },
-                            label = { Text(c.city, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
-                // 3-Column Fuel Price Cards
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(
-                        Triple("Petrol", "₹${String.format(java.util.Locale.US, "%.2f", rate.petrol)}/L", Color(0xFFDC2626)),
-                        Triple("Diesel", "₹${String.format(java.util.Locale.US, "%.2f", rate.diesel)}/L", Color(0xFF2563EB)),
-                        Triple("CNG", "₹${String.format(java.util.Locale.US, "%.2f", rate.cng)}/kg", Color(0xFF15803D))
-                    ).forEach { (label, price, accent) ->
-                        val active = fuelChoice == label
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (active) accent.copy(alpha = 0.14f) else ecColors.surfaceVariant,
-                            border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) accent else ecColors.cardBorder),
-                            modifier = Modifier.weight(1f).clickable { fuelChoice = label }
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, softWrap = false)
+                        Column {
+                            Text("Live Fuel Rates & Trip Cost", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = ecColors.primaryText)
+                            if (asOfLabel.isNotBlank() || sourceLabel.isNotBlank()) {
                                 Text(
-                                    text = price,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = ecColors.primaryText,
+                                    text = listOf(asOfLabel, sourceLabel).filter { it.isNotBlank() }.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VehicleActiveGreen,
                                     maxLines = 1,
-                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onRefreshLiveRates, enabled = !isLoading) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh live fuel rates", tint = VehicleRoyalBlue)
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = ecColors.secondaryText)
+                        }
+                    }
                 }
 
-                // Trip Calculator
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Trip Distance: ${distanceKm.roundToInt()} km", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
-                    Slider(value = distanceKm, onValueChange = { distanceKm = it }, valueRange = 10f..1500f)
-
-                    Text("Vehicle Mileage: ${mileageKmpl.roundToInt()} km/L (or km/kg)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
-                    Slider(value = mileageKmpl, onValueChange = { mileageKmpl = it }, valueRange = 6f..75f)
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = VehicleRoyalBlue.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
+                // Live Any-City Search Bar (e.g. Palwal, Gurugram, Jaipur, Pune)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LiveKvRow("Fuel Needed ($fuelChoice)", "${String.format(java.util.Locale.US, "%.1f", litresNeeded)} ${if (fuelChoice == "CNG") "kg" else "L"}")
-                        LiveKvRow("One-Way Fuel Cost", formatInr(oneWayCost))
-                        LiveKvRow("Round-Trip Fuel Cost", formatInr(oneWayCost * 2))
-                        LiveKvRow("Running Cost / km", "₹${String.format(java.util.Locale.US, "%.2f", costPerKm)}/km")
+                    OutlinedTextField(
+                        value = citySearchQuery,
+                        onValueChange = { citySearchQuery = it },
+                        label = { Text("Search any Indian city (e.g. Palwal)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (citySearchQuery.trim().length >= 2) {
+                                onSearchCityLiveRate(citySearchQuery.trim())
+                                citySearchQuery = ""
+                            }
+                        },
+                        enabled = !isLoading && citySearchQuery.trim().length >= 2,
+                        colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                if (isLoading) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = VehicleRoyalBlue)
+                        Text("Fetching today's live OMC fuel prices…", style = MaterialTheme.typography.bodySmall, color = ecColors.secondaryText)
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = VehicleDangerRed.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, VehicleDangerRed.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = VehicleDangerRed, modifier = Modifier.size(18.dp))
+                            Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = VehicleDangerRed, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                // Live City Switcher Chips (100% live fetched cities)
+                if (liveRates.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        liveRates.forEach { c ->
+                            FilterChip(
+                                selected = activeRate?.city.equals(c.city, ignoreCase = true),
+                                onClick = { onSelectCity(c.city) },
+                                label = { Text(c.city, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
+                if (activeRate != null) {
+                    // 3-Column Live Fuel Price Cards
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(
+                            Triple("Petrol", activeRate.petrolInr?.let { "₹${String.format(java.util.Locale.US, "%.2f", it)}/L" } ?: "N/A", Color(0xFFDC2626)),
+                            Triple("Diesel", activeRate.dieselInr?.let { "₹${String.format(java.util.Locale.US, "%.2f", it)}/L" } ?: "N/A", Color(0xFF2563EB)),
+                            Triple("CNG", activeRate.cngInr?.let { "₹${String.format(java.util.Locale.US, "%.2f", it)}/kg" } ?: "N/A", Color(0xFF15803D))
+                        ).forEach { (label, price, accent) ->
+                            val active = fuelChoice == label
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (active) accent.copy(alpha = 0.14f) else ecColors.surfaceVariant,
+                                border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) accent else ecColors.cardBorder),
+                                modifier = Modifier.weight(1f).clickable { fuelChoice = label }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = accent, maxLines = 1, softWrap = false)
+                                    Text(
+                                        text = price,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = ecColors.primaryText,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Trip Calculator driven by Live OMC Rate
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Trip Distance: ${distanceKm.roundToInt()} km", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
+                        Slider(value = distanceKm, onValueChange = { distanceKm = it }, valueRange = 10f..1500f)
+
+                        Text("Vehicle Mileage: ${mileageKmpl.roundToInt()} km/L (or km/kg)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = ecColors.primaryText)
+                        Slider(value = mileageKmpl, onValueChange = { mileageKmpl = it }, valueRange = 6f..75f)
+                    }
+
+                    if (unitPrice != null && unitPrice > 0.0) {
+                        val litresNeeded = (distanceKm / mileageKmpl.coerceAtLeast(1f))
+                        val oneWayCost = (litresNeeded * unitPrice).roundToInt()
+                        val costPerKm = (unitPrice / mileageKmpl.coerceAtLeast(1f))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = VehicleRoyalBlue.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, VehicleRoyalBlue.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LiveKvRow("City", activeRate.city)
+                                LiveKvRow("Fuel Needed ($fuelChoice)", "${String.format(java.util.Locale.US, "%.1f", litresNeeded)} ${if (fuelChoice == "CNG") "kg" else "L"}")
+                                LiveKvRow("One-Way Fuel Cost", formatInr(oneWayCost))
+                                LiveKvRow("Round-Trip Fuel Cost", formatInr(oneWayCost * 2))
+                                LiveKvRow("Running Cost / km", "₹${String.format(java.util.Locale.US, "%.2f", costPerKm)}/km")
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "$fuelChoice live price is not published for ${activeRate.city}. Switch to Petrol or Diesel above.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ecColors.secondaryText
+                        )
+                    }
+                } else if (!isLoading) {
+                    Button(
+                        onClick = onRefreshLiveRates,
+                        colors = ButtonDefaults.buttonColors(containerColor = VehicleRoyalBlue, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry Live Daily Fuel Fetch", fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -56,6 +56,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -312,6 +314,9 @@ fun VehicleRcDossierDialog(
     liveRc: LiveVahanRcRecord?,
     livePucc: LivePuccRecord?,
     liveChallans: List<LiveChallanRecord>,
+    isInstantLookupLoading: Boolean = false,
+    instantStatusBanner: String? = null,
+    onInstantLookupPlate: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onFetchLiveRc: (String) -> Unit,
     onOpenOfficialVahanSync: (String) -> Unit,
@@ -322,6 +327,11 @@ fun VehicleRcDossierDialog(
     onAskAiAboutVehicle: (String) -> Unit
 ) {
     val cleanPlate = normalizeIndianPlate(plateNumber)
+    LaunchedEffect(cleanPlate) {
+        if (cleanPlate.length >= 6 && liveRc == null) {
+            onInstantLookupPlate(cleanPlate)
+        }
+    }
     val decoded = remember(cleanPlate) { VehicleReferenceCatalog.decodeIndianPlate(cleanPlate) }
     val titleModel = liveRc?.makerModel?.takeIf { it.isNotBlank() }
         ?: garageVehicle?.brandModel?.takeIf { it.isNotBlank() }
@@ -409,13 +419,28 @@ fun VehicleRcDossierDialog(
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.CloudSync, contentDescription = null, tint = VDetailRoyalBlue, modifier = Modifier.size(20.dp))
+                                if (isInstantLookupLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VDetailRoyalBlue)
+                                } else {
+                                    Icon(Icons.Default.CloudSync, contentDescription = null, tint = VDetailRoyalBlue, modifier = Modifier.size(20.dp))
+                                }
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (liveRc != null) "Live Vahan RC Data Synced" else "Fetch Real Live Vahan RC Details",
+                                    text = when {
+                                        isInstantLookupLoading -> "Fetching Live RTO RC, Insurance & Challans…"
+                                        liveRc != null -> "Live Vahan RC Data Synced"
+                                        else -> "Fetch Real Live Vahan RC Details"
+                                    },
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
                                     color = VDetailText
+                                )
+                            }
+                            if (!instantStatusBanner.isNullOrBlank()) {
+                                Text(
+                                    text = instantStatusBanner,
+                                    fontSize = 12.sp,
+                                    color = VDetailMuted
                                 )
                             }
                             Text(
@@ -567,6 +592,11 @@ fun VehicleRcDossierDialog(
                     ) {
                         DossierInfoRow("Maker / Model", titleModel)
                         DossierInfoRow("Vehicle Class", liveRc?.vehicleClass?.ifBlank { garageVehicle?.vehicleType?.label ?: "Not synced" } ?: (garageVehicle?.vehicleType?.label ?: "Not synced"))
+                        if (!liveRc?.ownershipSerial.isNullOrBlank()) DossierInfoRow("Ownership", liveRc?.ownershipSerial.orEmpty())
+                        if (!liveRc?.colour.isNullOrBlank()) DossierInfoRow("Colour", liveRc?.colour.orEmpty())
+                        if (!liveRc?.vehicleAge.isNullOrBlank()) DossierInfoRow("Vehicle Age", liveRc?.vehicleAge.orEmpty())
+                        if (!liveRc?.financer.isNullOrBlank()) DossierInfoRow("Financer / Hypoth.", liveRc?.financer.orEmpty())
+                        if (!liveRc?.blacklistStatus.isNullOrBlank()) DossierInfoRow("Blacklist Status", liveRc?.blacklistStatus.orEmpty())
                         DossierInfoRow("State", decoded.stateName.ifBlank { "India" })
                         DossierInfoRow("Registration No.", formatIndianPlate(cleanPlate).ifBlank { cleanPlate })
                     }
@@ -578,6 +608,7 @@ fun VehicleRcDossierDialog(
                         onToggle = { underHoodExpanded = !underHoodExpanded }
                     ) {
                         DossierInfoRow("Fuel Type", liveRc?.fuelType?.ifBlank { garageVehicle?.fuelType ?: "Not synced" } ?: (garageVehicle?.fuelType ?: "Not synced"))
+                        if (!liveRc?.cubicCapacity.isNullOrBlank()) DossierInfoRow("Engine Capacity", liveRc?.cubicCapacity.orEmpty())
                         DossierInfoRow("Emission Norms", liveRc?.emissionNorms?.ifBlank { livePucc?.emissionNorms ?: "Not synced" } ?: "Not synced")
                         DossierInfoRow("Chassis (Masked)", liveRc?.chassisMasked?.ifBlank { "Verify via Vahan" } ?: "Verify via Vahan")
                         DossierInfoRow("Engine (Masked)", liveRc?.engineMasked?.ifBlank { "Verify via Vahan" } ?: "Verify via Vahan")
@@ -592,6 +623,8 @@ fun VehicleRcDossierDialog(
                         DossierInfoRow("Registration Date", formatReadableIndianDate(liveRc?.registrationDate ?: garageVehicle?.registrationDate))
                         DossierInfoRow("Fitness Valid Upto", formatReadableIndianDate(liveRc?.fitnessValidUpto ?: garageVehicle?.fitnessValidUpto))
                         DossierInfoRow("MV Tax Valid Upto", formatReadableIndianDate(liveRc?.mvTaxValidUpto))
+                        if (!liveRc?.insuranceCompany.isNullOrBlank()) DossierInfoRow("Insurer", liveRc?.insuranceCompany.orEmpty())
+                        if (!liveRc?.insurancePolicyNo.isNullOrBlank()) DossierInfoRow("Policy No.", liveRc?.insurancePolicyNo.orEmpty())
                         DossierInfoRow("Insurance Valid Upto", formatReadableIndianDate(insuranceDateRaw))
                         DossierInfoRow("PUCC Valid Upto", formatReadableIndianDate(puccDateRaw))
                     }
@@ -734,6 +767,7 @@ fun VehicleInsuranceDetailsDialog(
     vehicleType: VehicleType,
     garageVehicle: GarageVehicle?,
     liveRc: LiveVahanRcRecord?,
+    onInstantLookupPlate: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onGoToGarage: () -> Unit,
     onEditPolicy: () -> Unit,
@@ -741,6 +775,11 @@ fun VehicleInsuranceDetailsDialog(
     onAskAiInsurance: (String) -> Unit
 ) {
     val cleanPlate = normalizeIndianPlate(plateNumber)
+    LaunchedEffect(cleanPlate) {
+        if (cleanPlate.length >= 6 && liveRc == null) {
+            onInstantLookupPlate(cleanPlate)
+        }
+    }
     val modelTitle = liveRc?.makerModel?.takeIf { it.isNotBlank() }
         ?: garageVehicle?.brandModel?.takeIf { it.isNotBlank() }
         ?: "${vehicleType.label.uppercase()} INSURANCE"
@@ -1091,6 +1130,9 @@ fun VehiclePendingPaidChallansDialog(
     initialPlate: String,
     challansByPlate: Map<String, List<LiveChallanRecord>>,
     lastChallanCheckByPlate: Map<String, String> = emptyMap(),
+    isInstantLookupLoading: Boolean = false,
+    instantStatusBanner: String? = null,
+    onInstantLookupPlate: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onFetchLiveChallan: (String) -> Unit,
     onOpenOfficialPortalSync: (String) -> Unit,
@@ -1105,6 +1147,11 @@ fun VehiclePendingPaidChallansDialog(
     val records = if (activePlate.isNotBlank()) challansByPlate[activePlate].orEmpty() else emptyList()
     val verifiedNote = if (activePlate.isNotBlank()) lastChallanCheckByPlate[activePlate] else null
     val hasFetchedForPlate = activePlate.isNotBlank() && (challansByPlate.containsKey(activePlate) || !verifiedNote.isNullOrBlank())
+    LaunchedEffect(activePlate) {
+        if (activePlate.length >= 6 && !hasFetchedForPlate) {
+            onInstantLookupPlate(activePlate)
+        }
+    }
     val pendingList = remember(records) { records.filter { it.isPending } }
     val paidList = remember(records) { records.filter { !it.isPending } }
     val shownList = if (selectedTab == 0) pendingList else paidList
@@ -1170,6 +1217,30 @@ fun VehiclePendingPaidChallansDialog(
                                 ) {
                                     Text("Fetch Live", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
+                            }
+                        }
+
+                        if (isInstantLookupLoading || !instantStatusBanner.isNullOrBlank()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFEFF6FF))
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isInstantLookupLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = VDetailRoyalBlue)
+                                } else {
+                                    Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = VDetailRoyalBlue, modifier = Modifier.size(14.dp))
+                                }
+                                Text(
+                                    text = instantStatusBanner?.takeIf { it.isNotBlank() }
+                                        ?: "Checking live RTO challans for ${formatIndianPlate(activePlate)}…",
+                                    fontSize = 11.sp,
+                                    color = VDetailRoyalBlue,
+                                    maxLines = 2
+                                )
                             }
                         }
 

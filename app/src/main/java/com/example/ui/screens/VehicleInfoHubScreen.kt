@@ -168,11 +168,13 @@ fun VehicleInfoHubScreen(
     onUpdateLiveCaptchaInput: (String) -> Unit = {},
     onRefreshLiveVehicleCaptcha: () -> Unit = {},
     onSubmitLiveVehicleLookup: () -> Unit = {},
-    onAddManualChallan: (String, LiveChallanRecord) -> Unit = { _, _ -> },
+    onInstantLookupPlate: (String) -> Unit = {},
+    onInstantLookupChallanNumber: (String) -> Unit = {},
+    onInstantLookupDl: (String, String) -> Unit = { _, _ -> },
+    onRefreshLiveFuelRates: () -> Unit = {},
+    onSearchSingleCityFuelRate: (String) -> Unit = {},
     onMarkChallanSettled: (String, String) -> Unit = { _, _ -> },
     onSyncLiveDataToGarage: (String) -> Unit = {},
-    onSaveFastagForVehicle: (String, String, String) -> Unit = { _, _, _ -> },
-    onSaveManualDl: (LiveDlRecord) -> Unit = {},
     onSchedulePuccReminderByPlate: (String, String) -> Unit = { _, _ -> },
     onOpenInteractivePortal: (NativeVehicleServiceTab, String) -> Unit = { _, _ -> },
     appConfig: AppCustomizationConfig = AppCustomizationConfig(),
@@ -351,6 +353,9 @@ fun VehicleInfoHubScreen(
             liveRc = vehicleLiveState.fetchedRcByPlate[clean],
             livePucc = vehicleLiveState.fetchedPuccByPlate[clean],
             liveChallans = vehicleLiveState.fetchedChallansByPlate[clean].orEmpty(),
+            isInstantLookupLoading = vehicleLiveState.isInstantRtoLookupLoading,
+            instantStatusBanner = vehicleLiveState.instantRtoStatusBanner,
+            onInstantLookupPlate = onInstantLookupPlate,
             onDismiss = { rcDossierPlate = null },
             onFetchLiveRc = { p ->
                 rcDossierPlate = null
@@ -390,6 +395,7 @@ fun VehicleInfoHubScreen(
             vehicleType = match?.vehicleType ?: vt,
             garageVehicle = match,
             liveRc = vehicleLiveState.fetchedRcByPlate[clean],
+            onInstantLookupPlate = onInstantLookupPlate,
             onDismiss = { insuranceDetailTarget = null },
             onGoToGarage = { onSelectTab(VehicleTab.MY_GARAGE) },
             onEditPolicy = {
@@ -410,6 +416,9 @@ fun VehicleInfoHubScreen(
             initialPlate = plate,
             challansByPlate = vehicleLiveState.fetchedChallansByPlate,
             lastChallanCheckByPlate = vehicleLiveState.lastChallanCheckByPlate,
+            isInstantLookupLoading = vehicleLiveState.isInstantRtoLookupLoading,
+            instantStatusBanner = vehicleLiveState.instantRtoStatusBanner,
+            onInstantLookupPlate = onInstantLookupPlate,
             onDismiss = { challanScreenPlate = null },
             onFetchLiveChallan = { p ->
                 challanScreenPlate = null
@@ -475,11 +484,11 @@ fun VehicleInfoHubScreen(
             onUpdateCaptchaInput = onUpdateLiveCaptchaInput,
             onRefreshCaptcha = onRefreshLiveVehicleCaptcha,
             onSubmitLookup = onSubmitLiveVehicleLookup,
-            onAddManualChallan = onAddManualChallan,
+            onInstantLookupPlate = onInstantLookupPlate,
+            onInstantLookupChallanNumber = onInstantLookupChallanNumber,
+            onInstantLookupDl = onInstantLookupDl,
             onMarkChallanSettled = onMarkChallanSettled,
             onSyncLiveDataToGarage = onSyncLiveDataToGarage,
-            onSaveFastagForVehicle = onSaveFastagForVehicle,
-            onSaveManualDl = onSaveManualDl,
             onSchedulePuccReminder = onSchedulePuccReminderByPlate,
             onOpenTool = { modal -> onOpenToolModal(modal) },
             onAskAi = { prompt -> onOpenAiChat(prompt) },
@@ -517,11 +526,21 @@ fun VehicleInfoHubScreen(
             onAskAi = { prompt -> onOpenAiChat(prompt) }
         )
         ActiveVehicleToolModal.RTO_DIRECTORY -> RtoDirectoryDialog(onDismiss = { onOpenToolModal(null) })
-        ActiveVehicleToolModal.RESALE_ESTIMATOR -> ResaleEstimatorDialog(onDismiss = { onOpenToolModal(null) })
+        ActiveVehicleToolModal.RESALE_ESTIMATOR -> ResaleEstimatorDialog(
+            garageVehicles = garageVehicles,
+            onDismiss = { onOpenToolModal(null) }
+        )
         ActiveVehicleToolModal.FUEL_PRICES -> NativeFuelPricesDialog(
             selectedCity = selectedCity,
+            liveRates = vehicleLiveState.liveFuelRates,
+            isLoading = vehicleLiveState.liveFuelRatesLoading,
+            asOfLabel = vehicleLiveState.liveFuelRatesAsOf.orEmpty(),
+            sourceLabel = vehicleLiveState.liveFuelRatesSource.orEmpty(),
+            errorMessage = vehicleLiveState.liveFuelRatesError,
             onDismiss = { onOpenToolModal(null) },
-            onSelectCity = { city -> onSelectCity(city) }
+            onSelectCity = { city -> onSelectCity(city) },
+            onRefreshLiveRates = onRefreshLiveFuelRates,
+            onSearchCityLiveRate = onSearchSingleCityFuelRate
         )
         ActiveVehicleToolModal.CITY_PICKER -> VehicleCityPickerDialog(
             currentCity = selectedCity,

@@ -113,14 +113,14 @@ fun officialPortalRequestFor(
     NativeVehicleServiceTab.DRIVING_LICENCE -> InteractiveVehiclePortalRequest(
         service = service,
         title = "Official Sarathi Parivahan DL",
-        url = "https://parivahan.gov.in/rcdlstatus/?pur_cd=101",
+        url = "https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do",
         dlNumber = dlNumber,
         dlDob = dlDob
     )
     NativeVehicleServiceTab.FASTAG -> InteractiveVehiclePortalRequest(
         service = service,
         title = "Official NHAI / IHMCL FASTag",
-        url = "https://ihmcl.co.in/fastag/",
+        url = "https://ihmcl.co.in/fastag-user/",
         plateNumber = plateNumber
     )
 }
