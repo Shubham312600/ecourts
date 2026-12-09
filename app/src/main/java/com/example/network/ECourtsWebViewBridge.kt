@@ -22,11 +22,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.Continuation
@@ -1024,15 +1026,37 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
+                var pollTimer = null;
+                var deadlineTimer = null;
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+                    if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = obj.appToken || tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
+                    obj.antiBotHeaders = window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {};
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
+                deadlineTimer = setTimeout(function() {
+                    var optsNow = [];
+                    try {
+                        var s = document.getElementById('sess_dist_code') || document.getElementById('dist_code');
+                        if (s) {
+                            for (var i = 0; i < s.options.length; i++) {
+                                var o = s.options[i];
+                                optsNow.push({ code: o.value || '', label: (o.textContent || o.innerText || '').trim(), disabled: !!o.disabled });
+                            }
+                        }
+                    } catch (ignore) {}
+                    if (optsNow.length > 1) {
+                        finish({ ok: true, options: optsNow });
+                    } else {
+                        finish({ ok: false, error: 'District list request timed out in browser session.' });
+                    }
+                }, 17000);
                 try {
                     var stateSel = document.getElementById('sess_state_code') || document.getElementById('state_code');
                     var distSel = document.getElementById('sess_dist_code') || document.getElementById('dist_code');
@@ -1059,6 +1083,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }
 
                     function fallbackFetch() {
+                        if (done) return;
                         var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                         var params = new URLSearchParams();
                         params.append('state_code', $safeState);
@@ -1083,33 +1108,45 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         });
                     }
 
-                    if (stateSel && distSel) {
-                        distSel.innerHTML = '<option value="0">Select District</option>';
-                        stateSel.value = $safeState;
-                        try {
-                            if (typeof fillDistrict === 'function') {
-                                fillDistrict($safeState);
-                            } else {
+                    function runTrigger() {
+                        if (done) return;
+                        if (stateSel && distSel) {
+                            distSel.innerHTML = '<option value="0">Select District</option>';
+                            stateSel.value = $safeState;
+                            try {
+                                if (typeof fillDistrict === 'function') {
+                                    fillDistrict($safeState);
+                                } else {
+                                    stateSel.dispatchEvent(new Event('change', { bubbles: true }));
+                                }
+                            } catch (ignore) {
                                 stateSel.dispatchEvent(new Event('change', { bubbles: true }));
                             }
-                        } catch (ignore) {
-                            stateSel.dispatchEvent(new Event('change', { bubbles: true }));
-                        }
 
-                        var attempts = 0;
-                        var timer = setInterval(function() {
-                            attempts++;
-                            var opts = readDistOptions();
-                            if (countValid(opts) > 0) {
-                                clearInterval(timer);
-                                finish({ ok: true, options: opts });
-                            } else if (attempts >= 18) {
-                                clearInterval(timer);
-                                fallbackFetch();
-                            }
-                        }, 250);
+                            var attempts = 0;
+                            pollTimer = setInterval(function() {
+                                if (done) { clearInterval(pollTimer); pollTimer = null; return; }
+                                attempts++;
+                                var opts = readDistOptions();
+                                if (countValid(opts) > 0) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    finish({ ok: true, options: opts });
+                                } else if (attempts >= 14) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    fallbackFetch();
+                                }
+                            }, 250);
+                        } else {
+                            fallbackFetch();
+                        }
+                    }
+
+                    if (typeof window.__ecourtsWaitIdle === 'function') {
+                        window.__ecourtsWaitIdle(900, runTrigger);
                     } else {
-                        fallbackFetch();
+                        runTrigger();
                     }
                 } catch (e) {
                     finish({ ok: false, error: String(e) });
@@ -1157,15 +1194,37 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
+                var pollTimer = null;
+                var deadlineTimer = null;
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+                    if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = obj.appToken || tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
+                    obj.antiBotHeaders = window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {};
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
+                deadlineTimer = setTimeout(function() {
+                    var optsNow = [];
+                    try {
+                        var s = document.getElementById('court_complex_code');
+                        if (s) {
+                            for (var i = 0; i < s.options.length; i++) {
+                                var o = s.options[i];
+                                optsNow.push({ code: o.value || '', label: (o.textContent || o.innerText || '').trim(), disabled: !!o.disabled });
+                            }
+                        }
+                    } catch (ignore) {}
+                    if (optsNow.length > 1) {
+                        finish({ ok: true, options: optsNow });
+                    } else {
+                        finish({ ok: false, error: 'Court complex list request timed out in browser session.' });
+                    }
+                }, 17000);
                 function ensureOpt(sel, val) {
                     if (!sel || !val) return;
                     for (var i = 0; i < sel.options.length; i++) {
@@ -1203,6 +1262,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }
 
                     function fallbackFetch() {
+                        if (done) return;
                         var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                         var params = new URLSearchParams();
                         params.append('state_code', $safeState);
@@ -1228,36 +1288,48 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         });
                     }
 
-                    if (stateSel && distSel && compSel) {
-                        ensureOpt(stateSel, $safeState);
-                        stateSel.value = $safeState;
-                        ensureOpt(distSel, $safeDist);
-                        distSel.value = $safeDist;
-                        compSel.innerHTML = '<option value="0">Select Court Complex</option>';
-                        try {
-                            if (typeof fillCourtComplex === 'function') {
-                                fillCourtComplex($safeDist);
-                            } else {
+                    function runTrigger() {
+                        if (done) return;
+                        if (stateSel && distSel && compSel) {
+                            ensureOpt(stateSel, $safeState);
+                            stateSel.value = $safeState;
+                            ensureOpt(distSel, $safeDist);
+                            distSel.value = $safeDist;
+                            compSel.innerHTML = '<option value="0">Select Court Complex</option>';
+                            try {
+                                if (typeof fillCourtComplex === 'function') {
+                                    fillCourtComplex($safeDist);
+                                } else {
+                                    distSel.dispatchEvent(new Event('change', { bubbles: true }));
+                                }
+                            } catch (ignore) {
                                 distSel.dispatchEvent(new Event('change', { bubbles: true }));
                             }
-                        } catch (ignore) {
-                            distSel.dispatchEvent(new Event('change', { bubbles: true }));
-                        }
 
-                        var attempts = 0;
-                        var timer = setInterval(function() {
-                            attempts++;
-                            var opts = readCompOptions();
-                            if (countValid(opts) > 0) {
-                                clearInterval(timer);
-                                finish({ ok: true, options: opts });
-                            } else if (attempts >= 18) {
-                                clearInterval(timer);
-                                fallbackFetch();
-                            }
-                        }, 250);
+                            var attempts = 0;
+                            pollTimer = setInterval(function() {
+                                if (done) { clearInterval(pollTimer); pollTimer = null; return; }
+                                attempts++;
+                                var opts = readCompOptions();
+                                if (countValid(opts) > 0) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    finish({ ok: true, options: opts });
+                                } else if (attempts >= 14) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    fallbackFetch();
+                                }
+                            }, 250);
+                        } else {
+                            fallbackFetch();
+                        }
+                    }
+
+                    if (typeof window.__ecourtsWaitIdle === 'function') {
+                        window.__ecourtsWaitIdle(900, runTrigger);
                     } else {
-                        fallbackFetch();
+                        runTrigger();
                     }
                 } catch (e) {
                     finish({ ok: false, error: String(e) });
@@ -1310,11 +1382,16 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                 var reqId = %REQ_ID%;
                 var done = false;
                 var pollTimer = null;
+                var deadlineTimer = null;
                 var capturedInvalidErrorText = '';
                 function finish(obj) {
                     if (done) return;
                     done = true;
                     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+                    if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
+                    if (typeof window.__ecourtsRemoveCaptureOwner === 'function') {
+                        window.__ecourtsRemoveCaptureOwner(reqId);
+                    }
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = obj.appToken || tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
@@ -1379,6 +1456,17 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     }
                     return c;
                 }
+
+                deadlineTimer = setTimeout(function() {
+                    var optsNow = readCourtOptions();
+                    if (countSelectable(optsNow) > 0) {
+                        finish({ ok: true, options: optsNow });
+                    } else if (capturedInvalidErrorText) {
+                        finish({ ok: true, rawText: capturedInvalidErrorText });
+                    } else {
+                        finish({ ok: false, error: 'Court/judge roster request timed out in browser session.' });
+                    }
+                }, 18500);
 
                 function isSessionInvalidText(txt) {
                     var low = String(txt || '').toLowerCase();
@@ -1497,13 +1585,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         });
                     };
                     if (typeof window.__ecourtsWaitIdle === 'function') {
-                        window.__ecourtsWaitIdle(1400, runFetch);
+                        window.__ecourtsWaitIdle(800, runFetch);
                     } else {
                         runFetch();
                     }
                 }
 
                 function triggerComplexSelection() {
+                    if (done) return;
                     try {
                         var stateSel = document.getElementById('sess_state_code');
                         var distSel = document.getElementById('sess_dist_code');
@@ -1522,6 +1611,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
                             if (Array.isArray(window.__ecourtsCaptureQueue)) {
                                 window.__ecourtsCaptureQueue.push({
+                                    ownerId: reqId,
                                     matchAny: ['cause_list/fillcauselist', 'fillcauselist'],
                                     excludeSubstr: ['securimage', 'captcha'],
                                     resolve: function(res) {
@@ -1582,7 +1672,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                         }
                                     } catch (ignore) {}
                                 }
-                            }, 380);
+                            }, 360);
 
                             var triggeredEst = false;
                             var attempts = 0;
@@ -1629,14 +1719,14 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                         }
                                     }
                                 }
-                                if (attempts >= 16) {
+                                if (attempts >= 12) {
                                     clearInterval(pollTimer);
                                     pollTimer = null;
-                                    startManualFetchAfterIdle();
+                                    startManualFetchAfterIdle(false);
                                 }
                             }, 250);
                         } else {
-                            startManualFetchAfterIdle();
+                            startManualFetchAfterIdle(false);
                         }
                     } catch (e) {
                         finish({ ok: false, error: String(e) });
@@ -1645,7 +1735,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
                 // Wait for any in-flight fillDistrict / fillCourtComplex XHR to settle before touching #court_complex_code
                 if (typeof window.__ecourtsWaitIdle === 'function') {
-                    window.__ecourtsWaitIdle(1600, triggerComplexSelection);
+                    window.__ecourtsWaitIdle(900, triggerComplexSelection);
                 } else {
                     triggerComplexSelection();
                 }
@@ -2322,20 +2412,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
 
         val parts = complexRawCode.split("@")
         val complexOnly = parts.getOrElse(0) { complexRawCode }.trim()
-        val estPart = parts.getOrElse(1) { "" }.trim()
-        val estFlag = parts.getOrElse(2) { "" }.trim().uppercase()
-
-        val estCandidates = linkedSetOf<String>().apply {
-            if (estFlag == "N") {
-                add("null")
-                if (estPart.isNotBlank()) add(estPart)
-                add("")
-            } else {
-                if (estPart.isNotBlank()) add(estPart)
-                add("null")
-                add("")
-            }
-        }.toList()
+        val estCandidates = ECourtsLiveClient.buildCauseListEstCodeCandidates(complexRawCode)
 
         val selectIdsJson = when (dropdownType) {
             CaseStatusDropdownType.CASE_TYPE -> "['case_type', 'case_type_2', 'case_type_id']"
@@ -2351,6 +2428,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             CaseStatusDropdownType.CASE_TYPE -> "?p=casestatus/fillCaseType"
             CaseStatusDropdownType.POLICE_STATION -> "?p=casestatus/fillPoliceStation"
             CaseStatusDropdownType.ACT -> "?p=casestatus/fillActType"
+        }
+        val captureMatchJson = when (dropdownType) {
+            CaseStatusDropdownType.CASE_TYPE -> "['casestatus/fillcasetype', 'fillcasetype']"
+            CaseStatusDropdownType.POLICE_STATION -> "['casestatus/fillpolicestation', 'fillpolicestation']"
+            CaseStatusDropdownType.ACT -> "['casestatus/fillacttype', 'fillacttype']"
         }
         val extraParamKey = when (dropdownType) {
             CaseStatusDropdownType.CASE_TYPE -> "search_type"
@@ -2382,13 +2464,22 @@ class ECourtsWebViewBridge(private val appContext: Context) {
             (function() {
                 var reqId = %REQ_ID%;
                 var done = false;
+                var pollTimer = null;
+                var deadlineTimer = null;
+                var capturedInvalidErrorText = '';
                 function finish(obj) {
                     if (done) return;
                     done = true;
+                    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+                    if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
+                    if (typeof window.__ecourtsRemoveCaptureOwner === 'function') {
+                        window.__ecourtsRemoveCaptureOwner(reqId);
+                    }
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
                     obj.appToken = obj.appToken || tInfo.token || '';
                     obj.tokenSource = tInfo.source || 'None';
                     obj.tokenVersion = tInfo.version || 0;
+                    obj.antiBotHeaders = window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {};
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify(obj));
                 }
                 function ensureOpt(sel, val) {
@@ -2401,10 +2492,42 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     opt.text = val;
                     sel.appendChild(opt);
                 }
+                function selectMatchingComplexOption(sel, rawCode, complexPrefix) {
+                    if (!sel) return rawCode;
+                    for (var i = 0; i < sel.options.length; i++) {
+                        if (sel.options[i].value === rawCode) {
+                            sel.selectedIndex = i;
+                            return sel.options[i].value;
+                        }
+                    }
+                    if (complexPrefix) {
+                        var prefixWithAt = complexPrefix + '@';
+                        for (var j = 0; j < sel.options.length; j++) {
+                            var v = sel.options[j].value || '';
+                            if (v === complexPrefix || v.indexOf(prefixWithAt) === 0) {
+                                sel.selectedIndex = j;
+                                return v;
+                            }
+                        }
+                    }
+                    ensureOpt(sel, rawCode);
+                    sel.value = rawCode;
+                    return rawCode;
+                }
                 var selectIds = $selectIdsJson;
                 var tabIds = $tabIdsJson;
                 var nativeFns = $nativeFnNamesJson;
-                var estCandidates = $estCandidatesJson;
+                var baseEstCandidates = $estCandidatesJson;
+
+                function countValid(arr) {
+                    var c = 0;
+                    for (var i = 0; i < arr.length; i++) {
+                        var v = (arr[i].code || '').trim();
+                        var l = (arr[i].label || '').toLowerCase();
+                        if (!arr[i].disabled && v && v !== '0' && l.indexOf('select') !== 0 && l !== 'all') c++;
+                    }
+                    return c;
+                }
 
                 function readTargetOptions() {
                     for (var k = 0; k < selectIds.length; k++) {
@@ -2421,22 +2544,65 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                     return [];
                 }
 
-                function countValid(arr) {
-                    var c = 0;
-                    for (var i = 0; i < arr.length; i++) {
-                        var v = (arr[i].code || '').trim();
-                        var l = (arr[i].label || '').toLowerCase();
-                        if (!arr[i].disabled && v && v !== '0' && l.indexOf('select') !== 0 && l !== 'all') c++;
-                    }
-                    return c;
+                function isSessionInvalidText(txt) {
+                    var low = String(txt || '').toLowerCase();
+                    return low.indexOf('invalid request') !== -1 || low.indexOf('session expired') !== -1;
                 }
 
-                function tryFetchSequence(idx, lastText) {
-                    if (idx >= estCandidates.length) {
-                        finish({ ok: true, rawText: lastText || '' });
+                function hasRealOptionsHtml(txt) {
+                    if (!txt) return false;
+                    var lower = String(txt).toLowerCase();
+                    if (lower.indexOf('<option') === -1) return false;
+                    return (String(txt).match(/<option\b/gi) || []).length > 1;
+                }
+
+                function buildEstCandidatesWithDom() {
+                    var list = [];
+                    var seen = {};
+                    function add(v) {
+                        var s = (v === null || v === undefined) ? '' : String(v).trim();
+                        if (!seen[s]) { seen[s] = true; list.push(s); }
+                    }
+                    var estSel = document.getElementById('court_est_code') || document.querySelector('select[name="court_est_code"]');
+                    if (estSel) {
+                        var curVal = (estSel.value || '').trim();
+                        if (curVal && curVal !== '0') add(curVal);
+                        if (estSel.options) {
+                            for (var i = 0; i < estSel.options.length; i++) {
+                                var ov = (estSel.options[i].value || '').trim();
+                                if (ov && ov !== '0') { add(ov); break; }
+                            }
+                        }
+                    }
+                    for (var k = 0; k < baseEstCandidates.length; k++) {
+                        add(baseEstCandidates[k]);
+                    }
+                    return list;
+                }
+
+                deadlineTimer = setTimeout(function() {
+                    var optsNow = readTargetOptions();
+                    if (countValid(optsNow) > 0) {
+                        finish({ ok: true, options: optsNow });
+                    } else if (capturedInvalidErrorText) {
+                        finish({ ok: true, rawText: capturedInvalidErrorText });
+                    } else {
+                        finish({ ok: false, error: 'Dropdown request timed out in browser session.' });
+                    }
+                }, 18500);
+
+                function tryFetchSequence(candidates, idx, lastText) {
+                    if (done) return;
+                    var domOpts = readTargetOptions();
+                    if (countValid(domOpts) > 0) {
+                        finish({ ok: true, options: domOpts });
                         return;
                     }
-                    var estVal = estCandidates[idx];
+                    if (idx >= candidates.length) {
+                        finish({ ok: true, rawText: lastText || capturedInvalidErrorText || '' });
+                        return;
+                    }
+                    var estVal = candidates[idx];
                     var tInfo = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '' };
                     var sp = new URLSearchParams();
                     sp.append('state_code', $safeState);
@@ -2456,114 +2622,199 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         },
                         body: sp.toString()
                     }).then(function(r) { return r.text(); }).then(function(txt) {
+                        var fresh = '';
                         if (window.__ecourtsExtractToken && window.__ecourtsRecordToken) {
-                            var fresh = window.__ecourtsExtractToken(txt);
+                            fresh = window.__ecourtsExtractToken(txt) || '';
                             if (fresh) window.__ecourtsRecordToken(fresh, 'Fetch-Live', $safeEndpoint);
                         }
-                        var lower = (txt || '').toLowerCase();
-                        var hasRealOptions = lower.indexOf('<option') !== -1 && (txt.match(/<option/gi) || []).length > 1;
-                        if (hasRealOptions) {
+                        if (hasRealOptionsHtml(txt)) {
                             finish({ ok: true, rawText: txt });
-                        } else {
-                            tryFetchSequence(idx + 1, txt || lastText);
+                            return;
                         }
+                        if (isSessionInvalidText(txt) && !fresh) {
+                            finish({ ok: true, rawText: txt });
+                            return;
+                        }
+                        tryFetchSequence(candidates, idx + 1, txt || lastText);
                     }).catch(function(err) {
-                        if (idx + 1 < estCandidates.length) {
-                            tryFetchSequence(idx + 1, lastText);
+                        if (idx + 1 < candidates.length) {
+                            tryFetchSequence(candidates, idx + 1, lastText);
                         } else {
                             finish({ ok: false, error: 'Fetch failed: ' + String(err) });
                         }
                     });
                 }
 
-                try {
-                    var stateSel = document.getElementById('sess_state_code');
-                    var distSel = document.getElementById('sess_dist_code');
-                    var compSel = document.getElementById('court_complex_code');
-
-                    if ($skipDomBecauseSearchAct) {
-                        tryFetchSequence(0, '');
-                        return;
+                function startManualFetchAfterIdle(forceRefreshAntiBot) {
+                    if (done) return;
+                    var runFetch = function() {
+                        if (done) return;
+                        var domOpts = readTargetOptions();
+                        if (countValid(domOpts) > 0) {
+                            finish({ ok: true, options: domOpts });
+                            return;
+                        }
+                        var prep = (typeof window.__ecourtsEnsureAntiBotHeaders === 'function')
+                            ? window.__ecourtsEnsureAntiBotHeaders(!!forceRefreshAntiBot)
+                            : Promise.resolve({});
+                        prep.then(function() {
+                            if (!done) {
+                                tryFetchSequence(buildEstCandidatesWithDom(), 0, capturedInvalidErrorText || '');
+                            }
+                        }).catch(function() {
+                            if (!done) {
+                                tryFetchSequence(buildEstCandidatesWithDom(), 0, capturedInvalidErrorText || '');
+                            }
+                        });
+                    };
+                    if (typeof window.__ecourtsWaitIdle === 'function') {
+                        window.__ecourtsWaitIdle(700, runFetch);
+                    } else {
+                        runFetch();
                     }
+                }
 
-                    if (stateSel && distSel && compSel) {
-                        ensureOpt(stateSel, $safeState);
-                        stateSel.value = $safeState;
-                        ensureOpt(distSel, $safeDist);
-                        distSel.value = $safeDist;
-                        ensureOpt(compSel, $safeRawComplex);
-                        compSel.value = $safeRawComplex;
+                function runDomFlow() {
+                    if (done) return;
+                    try {
+                        var stateSel = document.getElementById('sess_state_code');
+                        var distSel = document.getElementById('sess_dist_code');
+                        var compSel = document.getElementById('court_complex_code');
 
-                        // Clear stale target options before triggering portal JS
-                        for (var k = 0; k < selectIds.length; k++) {
-                            var ts = document.getElementById(selectIds[k]);
-                            if (ts) ts.innerHTML = '<option value="0">Select</option>';
+                        if ($skipDomBecauseSearchAct) {
+                            startManualFetchAfterIdle(false);
+                            return;
                         }
 
-                        try {
-                            if (typeof set_data === 'function') {
-                                set_data();
-                            } else if (typeof get_est_code === 'function') {
-                                get_est_code();
-                            } else {
-                                compSel.dispatchEvent(new Event('change', { bubbles: true }));
-                            }
-                        } catch (ignore) {
-                            compSel.dispatchEvent(new Event('change', { bubbles: true }));
-                        }
+                        if (stateSel && distSel && compSel) {
+                            ensureOpt(stateSel, $safeState);
+                            stateSel.value = $safeState;
+                            ensureOpt(distSel, $safeDist);
+                            distSel.value = $safeDist;
+                            var effectiveCompVal = selectMatchingComplexOption(compSel, $safeRawComplex, $safeComplexOnly);
 
-                        var clickedTab = false;
-                        var calledNative = false;
-                        var attempts = 0;
-                        var timer = setInterval(function() {
-                            attempts++;
-                            var opts = readTargetOptions();
-                            if (countValid(opts) > 0) {
-                                clearInterval(timer);
-                                finish({ ok: true, options: opts });
-                                return;
+                            // Clear stale target options before triggering portal JS
+                            for (var k = 0; k < selectIds.length; k++) {
+                                var ts = document.getElementById(selectIds[k]);
+                                if (ts) ts.innerHTML = '<option value="0">Select</option>';
                             }
-                            if (!clickedTab && attempts === 3) {
-                                clickedTab = true;
-                                for (var t = 0; t < tabIds.length; t++) {
-                                    var tabEl = document.getElementById(tabIds[t]);
-                                    if (tabEl) {
-                                        try { tabEl.click(); } catch (ignore) {}
-                                        break;
+
+                            if (Array.isArray(window.__ecourtsCaptureQueue)) {
+                                window.__ecourtsCaptureQueue.push({
+                                    ownerId: reqId,
+                                    matchAny: $captureMatchJson,
+                                    excludeSubstr: ['securimage', 'captcha'],
+                                    resolve: function(res) {
+                                        var txt = (res && res.text) ? String(res.text) : '';
+                                        if (hasRealOptionsHtml(txt)) {
+                                            setTimeout(function() {
+                                                if (done) return;
+                                                var optsNow = readTargetOptions();
+                                                if (countValid(optsNow) > 0) {
+                                                    finish({ ok: true, options: optsNow });
+                                                } else {
+                                                    finish({ ok: true, rawText: txt });
+                                                }
+                                            }, 120);
+                                        } else if (isSessionInvalidText(txt)) {
+                                            capturedInvalidErrorText = txt;
+                                        }
                                     }
-                                }
+                                });
                             }
-                            if (!calledNative && attempts === 6) {
-                                calledNative = true;
-                                var estSel = document.getElementById('court_est_code');
-                                if (estSel && estSel.options && estSel.options.length > 1) {
-                                    for (var j = 0; j < estSel.options.length; j++) {
-                                        var ev = (estSel.options[j].value || '').trim();
-                                        if (ev && ev !== '0') {
-                                            estSel.value = ev;
-                                            estSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+                            var reqBefore = (window.__ecourtsTotalRequests || 0);
+                            try {
+                                compSel.dispatchEvent(new Event('change', { bubbles: true }));
+                            } catch (ignore) {}
+
+                            setTimeout(function() {
+                                if (done) return;
+                                if (countValid(readTargetOptions()) > 0) {
+                                    finish({ ok: true, options: readTargetOptions() });
+                                    return;
+                                }
+                                if ((window.__ecourtsTotalRequests || 0) === reqBefore) {
+                                    try {
+                                        if (window.jQuery) {
+                                            window.jQuery(compSel).val(effectiveCompVal).trigger('change');
+                                        } else if (typeof set_data === 'function') {
+                                            set_data();
+                                        } else if (typeof get_est_code === 'function') {
+                                            get_est_code(effectiveCompVal);
+                                        }
+                                    } catch (ignore) {}
+                                }
+                            }, 160);
+
+                            var clickedTab = false;
+                            var calledNative = false;
+                            var attempts = 0;
+                            pollTimer = setInterval(function() {
+                                if (done) { clearInterval(pollTimer); pollTimer = null; return; }
+                                attempts++;
+                                var opts = readTargetOptions();
+                                if (countValid(opts) > 0) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    finish({ ok: true, options: opts });
+                                    return;
+                                }
+                                if (capturedInvalidErrorText && attempts >= 3) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    startManualFetchAfterIdle(true);
+                                    return;
+                                }
+                                if (!clickedTab && attempts === 3) {
+                                    clickedTab = true;
+                                    for (var t = 0; t < tabIds.length; t++) {
+                                        var tabEl = document.getElementById(tabIds[t]);
+                                        if (tabEl) {
+                                            try { tabEl.click(); } catch (ignore) {}
                                             break;
                                         }
                                     }
                                 }
-                                for (var f = 0; f < nativeFns.length; f++) {
-                                    var fn = window[nativeFns[f]];
-                                    if (typeof fn === 'function') {
-                                        try { fn(); } catch (ignore) {}
-                                        break;
+                                if (!calledNative && attempts === 6) {
+                                    calledNative = true;
+                                    var estSel = document.getElementById('court_est_code');
+                                    if (estSel && estSel.options && estSel.options.length > 1) {
+                                        for (var j = 0; j < estSel.options.length; j++) {
+                                            var ev = (estSel.options[j].value || '').trim();
+                                            if (ev && ev !== '0') {
+                                                estSel.value = ev;
+                                                estSel.dispatchEvent(new Event('change', { bubbles: true }));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    for (var f = 0; f < nativeFns.length; f++) {
+                                        var fn = window[nativeFns[f]];
+                                        if (typeof fn === 'function') {
+                                            try { fn(); } catch (ignore) {}
+                                            break;
+                                        }
                                     }
                                 }
-                            }
-                            if (attempts >= 14) {
-                                clearInterval(timer);
-                                tryFetchSequence(0, '');
-                            }
-                        }, 250);
-                    } else {
-                        tryFetchSequence(0, '');
+                                if (attempts >= 12) {
+                                    clearInterval(pollTimer);
+                                    pollTimer = null;
+                                    startManualFetchAfterIdle(false);
+                                }
+                            }, 250);
+                        } else {
+                            startManualFetchAfterIdle(false);
+                        }
+                    } catch (e) {
+                        startManualFetchAfterIdle(false);
                     }
-                } catch (e) {
-                    tryFetchSequence(0, '');
+                }
+
+                if (typeof window.__ecourtsWaitIdle === 'function') {
+                    window.__ecourtsWaitIdle(900, runDomFlow);
+                } else {
+                    runDomFlow();
                 }
             })();
         """.trimIndent()
@@ -3273,63 +3524,67 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     }
 
     private suspend fun loadUrlAndWait(route: ECourtsPortalRoute) {
-        withTimeout(PAGE_LOAD_TIMEOUT_MS) {
-            // Start navigation on Main thread, then race onPageFinished against live DOM readiness
-            // so a slow NIC banner/font/analytics asset NEVER stalls an already-interactive eCourts page!
-            withContext(Dispatchers.Main) {
-                val wv = getOrCreateWebViewOnMain()
-                pageReady = false
-                loadedRoute = route
-                wv.stopLoading()
-                wv.loadUrl(route.url)
-            }
-            coroutineScope {
-                var finished = false
-                val pageFinishedDeferred = async(Dispatchers.Main) {
-                    suspendCancellableCoroutine<Unit> { cont ->
-                        pageLoadContinuation = cont
-                        cont.invokeOnCancellation {
-                            if (pageLoadContinuation === cont) {
-                                pageLoadContinuation = null
+        try {
+            withTimeout(PAGE_LOAD_TIMEOUT_MS) {
+                // Start navigation on Main thread, then race onPageFinished against live DOM readiness
+                // so a slow NIC banner/font/analytics asset NEVER stalls an already-interactive eCourts page!
+                withContext(Dispatchers.Main) {
+                    val wv = getOrCreateWebViewOnMain()
+                    pageReady = false
+                    loadedRoute = route
+                    wv.stopLoading()
+                    wv.loadUrl(route.url)
+                }
+                coroutineScope {
+                    var finished = false
+                    val pageFinishedDeferred = async(Dispatchers.Main) {
+                        suspendCancellableCoroutine<Unit> { cont ->
+                            pageLoadContinuation = cont
+                            cont.invokeOnCancellation {
+                                if (pageLoadContinuation === cont) {
+                                    pageLoadContinuation = null
+                                }
                             }
                         }
                     }
-                }
-                val startMs = System.currentTimeMillis()
-                try {
-                    while (!finished && (System.currentTimeMillis() - startMs) < PAGE_LOAD_TIMEOUT_MS - 1_000L) {
-                        if (pageFinishedDeferred.isCompleted) {
-                            // Propagate genuine main-frame network errors if DOM isn't ready
-                            val domAlreadyOk = runCatching { isRouteDomReady(route) }.getOrDefault(false)
-                            if (!domAlreadyOk) {
-                                pageFinishedDeferred.await()
-                            }
-                            finished = true
-                            break
-                        }
-                        if ((System.currentTimeMillis() - startMs) >= 1_200L) {
-                            val elapsed = System.currentTimeMillis() - startMs
-                            // For District Court, wait up to 6.5s for js/components.js & portal handlers so
-                            // rotating anti-bot headers and fillDistrict/get_est_code are ready before interaction.
-                            val requireScripts = route.tier == CourtTier.DISTRICT_COURT && elapsed < 6_500L
-                            val domReady = runCatching {
-                                isRouteDomReady(route, requireScriptsReady = requireScripts)
-                            }.getOrDefault(false)
-                            if (domReady) {
-                                CookieManager.getInstance().flush()
+                    val startMs = System.currentTimeMillis()
+                    try {
+                        while (!finished && (System.currentTimeMillis() - startMs) < PAGE_LOAD_TIMEOUT_MS - 1_000L) {
+                            if (pageFinishedDeferred.isCompleted) {
+                                // Propagate genuine main-frame network errors if DOM isn't ready
+                                val domAlreadyOk = runCatching { isRouteDomReady(route) }.getOrDefault(false)
+                                if (!domAlreadyOk) {
+                                    pageFinishedDeferred.await()
+                                }
                                 finished = true
                                 break
                             }
+                            if ((System.currentTimeMillis() - startMs) >= 1_200L) {
+                                val elapsed = System.currentTimeMillis() - startMs
+                                // For District Court, wait up to 6.5s for js/components.js & portal handlers so
+                                // rotating anti-bot headers and fillDistrict/get_est_code are ready before interaction.
+                                val requireScripts = route.tier == CourtTier.DISTRICT_COURT && elapsed < 6_500L
+                                val domReady = runCatching {
+                                    isRouteDomReady(route, requireScriptsReady = requireScripts)
+                                }.getOrDefault(false)
+                                if (domReady) {
+                                    CookieManager.getInstance().flush()
+                                    finished = true
+                                    break
+                                }
+                            }
+                            delay(450L)
                         }
-                        delay(450L)
-                    }
-                } finally {
-                    pageFinishedDeferred.cancel()
-                    withContext(Dispatchers.Main) {
-                        pageLoadContinuation = null
+                    } finally {
+                        pageFinishedDeferred.cancel()
+                        withContext(Dispatchers.Main) {
+                            pageLoadContinuation = null
+                        }
                     }
                 }
             }
+        } catch (t: TimeoutCancellationException) {
+            throw SocketTimeoutException("Official eCourts portal (${route.label}) did not finish loading in time.")
         }
     }
 
@@ -3491,6 +3746,13 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             window.__ecourtsCaptureQueue = remaining;
                         }
 
+                        window.__ecourtsRemoveCaptureOwner = function(ownerId) {
+                            if (!ownerId || !Array.isArray(window.__ecourtsCaptureQueue)) return;
+                            window.__ecourtsCaptureQueue = window.__ecourtsCaptureQueue.filter(function(item) {
+                                return item && item.ownerId !== ownerId;
+                            });
+                        };
+
                         window.__ecourtsExtractToken = extractTokenFromText;
                         window.__ecourtsRecordToken = recordLiveToken;
                         window.__ecourtsGetLiveToken = function() {
@@ -3642,6 +3904,61 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             return src;
                         }
 
+                        function fetchWithTimeout(fetchFn, input, init, timeoutMs) {
+                            var ms = timeoutMs || 9000;
+                            var nextInit = {};
+                            if (init) {
+                                Object.keys(init).forEach(function(k) { nextInit[k] = init[k]; });
+                            }
+                            var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+                            if (ctrl && !nextInit.signal) {
+                                nextInit.signal = ctrl.signal;
+                            }
+                            return new Promise(function(resolve, reject) {
+                                var settled = false;
+                                var t = setTimeout(function() {
+                                    if (settled) return;
+                                    settled = true;
+                                    try { if (ctrl) ctrl.abort(); } catch (ignore) {}
+                                    reject(new Error('Fetch timed out after ' + ms + 'ms'));
+                                }, ms);
+                                Promise.resolve(fetchFn(input, nextInit)).then(function(res) {
+                                    if (settled) return;
+                                    settled = true;
+                                    clearTimeout(t);
+                                    resolve(res);
+                                }, function(err) {
+                                    if (settled) return;
+                                    settled = true;
+                                    clearTimeout(t);
+                                    reject(err);
+                                });
+                            });
+                        }
+
+                        function readResponseTextWithTimeout(resp, timeoutMs) {
+                            var ms = timeoutMs || 4500;
+                            return new Promise(function(resolve, reject) {
+                                var settled = false;
+                                var t = setTimeout(function() {
+                                    if (settled) return;
+                                    settled = true;
+                                    reject(new Error('Response read timed out'));
+                                }, ms);
+                                resp.clone().text().then(function(txt) {
+                                    if (settled) return;
+                                    settled = true;
+                                    clearTimeout(t);
+                                    resolve(txt);
+                                }, function(err) {
+                                    if (settled) return;
+                                    settled = true;
+                                    clearTimeout(t);
+                                    reject(err);
+                                });
+                            });
+                        }
+
                         function ensureAntiBotHeaders(forceRefresh) {
                             if (!isDistrictPortalHost() || !rawOrigFetch) {
                                 return Promise.resolve(getEffectiveAntiBotHeaders());
@@ -3657,11 +3974,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                 window.__ecourtsCapturedAntiBotHeaders = {};
                             }
                             var url = resolveComponentsJsUrl(!!forceRefresh);
-                            var p = rawOrigFetch(url, {
+                            var p = fetchWithTimeout(rawOrigFetch, url, {
                                 method: 'GET',
                                 credentials: 'include',
                                 cache: 'no-store'
-                            }).then(function(r) {
+                            }, 4500).then(function(r) {
                                 return r.ok ? r.text() : '';
                             }).then(function(jsText) {
                                 var parsed = parseComponentsJsAntiBot(jsText);
@@ -3703,10 +4020,19 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             var xhr = this;
                             var counted = false;
                             var urlStr = xhr.__ecUrl || '';
+                            var releaseTimer = null;
+                            function releaseXhrActive() {
+                                if (releaseTimer) { clearTimeout(releaseTimer); releaseTimer = null; }
+                                if (counted) {
+                                    window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
+                                    counted = false;
+                                }
+                            }
                             if (urlStr.indexOf('securimage') === -1) {
                                 counted = true;
                                 window.__ecourtsActiveRequests = (window.__ecourtsActiveRequests || 0) + 1;
                                 window.__ecourtsTotalRequests = (window.__ecourtsTotalRequests || 0) + 1;
+                                releaseTimer = setTimeout(releaseXhrActive, 11000);
                             }
                             xhr.addEventListener('load', function() {
                                 try {
@@ -3725,11 +4051,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                     notifyCaptures(xhr.__ecUrl, xhr.status || 0, txt);
                                 } catch (ignore) {}
                             });
-                            xhr.addEventListener('loadend', function() {
-                                if (counted) {
-                                    window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
-                                }
-                            });
+                            xhr.addEventListener('loadend', releaseXhrActive);
                             return origSend.apply(this, arguments);
                         };
 
@@ -3764,7 +4086,7 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                         }
 
                         if (typeof window.fetch === 'function') {
-                            var origFetch = window.fetch;
+                            var origFetch = window.fetch.bind(window);
                             window.fetch = function(input, init) {
                                 var urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
                                 var methodStr = (init && init.method) ? String(init.method).toUpperCase() : 'GET';
@@ -3774,29 +4096,31 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                     urlStr.indexOf('securimage') === -1 &&
                                     urlStr.indexOf('components.js') === -1;
                                 var counted = urlStr.indexOf('securimage') === -1 && urlStr.indexOf('components.js') === -1;
-                                if (counted) {
-                                    window.__ecourtsActiveRequests = (window.__ecourtsActiveRequests || 0) + 1;
-                                    window.__ecourtsTotalRequests = (window.__ecourtsTotalRequests || 0) + 1;
-                                }
-
+                                var safetyReleaseTimer = null;
                                 function releaseActive() {
+                                    if (safetyReleaseTimer) { clearTimeout(safetyReleaseTimer); safetyReleaseTimer = null; }
                                     if (counted) {
                                         window.__ecourtsActiveRequests = Math.max(0, (window.__ecourtsActiveRequests || 1) - 1);
                                         counted = false;
                                     }
+                                }
+                                if (counted) {
+                                    window.__ecourtsActiveRequests = (window.__ecourtsActiveRequests || 0) + 1;
+                                    window.__ecourtsTotalRequests = (window.__ecourtsTotalRequests || 0) + 1;
+                                    safetyReleaseTimer = setTimeout(releaseActive, 11000);
                                 }
 
                                 if (isDistrictAjaxPost) {
                                     return ensureAntiBotHeaders(false).then(function(antiBotMap) {
                                         var beforeSnap = JSON.stringify(antiBotMap || {});
                                         var mergedInit = buildMergedFetchInit(init, antiBotMap, false);
-                                        return origFetch.call(window, input, mergedInit).then(function(resp) {
+                                        return fetchWithTimeout(origFetch, input, mergedInit, 9000).then(function(resp) {
                                             var ct = (resp.headers && resp.headers.get('content-type')) || '';
                                             if (ct.indexOf('image/') !== -1 || ct.indexOf('pdf') !== -1 || ct.indexOf('octet-stream') !== -1) {
                                                 releaseActive();
                                                 return resp;
                                             }
-                                            return resp.clone().text().then(function(txt) {
+                                            return readResponseTextWithTimeout(resp, 4500).then(function(txt) {
                                                 var tok = extractTokenFromText(txt);
                                                 if (tok) recordLiveToken(tok, 'Fetch-Live', urlStr);
                                                 var lowerTxt = String(txt || '').toLowerCase();
@@ -3805,8 +4129,8 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                                         var afterSnap = JSON.stringify(refreshedMap || {});
                                                         if (Object.keys(refreshedMap || {}).length > 0 && (afterSnap !== beforeSnap || !!tok)) {
                                                             var retryInit = buildMergedFetchInit(init, refreshedMap, true);
-                                                            return origFetch.call(window, input, retryInit).then(function(retryResp) {
-                                                                return retryResp.clone().text().then(function(retryTxt) {
+                                                            return fetchWithTimeout(origFetch, input, retryInit, 8500).then(function(retryResp) {
+                                                                return readResponseTextWithTimeout(retryResp, 4500).then(function(retryTxt) {
                                                                     var retryTok = extractTokenFromText(retryTxt);
                                                                     if (retryTok) recordLiveToken(retryTok, 'Fetch-Live', urlStr);
                                                                     notifyCaptures(urlStr, retryResp.status || 0, retryTxt);
@@ -3816,6 +4140,10 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                                                     releaseActive();
                                                                     return retryResp;
                                                                 });
+                                                            }).catch(function() {
+                                                                notifyCaptures(urlStr, resp.status || 0, txt);
+                                                                releaseActive();
+                                                                return resp;
                                                             });
                                                         }
                                                         notifyCaptures(urlStr, resp.status || 0, txt);
@@ -3837,11 +4165,11 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                                     });
                                 }
 
-                                return origFetch.apply(this, arguments).then(function(resp) {
+                                return fetchWithTimeout(origFetch, input, init, 10000).then(function(resp) {
                                     try {
                                         var ct = (resp.headers && resp.headers.get('content-type')) || '';
                                         if (ct.indexOf('image/') === -1 && ct.indexOf('pdf') === -1 && ct.indexOf('octet-stream') === -1) {
-                                            resp.clone().text().then(function(txt) {
+                                            readResponseTextWithTimeout(resp, 4500).then(function(txt) {
                                                 var tok = extractTokenFromText(txt);
                                                 if (tok) recordLiveToken(tok, 'Fetch-Live', urlStr);
                                                 notifyCaptures(urlStr, resp.status || 0, txt);
@@ -3866,27 +4194,29 @@ class ECourtsWebViewBridge(private val appContext: Context) {
                             window.__ecourtsTokenState.source = initInfo.source;
                         }
                     }
+                    var warmSent = false;
+                    function sendWarmResult(antiBot) {
+                        if (warmSent) return;
+                        warmSent = true;
+                        var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
+                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
+                            ok: true,
+                            appToken: latest.token || '',
+                            tokenSource: latest.source || 'None',
+                            tokenVersion: latest.version || 0,
+                            antiBotHeaders: antiBot || (window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {})
+                        }));
+                    }
+                    var warmTimer = setTimeout(function() { sendWarmResult(null); }, 4800);
                     var warmPromise = (typeof window.__ecourtsEnsureAntiBotHeaders === 'function')
                         ? window.__ecourtsEnsureAntiBotHeaders(false)
                         : Promise.resolve({});
                     warmPromise.then(function(antiBot) {
-                        var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
-                            ok: true,
-                            appToken: latest.token || '',
-                            tokenSource: latest.source || 'None',
-                            tokenVersion: latest.version || 0,
-                            antiBotHeaders: antiBot || {}
-                        }));
+                        clearTimeout(warmTimer);
+                        sendWarmResult(antiBot);
                     }).catch(function() {
-                        var latest = window.__ecourtsGetLiveToken ? window.__ecourtsGetLiveToken() : { token: '', source: 'None', version: 0 };
-                        ECourtsAndroidBridge.onResult(reqId, JSON.stringify({
-                            ok: true,
-                            appToken: latest.token || '',
-                            tokenSource: latest.source || 'None',
-                            tokenVersion: latest.version || 0,
-                            antiBotHeaders: window.__ecourtsGetAntiBotHeaders ? window.__ecourtsGetAntiBotHeaders() : {}
-                        }));
+                        clearTimeout(warmTimer);
+                        sendWarmResult(null);
                     });
                 } catch (e) {
                     ECourtsAndroidBridge.onResult(reqId, JSON.stringify({ ok: false, error: String(e) }));
@@ -3991,21 +4321,25 @@ class ECourtsWebViewBridge(private val appContext: Context) {
     }
 
     private suspend fun executeJs(scriptTemplate: String, timeoutMs: Long = JS_CALL_TIMEOUT_MS): String =
-        withTimeout(timeoutMs) {
-            val reqId = UUID.randomUUID().toString()
-            val finalScript = scriptTemplate.replace("%REQ_ID%", JSONObject.quote(reqId))
-            withContext(Dispatchers.Main) {
-                suspendCancellableCoroutine { cont ->
-                    val wv = webView
-                    if (wv == null) {
-                        cont.resumeWithException(IOException("Headless WebView is not initialized."))
-                        return@suspendCancellableCoroutine
+        try {
+            withTimeout(timeoutMs) {
+                val reqId = UUID.randomUUID().toString()
+                val finalScript = scriptTemplate.replace("%REQ_ID%", JSONObject.quote(reqId))
+                withContext(Dispatchers.Main) {
+                    suspendCancellableCoroutine { cont ->
+                        val wv = webView
+                        if (wv == null) {
+                            cont.resumeWithException(IOException("Headless WebView is not initialized."))
+                            return@suspendCancellableCoroutine
+                        }
+                        pendingCallbacks[reqId] = cont
+                        cont.invokeOnCancellation { pendingCallbacks.remove(reqId) }
+                        wv.evaluateJavascript(finalScript, null)
                     }
-                    pendingCallbacks[reqId] = cont
-                    cont.invokeOnCancellation { pendingCallbacks.remove(reqId) }
-                    wv.evaluateJavascript(finalScript, null)
                 }
             }
+        } catch (t: TimeoutCancellationException) {
+            throw SocketTimeoutException("Official eCourts browser request timed out after ${timeoutMs / 1000}s.")
         }
 
     private fun parseRawTextIntoDropdown(

@@ -1181,6 +1181,17 @@ class ECourtsViewModel(
         }
     }
 
+    private fun dropdownRouteForActiveTab(tier: CourtTier): ECourtsPortalRoute {
+        val st = _uiState.value
+        val aiOverride = st.takeIf { it.activeTab == AppTab.AI }
+            ?.pendingAiLookup?.let { routeForAiLookup(it) }
+        return ECourtsLiveClient.preferredDropdownRouteForTab(
+            tier = tier,
+            activeTab = st.activeTab,
+            aiRouteOverride = aiOverride
+        )
+    }
+
     fun selectTab(tab: AppTab) {
         _uiState.update {
             it.copy(
@@ -1188,6 +1199,7 @@ class ECourtsViewModel(
                 activeDrawerDestination = null,
                 activeCaseHistory = null,
                 activeLivePortal = null,
+                liveSyncError = null,
                 debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Tab -> ${tab.name}")
             )
         }
@@ -1225,7 +1237,18 @@ class ECourtsViewModel(
             modePrepJob = viewModelScope.launch {
                 val routeChanged = liveClient.alignRoute(route).getOrDefault(false)
                 val latest = _uiState.value
-                if (routeChanged || latest.captchaBitmap == null || !liveClient.isCaptchaBoundToRoute(latest.courtTier, route)) {
+                val mode = latest.activeSearchMode
+                if (mode != null && mode != CaseSearchMode.CNR_NUMBER && latest.selectedComplexCode.isNotBlank()) {
+                    loadCaseStatusModeDropdownsOnDemand(
+                        tier = latest.courtTier,
+                        stateCode = latest.selectedStateCode,
+                        distCode = latest.selectedDistrictCode,
+                        complexCode = latest.selectedComplexCode,
+                        mode = mode
+                    )
+                }
+                val afterLoad = _uiState.value
+                if (mode != null && (routeChanged || afterLoad.captchaBitmap == null || !liveClient.isCaptchaBoundToRoute(afterLoad.courtTier, route))) {
                     refreshCaptcha(route)
                 }
             }
@@ -1266,10 +1289,13 @@ class ECourtsViewModel(
 
     fun retryLiveDropdownSync() {
         val st = _uiState.value
+        _uiState.update { it.copy(liveSyncError = null) }
         when {
             st.liveStates.isEmpty() -> refreshLiveJurisdiction()
             st.selectedStateCode.isNotBlank() && st.liveDistricts.isEmpty() -> {
                 cascadeJob?.cancel()
+                modePrepJob?.cancel()
+                captchaJob?.cancel()
                 cascadeJob = viewModelScope.launch {
                     cascadeFromState(
                         tier = st.courtTier,
@@ -1282,6 +1308,8 @@ class ECourtsViewModel(
             }
             st.selectedDistrictCode.isNotBlank() && st.liveComplexes.isEmpty() -> {
                 cascadeJob?.cancel()
+                modePrepJob?.cancel()
+                captchaJob?.cancel()
                 cascadeJob = viewModelScope.launch {
                     cascadeFromDistrict(
                         tier = st.courtTier,
@@ -1295,11 +1323,16 @@ class ECourtsViewModel(
             }
             st.activeTab == AppTab.CASE_STATUS &&
                 st.activeSearchMode != null &&
+                st.activeSearchMode != CaseSearchMode.CNR_NUMBER &&
                 st.selectedComplexCode.isNotBlank() -> {
                 val mode = st.activeSearchMode
                 loadedCaseTypesComplexKey = ""
                 loadedPoliceStationsComplexKey = ""
+                if (mode == CaseSearchMode.ACT) {
+                    _uiState.update { it.copy(liveActs = emptyList()) }
+                }
                 modePrepJob?.cancel()
+                captchaJob?.cancel()
                 modePrepJob = viewModelScope.launch {
                     val targetRoute = when (st.courtTier) {
                         CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
@@ -1317,8 +1350,12 @@ class ECourtsViewModel(
                     refreshCaptcha(targetRoute)
                 }
             }
-            st.selectedComplexCode.isNotBlank() && st.liveCauseListCourts.isEmpty() -> {
+            st.activeTab == AppTab.CAUSE_LIST &&
+                st.selectedComplexCode.isNotBlank() &&
+                st.liveCauseListCourts.isEmpty() -> {
                 cascadeJob?.cancel()
+                modePrepJob?.cancel()
+                captchaJob?.cancel()
                 cascadeJob = viewModelScope.launch {
                     cascadeFromComplex(
                         tier = st.courtTier,
@@ -1406,6 +1443,8 @@ class ECourtsViewModel(
         forceRefresh: Boolean = false
     ) {
         cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
         cascadeJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -1439,52 +1478,62 @@ class ECourtsViewModel(
                     captchaBitmap = null,
                     captchaInput = "",
                     isLoadingStates = true,
+                    isLoadingDistricts = false,
+                    isLoadingComplexes = false,
+                    isLoadingCourts = false,
+                    isLoadingComplexMetadata = false,
+                    isLoadingCaptcha = false,
                     liveSyncError = null,
                     caseStatusValidationError = null
                 )
             }
 
-            liveClient.fetchStates(tier, forceRefresh = forceRefresh)
-                .onSuccess { states ->
-                    // Only auto-select a State if the user has a remembered or explicitly requested State,
-                    // OR when only one court exists (Supreme Court of India).
-                    val chosenState = when {
-                        !preferredState.isNullOrBlank() -> pickBestOption(states, preferredState) ?: states.takeIf { it.size == 1 }?.firstOrNull()
-                        tier == CourtTier.SUPREME_COURT || states.size == 1 -> states.firstOrNull()
-                        else -> null
+            try {
+                val targetRoute = dropdownRouteForActiveTab(tier)
+                liveClient.fetchStates(tier, preferredRoute = targetRoute, forceRefresh = forceRefresh)
+                    .onSuccess { states ->
+                        // Only auto-select a State if the user has a remembered or explicitly requested State,
+                        // OR when only one court exists (Supreme Court of India).
+                        val chosenState = when {
+                            !preferredState.isNullOrBlank() -> pickBestOption(states, preferredState) ?: states.takeIf { it.size == 1 }?.firstOrNull()
+                            tier == CourtTier.SUPREME_COURT || states.size == 1 -> states.firstOrNull()
+                            else -> null
+                        }
+                        _uiState.update {
+                            it.copy(
+                                liveStates = states,
+                                isLoadingStates = false,
+                                selectedState = chosenState?.label.orEmpty(),
+                                selectedStateCode = chosenState?.code.orEmpty(),
+                                lastSyncedTime = currentClockLabel(),
+                                liveSyncError = null
+                            )
+                        }
+                        if (chosenState != null) {
+                            cascadeFromState(
+                                tier = tier,
+                                stateCode = chosenState.code,
+                                preferredDistrict = preferredDistrict,
+                                preferredComplex = preferredComplex,
+                                preferredCourt = preferredCourt
+                            )
+                        } else if (_uiState.value.activeTab == AppTab.CAUSE_LIST || _uiState.value.activeSearchMode != null) {
+                            // Still load live CAPTCHA when a form with CAPTCHA is visible
+                            refreshCaptcha(currentPortalRoute())
+                        }
                     }
-                    _uiState.update {
-                        it.copy(
-                            liveStates = states,
-                            isLoadingStates = false,
-                            selectedState = chosenState?.label.orEmpty(),
-                            selectedStateCode = chosenState?.code.orEmpty(),
-                            lastSyncedTime = currentClockLabel(),
-                            liveSyncError = null
-                        )
+                    .onFailure { err ->
+                        Log.e(TAG, "Live state sync failed for ${tier.label}", err)
+                        _uiState.update {
+                            it.copy(
+                                isLoadingStates = false,
+                                liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "states")
+                            )
+                        }
                     }
-                    if (chosenState != null) {
-                        cascadeFromState(
-                            tier = tier,
-                            stateCode = chosenState.code,
-                            preferredDistrict = preferredDistrict,
-                            preferredComplex = preferredComplex,
-                            preferredCourt = preferredCourt
-                        )
-                    } else {
-                        // Still load live CAPTCHA so the form is ready as soon as the user picks a State
-                        refreshCaptcha()
-                    }
-                }
-                .onFailure { err ->
-                    Log.e(TAG, "Live state sync failed for ${tier.label}", err)
-                    _uiState.update {
-                        it.copy(
-                            isLoadingStates = false,
-                            liveSyncError = "Could not connect to official eCourts server: ${err.localizedMessage ?: "Network error"}"
-                        )
-                    }
-                }
+            } finally {
+                _uiState.update { if (it.isLoadingStates) it.copy(isLoadingStates = false) else it }
+            }
         }
     }
 
@@ -1517,52 +1566,59 @@ class ECourtsViewModel(
                 hasSearchedCaseStatus = false,
                 causeListResults = emptyList(),
                 hasFetchedCauseList = false,
+                isLoadingStates = false,
                 isLoadingDistricts = true,
+                isLoadingComplexes = false,
+                isLoadingCourts = false,
+                isLoadingComplexMetadata = false,
                 liveSyncError = null
             )
         }
 
-        val aiRouteOverride = _uiState.value.takeIf { it.activeTab == AppTab.AI }
-            ?.pendingAiLookup?.let { routeForAiLookup(it) }
-        liveClient.fetchDistricts(tier, stateCode, preferredRoute = aiRouteOverride)
-            .onSuccess { districts ->
-                val chosenDist = pickBestOption(districts, preferredDistrict)
-                    ?: districts.firstOrNull()
-                _uiState.update {
-                    it.copy(
-                        liveDistricts = districts,
-                        isLoadingDistricts = false,
-                        selectedDistrict = chosenDist?.label.orEmpty(),
-                        selectedDistrictCode = chosenDist?.code.orEmpty(),
-                        lastSyncedTime = currentClockLabel(),
-                        liveSyncError = null
-                    )
+        try {
+            val targetRoute = dropdownRouteForActiveTab(tier)
+            liveClient.fetchDistricts(tier, stateCode, preferredRoute = targetRoute)
+                .onSuccess { districts ->
+                    val chosenDist = pickBestOption(districts, preferredDistrict)
+                        ?: districts.firstOrNull()
+                    _uiState.update {
+                        it.copy(
+                            liveDistricts = districts,
+                            isLoadingDistricts = false,
+                            selectedDistrict = chosenDist?.label.orEmpty(),
+                            selectedDistrictCode = chosenDist?.code.orEmpty(),
+                            lastSyncedTime = currentClockLabel(),
+                            liveSyncError = null
+                        )
+                    }
+                    if (chosenDist != null) {
+                        localSettings?.saveJurisdiction(
+                            tier = tier,
+                            state = _uiState.value.selectedState,
+                            district = chosenDist.label
+                        )
+                        cascadeFromDistrict(
+                            tier = tier,
+                            stateCode = stateCode,
+                            distCode = chosenDist.code,
+                            distLabel = chosenDist.label,
+                            preferredComplex = preferredComplex,
+                            preferredCourt = preferredCourt
+                        )
+                    }
                 }
-                if (chosenDist != null) {
-                    localSettings?.saveJurisdiction(
-                        tier = tier,
-                        state = _uiState.value.selectedState,
-                        district = chosenDist.label
-                    )
-                    cascadeFromDistrict(
-                        tier = tier,
-                        stateCode = stateCode,
-                        distCode = chosenDist.code,
-                        distLabel = chosenDist.label,
-                        preferredComplex = preferredComplex,
-                        preferredCourt = preferredCourt
-                    )
+                .onFailure { err ->
+                    Log.e(TAG, "Live district sync failed", err)
+                    _uiState.update {
+                        it.copy(
+                            isLoadingDistricts = false,
+                            liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "districts")
+                        )
+                    }
                 }
-            }
-            .onFailure { err ->
-                Log.e(TAG, "Live district sync failed", err)
-                _uiState.update {
-                    it.copy(
-                        isLoadingDistricts = false,
-                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "districts")
-                    )
-                }
-            }
+        } finally {
+            _uiState.update { if (it.isLoadingDistricts) it.copy(isLoadingDistricts = false) else it }
+        }
     }
 
     private suspend fun cascadeFromDistrict(
@@ -1592,51 +1648,57 @@ class ECourtsViewModel(
                 hasSearchedCaseStatus = false,
                 causeListResults = emptyList(),
                 hasFetchedCauseList = false,
+                isLoadingDistricts = false,
                 isLoadingComplexes = true,
+                isLoadingCourts = false,
+                isLoadingComplexMetadata = false,
                 liveSyncError = null
             )
         }
 
-        val aiRouteOverride = _uiState.value.takeIf { it.activeTab == AppTab.AI }
-            ?.pendingAiLookup?.let { routeForAiLookup(it) }
-        liveClient.fetchComplexes(tier, stateCode, distCode, preferredRoute = aiRouteOverride)
-            .onSuccess { rawComplexes ->
-                val complexes = if (tier == CourtTier.HIGH_COURT) {
-                    listOf(ECourtsOption(code = distCode, label = distLabel, isHeader = false))
-                } else {
-                    rawComplexes
+        try {
+            val targetRoute = dropdownRouteForActiveTab(tier)
+            liveClient.fetchComplexes(tier, stateCode, distCode, preferredRoute = targetRoute)
+                .onSuccess { rawComplexes ->
+                    val complexes = if (tier == CourtTier.HIGH_COURT) {
+                        listOf(ECourtsOption(code = distCode, label = distLabel, isHeader = false))
+                    } else {
+                        rawComplexes
+                    }
+                    val chosenComplex = pickBestOption(complexes, preferredComplex)
+                        ?: complexes.firstOrNull()
+                    _uiState.update {
+                        it.copy(
+                            liveComplexes = complexes,
+                            isLoadingComplexes = false,
+                            selectedComplex = chosenComplex?.label.orEmpty(),
+                            selectedComplexCode = chosenComplex?.code.orEmpty(),
+                            lastSyncedTime = currentClockLabel(),
+                            liveSyncError = null
+                        )
+                    }
+                    if (chosenComplex != null) {
+                        localSettings?.saveJurisdiction(
+                            tier = tier,
+                            state = _uiState.value.selectedState,
+                            district = distLabel,
+                            complex = chosenComplex.label
+                        )
+                        cascadeFromComplex(tier, stateCode, distCode, chosenComplex.code, preferredCourt = preferredCourt)
+                    }
                 }
-                val chosenComplex = pickBestOption(complexes, preferredComplex)
-                    ?: complexes.firstOrNull()
-                _uiState.update {
-                    it.copy(
-                        liveComplexes = complexes,
-                        isLoadingComplexes = false,
-                        selectedComplex = chosenComplex?.label.orEmpty(),
-                        selectedComplexCode = chosenComplex?.code.orEmpty(),
-                        lastSyncedTime = currentClockLabel(),
-                        liveSyncError = null
-                    )
+                .onFailure { err ->
+                    Log.e(TAG, "Live court complex sync failed", err)
+                    _uiState.update {
+                        it.copy(
+                            isLoadingComplexes = false,
+                            liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "court complexes")
+                        )
+                    }
                 }
-                if (chosenComplex != null) {
-                    localSettings?.saveJurisdiction(
-                        tier = tier,
-                        state = _uiState.value.selectedState,
-                        district = distLabel,
-                        complex = chosenComplex.label
-                    )
-                    cascadeFromComplex(tier, stateCode, distCode, chosenComplex.code, preferredCourt = preferredCourt)
-                }
-            }
-            .onFailure { err ->
-                Log.e(TAG, "Live court complex sync failed", err)
-                _uiState.update {
-                    it.copy(
-                        isLoadingComplexes = false,
-                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "court complexes")
-                    )
-                }
-            }
+        } finally {
+            _uiState.update { if (it.isLoadingComplexes) it.copy(isLoadingComplexes = false) else it }
+        }
     }
 
     private suspend fun cascadeFromComplex(
@@ -1646,23 +1708,29 @@ class ECourtsViewModel(
         complexCode: String,
         preferredCourt: String? = null
     ) {
+        val initialTab = _uiState.value.activeTab
+        val shouldFetchCauseList = ECourtsLiveClient.shouldFetchCauseListCourtsOnComplexChange(initialTab)
         _uiState.update {
             it.copy(
                 liveCauseListCourts = emptyList(),
                 liveCaseTypes = emptyList(),
                 livePoliceStations = emptyList(),
+                liveActs = emptyList(),
                 selectedCourtHall = "",
                 selectedCourtCode = "",
                 selectedCaseType = "",
                 selectedCaseTypeCode = "",
                 selectedPoliceStation = "",
                 selectedPoliceStationCode = "",
+                selectedActName = "",
+                selectedActCode = "",
                 caseStatusResults = emptyList(),
                 hasSearchedCaseStatus = false,
                 causeListResults = emptyList(),
                 hasFetchedCauseList = false,
-                isLoadingCourts = true,
-                isLoadingComplexMetadata = true,
+                isLoadingComplexes = false,
+                isLoadingCourts = shouldFetchCauseList,
+                isLoadingComplexMetadata = false,
                 liveSyncError = null
             )
         }
@@ -1670,74 +1738,119 @@ class ECourtsViewModel(
         loadedCaseTypesComplexKey = ""
         loadedPoliceStationsComplexKey = ""
 
-        val currentState = _uiState.value
-        // When an AI Command Center lookup is active, keep the browser session locked to the AI
-        // lookup's route and NEVER kick off Cause List judge-roster fetches or Cause List CAPTCHAs.
-        if (currentState.activeTab == AppTab.AI && currentState.pendingAiLookup != null) {
+        try {
+            val currentState = _uiState.value
+            // When an AI Command Center lookup is active, keep the browser session locked to the AI
+            // lookup's route and NEVER kick off Cause List judge-roster fetches or Cause List CAPTCHAs.
+            if (currentState.activeTab == AppTab.AI && currentState.pendingAiLookup != null) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingCourts = false,
+                        isLoadingComplexMetadata = false,
+                        lastSyncedTime = currentClockLabel()
+                    )
+                }
+                return
+            }
+
+            if (currentState.activeTab == AppTab.CASE_STATUS) {
+                val activeMode = currentState.activeSearchMode
+                _uiState.update { it.copy(isLoadingCourts = false) }
+                when {
+                    activeMode == null -> {
+                        // On Case Status landing grid: Jurisdiction is already synced on DISTRICT_CASE_STATUS.
+                        // Never navigate away to Cause List or fetch Cause List court/judge names!
+                        _uiState.update {
+                            it.copy(
+                                isLoadingComplexMetadata = false,
+                                lastSyncedTime = currentClockLabel(),
+                                liveSyncError = null
+                            )
+                        }
+                    }
+                    activeMode == CaseSearchMode.CNR_NUMBER -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoadingComplexMetadata = false,
+                                lastSyncedTime = currentClockLabel(),
+                                liveSyncError = null
+                            )
+                        }
+                        refreshCaptcha(currentPortalRoute())
+                    }
+                    else -> {
+                        // On-demand loading for Case Status mode: load only the dropdown needed for this active mode
+                        loadCaseStatusModeDropdownsOnDemand(
+                            tier = tier,
+                            stateCode = stateCode,
+                            distCode = distCode,
+                            complexCode = complexCode,
+                            mode = activeMode
+                        )
+                        _uiState.update { it.copy(isLoadingComplexMetadata = false, lastSyncedTime = currentClockLabel()) }
+                        refreshCaptcha(currentPortalRoute())
+                    }
+                }
+                return
+            }
+
+            if (!ECourtsLiveClient.shouldFetchCauseListCourtsOnComplexChange(currentState.activeTab)) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingCourts = false,
+                        isLoadingComplexMetadata = false,
+                        lastSyncedTime = currentClockLabel()
+                    )
+                }
+                return
+            }
+
+            // Cause List flow: load ONLY Court/Judge roster, then CAPTCHA — no cross-route prefetches!
+            val courtsResult = liveClient.fetchCauseListCourts(tier, stateCode, distCode, complexCode)
+            courtsResult
+                .onSuccess { courts ->
+                    val selectableCourts = courts.filterNot { it.isHeader }
+                    val chosenCourt = pickBestOption(selectableCourts, preferredCourt)
+                        ?: selectableCourts.firstOrNull()
+                    _uiState.update {
+                        it.copy(
+                            liveCauseListCourts = courts,
+                            selectedCourtHall = chosenCourt?.label.orEmpty(),
+                            selectedCourtCode = chosenCourt?.code.orEmpty(),
+                            isLoadingCourts = false,
+                            isLoadingComplexMetadata = false,
+                            lastSyncedTime = currentClockLabel(),
+                            liveSyncError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    Log.e(TAG, "Live court/judge roster sync failed", err)
+                    _uiState.update {
+                        it.copy(
+                            isLoadingCourts = false,
+                            isLoadingComplexMetadata = false,
+                            liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "court/judge names")
+                        )
+                    }
+                }
+
+            // Load live CAPTCHA LAST inside the exact same settled Cause List session
+            val causeRoute = when (tier) {
+                CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
+                CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+            }
+            refreshCaptcha(causeRoute)
+        } finally {
             _uiState.update {
-                it.copy(
-                    isLoadingCourts = false,
-                    isLoadingComplexMetadata = false,
-                    lastSyncedTime = currentClockLabel()
-                )
-            }
-            return
-        }
-
-        val activeMode = if (currentState.activeTab == AppTab.CASE_STATUS) currentState.activeSearchMode else null
-
-        if (activeMode != null && activeMode != CaseSearchMode.CNR_NUMBER) {
-            // On-demand loading for Case Status mode: load only the dropdown needed for this active mode
-            _uiState.update { it.copy(isLoadingCourts = false) }
-            loadCaseStatusModeDropdownsOnDemand(
-                tier = tier,
-                stateCode = stateCode,
-                distCode = distCode,
-                complexCode = complexCode,
-                mode = activeMode
-            )
-            _uiState.update { it.copy(isLoadingComplexMetadata = false, lastSyncedTime = currentClockLabel()) }
-            refreshCaptcha(currentPortalRoute())
-            return
-        }
-
-        // Cause List (and default) flow: load ONLY Court/Judge roster, then CAPTCHA — no cross-route prefetches!
-        val courtsResult = liveClient.fetchCauseListCourts(tier, stateCode, distCode, complexCode)
-        courtsResult
-            .onSuccess { courts ->
-                val selectableCourts = courts.filterNot { it.isHeader }
-                val chosenCourt = pickBestOption(selectableCourts, preferredCourt)
-                    ?: selectableCourts.firstOrNull()
-                _uiState.update {
-                    it.copy(
-                        liveCauseListCourts = courts,
-                        selectedCourtHall = chosenCourt?.label.orEmpty(),
-                        selectedCourtCode = chosenCourt?.code.orEmpty(),
-                        isLoadingCourts = false,
-                        isLoadingComplexMetadata = false,
-                        lastSyncedTime = currentClockLabel(),
-                        liveSyncError = null
-                    )
+                if (it.isLoadingCourts || it.isLoadingComplexMetadata) {
+                    it.copy(isLoadingCourts = false, isLoadingComplexMetadata = false)
+                } else {
+                    it
                 }
             }
-            .onFailure { err ->
-                Log.e(TAG, "Live court/judge roster sync failed", err)
-                _uiState.update {
-                    it.copy(
-                        isLoadingCourts = false,
-                        isLoadingComplexMetadata = false,
-                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "court/judge names")
-                    )
-                }
-            }
-
-        // Load live CAPTCHA LAST inside the exact same settled Cause List session
-        val causeRoute = when (tier) {
-            CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
-            CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
-            CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
         }
-        refreshCaptcha(causeRoute)
     }
 
     private suspend fun loadCaseStatusModeDropdownsOnDemand(
@@ -1749,53 +1862,91 @@ class ECourtsViewModel(
     ) {
         if (stateCode.isBlank() || distCode.isBlank() || complexCode.isBlank()) return
         val cacheKey = "${tier.name}|$stateCode|$distCode|$complexCode"
-        when (mode) {
-            CaseSearchMode.CASE_NUMBER, CaseSearchMode.CASE_TYPE -> {
-                if (loadedCaseTypesComplexKey != cacheKey || _uiState.value.liveCaseTypes.isEmpty()) {
-                    _uiState.update { it.copy(isLoadingComplexMetadata = true) }
-                    val caseTypes = liveClient.fetchCaseTypes(tier, stateCode, distCode, complexCode)
-                        .getOrDefault(emptyList())
-                    if (caseTypes.isNotEmpty()) loadedCaseTypesComplexKey = cacheKey
-                    _uiState.update {
-                        it.copy(
-                            liveCaseTypes = caseTypes,
-                            isLoadingComplexMetadata = false,
-                            lastSyncedTime = currentClockLabel()
-                        )
+        try {
+            when (mode) {
+                CaseSearchMode.CASE_NUMBER, CaseSearchMode.CASE_TYPE -> {
+                    if (loadedCaseTypesComplexKey != cacheKey || _uiState.value.liveCaseTypes.isEmpty()) {
+                        _uiState.update { it.copy(isLoadingComplexMetadata = true, liveSyncError = null) }
+                        liveClient.fetchCaseTypes(tier, stateCode, distCode, complexCode)
+                            .onSuccess { caseTypes ->
+                                if (caseTypes.isNotEmpty()) loadedCaseTypesComplexKey = cacheKey
+                                _uiState.update {
+                                    it.copy(
+                                        liveCaseTypes = caseTypes,
+                                        isLoadingComplexMetadata = false,
+                                        lastSyncedTime = currentClockLabel(),
+                                        liveSyncError = null
+                                    )
+                                }
+                            }
+                            .onFailure { err ->
+                                Log.w(TAG, "Live case types sync failed: ${err.message}")
+                                _uiState.update {
+                                    it.copy(
+                                        isLoadingComplexMetadata = false,
+                                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "case types")
+                                    )
+                                }
+                            }
                     }
                 }
-            }
-            CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION -> {
-                if (loadedPoliceStationsComplexKey != cacheKey || _uiState.value.livePoliceStations.isEmpty()) {
-                    _uiState.update { it.copy(isLoadingComplexMetadata = true) }
-                    val stations = liveClient.fetchPoliceStations(tier, stateCode, distCode, complexCode)
-                        .getOrDefault(emptyList())
-                    if (stations.isNotEmpty()) loadedPoliceStationsComplexKey = cacheKey
-                    _uiState.update {
-                        it.copy(
-                            livePoliceStations = stations,
-                            isLoadingComplexMetadata = false,
-                            lastSyncedTime = currentClockLabel()
-                        )
+                CaseSearchMode.FIR_NUMBER, CaseSearchMode.PRE_TRIAL_APPLICATION -> {
+                    if (loadedPoliceStationsComplexKey != cacheKey || _uiState.value.livePoliceStations.isEmpty()) {
+                        _uiState.update { it.copy(isLoadingComplexMetadata = true, liveSyncError = null) }
+                        liveClient.fetchPoliceStations(tier, stateCode, distCode, complexCode)
+                            .onSuccess { stations ->
+                                if (stations.isNotEmpty()) loadedPoliceStationsComplexKey = cacheKey
+                                _uiState.update {
+                                    it.copy(
+                                        livePoliceStations = stations,
+                                        isLoadingComplexMetadata = false,
+                                        lastSyncedTime = currentClockLabel(),
+                                        liveSyncError = null
+                                    )
+                                }
+                            }
+                            .onFailure { err ->
+                                Log.w(TAG, "Live police stations sync failed: ${err.message}")
+                                _uiState.update {
+                                    it.copy(
+                                        isLoadingComplexMetadata = false,
+                                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "police stations")
+                                    )
+                                }
+                            }
                     }
                 }
-            }
-            CaseSearchMode.ACT -> {
-                if (_uiState.value.liveActs.isEmpty()) {
-                    _uiState.update { it.copy(isLoadingComplexMetadata = true) }
-                    val acts = liveClient.fetchActs(tier, stateCode, distCode, complexCode, "")
-                        .getOrDefault(emptyList())
-                    _uiState.update {
-                        it.copy(
-                            liveActs = acts,
-                            selectedActName = acts.firstOrNull()?.label ?: it.selectedActName,
-                            selectedActCode = acts.firstOrNull()?.code ?: it.selectedActCode,
-                            isLoadingComplexMetadata = false
-                        )
+                CaseSearchMode.ACT -> {
+                    if (_uiState.value.liveActs.isEmpty()) {
+                        _uiState.update { it.copy(isLoadingComplexMetadata = true, liveSyncError = null) }
+                        liveClient.fetchActs(tier, stateCode, distCode, complexCode, "")
+                            .onSuccess { acts ->
+                                _uiState.update {
+                                    it.copy(
+                                        liveActs = acts,
+                                        selectedActName = acts.firstOrNull()?.label ?: it.selectedActName,
+                                        selectedActCode = acts.firstOrNull()?.code ?: it.selectedActCode,
+                                        isLoadingComplexMetadata = false,
+                                        lastSyncedTime = currentClockLabel(),
+                                        liveSyncError = null
+                                    )
+                                }
+                            }
+                            .onFailure { err ->
+                                Log.w(TAG, "Live acts sync failed: ${err.message}")
+                                _uiState.update {
+                                    it.copy(
+                                        isLoadingComplexMetadata = false,
+                                        liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "acts")
+                                    )
+                                }
+                            }
                     }
                 }
+                else -> Unit
             }
-            else -> Unit
+        } finally {
+            _uiState.update { if (it.isLoadingComplexMetadata) it.copy(isLoadingComplexMetadata = false) else it }
         }
     }
 
@@ -1814,36 +1965,40 @@ class ECourtsViewModel(
         val targetRoute = routeOverride ?: currentPortalRoute()
         captchaJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCaptcha = true, captchaInput = "") }
-            if (settleDelayMs > 0L) {
-                delay(settleDelayMs)
+            try {
+                if (settleDelayMs > 0L) {
+                    delay(settleDelayMs)
+                }
+                liveClient.waitForAiSessionIdle(tier, targetRoute)
+                liveClient.fetchCaptchaBitmap(tier, preferredRoute = targetRoute, searchMode = activeSearchMode)
+                    .onSuccess { bmp ->
+                        val isRefresh = hasEverLoadedCaptcha
+                        hasEverLoadedCaptcha = true
+                        _uiState.update {
+                            it.copy(
+                                captchaBitmap = bmp,
+                                isLoadingCaptcha = false
+                            )
+                        }
+                        // Pure lifecycle event only — CAPTCHA bitmap/characters are strictly never exposed to extensions
+                        triggerAppScriptsForEvent(
+                            event = if (isRefresh) ScriptTriggerEvent.ON_CAPTCHA_REFRESHED else ScriptTriggerEvent.ON_CAPTCHA_LOADED,
+                            vars = mapOf("status" to if (isRefresh) "REFRESHED" else "LOADED"),
+                            context = appContext
+                        )
+                    }
+                    .onFailure { err ->
+                        Log.w(TAG, "CAPTCHA fetch failed: ${err.message}")
+                        _uiState.update {
+                            it.copy(
+                                isLoadingCaptcha = false,
+                                liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "live CAPTCHA image")
+                            )
+                        }
+                    }
+            } finally {
+                _uiState.update { if (it.isLoadingCaptcha) it.copy(isLoadingCaptcha = false) else it }
             }
-            liveClient.waitForAiSessionIdle(tier, targetRoute)
-            liveClient.fetchCaptchaBitmap(tier, preferredRoute = targetRoute, searchMode = activeSearchMode)
-                .onSuccess { bmp ->
-                    val isRefresh = hasEverLoadedCaptcha
-                    hasEverLoadedCaptcha = true
-                    _uiState.update {
-                        it.copy(
-                            captchaBitmap = bmp,
-                            isLoadingCaptcha = false
-                        )
-                    }
-                    // Pure lifecycle event only — CAPTCHA bitmap/characters are strictly never exposed to extensions
-                    triggerAppScriptsForEvent(
-                        event = if (isRefresh) ScriptTriggerEvent.ON_CAPTCHA_REFRESHED else ScriptTriggerEvent.ON_CAPTCHA_LOADED,
-                        vars = mapOf("status" to if (isRefresh) "REFRESHED" else "LOADED"),
-                        context = appContext
-                    )
-                }
-                .onFailure { err ->
-                    Log.w(TAG, "CAPTCHA fetch failed: ${err.message}")
-                    _uiState.update {
-                        it.copy(
-                            isLoadingCaptcha = false,
-                            liveSyncError = "Could not load live CAPTCHA image: ${err.localizedMessage ?: "Network error"}"
-                        )
-                    }
-                }
         }
     }
 
@@ -1852,8 +2007,9 @@ class ECourtsViewModel(
     fun selectStateByLabel(stateLabel: String) {
         val option = _uiState.value.liveStates.firstOrNull { it.label.equals(stateLabel, ignoreCase = true) }
             ?: return
-        val tier = _uiState.value.courtTier
-        if (option.code == _uiState.value.selectedStateCode && _uiState.value.liveDistricts.isNotEmpty()) return
+        val st = _uiState.value
+        val tier = st.courtTier
+        if (option.code == st.selectedStateCode && st.liveDistricts.isNotEmpty() && st.liveSyncError.isNullOrBlank()) return
         localSettings?.saveJurisdiction(
             tier = tier,
             state = option.label,
@@ -1865,10 +2021,13 @@ class ECourtsViewModel(
             it.copy(
                 selectedState = option.label,
                 selectedStateCode = option.code,
-                caseStatusValidationError = null
+                caseStatusValidationError = null,
+                liveSyncError = null
             )
         }
         cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
         cascadeJob = viewModelScope.launch {
             cascadeFromState(tier = tier, stateCode = option.code)
         }
@@ -1878,7 +2037,7 @@ class ECourtsViewModel(
         val option = _uiState.value.liveDistricts.firstOrNull { it.label.equals(districtLabel, ignoreCase = true) }
             ?: return
         val st = _uiState.value
-        if (option.code == st.selectedDistrictCode && st.liveComplexes.isNotEmpty()) return
+        if (option.code == st.selectedDistrictCode && st.liveComplexes.isNotEmpty() && st.liveSyncError.isNullOrBlank()) return
         localSettings?.saveJurisdiction(
             tier = st.courtTier,
             state = st.selectedState,
@@ -1890,10 +2049,13 @@ class ECourtsViewModel(
             it.copy(
                 selectedDistrict = option.label,
                 selectedDistrictCode = option.code,
-                caseStatusValidationError = null
+                caseStatusValidationError = null,
+                liveSyncError = null
             )
         }
         cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
         cascadeJob = viewModelScope.launch {
             cascadeFromDistrict(
                 tier = st.courtTier,
@@ -1908,7 +2070,10 @@ class ECourtsViewModel(
         val option = _uiState.value.liveComplexes.firstOrNull { it.label.equals(complexLabel, ignoreCase = true) }
             ?: return
         val st = _uiState.value
-        if (option.code == st.selectedComplexCode && st.liveCauseListCourts.isNotEmpty()) return
+        val alreadyReady = option.code == st.selectedComplexCode &&
+            st.liveSyncError.isNullOrBlank() &&
+            if (st.activeTab == AppTab.CAUSE_LIST) st.liveCauseListCourts.isNotEmpty() else true
+        if (alreadyReady) return
         localSettings?.saveJurisdiction(
             tier = st.courtTier,
             state = st.selectedState,
@@ -1920,10 +2085,13 @@ class ECourtsViewModel(
             it.copy(
                 selectedComplex = option.label,
                 selectedComplexCode = option.code,
-                caseStatusValidationError = null
+                caseStatusValidationError = null,
+                liveSyncError = null
             )
         }
         cascadeJob?.cancel()
+        modePrepJob?.cancel()
+        captchaJob?.cancel()
         cascadeJob = viewModelScope.launch {
             cascadeFromComplex(
                 tier = st.courtTier,
@@ -1966,6 +2134,7 @@ class ECourtsViewModel(
                 activeSearchMode = mode,
                 caseStatusQuery = "",
                 caseStatusValidationError = null,
+                liveSyncError = null,
                 caseStatusResults = emptyList(),
                 hasSearchedCaseStatus = false
             )
@@ -1980,6 +2149,12 @@ class ECourtsViewModel(
 
         modePrepJob?.cancel()
         modePrepJob = viewModelScope.launch {
+            // Wait for any in-flight State -> District -> Complex cascade to finish before
+            // competing for the single headless WebView bridge.
+            val runningCascade = cascadeJob
+            if (runningCascade != null && runningCascade.isActive) {
+                runningCascade.join()
+            }
             val routeChanged = liveClient.alignRoute(targetRoute).getOrDefault(false)
             if (mode != CaseSearchMode.CNR_NUMBER) {
                 val latest = _uiState.value
@@ -2003,7 +2178,7 @@ class ECourtsViewModel(
     }
 
     fun closeCaseSearchMode() {
-        _uiState.update { it.copy(activeSearchMode = null, caseStatusValidationError = null) }
+        _uiState.update { it.copy(activeSearchMode = null, caseStatusValidationError = null, liveSyncError = null) }
     }
 
     fun updateCaseStatusQuery(query: String) {

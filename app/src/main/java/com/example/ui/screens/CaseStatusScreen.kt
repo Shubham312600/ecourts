@@ -467,7 +467,7 @@ fun CaseStatusScreen(
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.weight(1f)
                                 )
-                                TextButton(onClick = onRefreshLiveJurisdiction) {
+                                TextButton(onClick = onRetryDropdownSync) {
                                     Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
                                 }
                             }

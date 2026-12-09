@@ -1,5 +1,7 @@
 package com.example.network
 
+import com.example.data.AppTab
+import com.example.data.CourtTier
 import com.example.data.ECourtsOption
 import com.example.ui.components.computeAiJudgeHeroLayout
 import org.junit.Assert.assertEquals
@@ -7,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.SocketTimeoutException
 
 class ECourtsCaptchaAndHeroTest {
 
@@ -210,9 +213,9 @@ class ECourtsCaptchaAndHeroTest {
         assertTrue(formatted.contains("Retry Live Sync", ignoreCase = true))
         assertFalse(formatted.contains("Click here to go Home Page", ignoreCase = true))
 
-        val genericErr = IOException("Connection timed out")
+        val genericErr = IOException("DNS lookup failed")
         assertEquals(
-            "Failed to load court/judge names: Connection timed out",
+            "Failed to load court/judge names: DNS lookup failed",
             ECourtsLiveClient.formatDropdownSyncError(genericErr, "court/judge names")
         )
     }
@@ -285,6 +288,69 @@ class ECourtsCaptchaAndHeroTest {
         assertFalse(built.containsKey("X-Requested-With"))
         assertEquals("freshWireSecret", built["delimeter"])
         assertEquals("freshWireSecret", built["Xgy786trbsd7y"])
+    }
+
+    @Test
+    fun preferredDropdownRouteForTab_keepsCaseStatusAndCauseListAligned() {
+        assertEquals(
+            ECourtsPortalRoute.DISTRICT_CASE_STATUS,
+            ECourtsLiveClient.preferredDropdownRouteForTab(CourtTier.DISTRICT_COURT, AppTab.CASE_STATUS)
+        )
+        assertEquals(
+            ECourtsPortalRoute.DISTRICT_CAUSE_LIST,
+            ECourtsLiveClient.preferredDropdownRouteForTab(CourtTier.DISTRICT_COURT, AppTab.CAUSE_LIST)
+        )
+        assertEquals(
+            ECourtsPortalRoute.DISTRICT_CASE_STATUS,
+            ECourtsLiveClient.preferredDropdownRouteForTab(
+                CourtTier.DISTRICT_COURT,
+                AppTab.AI,
+                aiRouteOverride = ECourtsPortalRoute.DISTRICT_CASE_STATUS
+            )
+        )
+        assertEquals(
+            ECourtsPortalRoute.DISTRICT_CAUSE_LIST,
+            ECourtsLiveClient.preferredDropdownRouteForTab(
+                CourtTier.DISTRICT_COURT,
+                AppTab.AI,
+                aiRouteOverride = ECourtsPortalRoute.DISTRICT_CNR_HOME
+            )
+        )
+        assertEquals(
+            ECourtsPortalRoute.HIGH_COURT_MAIN,
+            ECourtsLiveClient.preferredDropdownRouteForTab(CourtTier.HIGH_COURT, AppTab.CASE_STATUS)
+        )
+        assertEquals(
+            ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST,
+            ECourtsLiveClient.preferredDropdownRouteForTab(CourtTier.SUPREME_COURT, AppTab.CAUSE_LIST)
+        )
+        assertEquals(
+            ECourtsPortalRoute.SUPREME_COURT_MAIN,
+            ECourtsLiveClient.preferredDropdownRouteForTab(CourtTier.SUPREME_COURT, AppTab.CASE_STATUS)
+        )
+    }
+
+    @Test
+    fun shouldFetchCauseListCourtsOnComplexChange_onlyTrueOnCauseListTab() {
+        assertTrue(ECourtsLiveClient.shouldFetchCauseListCourtsOnComplexChange(AppTab.CAUSE_LIST))
+        assertFalse(ECourtsLiveClient.shouldFetchCauseListCourtsOnComplexChange(AppTab.CASE_STATUS))
+        assertFalse(ECourtsLiveClient.shouldFetchCauseListCourtsOnComplexChange(AppTab.AI))
+        assertFalse(ECourtsLiveClient.shouldFetchCauseListCourtsOnComplexChange(AppTab.MY_CASES))
+    }
+
+    @Test
+    fun timeoutErrors_areDetectedAndFormattedCleanlyWithoutRawMillis() {
+        val rawTimeout = IOException("Timed out waiting for 26000 ms")
+        val sockTimeout = SocketTimeoutException("Official eCourts browser request timed out after 26s.")
+
+        assertTrue(ECourtsLiveClient.isTimeoutError(rawTimeout))
+        assertTrue(ECourtsLiveClient.isTimeoutError(sockTimeout))
+        assertTrue(ECourtsLiveClient.isRecoverableDropdownSessionError(rawTimeout.message))
+
+        val formatted = ECourtsLiveClient.formatDropdownSyncError(rawTimeout, "police stations")
+        assertFalse(formatted.contains("26000"))
+        assertTrue(formatted.contains("police stations"))
+        assertTrue(formatted.contains("Retry Live Sync"))
     }
 }
 
