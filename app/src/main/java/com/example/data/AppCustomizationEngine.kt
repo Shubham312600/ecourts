@@ -147,6 +147,7 @@ object AppCustomizationEngine {
         DrawerDestination.LIMITATION_CALCULATOR,
         DrawerDestination.COURT_COMPLEX_LOCATOR -> DrawerGroup.ADVOCATE_TOOLS
 
+        DrawerDestination.SHORTCUT_MANAGER,
         DrawerDestination.AI_MEMORY,
         DrawerDestination.APP_SCRIPTS -> DrawerGroup.AI_AUTOMATION
 
@@ -391,6 +392,16 @@ object AppCustomizationEngine {
                 configUpdatedAtMillis = now
             )
 
+            SettingsSection.SMART_SHORTCUTS -> config.copy(
+                floatingShortcutBubbleEnabled = def.floatingShortcutBubbleEnabled,
+                floatingBubbleOnRightEdge = def.floatingBubbleOnRightEdge,
+                floatingBubbleVerticalFraction = def.floatingBubbleVerticalFraction,
+                shortcutCloudSyncEnabled = def.shortcutCloudSyncEnabled,
+                launcherShortcutsSyncEnabled = def.launcherShortcutsSyncEnabled,
+                quickSettingsTileMode = def.quickSettingsTileMode,
+                configUpdatedAtMillis = now
+            )
+
             SettingsSection.DRIVE_AND_VAULT,
             SettingsSection.ALARMS_AND_WIDGETS -> config.copy(configUpdatedAtMillis = now)
         }
@@ -439,6 +450,7 @@ object AppCustomizationEngine {
         VehicleDrawerDestination.FUEL_PRICES -> VehicleDrawerGroup.RTO_REFERENCE
 
         VehicleDrawerDestination.VEHICLE_AI_CHAT,
+        VehicleDrawerDestination.SHORTCUT_MANAGER,
         VehicleDrawerDestination.AI_MEMORY,
         VehicleDrawerDestination.APP_SCRIPTS -> VehicleDrawerGroup.AI_AUTOMATION
 
@@ -831,6 +843,12 @@ object AppCustomizationEngine {
             if (!clean.preVehicleMinimalSnapshotJson.isNullOrBlank()) {
                 put("preVehicleMinimalSnapshotJson", clean.preVehicleMinimalSnapshotJson)
             }
+            put("floatingShortcutBubbleEnabled", clean.floatingShortcutBubbleEnabled)
+            put("floatingBubbleOnRightEdge", clean.floatingBubbleOnRightEdge)
+            put("floatingBubbleVerticalFraction", clean.floatingBubbleVerticalFraction.toDouble())
+            put("shortcutCloudSyncEnabled", clean.shortcutCloudSyncEnabled)
+            put("launcherShortcutsSyncEnabled", clean.launcherShortcutsSyncEnabled)
+            put("quickSettingsTileMode", clean.quickSettingsTileMode)
             put("configUpdatedAtMillis", clean.configUpdatedAtMillis)
         }.toString()
     }
@@ -942,6 +960,12 @@ object AppCustomizationEngine {
                     vehicleDrawerGroupedSections = obj.optBoolean("vehicleDrawerGroupedSections", def.vehicleDrawerGroupedSections),
                     vehicleMinimalModeEnabled = obj.optBoolean("vehicleMinimalModeEnabled", false),
                     preVehicleMinimalSnapshotJson = obj.optString("preVehicleMinimalSnapshotJson", "").takeIf { it.isNotBlank() },
+                    floatingShortcutBubbleEnabled = obj.optBoolean("floatingShortcutBubbleEnabled", def.floatingShortcutBubbleEnabled),
+                    floatingBubbleOnRightEdge = obj.optBoolean("floatingBubbleOnRightEdge", def.floatingBubbleOnRightEdge),
+                    floatingBubbleVerticalFraction = obj.optDouble("floatingBubbleVerticalFraction", def.floatingBubbleVerticalFraction.toDouble()).toFloat().coerceIn(0.12f, 0.88f),
+                    shortcutCloudSyncEnabled = obj.optBoolean("shortcutCloudSyncEnabled", def.shortcutCloudSyncEnabled),
+                    launcherShortcutsSyncEnabled = obj.optBoolean("launcherShortcutsSyncEnabled", def.launcherShortcutsSyncEnabled),
+                    quickSettingsTileMode = obj.optString("quickSettingsTileMode", def.quickSettingsTileMode).ifBlank { def.quickSettingsTileMode },
                     configUpdatedAtMillis = obj.optLong("configUpdatedAtMillis", 0L)
                 )
             )

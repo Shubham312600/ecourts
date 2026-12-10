@@ -25,8 +25,8 @@ function escapeHtml(value) {
 function readGradleMeta() {
   const fallback = {
     applicationId: 'com.aistudio.ecourtsai.kvnrtx',
-    versionName: '4.1.0',
-    versionCode: '41',
+    versionName: '4.2.0',
+    versionCode: '42',
     minSdk: '26',
     targetSdk: '36',
   };

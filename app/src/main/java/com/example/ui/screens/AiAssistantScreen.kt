@@ -324,7 +324,9 @@ fun AiAssistantScreen(
     onToggleVoiceAutoSend: (Boolean) -> Unit = {},
     onToggleAudioAutoRead: (Boolean) -> Unit = {},
     onAudioSpeechRateChange: (Float) -> Unit = {},
-    onVoiceLanguageTagChange: (String) -> Unit = {}
+    onVoiceLanguageTagChange: (String) -> Unit = {},
+    voiceAutoLaunchToken: Long = 0L,
+    onConsumeVoiceAutoLaunchToken: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf(aiPromptDraft) }
@@ -613,6 +615,13 @@ fun AiAssistantScreen(
         } catch (_: Exception) {
             isVoiceListeningActive = false
             onVoiceError("Voice recognition is unavailable on this device.")
+        }
+    }
+
+    LaunchedEffect(voiceAutoLaunchToken) {
+        if (voiceAutoLaunchToken > 0L) {
+            onConsumeVoiceAutoLaunchToken()
+            launchVoiceCommandIntent()
         }
     }
 

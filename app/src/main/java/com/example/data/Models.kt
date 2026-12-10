@@ -166,6 +166,7 @@ enum class MyCasesGroupBy {
 }
 
 enum class DrawerDestination(val title: String) {
+    SHORTCUT_MANAGER("Smart Shortcuts"),
     AI_MEMORY("Gemini Brain Memory"),
     APP_SCRIPTS("Scripts & Extensions"),
     LAW_CONVERTER("Law Converter (IPC↔BNS)"),

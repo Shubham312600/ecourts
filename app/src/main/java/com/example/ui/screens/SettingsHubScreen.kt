@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Balance
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
@@ -109,6 +110,7 @@ import com.example.data.SettingsSection
 import com.example.data.ThemeMode
 import com.example.data.UserPreferences
 import com.example.data.formatReminderTime12h
+import com.example.shortcuts.QuickSettingsTileMode
 import com.example.ui.components.JudicialGoogleDriveIcon
 import com.example.ui.components.JudicialGradientButton
 import com.example.ui.theme.BurnishedGold
@@ -123,6 +125,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SuccessGreen
 
 internal fun drawerIconFor(dest: DrawerDestination): ImageVector = when (dest) {
+    DrawerDestination.SHORTCUT_MANAGER -> Icons.Filled.Bolt
     DrawerDestination.AI_MEMORY -> Icons.Filled.Psychology
     DrawerDestination.APP_SCRIPTS -> Icons.Filled.Extension
     DrawerDestination.LAW_CONVERTER -> Icons.Filled.Balance
@@ -148,6 +151,7 @@ private fun sectionIconFor(section: SettingsSection): ImageVector = when (sectio
     SettingsSection.SIDEBAR_DRAWER -> Icons.Filled.Menu
     SettingsSection.DRIVE_AND_VAULT -> Icons.Filled.CloudDone
     SettingsSection.ALARMS_AND_WIDGETS -> Icons.Filled.Alarm
+    SettingsSection.SMART_SHORTCUTS -> Icons.Filled.Bolt
     SettingsSection.THEME_AND_DISPLAY -> Icons.Filled.Palette
     SettingsSection.SCRIPTS_MEMORY_DEV -> Icons.Filled.Extension
 }
@@ -160,6 +164,7 @@ private fun sectionAccentFor(section: SettingsSection): Color = when (section) {
     SettingsSection.SIDEBAR_DRAWER -> Color(0xFF7C3AED)
     SettingsSection.DRIVE_AND_VAULT -> SuccessGreen
     SettingsSection.ALARMS_AND_WIDGETS -> Color(0xFFF59E0B)
+    SettingsSection.SMART_SHORTCUTS -> GoldAccent
     SettingsSection.THEME_AND_DISPLAY -> Color(0xFFEC4899)
     SettingsSection.SCRIPTS_MEMORY_DEV -> Color(0xFF14B8A6)
 }
@@ -217,7 +222,10 @@ fun SettingsHubScreen(
     onClearPersonalGeminiApiKey: () -> Unit,
     onTestAiConnection: () -> Unit,
     onSignOut: () -> Unit,
-    onOpenDrawerDestination: (DrawerDestination) -> Unit
+    onOpenDrawerDestination: (DrawerDestination) -> Unit,
+    activeShortcutsCount: Int = 0,
+    onOpenCommandPalette: () -> Unit = {},
+    onSyncShortcutsCloudNow: () -> Unit = {}
 ) {
     if (activeSection == null) {
         SettingsCategoryHubBody(
@@ -231,6 +239,7 @@ fun SettingsHubScreen(
             memoriesCount = memoriesCount,
             activeScriptsCount = activeScriptsCount,
             totalScriptsCount = totalScriptsCount,
+            activeShortcutsCount = activeShortcutsCount,
             onSelectSection = onSelectSection,
             onUpdateAppConfig = onUpdateAppConfig,
             onToggleCourtTierSync = onToggleCourtTierSync,
@@ -263,6 +272,7 @@ fun SettingsHubScreen(
             memoriesCount = memoriesCount,
             activeScriptsCount = activeScriptsCount,
             totalScriptsCount = totalScriptsCount,
+            activeShortcutsCount = activeShortcutsCount,
             onUpdateAppConfig = onUpdateAppConfig,
             onToggleCourtTierSync = onToggleCourtTierSync,
             onToggleMainTab = onToggleMainTab,
@@ -283,7 +293,9 @@ fun SettingsHubScreen(
             onSavePersonalGeminiApiKey = onSavePersonalGeminiApiKey,
             onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
             onTestAiConnection = onTestAiConnection,
-            onOpenDrawerDestination = onOpenDrawerDestination
+            onOpenDrawerDestination = onOpenDrawerDestination,
+            onOpenCommandPalette = onOpenCommandPalette,
+            onSyncShortcutsCloudNow = onSyncShortcutsCloudNow
         )
     }
 }
@@ -300,6 +312,7 @@ private fun SettingsCategoryHubBody(
     memoriesCount: Int,
     activeScriptsCount: Int,
     totalScriptsCount: Int,
+    activeShortcutsCount: Int,
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateAppConfig: ((AppCustomizationConfig) -> AppCustomizationConfig) -> Unit,
     onToggleCourtTierSync: (CourtTier, Boolean) -> Unit,
@@ -429,8 +442,11 @@ private fun SettingsCategoryHubBody(
             }
             add(SearchableToggleEntry("Group Sidebar into Categories", "Show section headers in slide-out menu", SettingsSection.SIDEBAR_DRAWER, "sidebar group category slider", appConfig.drawerGroupedSections) { v -> onUpdateAppConfig { it.copy(drawerGroupedSections = v) } })
 
-            // Alarms, Glare, Dev, Drive
+            // Alarms, Shortcuts, Glare, Dev, Drive
             add(SearchableToggleEntry("Automatic Hearing Alarms", "Ring before saved court hearings", SettingsSection.ALARMS_AND_WIDGETS, "alarm reminder hearing ring widget", autoHearingAlarmConfig.enabled) { v -> onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(enabled = v)) })
+            add(SearchableToggleEntry("Floating Shortcut Dock", "Draggable quick-launch speed-dial bubble across workspaces", SettingsSection.SMART_SHORTCUTS, "shortcut floating dock speed dial bubble quick palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
+            add(SearchableToggleEntry("Firebase Shortcut Cloud Sync", "Back up & sync custom shortcuts across devices", SettingsSection.SMART_SHORTCUTS, "shortcut cloud sync firebase backup presets", appConfig.shortcutCloudSyncEnabled) { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } })
+            add(SearchableToggleEntry("Android Launcher Top-4 Sync", "Show top 4 active shortcuts on app-icon long-press", SettingsSection.SMART_SHORTCUTS, "shortcut launcher home screen dynamic pin tile", appConfig.launcherShortcutsSyncEnabled) { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } })
             add(SearchableToggleEntry("Courtroom Low-Glare Filter", "Dim bright white PDFs in dark courtrooms", SettingsSection.THEME_AND_DISPLAY, "glare pdf dark theme font reading", courtroomLowGlareMode) { v -> onToggleCourtroomLowGlare(v) })
             add(SearchableToggleEntry("Judicial Animations", "Smooth transitions & animated AI Judge", SettingsSection.THEME_AND_DISPLAY, "animations motion smooth", appConfig.judicialAnimationsEnabled) { v -> onUpdateAppConfig { it.copy(judicialAnimationsEnabled = v) } })
             add(SearchableToggleEntry("App Scripts & Extensions Engine", "Run custom JS scripts & dynamic buttons", SettingsSection.SCRIPTS_MEMORY_DEV, "scripts extensions custom code js", appConfig.appScriptsEngineEnabled) { v -> onUpdateAppConfig { it.copy(appScriptsEngineEnabled = v) } })
@@ -845,6 +861,11 @@ private fun SettingsCategoryHubBody(
                     false
                 ),
                 Triple(
+                    SettingsSection.SMART_SHORTCUTS,
+                    "$activeShortcutsCount active • ${if (appConfig.floatingShortcutBubbleEnabled) "Dock ON" else "Dock OFF"}",
+                    false
+                ),
+                Triple(
                     SettingsSection.THEME_AND_DISPLAY,
                     "${preferences.themeEnum.name.lowercase().replaceFirstChar { it.uppercase() }} • ${(readingFontScaleFromConfig(courtroomLowGlareMode))}",
                     false
@@ -1162,6 +1183,7 @@ private fun SettingsSectionDetailBody(
     memoriesCount: Int,
     activeScriptsCount: Int,
     totalScriptsCount: Int,
+    activeShortcutsCount: Int,
     onUpdateAppConfig: ((AppCustomizationConfig) -> AppCustomizationConfig) -> Unit,
     onToggleCourtTierSync: (CourtTier, Boolean) -> Unit,
     onToggleMainTab: (AppTab, Boolean) -> Unit,
@@ -1182,7 +1204,9 @@ private fun SettingsSectionDetailBody(
     onSavePersonalGeminiApiKey: (String) -> Unit,
     onClearPersonalGeminiApiKey: () -> Unit,
     onTestAiConnection: () -> Unit,
-    onOpenDrawerDestination: (DrawerDestination) -> Unit
+    onOpenDrawerDestination: (DrawerDestination) -> Unit,
+    onOpenCommandPalette: () -> Unit,
+    onSyncShortcutsCloudNow: () -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
     val context = LocalContext.current
@@ -1856,6 +1880,135 @@ private fun SettingsSectionDetailBody(
                             height = 46.dp,
                             cornerRadius = 14.dp
                         )
+                    }
+                }
+            }
+
+            SettingsSection.SMART_SHORTCUTS -> {
+                item(key = "sec_smart_shortcuts_toggles") {
+                    SettingsSectionCard(title = "Smart Shortcuts & Floating Dock ($activeShortcutsCount Active)") {
+                        SettingsSwitchRow(
+                            title = "Draggable Floating Shortcut Bubble",
+                            subtitle = "Show the quick-launch speed-dial bubble across eCourts & eVehicle (long-press for Command Palette)",
+                            checked = appConfig.floatingShortcutBubbleEnabled,
+                            onCheckedChange = { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } },
+                            testTagName = "settings_floating_bubble_switch"
+                        )
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        SettingsSwitchRow(
+                            title = "Firebase Cloud Shortcut Sync",
+                            subtitle = "Automatically back up and sync custom Court/Judge presets, pinned cases & AI prompts",
+                            checked = appConfig.shortcutCloudSyncEnabled,
+                            onCheckedChange = { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } },
+                            testTagName = "settings_shortcut_cloud_sync_switch"
+                        )
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        SettingsSwitchRow(
+                            title = "Android Launcher App-Icon Shortcuts",
+                            subtitle = "Keep your top 4 enabled shortcuts synced on long-press of the app icon",
+                            checked = appConfig.launcherShortcutsSyncEnabled,
+                            onCheckedChange = { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } },
+                            testTagName = "settings_launcher_shortcuts_switch"
+                        )
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdateAppConfig {
+                                        it.copy(
+                                            floatingBubbleOnRightEdge = true,
+                                            floatingBubbleVerticalFraction = 0.72f
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Reset Dock Position", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onSyncShortcutsCloudNow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Sync Cloud", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
+                item(key = "sec_quick_settings_tile") {
+                    val activeTileMode = QuickSettingsTileMode.fromWireName(appConfig.quickSettingsTileMode)
+                    SettingsSectionCard(title = "Android Notification Quick Settings Tile") {
+                        Text(
+                            text = "Pull down your Android notification shade and add the \"eCourts Quick\" tile. Choose what tapping that tile launches:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            QuickSettingsTileMode.entries.forEach { mode ->
+                                val selected = activeTileMode == mode
+                                Surface(
+                                    onClick = {
+                                        onUpdateAppConfig { it.copy(quickSettingsTileMode = mode.name) }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) RoyalBlue else ecColors.iceSurface,
+                                    border = BorderStroke(1.dp, if (selected) CyanHighlight else ecColors.cardBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) PureWhite else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = CyanHighlight,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "sec_shortcut_manager_launch") {
+                    SettingsSectionCard(title = "Manage & Launch Shortcuts") {
+                        JudicialGradientButton(
+                            text = "Open Full Shortcut Manager",
+                            onClick = { onOpenDrawerDestination(DrawerDestination.SHORTCUT_MANAGER) },
+                            leadingIcon = Icons.Filled.Bolt,
+                            showDividerAfterLeading = false,
+                            showTrailingChevron = true,
+                            height = 46.dp,
+                            cornerRadius = 14.dp
+                        )
+                        OutlinedButton(
+                            onClick = onOpenCommandPalette,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Search, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Quick Command Palette", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

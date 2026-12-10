@@ -65,6 +65,7 @@ val DEFAULT_DRAWER_ORDER: List<String> = listOf(
     DrawerDestination.LAW_CONVERTER.name,
     DrawerDestination.LIMITATION_CALCULATOR.name,
     DrawerDestination.COURT_COMPLEX_LOCATOR.name,
+    DrawerDestination.SHORTCUT_MANAGER.name,
     DrawerDestination.AI_MEMORY.name,
     DrawerDestination.APP_SCRIPTS.name,
     DrawerDestination.IMPORT.name,
@@ -107,6 +108,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     SIDEBAR_DRAWER("Sidebar & Drawer", "Presets, section headers, visibility & item order"),
     DRIVE_AND_VAULT("Google Drive & Vault", "Cloud backup, Error 403 fix, local folder & JSON"),
     ALARMS_AND_WIDGETS("Alarms & Widgets", "Automatic hearing alarms & 5 home screen widgets"),
+    SMART_SHORTCUTS("Smart Shortcuts", "Floating dock, Command Palette, cloud sync & Quick Tile"),
     THEME_AND_DISPLAY("Theme & Display", "Light/Dark mode, low-glare PDF, font size & motion"),
     SCRIPTS_MEMORY_DEV("AI Engine, Scripts & Dev", "Personal Gemini key, memory, extensions & debug HUD")
 }
@@ -212,7 +214,15 @@ data class AppCustomizationConfig(
     val vehicleDrawerOrder: List<String> = DEFAULT_VEHICLE_DRAWER_ORDER,
     val vehicleDrawerGroupedSections: Boolean = true,
     val vehicleMinimalModeEnabled: Boolean = false,
-    val preVehicleMinimalSnapshotJson: String? = null
+    val preVehicleMinimalSnapshotJson: String? = null,
+
+    // 7. Smart Shortcuts Suite (v4.2.0) — Floating Bubble, Launcher Sync, Cloud Sync & Quick Tile
+    val floatingShortcutBubbleEnabled: Boolean = true,
+    val floatingBubbleOnRightEdge: Boolean = true,
+    val floatingBubbleVerticalFraction: Float = 0.72f,
+    val shortcutCloudSyncEnabled: Boolean = true,
+    val launcherShortcutsSyncEnabled: Boolean = true,
+    val quickSettingsTileMode: String = "COMMAND_PALETTE"
 )
 
 const val EXTENSION_ENGINE_API_VERSION = "2.0"

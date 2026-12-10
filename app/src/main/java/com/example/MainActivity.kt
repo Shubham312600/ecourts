@@ -108,10 +108,12 @@ import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsWebViewBridge
 import com.example.ui.components.AddCaseDialog
 import com.example.ui.components.AddReminderDialog
+import com.example.ui.components.DraggableFloatingShortcutOverlay
 import com.example.ui.components.ECourtsBottomBar
 import com.example.ui.components.ECourtsNavigationRail
 import com.example.ui.components.ECourtsTopBar
 import com.example.ui.components.InAppOrderViewerDialog
+import com.example.ui.components.QuickCommandPaletteDialog
 import com.example.ui.components.SmartClipboardCnrBanner
 import com.example.ui.components.WhatsNewV2Dialog
 import com.example.ui.screens.AiAssistantScreen
@@ -512,6 +514,11 @@ private fun AuthenticatedECourtsApp(
                                     viewModel.closeVehicleSettings()
                                     viewModel.selectVehicleTab(VehicleTab.AI)
                                 }
+                                VehicleDrawerDestination.SHORTCUT_MANAGER -> {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                    viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
+                                }
                                 VehicleDrawerDestination.AI_MEMORY -> {
                                     viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
                                     viewModel.openDrawerDestination(DrawerDestination.AI_MEMORY)
@@ -589,6 +596,11 @@ private fun AuthenticatedECourtsApp(
                         onOpenAppScripts = {
                             viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
                             viewModel.openDrawerDestination(DrawerDestination.APP_SCRIPTS)
+                        },
+                        onOpenShortcutManager = {
+                            viewModel.closeVehicleSettings()
+                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                            viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
                         },
                         onShowWhatsNew = viewModel::openWhatsNewV2,
                         onSignOut = performSignOut
@@ -723,6 +735,22 @@ private fun AuthenticatedECourtsApp(
                         extractionError = uiState.interactivePortalError,
                         onExtractPayload = viewModel::importInteractivePortalExtraction,
                         onDismiss = viewModel::closeInteractiveVehiclePortal
+                    )
+                }
+                if (uiState.appConfig.floatingShortcutBubbleEnabled && uiState.interactiveVehiclePortal == null) {
+                    DraggableFloatingShortcutOverlay(
+                        shortcuts = uiState.shortcuts,
+                        activeWorkspace = uiState.activeWorkspaceMode,
+                        onRightEdge = uiState.appConfig.floatingBubbleOnRightEdge,
+                        verticalFraction = uiState.appConfig.floatingBubbleVerticalFraction,
+                        onPositionCommitted = viewModel::updateFloatingBubblePosition,
+                        onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
+                        onOpenCommandPalette = viewModel::openCommandPalette,
+                        onOpenShortcutManager = {
+                            viewModel.closeVehicleSettings()
+                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                            viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
+                        }
                     )
                 }
                 SnackbarHost(
@@ -982,7 +1010,31 @@ private fun AuthenticatedECourtsApp(
                                         onApplyDrawerPreset = viewModel::applyDrawerPreset,
                                         onToggleMinimalMode = viewModel::toggleMinimalMode,
                                         onResetSettingsSection = viewModel::resetSettingsSection,
-                                        onRefreshWidgets = viewModel::refreshAllHomeWidgets
+                                        onRefreshWidgets = viewModel::refreshAllHomeWidgets,
+                                        shortcuts = uiState.shortcuts,
+                                        selectedCourtHall = uiState.selectedCourtHall,
+                                        selectedComplex = uiState.selectedComplex,
+                                        isSyncingShortcutsCloud = uiState.isSyncingShortcutsCloud,
+                                        shortcutsCloudSyncedAtMillis = uiState.shortcutsCloudSyncedAtMillis,
+                                        onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
+                                        onSaveShortcut = { sc -> viewModel.saveShortcut(sc) },
+                                        onSaveCurrentCourtShortcut = { customTitle, pinHome ->
+                                            viewModel.saveCurrentCourtAsShortcut(
+                                                customTitle = customTitle,
+                                                pinToHomeScreen = pinHome,
+                                                context = context
+                                            )
+                                        },
+                                        onToggleShortcutEnabled = viewModel::toggleShortcutEnabled,
+                                        onToggleShortcutSpeedDialPin = viewModel::toggleShortcutSpeedDialPin,
+                                        onMoveShortcutOrder = viewModel::moveShortcutOrder,
+                                        onDeleteShortcut = viewModel::deleteShortcut,
+                                        onPinShortcutToHomeScreen = { sc ->
+                                            viewModel.pinShortcutToAndroidHomeScreen(sc, context)
+                                        },
+                                        onSyncShortcutsCloudNow = { viewModel.syncShortcutsNowWithCloud(silent = false) },
+                                        onResetShortcutsDefaults = viewModel::resetShortcutsToDefaults,
+                                        onOpenCommandPalette = viewModel::openCommandPalette
                                     )
                                 }
 
@@ -1131,7 +1183,9 @@ private fun AuthenticatedECourtsApp(
                                             },
                                             onToggleAudioAutoRead = viewModel::updateAudioAutoRead,
                                             onAudioSpeechRateChange = viewModel::updateAudioSpeechRate,
-                                            onVoiceLanguageTagChange = viewModel::updateVoiceLanguageTag
+                                            onVoiceLanguageTagChange = viewModel::updateVoiceLanguageTag,
+                                            voiceAutoLaunchToken = uiState.voiceAutoLaunchToken,
+                                            onConsumeVoiceAutoLaunchToken = viewModel::consumeVoiceAutoLaunchToken
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(
@@ -1254,7 +1308,14 @@ private fun AuthenticatedECourtsApp(
                                             serverTodayIso = uiState.sessionDiagnostics.serverTodayIso,
                                             isCourtSyncEnabled = AppCustomizationEngine.isCourtTierSyncEnabled(uiState.appConfig, uiState.courtTier),
                                             onEnableCourtSync = { viewModel.toggleCourtTierSync(uiState.courtTier, true) },
-                                            onOpenSyncSettings = { viewModel.openDrawerDestination(DrawerDestination.SETTINGS) }
+                                            onOpenSyncSettings = { viewModel.openDrawerDestination(DrawerDestination.SETTINGS) },
+                                            onSaveCourtShortcut = {
+                                                viewModel.saveCurrentCourtAsShortcut(
+                                                    customTitle = null,
+                                                    pinToHomeScreen = false,
+                                                    context = context
+                                                )
+                                            }
                                         )
 
                                         AppTab.MY_CASES -> MyCasesScreen(
@@ -1306,6 +1367,9 @@ private fun AuthenticatedECourtsApp(
                                             onDismissCaseChangeAlert = viewModel::dismissCaseChangeAlert,
                                             onClearAllChangeAlerts = viewModel::clearAllCaseChangeAlerts,
                                             onShareWhatsAppUpdate = { c -> viewModel.shareCaseWhatsAppUpdate(context, c) },
+                                            onPinCaseShortcut = { c, pinHome ->
+                                                viewModel.pinSavedCaseAsShortcut(c, pinToHomeScreen = pinHome, context = context)
+                                            },
                                             onShowMessage = viewModel::showMessage
                                         )
                                     }
@@ -1473,6 +1537,20 @@ private fun AuthenticatedECourtsApp(
                         }
                     }
                 }
+                if (uiState.appConfig.floatingShortcutBubbleEnabled && !isOverlayScreen && !isImeVisible) {
+                    DraggableFloatingShortcutOverlay(
+                        shortcuts = uiState.shortcuts,
+                        activeWorkspace = uiState.activeWorkspaceMode,
+                        onRightEdge = uiState.appConfig.floatingBubbleOnRightEdge,
+                        verticalFraction = uiState.appConfig.floatingBubbleVerticalFraction,
+                        onPositionCommitted = viewModel::updateFloatingBubblePosition,
+                        onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
+                        onOpenCommandPalette = viewModel::openCommandPalette,
+                        onOpenShortcutManager = {
+                            viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
+                        }
+                    )
+                }
             }
         }
         }
@@ -1543,6 +1621,34 @@ private fun AuthenticatedECourtsApp(
                 },
                 onDecline = {
                     viewModel.respondToPendingConfirmation(approved = false)
+                }
+            )
+        }
+
+        if (uiState.isCommandPaletteOpen) {
+            QuickCommandPaletteDialog(
+                shortcuts = uiState.shortcuts,
+                savedCases = savedCases,
+                activeWorkspace = uiState.activeWorkspaceMode,
+                onDismiss = viewModel::closeCommandPalette,
+                onExecuteShortcut = { sc ->
+                    viewModel.closeCommandPalette()
+                    viewModel.executeShortcut(sc, context)
+                },
+                onPinToHomeScreen = { sc ->
+                    viewModel.pinShortcutToAndroidHomeScreen(sc, context)
+                },
+                onSaveCurrentCourtShortcut = {
+                    viewModel.saveCurrentCourtAsShortcut(
+                        customTitle = null,
+                        pinToHomeScreen = false,
+                        context = context
+                    )
+                },
+                onOpenShortcutManager = {
+                    viewModel.closeCommandPalette()
+                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                    viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
                 }
             )
         }

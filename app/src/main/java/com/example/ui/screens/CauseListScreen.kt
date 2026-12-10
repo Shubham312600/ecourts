@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Balance
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
@@ -87,6 +88,7 @@ import com.example.ui.theme.CyanHighlight
 import com.example.ui.theme.DeepJudicialNavy
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.ErrorRedDeep
+import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
 import com.example.ui.theme.PureWhite
@@ -145,7 +147,8 @@ fun CauseListScreen(
     serverTodayIso: String? = null,
     isCourtSyncEnabled: Boolean = true,
     onEnableCourtSync: () -> Unit = {},
-    onOpenSyncSettings: () -> Unit = {}
+    onOpenSyncSettings: () -> Unit = {},
+    onSaveCourtShortcut: () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     var showDatePicker by remember { mutableStateOf(false) }
@@ -291,6 +294,25 @@ fun CauseListScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = GoldAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clickable(onClick = onSaveCourtShortcut)
+                            .testTag("cause_list_pin_shortcut_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = "Save Court & Judge 1-Tap Shortcut",
+                                tint = BurnishedGold,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,

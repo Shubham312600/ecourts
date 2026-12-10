@@ -88,6 +88,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.shortcuts.AppShortcut
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -644,7 +645,23 @@ fun DrawerToolScreen(
     onToggleMinimalMode: (Boolean) -> Unit = {},
     onResetSettingsSection: (SettingsSection) -> Unit = {},
     onRefreshWidgets: () -> Unit = {},
-    settingsCloudSynced: Boolean = true
+    settingsCloudSynced: Boolean = true,
+    shortcuts: List<AppShortcut> = emptyList(),
+    selectedCourtHall: String = "",
+    selectedComplex: String = "",
+    isSyncingShortcutsCloud: Boolean = false,
+    shortcutsCloudSyncedAtMillis: Long = 0L,
+    onExecuteShortcut: (AppShortcut) -> Unit = {},
+    onSaveShortcut: (AppShortcut) -> Unit = {},
+    onSaveCurrentCourtShortcut: (String?, Boolean) -> Unit = { _, _ -> },
+    onToggleShortcutEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleShortcutSpeedDialPin: (String, Boolean) -> Unit = { _, _ -> },
+    onMoveShortcutOrder: (String, Int) -> Unit = { _, _ -> },
+    onDeleteShortcut: (String) -> Unit = {},
+    onPinShortcutToHomeScreen: (AppShortcut) -> Unit = {},
+    onSyncShortcutsCloudNow: () -> Unit = {},
+    onResetShortcutsDefaults: () -> Unit = {},
+    onOpenCommandPalette: () -> Unit = {}
 ) {
     val handleBack: () -> Unit = {
         if (destination == DrawerDestination.SETTINGS && activeSettingsSection != null) {
@@ -673,6 +690,32 @@ fun DrawerToolScreen(
         )
 
         when (destination) {
+            DrawerDestination.SHORTCUT_MANAGER -> ShortcutManagerScreen(
+                shortcuts = shortcuts,
+                savedCases = savedCases,
+                appConfig = appConfig,
+                currentCourtTier = courtTier,
+                currentState = selectedState,
+                currentDistrict = selectedDistrict,
+                currentComplex = selectedComplex,
+                currentCourtHall = selectedCourtHall,
+                isSyncingCloud = isSyncingShortcutsCloud,
+                cloudSyncedAtMillis = shortcutsCloudSyncedAtMillis,
+                onExecuteShortcut = onExecuteShortcut,
+                onSaveShortcut = onSaveShortcut,
+                onSaveCurrentCourtShortcut = onSaveCurrentCourtShortcut,
+                onToggleEnabled = onToggleShortcutEnabled,
+                onToggleSpeedDialPin = onToggleShortcutSpeedDialPin,
+                onMoveOrder = onMoveShortcutOrder,
+                onDeleteShortcut = onDeleteShortcut,
+                onPinToHomeScreen = onPinShortcutToHomeScreen,
+                onSyncCloudNow = onSyncShortcutsCloudNow,
+                onResetDefaults = onResetShortcutsDefaults,
+                onOpenCommandPalette = onOpenCommandPalette,
+                onToggleFloatingBubble = { enabled ->
+                    onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = enabled) }
+                }
+            )
             DrawerDestination.AI_MEMORY -> AiMemoryManagerContent(
                 memories = aiMemories,
                 appConfig = appConfig,
@@ -785,7 +828,10 @@ fun DrawerToolScreen(
                 onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
                 onTestAiConnection = onTestAiConnection,
                 onSignOut = onSignOut,
-                onOpenDrawerDestination = onOpenDrawerDestination
+                onOpenDrawerDestination = onOpenDrawerDestination,
+                activeShortcutsCount = shortcuts.count { it.isEnabled },
+                onOpenCommandPalette = onOpenCommandPalette,
+                onSyncShortcutsCloudNow = onSyncShortcutsCloudNow
             )
             DrawerDestination.PERSONALIZE -> PersonalizeToolContent(
                 preferences = preferences,

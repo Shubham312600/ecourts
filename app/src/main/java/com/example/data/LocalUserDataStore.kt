@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.content.Context
+import com.example.shortcuts.AppShortcut
+import com.example.shortcuts.ShortcutEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -1277,6 +1279,98 @@ class LocalUserDataStore private constructor(
             }
             writeFileAtomically(vehicleChatSessionsFile(userId), arr.toString())
         }
+    }
+
+    // --- v4.2.0 Smart Shortcuts Suite (Offline-First Local Store + Quick Tile Snapshot) ---
+
+    private fun shortcutsFile(userId: String): File =
+        File(appFilesDir, "ecourts_shortcuts_${safeUserKey(userId)}.json")
+
+    private fun deletedBuiltInShortcutsFile(userId: String): File =
+        File(appFilesDir, "ecourts_shortcuts_deleted_${safeUserKey(userId)}.json")
+
+    private fun quickTileConfigFile(): File =
+        File(appFilesDir, "ecourts_quick_tile_snapshot.json")
+
+    @Synchronized
+    fun loadDeletedBuiltInShortcutIds(userId: String): Set<String> {
+        val file = deletedBuiltInShortcutsFile(userId)
+        if (!file.exists()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i).trim()
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    @Synchronized
+    fun saveDeletedBuiltInShortcutIds(userId: String, ids: Set<String>) {
+        runCatching {
+            val arr = JSONArray()
+            ids.forEach { if (it.isNotBlank()) arr.put(it) }
+            writeFileAtomically(deletedBuiltInShortcutsFile(userId), arr.toString())
+        }
+    }
+
+    @Synchronized
+    fun loadShortcuts(userId: String): List<AppShortcut> {
+        val deletedIds = loadDeletedBuiltInShortcutIds(userId)
+        val file = shortcutsFile(userId)
+        if (!file.exists()) {
+            val defaults = ShortcutEngine.ensureDefaultsMerged(
+                existing = emptyList(),
+                userId = userId,
+                deletedBuiltInIds = deletedIds
+            )
+            saveShortcuts(userId, defaults)
+            return defaults
+        }
+        val parsed = runCatching {
+            ShortcutEngine.deserializeShortcuts(file.readText(Charsets.UTF_8), defaultUserId = userId)
+        }.getOrDefault(emptyList())
+        return ShortcutEngine.ensureDefaultsMerged(
+            existing = parsed,
+            userId = userId,
+            deletedBuiltInIds = deletedIds
+        )
+    }
+
+    @Synchronized
+    fun saveShortcuts(userId: String, shortcuts: List<AppShortcut>) {
+        runCatching {
+            val normalized = ShortcutEngine.normalizeSortOrder(shortcuts)
+            writeFileAtomically(shortcutsFile(userId), ShortcutEngine.serializeShortcuts(normalized))
+        }
+    }
+
+    @Synchronized
+    fun saveQuickTileSnapshot(modeName: String, topShortcut: AppShortcut?) {
+        runCatching {
+            val obj = JSONObject().apply {
+                put("mode", modeName.ifBlank { "COMMAND_PALETTE" })
+                if (topShortcut != null) {
+                    put("topShortcutJson", ShortcutEngine.serializeShortcuts(listOf(topShortcut)))
+                }
+            }
+            writeFileAtomically(quickTileConfigFile(), obj.toString())
+        }
+    }
+
+    @Synchronized
+    fun loadQuickTileSnapshot(): Pair<String, AppShortcut?> {
+        val file = quickTileConfigFile()
+        if (!file.exists()) return "COMMAND_PALETTE" to null
+        return runCatching {
+            val obj = JSONObject(file.readText(Charsets.UTF_8))
+            val mode = obj.optString("mode", "COMMAND_PALETTE").ifBlank { "COMMAND_PALETTE" }
+            val topJson = obj.optString("topShortcutJson").takeIf { it.isNotBlank() }
+            val top = topJson?.let { ShortcutEngine.deserializeShortcuts(it).firstOrNull() }
+            mode to top
+        }.getOrDefault("COMMAND_PALETTE" to null)
     }
 
     companion object {

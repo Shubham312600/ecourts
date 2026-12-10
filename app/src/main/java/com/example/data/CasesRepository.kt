@@ -4,6 +4,9 @@ import android.content.Context
 import com.example.R
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
+import com.example.shortcuts.AppShortcut
+import com.example.shortcuts.ShortcutEngine
+import com.example.shortcuts.sanitizeShortcutId
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -623,6 +626,117 @@ class CasesRepository(
             updatedAtMillis = updatedAt,
             messages = messages
         )
+    }
+
+    // --- v4.2.0 Smart Shortcuts Cloud Sync (/users/{userId}/shortcuts/{shortcutId}) ---
+
+    fun observeShortcuts(userId: String): Flow<List<AppShortcut>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/shortcuts"
+        emitAll(
+            db.collection("users").document(uid).collection("shortcuts")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        ShortcutEngine.fromFirestoreMap(doc.id, doc.data.orEmpty(), uid)
+                    }.let(ShortcutEngine::normalizeSortOrder)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun fetchShortcutsFromCloud(userId: String): Result<List<AppShortcut>> = runCatching {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/shortcuts"
+        try {
+            val snap = db.collection("users").document(uid).collection("shortcuts").get().await()
+            snap.documents.mapNotNull { doc ->
+                ShortcutEngine.fromFirestoreMap(doc.id, doc.data.orEmpty(), uid)
+            }.let(ShortcutEngine::normalizeSortOrder)
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.LIST, path)
+            }
+            throw e
+        }
+    }
+
+    suspend fun upsertShortcutInCloud(userId: String, shortcut: AppShortcut): Result<Unit> = runCatching {
+        val uid = requireUserId(userId)
+        val safeId = sanitizeShortcutId(shortcut.id)
+        val path = "users/$uid/shortcuts/$safeId"
+        val docRef = db.collection("users").document(uid).collection("shortcuts").document(safeId)
+        val payload = ShortcutEngine.toFirestoreMap(shortcut.copy(id = safeId, userId = uid), uid)
+        try {
+            docRef.set(payload).await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                val existingCreatedAt = runCatching {
+                    docRef.get().await().getLong("createdAtMillis")
+                }.getOrNull()
+                if (existingCreatedAt != null && existingCreatedAt > 0L && existingCreatedAt != shortcut.createdAtMillis) {
+                    val repaired = payload.toMutableMap().apply {
+                        put("createdAtMillis", existingCreatedAt)
+                        put("updatedAtMillis", maxOf(shortcut.updatedAtMillis, existingCreatedAt))
+                    }
+                    docRef.set(repaired).await()
+                    return@runCatching
+                }
+            }
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
+            throw e
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
+            throw e
+        }
+        return@runCatching
+    }
+
+    suspend fun syncShortcutsBatchToCloud(userId: String, shortcuts: List<AppShortcut>): Result<Int> = runCatching {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/shortcuts"
+        try {
+            val normalized = ShortcutEngine.normalizeSortOrder(shortcuts)
+            var synced = 0
+            normalized.forEach { sc ->
+                if (upsertShortcutInCloud(uid, sc).isSuccess) synced++
+            }
+            synced
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
+            throw e
+        }
+    }
+
+    suspend fun deleteShortcutInCloud(userId: String, shortcutId: String): Result<Unit> = runCatching {
+        val uid = requireUserId(userId)
+        val safeId = sanitizeShortcutId(shortcutId)
+        val path = "users/$uid/shortcuts/$safeId"
+        try {
+            db.collection("users").document(uid).collection("shortcuts").document(safeId).delete().await()
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == uid) {
+                handleFirestoreError(e, OperationType.DELETE, path)
+            }
+            throw e
+        }
+        return@runCatching
     }
 
     companion object {

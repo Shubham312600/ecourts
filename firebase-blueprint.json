@@ -19,8 +19,8 @@
         },
         "courtTier": {
           "type": "string",
-          "enum": ["DISTRICT_COURT", "HIGH_COURT"],
-          "description": "Whether the case belongs to a District Court or High Court."
+          "enum": ["DISTRICT_COURT", "SUPREME_COURT", "HIGH_COURT"],
+          "description": "Whether the case belongs to a District Court, Supreme Court, or High Court."
         },
         "state": {
           "type": "string",
@@ -125,7 +125,7 @@
         },
         "defaultCourtTier": {
           "type": "string",
-          "enum": ["DISTRICT_COURT", "HIGH_COURT"],
+          "enum": ["DISTRICT_COURT", "SUPREME_COURT", "HIGH_COURT"],
           "description": "Default court tier selected on launch."
         },
         "defaultState": {
@@ -299,6 +299,105 @@
         "createdAtMillis",
         "updatedAtMillis"
       ]
+    },
+    "AppShortcut": {
+      "title": "AppShortcut",
+      "description": "A user-customized 1-tap shortcut (Court/Judge preset, pinned case, saved AI prompt, quick action, or eVehicle check) synced across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display label for the shortcut."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Short subtitle shown in speed-dial, Command Palette, and Shortcut Manager."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["QUICK_ACTION", "COURT_PRESET", "PINNED_CASE", "AI_PROMPT", "EVEHICLE"],
+          "description": "Shortcut category tab."
+        },
+        "actionKind": {
+          "type": "string",
+          "enum": [
+            "CAUSE_LIST_PRESET",
+            "INSTANT_CNR_LOOKUP",
+            "AI_PROMPT",
+            "AI_VOICE_QUERY",
+            "TODAY_HEARING_DOCKET",
+            "PINNED_CASE",
+            "LEGAL_TOOL",
+            "VEHICLE_QUICK_CHECK",
+            "SWITCH_WORKSPACE",
+            "OPEN_COMMAND_PALETTE"
+          ],
+          "description": "Typed shortcut action discriminator."
+        },
+        "workspaceScope": {
+          "type": "string",
+          "enum": ["BOTH", "ECOURTS", "EVEHICLE"],
+          "description": "Which workspace(s) this shortcut belongs to."
+        },
+        "iconKey": {
+          "type": "string",
+          "description": "Icon identifier for the shortcut."
+        },
+        "isEnabled": {
+          "type": "boolean",
+          "description": "Whether the shortcut is active in speed-dial, launcher, and Command Palette."
+        },
+        "isBuiltIn": {
+          "type": "boolean",
+          "description": "Whether this shortcut originated as a default built-in action."
+        },
+        "isPinnedToSpeedDial": {
+          "type": "boolean",
+          "description": "Whether this shortcut is prioritized in the floating speed-dial menu."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "User-defined sort order (top 4 enabled items populate Android launcher long-press shortcuts)."
+        },
+        "courtTier": {
+          "type": "string",
+          "enum": ["DISTRICT_COURT", "SUPREME_COURT", "HIGH_COURT"],
+          "description": "Optional court tier for Court/Judge presets."
+        },
+        "stateName": { "type": "string" },
+        "districtName": { "type": "string" },
+        "complexName": { "type": "string" },
+        "courtHallName": { "type": "string" },
+        "caseId": { "type": "string" },
+        "caseCnr": { "type": "string" },
+        "aiPrompt": { "type": "string" },
+        "autoStartVoice": { "type": "boolean" },
+        "drawerToolName": { "type": "string" },
+        "vehiclePortalName": { "type": "string" },
+        "vehiclePlate": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAtMillis": { "type": "integer" }
+      },
+      "required": [
+        "userId",
+        "title",
+        "subtitle",
+        "category",
+        "actionKind",
+        "workspaceScope",
+        "iconKey",
+        "isEnabled",
+        "isBuiltIn",
+        "isPinnedToSpeedDial",
+        "sortOrder",
+        "autoStartVoice",
+        "createdAtMillis",
+        "updatedAtMillis"
+      ]
     }
   },
   "firestore": {
@@ -306,7 +405,7 @@
       "schema": {
         "$ref": "#/entities/SavedCase"
       },
-      "description": "Owner-isolated subcollection storing a user's tracked District and High Court cases."
+      "description": "Owner-isolated subcollection storing a user's tracked District, Supreme, and High Court cases."
     },
     "/users/{userId}/preferences/{prefId}": {
       "schema": {
@@ -331,6 +430,12 @@
         "$ref": "#/entities/AiChatSession"
       },
       "description": "Owner-isolated subcollection storing persisted AI Command Center chat sessions."
+    },
+    "/users/{userId}/shortcuts/{shortcutId}": {
+      "schema": {
+        "$ref": "#/entities/AppShortcut"
+      },
+      "description": "Owner-isolated subcollection storing user-customized shortcuts, Court/Judge presets, pinned cases, and AI prompt shortcuts."
     }
   }
 }

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Balance
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CheckCircle
@@ -153,6 +154,7 @@ internal fun vehicleDrawerIconFor(dest: VehicleDrawerDestination): ImageVector =
     VehicleDrawerDestination.RESALE_ESTIMATOR -> Icons.Filled.Calculate
     VehicleDrawerDestination.FUEL_PRICES -> Icons.Filled.LocalGasStation
     VehicleDrawerDestination.VEHICLE_AI_CHAT -> Icons.Filled.AutoAwesome
+    VehicleDrawerDestination.SHORTCUT_MANAGER -> Icons.Filled.Bolt
     VehicleDrawerDestination.AI_MEMORY -> Icons.Filled.Psychology
     VehicleDrawerDestination.APP_SCRIPTS -> Icons.Filled.Extension
     VehicleDrawerDestination.SETTINGS -> Icons.Filled.Settings
@@ -588,6 +590,7 @@ fun VehicleSettingsHubScreen(
     onOpenECourtsSettings: () -> Unit,
     onOpenAiMemory: () -> Unit,
     onOpenAppScripts: () -> Unit,
+    onOpenShortcutManager: () -> Unit = {},
     onShowWhatsNew: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -666,6 +669,7 @@ fun VehicleSettingsHubScreen(
                     onOpenECourtsSettings = onOpenECourtsSettings,
                     onOpenAiMemory = onOpenAiMemory,
                     onOpenAppScripts = onOpenAppScripts,
+                    onOpenShortcutManager = onOpenShortcutManager,
                     onShowWhatsNew = onShowWhatsNew,
                     onSignOut = onSignOut
                 )
@@ -700,7 +704,8 @@ fun VehicleSettingsHubScreen(
                     onClearPersonalGeminiApiKey = onClearPersonalGeminiApiKey,
                     onTestAiConnection = onTestAiConnection,
                     onOpenAiMemory = onOpenAiMemory,
-                    onOpenAppScripts = onOpenAppScripts
+                    onOpenAppScripts = onOpenAppScripts,
+                    onOpenShortcutManager = onOpenShortcutManager
                 )
             }
         }
@@ -730,6 +735,7 @@ private fun VehicleSettingsCategoryHubBody(
     onOpenECourtsSettings: () -> Unit,
     onOpenAiMemory: () -> Unit,
     onOpenAppScripts: () -> Unit,
+    onOpenShortcutManager: () -> Unit,
     onShowWhatsNew: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -821,7 +827,10 @@ private fun VehicleSettingsCategoryHubBody(
             }
             add(VehicleSearchableToggleEntry("Group eVehicle Sidebar into Categories", "Display section headers in left slide-out drawer", VehicleSettingsSection.SIDEBAR_DRAWER, "sidebar group category drawer", appConfig.vehicleDrawerGroupedSections) { v -> onUpdateAppConfig { it.copy(vehicleDrawerGroupedSections = v) } })
 
-            // Theme, Alarms & System
+            // Theme, Alarms, Shortcuts & System
+            add(VehicleSearchableToggleEntry("Floating Shortcut Dock", "Draggable speed-dial bubble across eVehicle & eCourts", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut floating dock speed dial palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
+            add(VehicleSearchableToggleEntry("Firebase Shortcut Cloud Sync", "Sync custom shortcuts across devices", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut cloud sync firebase", appConfig.shortcutCloudSyncEnabled) { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } })
+            add(VehicleSearchableToggleEntry("Android Launcher Shortcuts Sync", "Keep top 4 shortcuts on app-icon long-press", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut launcher home screen pin", appConfig.launcherShortcutsSyncEnabled) { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } })
             add(VehicleSearchableToggleEntry("Expiry & Hearing Reminder Alarms", "Ring reminders for Insurance, PUCC & Court dates", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "alarm reminder expiry insurance pucc", autoHearingAlarmConfig.enabled) { v -> onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(enabled = v)) })
             add(VehicleSearchableToggleEntry("Smooth Animations & Motion", "Enable animated stage, transitions & pulse glows", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "animations motion smooth", appConfig.judicialAnimationsEnabled) { v -> onUpdateAppConfig { it.copy(judicialAnimationsEnabled = v) } })
             add(VehicleSearchableToggleEntry("Haptic Feedback", "Tactile vibration on button taps & sends", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "haptic vibration feedback", appConfig.hapticFeedbackEnabled) { v -> onUpdateAppConfig { it.copy(hapticFeedbackEnabled = v) } })
@@ -1245,6 +1254,13 @@ private fun VehicleSettingsCategoryHubBody(
                         )
 
                         VehicleQuickLinkRow(
+                            icon = Icons.Filled.Bolt,
+                            title = "Smart Shortcuts Manager",
+                            subtitle = "Custom presets, floating dock, home-screen pins & Quick Palette",
+                            onClick = onOpenShortcutManager
+                        )
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        VehicleQuickLinkRow(
                             icon = Icons.Filled.Balance,
                             title = "Open eCourts Legal Settings Hub",
                             subtitle = "Customize Case Status, Cause List, My Cases & Drive",
@@ -1344,7 +1360,8 @@ private fun VehicleSettingsSectionDetailBody(
     onClearPersonalGeminiApiKey: () -> Unit,
     onTestAiConnection: () -> Unit,
     onOpenAiMemory: () -> Unit,
-    onOpenAppScripts: () -> Unit
+    onOpenAppScripts: () -> Unit,
+    onOpenShortcutManager: () -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
     var personalApiKeyInput by remember { mutableStateOf("") }
@@ -2007,6 +2024,40 @@ private fun VehicleSettingsSectionDetailBody(
                             checked = appConfig.hapticFeedbackEnabled,
                             onCheckedChange = { v -> onUpdateAppConfig { it.copy(hapticFeedbackEnabled = v) } }
                         )
+                    }
+                }
+                item {
+                    VehicleSectionCard("Smart Shortcuts & Floating Dock") {
+                        VehicleToggleRow(
+                            title = "Draggable Floating Shortcut Bubble",
+                            subtitle = "Show 1-tap speed-dial dock across eVehicle & eCourts",
+                            checked = appConfig.floatingShortcutBubbleEnabled,
+                            onCheckedChange = { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } }
+                        )
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        VehicleToggleRow(
+                            title = "Firebase Shortcut Cloud Sync",
+                            subtitle = "Keep custom presets & shortcuts backed up in cloud",
+                            checked = appConfig.shortcutCloudSyncEnabled,
+                            onCheckedChange = { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } }
+                        )
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        VehicleToggleRow(
+                            title = "Android Launcher Top-4 Sync",
+                            subtitle = "Sync top 4 shortcuts to Android app-icon long-press",
+                            checked = appConfig.launcherShortcutsSyncEnabled,
+                            onCheckedChange = { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } }
+                        )
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        OutlinedButton(
+                            onClick = onOpenShortcutManager,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Smart Shortcuts Manager", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
                 item {

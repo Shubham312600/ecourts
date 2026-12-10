@@ -186,6 +186,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/scripts_dock_widget_info" />
         </receiver>
+
+        <service
+            android:name=".shortcuts.ECourtsQuickSettingsTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="eCourts Quick"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

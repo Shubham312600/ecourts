@@ -174,6 +174,13 @@ import com.example.ui.screens.InteractiveVehiclePortalRequest
 import com.example.ui.screens.officialPortalRequestFor
 import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
+import com.example.shortcuts.AndroidShortcutBridge
+import com.example.shortcuts.AppShortcut
+import com.example.shortcuts.PinShortcutOutcome
+import com.example.shortcuts.QuickSettingsTileMode
+import com.example.shortcuts.ShortcutActionKind
+import com.example.shortcuts.ShortcutEngine
+import com.example.shortcuts.ShortcutWorkspaceScope
 import com.example.widget.TodayDocketWidgetProvider
 import com.example.widget.WidgetDeepLink
 import com.example.widget.WidgetDeepLinkRequest
@@ -391,7 +398,14 @@ data class AppUiState(
     val isLoadingVehicleAttachments: Boolean = false,
     val interactiveVehiclePortal: InteractiveVehiclePortalRequest? = null,
     val interactivePortalStatus: String? = null,
-    val interactivePortalError: String? = null
+    val interactivePortalError: String? = null,
+
+    // v4.2.0 Smart Shortcuts Suite state
+    val shortcuts: List<AppShortcut> = emptyList(),
+    val isCommandPaletteOpen: Boolean = false,
+    val isSyncingShortcutsCloud: Boolean = false,
+    val shortcutsCloudSyncedAtMillis: Long = 0L,
+    val voiceAutoLaunchToken: Long = 0L
 )
 
 class ECourtsViewModel(
@@ -922,6 +936,7 @@ class ECourtsViewModel(
     private var vehicleCaptchaGeneration: Long = 0L
     private var vehicleSubmitJob: Job? = null
     private var realtimeChatSyncJob: Job? = null
+    private var realtimeShortcutsSyncJob: Job? = null
     private val deletedChatSessionIds: MutableSet<String> =
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
 
@@ -942,6 +957,8 @@ class ECourtsViewModel(
         val initialGarageVehicles = localUserDataStore?.loadGarageVehicles(currentUserId).orEmpty()
         val initialVehicleCache = localUserDataStore?.loadVehicleLiveCache(currentUserId) ?: VehicleLiveCacheSnapshot()
         val initialVehicleCity = localUserDataStore?.loadVehicleCity(currentUserId) ?: "New Delhi"
+        val initialShortcuts = localUserDataStore?.loadShortcuts(currentUserId)
+            ?: ShortcutEngine.defaultBuiltInShortcuts(currentUserId)
         val rawInitialVehicleSessions = localUserDataStore?.loadVehicleChatSessions(currentUserId).orEmpty()
         val normalizedVehicleSessions = rawInitialVehicleSessions
             .map { s ->
@@ -971,6 +988,7 @@ class ECourtsViewModel(
                 garageVehicles = initialGarageVehicles,
                 selectedGarageVehicleId = initialGarageVehicles.firstOrNull()?.id,
                 vehicleChatSessions = normalizedVehicleSessions,
+                shortcuts = initialShortcuts,
                 vehicleLiveState = st.vehicleLiveState.copy(
                     fetchedChallansByPlate = initialVehicleCache.challansByPlate,
                     fetchedRcByPlate = initialVehicleCache.rcByPlate,
@@ -986,9 +1004,13 @@ class ECourtsViewModel(
             )
         }
         appContext?.let { ReminderAlarmScheduler.rescheduleAllReminders(it, initialReminders) }
+        syncShortcutSurfaces(initialShortcuts, initialAppConfig)
         registerNetworkStatusObserver()
         syncRemindersAndChatsFromCloudBestEffort()
         startRealtimeChatSync()
+        if (initialAppConfig.shortcutCloudSyncEnabled) {
+            startRealtimeShortcutsSync()
+        }
         triggerAppScriptsForEvent(ScriptTriggerEvent.ON_APP_LAUNCH, emptyMap(), appContext)
 
         viewModelScope.launch {
@@ -9336,13 +9358,28 @@ class ECourtsViewModel(
     // --- Master App Customization & Developer/Debug Mode Controls ---
 
     fun updateAppCustomizationConfig(transform: (AppCustomizationConfig) -> AppCustomizationConfig) {
-        val updated = transform(_uiState.value.appConfig)
+        val prev = _uiState.value.appConfig
+        val updated = transform(prev)
         localSettings?.saveAppCustomizationConfig(updated)
         _uiState.update {
             it.copy(
                 appConfig = updated,
                 debugTelemetry = it.debugTelemetry.copy(lastEventLabel = "Config Updated")
             )
+        }
+        if (prev.launcherShortcutsSyncEnabled != updated.launcherShortcutsSyncEnabled ||
+            prev.quickSettingsTileMode != updated.quickSettingsTileMode
+        ) {
+            syncShortcutSurfaces(_uiState.value.shortcuts, updated)
+        }
+        if (prev.shortcutCloudSyncEnabled != updated.shortcutCloudSyncEnabled) {
+            if (updated.shortcutCloudSyncEnabled) {
+                startRealtimeShortcutsSync()
+                syncShortcutsNowWithCloud(silent = true)
+            } else {
+                realtimeShortcutsSyncJob?.cancel()
+                realtimeShortcutsSyncJob = null
+            }
         }
     }
 
@@ -10230,6 +10267,25 @@ class ECourtsViewModel(
     }
 
     fun handleWidgetDeepLink(request: WidgetDeepLinkRequest, context: Context?) {
+        when (request.action) {
+            WidgetDeepLink.ACTION_OPEN_COMMAND_PALETTE -> {
+                openCommandPalette()
+                return
+            }
+            WidgetDeepLink.ACTION_EXECUTE_SHORTCUT -> {
+                val shortcut = request.shortcutJson?.let {
+                    ShortcutEngine.deserializeShortcuts(it, currentUserId).firstOrNull()
+                } ?: request.shortcutId?.let { id ->
+                    _uiState.value.shortcuts.firstOrNull { it.id == id }
+                }
+                if (shortcut != null) {
+                    executeShortcut(shortcut, context)
+                } else {
+                    openCommandPalette()
+                }
+                return
+            }
+        }
         _uiState.update {
             it.copy(
                 activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
@@ -10239,9 +10295,12 @@ class ECourtsViewModel(
         }
         when (request.action) {
             WidgetDeepLink.ACTION_OPEN_AI_CHAT,
-            WidgetDeepLink.ACTION_OPEN_AI_FULLSCREEN,
+            WidgetDeepLink.ACTION_OPEN_AI_FULLSCREEN -> {
+                selectTab(AppTab.AI)
+            }
             WidgetDeepLink.ACTION_OPEN_AI_VOICE -> {
                 selectTab(AppTab.AI)
+                triggerInstantAiVoiceCapture()
             }
             WidgetDeepLink.ACTION_RUN_MORNING_BRIEF -> {
                 selectTab(AppTab.AI)
@@ -10293,6 +10352,450 @@ class ECourtsViewModel(
                     selectTab(AppTab.MY_CASES)
                 }
             }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════
+    // v4.2.0 SMART SHORTCUTS SUITE — ENGINE, EXECUTION, LAUNCHER, QUICK TILE & CLOUD
+    // ═══════════════════════════════════════════════════════════════════════════════
+
+    fun openCommandPalette() {
+        _uiState.update { it.copy(isCommandPaletteOpen = true) }
+    }
+
+    fun closeCommandPalette() {
+        _uiState.update { it.copy(isCommandPaletteOpen = false) }
+    }
+
+    fun triggerInstantAiVoiceCapture() {
+        _uiState.update { it.copy(voiceAutoLaunchToken = System.currentTimeMillis()) }
+    }
+
+    fun consumeVoiceAutoLaunchToken() {
+        _uiState.update { it.copy(voiceAutoLaunchToken = 0L) }
+    }
+
+    fun updateFloatingBubblePosition(onRightEdge: Boolean, verticalFraction: Float) {
+        val clamped = verticalFraction.coerceIn(0.12f, 0.88f)
+        updateAppCustomizationConfig {
+            it.copy(
+                floatingBubbleOnRightEdge = onRightEdge,
+                floatingBubbleVerticalFraction = clamped
+            )
+        }
+    }
+
+    fun executeShortcut(shortcut: AppShortcut, context: Context? = appContext) {
+        closeCommandPalette()
+        when (shortcut.actionKind) {
+            ShortcutActionKind.OPEN_COMMAND_PALETTE -> {
+                openCommandPalette()
+            }
+
+            ShortcutActionKind.SWITCH_WORKSPACE -> {
+                val target = if (_uiState.value.activeWorkspaceMode == AppWorkspaceMode.ECOURTS) {
+                    AppWorkspaceMode.VEHICLE_INFO
+                } else {
+                    AppWorkspaceMode.ECOURTS
+                }
+                switchWorkspaceMode(target)
+                showMessage("Switched to ${target.label} workspace.")
+            }
+
+            ShortcutActionKind.CAUSE_LIST_PRESET -> {
+                val todayIso = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+                _uiState.update {
+                    it.copy(
+                        activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null,
+                        activeTab = AppTab.CAUSE_LIST,
+                        causeListDateIso = todayIso
+                    )
+                }
+                val hasPresetFields = !shortcut.courtTier.isNullOrBlank() ||
+                    !shortcut.stateName.isNullOrBlank() ||
+                    !shortcut.districtName.isNullOrBlank() ||
+                    !shortcut.complexName.isNullOrBlank() ||
+                    !shortcut.courtHallName.isNullOrBlank()
+                if (hasPresetFields) {
+                    val targetTier = shortcut.resolvedCourtTier
+                    localSettings?.saveLastCourtTier(targetTier)
+                    if (!isCourtTierSyncEnabled(targetTier)) {
+                        _uiState.update {
+                            it.copy(
+                                courtTier = targetTier,
+                                selectedState = shortcut.stateName.orEmpty(),
+                                selectedDistrict = shortcut.districtName.orEmpty(),
+                                selectedComplex = shortcut.complexName.orEmpty(),
+                                selectedCourtHall = shortcut.courtHallName.orEmpty()
+                            )
+                        }
+                        showMessage("Opened ${shortcut.title}. Enable ${targetTier.label} live sync in Settings to refresh live lists.")
+                    } else {
+                        startLiveBootstrap(
+                            tier = targetTier,
+                            preferredState = shortcut.stateName,
+                            preferredDistrict = shortcut.districtName,
+                            preferredComplex = shortcut.complexName,
+                            preferredCourt = shortcut.courtHallName
+                        )
+                        showMessage("Loaded Cause List preset: ${shortcut.title}")
+                    }
+                } else {
+                    selectTab(AppTab.CAUSE_LIST)
+                }
+            }
+
+            ShortcutActionKind.INSTANT_CNR_LOOKUP -> {
+                _uiState.update {
+                    it.copy(
+                        activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                selectTab(AppTab.CASE_STATUS)
+                openCaseSearchMode(CaseSearchMode.CNR_NUMBER)
+                val cnr = shortcut.caseCnr?.trim().orEmpty()
+                if (cnr.isNotBlank()) {
+                    updateCaseStatusQuery(cnr.uppercase())
+                }
+            }
+
+            ShortcutActionKind.AI_VOICE_QUERY -> {
+                _uiState.update {
+                    it.copy(
+                        activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                selectTab(AppTab.AI)
+                triggerInstantAiVoiceCapture()
+            }
+
+            ShortcutActionKind.AI_PROMPT -> {
+                val prompt = shortcut.aiPrompt?.trim().orEmpty()
+                if (shortcut.workspaceScope == ShortcutWorkspaceScope.EVEHICLE) {
+                    switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO)
+                    selectVehicleTab(VehicleTab.AI)
+                    if (prompt.isNotBlank()) {
+                        sendVehicleAiPrompt(prompt)
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
+                            activeDrawerDestination = null,
+                            activeCaseHistory = null,
+                            activeLivePortal = null
+                        )
+                    }
+                    selectTab(AppTab.AI)
+                    if (prompt.isNotBlank()) {
+                        sendAiPrompt(prompt, context ?: appContext)
+                    } else if (shortcut.autoStartVoice) {
+                        triggerInstantAiVoiceCapture()
+                    }
+                }
+            }
+
+            ShortcutActionKind.TODAY_HEARING_DOCKET -> {
+                _uiState.update {
+                    it.copy(
+                        activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                selectTab(AppTab.MY_CASES)
+                selectMyCasesSubView(MyCasesSubView.CALENDAR)
+                selectCalendarDate(LocalDate.now())
+            }
+
+            ShortcutActionKind.PINNED_CASE -> {
+                _uiState.update {
+                    it.copy(
+                        activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
+                        activeDrawerDestination = null,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                val saved = currentCasesList()
+                val match = saved.firstOrNull { c ->
+                    (!shortcut.caseId.isNullOrBlank() && c.id == shortcut.caseId) ||
+                        (!shortcut.caseCnr.isNullOrBlank() && c.cnrNumber.equals(shortcut.caseCnr, ignoreCase = true))
+                }
+                if (match != null) {
+                    selectTab(AppTab.MY_CASES)
+                    selectMyCasesSubView(MyCasesSubView.MY_CASES)
+                    openCaseDetail(match.id)
+                } else if (!shortcut.caseCnr.isNullOrBlank()) {
+                    selectTab(AppTab.CASE_STATUS)
+                    openCaseSearchMode(CaseSearchMode.CNR_NUMBER)
+                    updateCaseStatusQuery(shortcut.caseCnr.uppercase())
+                    showMessage("Case not in local list — ready to search CNR ${shortcut.caseCnr}.")
+                } else {
+                    selectTab(AppTab.MY_CASES)
+                    showMessage("Opened My Cases.")
+                }
+            }
+
+            ShortcutActionKind.LEGAL_TOOL -> {
+                _uiState.update {
+                    it.copy(
+                        activeWorkspaceMode = AppWorkspaceMode.ECOURTS,
+                        activeCaseHistory = null,
+                        activeLivePortal = null
+                    )
+                }
+                val dest = shortcut.resolvedDrawerDestination ?: DrawerDestination.LEGAL_DRAFTING
+                openDrawerDestination(dest)
+            }
+
+            ShortcutActionKind.VEHICLE_QUICK_CHECK -> {
+                switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO)
+                closeVehicleSettings()
+                val plate = shortcut.vehiclePlate?.trim()?.takeIf { it.isNotBlank() }
+                    ?: _uiState.value.garageVehicles.firstOrNull()?.registrationNumber
+                val portal = shortcut.resolvedVehiclePortal ?: VehiclePortalKind.VAHAN_RC
+                openVehiclePortal(portal, plate)
+            }
+        }
+    }
+
+    fun saveShortcut(shortcut: AppShortcut, announce: Boolean = true) {
+        val withOwner = shortcut.copy(userId = currentUserId)
+        val updated = ShortcutEngine.addOrUpdateShortcut(_uiState.value.shortcuts, withOwner)
+        persistShortcutsLocallyAndCloud(updated, upserted = updated.firstOrNull { it.id == withOwner.id } ?: withOwner)
+        if (announce) {
+            showMessage("Saved shortcut: ${withOwner.title}")
+        }
+    }
+
+    fun saveCurrentCourtAsShortcut(
+        customTitle: String? = null,
+        pinToHomeScreen: Boolean = false,
+        context: Context? = appContext
+    ) {
+        val st = _uiState.value
+        val preset = ShortcutEngine.createCourtPresetShortcut(
+            userId = currentUserId,
+            courtTier = st.courtTier,
+            stateName = st.selectedState,
+            districtName = st.selectedDistrict,
+            complexName = st.selectedComplex,
+            courtHallName = st.selectedCourtHall,
+            customTitle = customTitle
+        )
+        val updated = ShortcutEngine.addOrUpdateShortcut(st.shortcuts, preset)
+        val savedItem = updated.firstOrNull { it.id == preset.id } ?: preset
+        persistShortcutsLocallyAndCloud(updated, upserted = savedItem)
+        if (pinToHomeScreen && context != null) {
+            pinShortcutToAndroidHomeScreen(savedItem, context)
+        } else {
+            showMessage("Saved 1-tap Court Shortcut: ${savedItem.title}")
+        }
+    }
+
+    fun pinSavedCaseAsShortcut(
+        savedCase: SavedCase,
+        pinToHomeScreen: Boolean = false,
+        context: Context? = appContext
+    ) {
+        val shortcut = ShortcutEngine.createPinnedCaseShortcut(
+            userId = currentUserId,
+            savedCase = savedCase
+        )
+        val updated = ShortcutEngine.addOrUpdateShortcut(_uiState.value.shortcuts, shortcut)
+        val savedItem = updated.firstOrNull { it.id == shortcut.id } ?: shortcut
+        persistShortcutsLocallyAndCloud(updated, upserted = savedItem)
+        if (pinToHomeScreen && context != null) {
+            pinShortcutToAndroidHomeScreen(savedItem, context)
+        } else {
+            showMessage("Pinned case shortcut: ${savedItem.title}")
+        }
+    }
+
+    fun saveAiPromptAsShortcut(
+        title: String,
+        prompt: String,
+        autoStartVoice: Boolean = false,
+        workspaceScope: ShortcutWorkspaceScope = ShortcutWorkspaceScope.ECOURTS,
+        pinToHomeScreen: Boolean = false,
+        context: Context? = appContext
+    ) {
+        val sc = ShortcutEngine.createCustomAiPromptShortcut(
+            userId = currentUserId,
+            title = title,
+            prompt = prompt,
+            autoStartVoice = autoStartVoice,
+            workspaceScope = workspaceScope
+        )
+        val updated = ShortcutEngine.addOrUpdateShortcut(_uiState.value.shortcuts, sc)
+        val savedItem = updated.firstOrNull { it.id == sc.id } ?: sc
+        persistShortcutsLocallyAndCloud(updated, upserted = savedItem)
+        if (pinToHomeScreen && context != null) {
+            pinShortcutToAndroidHomeScreen(savedItem, context)
+        } else {
+            showMessage("Saved AI shortcut: ${savedItem.title}")
+        }
+    }
+
+    fun toggleShortcutEnabled(shortcutId: String, enabled: Boolean) {
+        val updated = ShortcutEngine.toggleEnabled(_uiState.value.shortcuts, shortcutId, enabled)
+        val target = updated.firstOrNull { it.id == shortcutId }
+        persistShortcutsLocallyAndCloud(updated, upserted = target)
+    }
+
+    fun toggleShortcutSpeedDialPin(shortcutId: String, pinned: Boolean) {
+        val updated = ShortcutEngine.togglePinnedToSpeedDial(_uiState.value.shortcuts, shortcutId, pinned)
+        val target = updated.firstOrNull { it.id == shortcutId }
+        persistShortcutsLocallyAndCloud(updated, upserted = target)
+    }
+
+    fun renameShortcut(shortcutId: String, newTitle: String, newSubtitle: String? = null) {
+        val updated = ShortcutEngine.renameShortcut(_uiState.value.shortcuts, shortcutId, newTitle, newSubtitle)
+        val target = updated.firstOrNull { it.id == shortcutId }
+        persistShortcutsLocallyAndCloud(updated, upserted = target)
+        if (target != null) {
+            showMessage("Updated shortcut: ${target.title}")
+        }
+    }
+
+    fun moveShortcutOrder(shortcutId: String, delta: Int) {
+        val current = _uiState.value.shortcuts
+        val updated = ShortcutEngine.moveShortcut(current, shortcutId, delta)
+        if (updated == current) return
+        persistShortcutsLocallyAndCloud(updated, syncAll = true)
+    }
+
+    fun deleteShortcut(shortcutId: String) {
+        val target = _uiState.value.shortcuts.firstOrNull { it.id == shortcutId } ?: return
+        val updated = ShortcutEngine.deleteShortcut(_uiState.value.shortcuts, shortcutId)
+        if (target.isBuiltIn) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val deleted = localUserDataStore?.loadDeletedBuiltInShortcutIds(currentUserId).orEmpty() + shortcutId
+                localUserDataStore?.saveDeletedBuiltInShortcutIds(currentUserId, deleted)
+            }
+        }
+        persistShortcutsLocallyAndCloud(updated, deletedId = shortcutId)
+        showMessage("Removed shortcut: ${target.title}")
+    }
+
+    fun resetShortcutsToDefaults() {
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveDeletedBuiltInShortcutIds(currentUserId, emptySet())
+        }
+        val defaults = ShortcutEngine.defaultBuiltInShortcuts(
+            userId = currentUserId,
+            nowMillis = System.currentTimeMillis()
+        )
+        persistShortcutsLocallyAndCloud(defaults, syncAll = true)
+        showMessage("Restored default Smart Shortcuts.")
+    }
+
+    fun pinShortcutToAndroidHomeScreen(shortcut: AppShortcut, context: Context) {
+        when (AndroidShortcutBridge.requestPinShortcutToHomeScreen(context, shortcut)) {
+            PinShortcutOutcome.REQUESTED ->
+                showMessage("Home screen pin requested for \"${shortcut.shortLauncherLabel()}\".")
+            PinShortcutOutcome.UNSUPPORTED_LAUNCHER ->
+                showMessage("Your device launcher does not allow pinned shortcuts — added to in-app dock & launcher menu instead.")
+            PinShortcutOutcome.FAILED ->
+                showMessage("Could not pin \"${shortcut.shortLauncherLabel()}\" right now.")
+        }
+    }
+
+    fun syncShortcutsNowWithCloud(silent: Boolean = false) {
+        if (!_uiState.value.appConfig.shortcutCloudSyncEnabled) {
+            if (!silent) showMessage("Shortcut cloud sync is disabled in Settings.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isSyncingShortcutsCloud = true) }
+            val fetched = repository.fetchShortcutsFromCloud(currentUserId).getOrNull().orEmpty()
+            val merged = ShortcutEngine.mergeWithCloud(_uiState.value.shortcuts, fetched)
+            localUserDataStore?.saveShortcuts(currentUserId, merged)
+            _uiState.update { it.copy(shortcuts = merged) }
+            syncShortcutSurfaces(merged, _uiState.value.appConfig)
+            val pushed = repository.syncShortcutsBatchToCloud(currentUserId, merged)
+            _uiState.update {
+                it.copy(
+                    isSyncingShortcutsCloud = false,
+                    shortcutsCloudSyncedAtMillis = if (pushed.isSuccess) System.currentTimeMillis() else it.shortcutsCloudSyncedAtMillis
+                )
+            }
+            if (!silent) {
+                if (pushed.isSuccess) {
+                    showMessage("Synced ${merged.size} shortcuts to Firebase cloud.")
+                } else {
+                    showMessage("Saved ${merged.size} shortcuts locally (cloud sync will retry when online).")
+                }
+            }
+        }
+    }
+
+    private fun startRealtimeShortcutsSync() {
+        realtimeShortcutsSyncJob?.cancel()
+        realtimeShortcutsSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            repository.observeShortcuts(currentUserId)
+                .catch { err ->
+                    Log.w(TAG, "Realtime shortcuts cloud sync unavailable; using offline store", err)
+                }
+                .collect { remoteList ->
+                    if (!_uiState.value.appConfig.shortcutCloudSyncEnabled) return@collect
+                    if (remoteList.isEmpty()) return@collect
+                    val merged = ShortcutEngine.mergeWithCloud(_uiState.value.shortcuts, remoteList)
+                    localUserDataStore?.saveShortcuts(currentUserId, merged)
+                    _uiState.update {
+                        it.copy(
+                            shortcuts = merged,
+                            shortcutsCloudSyncedAtMillis = System.currentTimeMillis()
+                        )
+                    }
+                    syncShortcutSurfaces(merged, _uiState.value.appConfig)
+                }
+        }
+    }
+
+    private fun persistShortcutsLocallyAndCloud(
+        updated: List<AppShortcut>,
+        upserted: AppShortcut? = null,
+        deletedId: String? = null,
+        syncAll: Boolean = false
+    ) {
+        val normalized = ShortcutEngine.normalizeSortOrder(updated)
+        _uiState.update { it.copy(shortcuts = normalized) }
+        val cfg = _uiState.value.appConfig
+        syncShortcutSurfaces(normalized, cfg)
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveShortcuts(currentUserId, normalized)
+            if (cfg.shortcutCloudSyncEnabled) {
+                when {
+                    deletedId != null -> repository.deleteShortcutInCloud(currentUserId, deletedId)
+                    syncAll -> repository.syncShortcutsBatchToCloud(currentUserId, normalized)
+                    upserted != null -> repository.upsertShortcutInCloud(currentUserId, upserted)
+                }
+            }
+        }
+    }
+
+    private fun syncShortcutSurfaces(shortcuts: List<AppShortcut>, config: AppCustomizationConfig) {
+        val ctx = appContext ?: return
+        val topShortcut = ShortcutEngine.topLauncherShortcuts(shortcuts, maxCount = 1).firstOrNull()
+        viewModelScope.launch(Dispatchers.IO) {
+            localUserDataStore?.saveQuickTileSnapshot(config.quickSettingsTileMode, topShortcut)
+            AndroidShortcutBridge.syncDynamicLauncherShortcuts(
+                context = ctx,
+                shortcuts = shortcuts,
+                enabled = config.launcherShortcutsSyncEnabled
+            )
         }
     }
 

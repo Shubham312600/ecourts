@@ -34,7 +34,7 @@ service cloud.firestore {
     }
 
     function isValidCourtTier(val) {
-      return val is string && val in ['DISTRICT_COURT', 'HIGH_COURT'];
+      return val is string && val in ['DISTRICT_COURT', 'SUPREME_COURT', 'HIGH_COURT'];
     }
 
     function isValidCaseStatus(val) {
@@ -304,6 +304,95 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(sessionId);
+    }
+
+    // Validation helper for AppShortcut
+    function isValidShortcutCategory(val) {
+      return val is string && val in ['QUICK_ACTION', 'COURT_PRESET', 'PINNED_CASE', 'AI_PROMPT', 'EVEHICLE'];
+    }
+
+    function isValidShortcutActionKind(val) {
+      return val is string && val in [
+        'CAUSE_LIST_PRESET', 'INSTANT_CNR_LOOKUP', 'AI_PROMPT', 'AI_VOICE_QUERY',
+        'TODAY_HEARING_DOCKET', 'PINNED_CASE', 'LEGAL_TOOL', 'VEHICLE_QUICK_CHECK',
+        'SWITCH_WORKSPACE', 'OPEN_COMMAND_PALETTE'
+      ];
+    }
+
+    function isValidShortcutWorkspaceScope(val) {
+      return val is string && val in ['BOTH', 'ECOURTS', 'EVEHICLE'];
+    }
+
+    function isValidAppShortcut(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 160 &&
+             isValidShortcutCategory(data.category) &&
+             isValidShortcutActionKind(data.actionKind) &&
+             isValidShortcutWorkspaceScope(data.workspaceScope) &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40 &&
+             data.isEnabled is bool &&
+             data.isBuiltIn is bool &&
+             data.isPinnedToSpeedDial is bool &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500 &&
+             (!('courtTier' in data) || data.courtTier == null || isValidCourtTier(data.courtTier)) &&
+             optionalString(data, 'stateName', 80) &&
+             optionalString(data, 'districtName', 80) &&
+             optionalString(data, 'complexName', 160) &&
+             optionalString(data, 'courtHallName', 140) &&
+             optionalString(data, 'caseId', 120) &&
+             optionalString(data, 'caseCnr', 32) &&
+             optionalString(data, 'aiPrompt', 600) &&
+             data.autoStartVoice is bool &&
+             optionalString(data, 'drawerToolName', 64) &&
+             optionalString(data, 'vehiclePortalName', 64) &&
+             optionalString(data, 'vehiclePlate', 24) &&
+             data.createdAtMillis is int &&
+             data.updatedAtMillis is int;
+    }
+
+    // User-scoped Smart Shortcuts subcollection
+    match /users/{userId}/shortcuts/{shortcutId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(shortcutId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(shortcutId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'subtitle', 'category', 'actionKind',
+                         'workspaceScope', 'iconKey', 'isEnabled', 'isBuiltIn',
+                         'isPinnedToSpeedDial', 'sortOrder', 'autoStartVoice',
+                         'createdAtMillis', 'updatedAtMillis'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'subtitle', 'category', 'actionKind',
+                         'workspaceScope', 'iconKey', 'isEnabled', 'isBuiltIn',
+                         'isPinnedToSpeedDial', 'sortOrder', 'courtTier',
+                         'stateName', 'districtName', 'complexName', 'courtHallName',
+                         'caseId', 'caseCnr', 'aiPrompt', 'autoStartVoice',
+                         'drawerToolName', 'vehiclePortalName', 'vehiclePlate',
+                         'createdAtMillis', 'updatedAtMillis'
+                       ]) &&
+                       isValidAppShortcut(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(shortcutId) &&
+                       isValidAppShortcut(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAtMillis == existing().createdAtMillis &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'subtitle', 'category', 'actionKind',
+                         'workspaceScope', 'iconKey', 'isEnabled', 'isBuiltIn',
+                         'isPinnedToSpeedDial', 'sortOrder', 'courtTier',
+                         'stateName', 'districtName', 'complexName', 'courtHallName',
+                         'caseId', 'caseCnr', 'aiPrompt', 'autoStartVoice',
+                         'drawerToolName', 'vehiclePortalName', 'vehiclePlate',
+                         'updatedAtMillis'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(shortcutId);
     }
   }
 }

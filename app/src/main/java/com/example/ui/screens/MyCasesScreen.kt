@@ -32,8 +32,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
@@ -175,6 +177,7 @@ fun MyCasesScreen(
     onDismissCaseChangeAlert: (String) -> Unit = {},
     onClearAllChangeAlerts: () -> Unit = {},
     onShareWhatsAppUpdate: (SavedCase) -> Unit = {},
+    onPinCaseShortcut: (SavedCase, Boolean) -> Unit = { _, _ -> },
     onShowMessage: (String) -> Unit = {}
 ) {
     val allCases = (casesState as? UiState.Success)?.data.orEmpty()
@@ -202,6 +205,8 @@ fun MyCasesScreen(
             onSummarizeVoiceNoteWithAi = onSummarizeVoiceNoteWithAi,
             onCreateReminderFromNote = onCreateReminderFromNote,
             onDismissChangeAlert = { onDismissCaseChangeAlert(detailCase.id) },
+            onPinInAppShortcut = { onPinCaseShortcut(detailCase, false) },
+            onPinHomeScreenShortcut = { onPinCaseShortcut(detailCase, true) },
             onShowMessage = onShowMessage
         )
         return
@@ -2089,6 +2094,8 @@ private fun CaseDetailView(
     onSummarizeVoiceNoteWithAi: (SavedCase, CaseVoiceNote) -> Unit,
     onCreateReminderFromNote: (title: String, dateIso: String, notes: String) -> Unit,
     onDismissChangeAlert: () -> Unit,
+    onPinInAppShortcut: () -> Unit = {},
+    onPinHomeScreenShortcut: () -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     var nextHearing by remember(savedCase.id) { mutableStateOf(savedCase.nextHearingDate.orEmpty()) }
@@ -2192,6 +2199,41 @@ private fun CaseDetailView(
                     modifier = Modifier.fillMaxWidth().testTag("open_full_case_history_button")
                 ) {
                     Text("View Full 9-Section Case History, Orders & QR")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onPinInAppShortcut,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).testTag("pin_case_in_app_shortcut_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = BurnishedGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Pin Shortcut", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onPinHomeScreenShortcut,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).testTag("pin_case_home_screen_shortcut_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AddToHomeScreen,
+                            contentDescription = null,
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Home Screen", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
