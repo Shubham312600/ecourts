@@ -349,6 +349,7 @@ service cloud.firestore {
              optionalString(data, 'drawerToolName', 64) &&
              optionalString(data, 'vehiclePortalName', 64) &&
              optionalString(data, 'vehiclePlate', 24) &&
+             optionalString(data, 'gestureSignature', 1600) &&
              data.createdAtMillis is int &&
              data.updatedAtMillis is int;
     }
@@ -373,7 +374,7 @@ service cloud.firestore {
                          'stateName', 'districtName', 'complexName', 'courtHallName',
                          'caseId', 'caseCnr', 'aiPrompt', 'autoStartVoice',
                          'drawerToolName', 'vehiclePortalName', 'vehiclePlate',
-                         'createdAtMillis', 'updatedAtMillis'
+                         'gestureSignature', 'createdAtMillis', 'updatedAtMillis'
                        ]) &&
                        isValidAppShortcut(incoming(), userId);
 
@@ -389,7 +390,7 @@ service cloud.firestore {
                          'stateName', 'districtName', 'complexName', 'courtHallName',
                          'caseId', 'caseCnr', 'aiPrompt', 'autoStartVoice',
                          'drawerToolName', 'vehiclePortalName', 'vehiclePlate',
-                         'updatedAtMillis'
+                         'gestureSignature', 'updatedAtMillis'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(shortcutId);

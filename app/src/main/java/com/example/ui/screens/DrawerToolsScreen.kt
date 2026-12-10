@@ -661,7 +661,8 @@ fun DrawerToolScreen(
     onPinShortcutToHomeScreen: (AppShortcut) -> Unit = {},
     onSyncShortcutsCloudNow: () -> Unit = {},
     onResetShortcutsDefaults: () -> Unit = {},
-    onOpenCommandPalette: () -> Unit = {}
+    onOpenCommandPalette: () -> Unit = {},
+    onAssignGestureSign: (String, String?) -> Unit = { _, _ -> }
 ) {
     val handleBack: () -> Unit = {
         if (destination == DrawerDestination.SETTINGS && activeSettingsSection != null) {
@@ -714,7 +715,8 @@ fun DrawerToolScreen(
                 onOpenCommandPalette = onOpenCommandPalette,
                 onToggleFloatingBubble = { enabled ->
                     onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = enabled) }
-                }
+                },
+                onAssignGestureSign = onAssignGestureSign
             )
             DrawerDestination.AI_MEMORY -> AiMemoryManagerContent(
                 memories = aiMemories,

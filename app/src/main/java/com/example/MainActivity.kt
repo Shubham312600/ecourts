@@ -62,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,8 +76,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
@@ -108,12 +111,12 @@ import com.example.network.ECourtsLiveClient
 import com.example.network.ECourtsWebViewBridge
 import com.example.ui.components.AddCaseDialog
 import com.example.ui.components.AddReminderDialog
-import com.example.ui.components.DraggableFloatingShortcutOverlay
 import com.example.ui.components.ECourtsBottomBar
 import com.example.ui.components.ECourtsNavigationRail
 import com.example.ui.components.ECourtsTopBar
 import com.example.ui.components.InAppOrderViewerDialog
 import com.example.ui.components.QuickCommandPaletteDialog
+import com.example.ui.components.RightShortcutsDrawerSheet
 import com.example.ui.components.SmartClipboardCnrBanner
 import com.example.ui.components.WhatsNewV2Dialog
 import com.example.ui.screens.AiAssistantScreen
@@ -290,7 +293,11 @@ private fun AuthenticatedECourtsApp(
     val savedCases = (casesState as? UiState.Success)?.data.orEmpty()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val vehicleDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val rightShortcutsDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
+    val openRightShortcutsDrawer: () -> Unit = {
+        scope.launch { rightShortcutsDrawerState.open() }
+    }
 
     val stateLabels = remember(uiState.liveStates) { uiState.liveStates.map { it.label }.distinct() }
     val districtLabels = remember(uiState.liveDistricts) { uiState.liveDistricts.map { it.label }.distinct() }
@@ -434,10 +441,58 @@ private fun AuthenticatedECourtsApp(
     val visibleTabs = remember(uiState.appConfig) { AppCustomizationEngine.visibleTabs(uiState.appConfig) }
     val visibleSearchModes = remember(uiState.appConfig) { AppCustomizationEngine.visibleSearchModes(uiState.appConfig) }
 
+    val isRightDrawerSwipeAllowed = uiState.appConfig.floatingShortcutBubbleEnabled &&
+        if (uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO) {
+            !vehicleDrawerState.isOpen && uiState.interactiveVehiclePortal == null
+        } else {
+            !drawerState.isOpen && !isOverlayActive
+        }
+
     ECourtsAiTheme(
         themeMode = preferences.themeEnum,
         readingFontScale = uiState.readingFontScale
     ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            ModalNavigationDrawer(
+                drawerState = rightShortcutsDrawerState,
+                gesturesEnabled = rightShortcutsDrawerState.isOpen || isRightDrawerSwipeAllowed,
+                drawerContent = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        RightShortcutsDrawerSheet(
+                            shortcuts = uiState.shortcuts,
+                            activeWorkspace = uiState.activeWorkspaceMode,
+                            currentCourtTier = uiState.courtTier,
+                            currentState = uiState.selectedState,
+                            currentDistrict = uiState.selectedDistrict,
+                            currentComplex = uiState.selectedComplex,
+                            currentCourtHall = uiState.selectedCourtHall,
+                            onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
+                            onAssignGestureSign = viewModel::assignGestureSignToShortcut,
+                            onCreateShortcutWithSign = viewModel::createShortcutWithGestureSign,
+                            onSaveCurrentCourtShortcut = {
+                                viewModel.saveCurrentCourtAsShortcut(
+                                    customTitle = null,
+                                    pinToHomeScreen = false,
+                                    context = context
+                                )
+                            },
+                            onPinToHomeScreen = { sc ->
+                                viewModel.pinShortcutToAndroidHomeScreen(sc, context)
+                            },
+                            onOpenCommandPalette = viewModel::openCommandPalette,
+                            onOpenShortcutManager = {
+                                if (uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO) {
+                                    viewModel.closeVehicleSettings()
+                                    viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
+                                }
+                                viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
+                            },
+                            onCloseDrawer = { scope.launch { rightShortcutsDrawerState.close() } }
+                        )
+                    }
+                }
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         if (uiState.activeWorkspaceMode == AppWorkspaceMode.VEHICLE_INFO) {
             val primaryGaragePlate = uiState.garageVehicles.firstOrNull()?.registrationNumber
             val activeVehicleEngine = remember(uiState.vehicleThinkingMode, uiState.hasPersonalGeminiApiKey) {
@@ -445,7 +500,7 @@ private fun AuthenticatedECourtsApp(
             }
             ModalNavigationDrawer(
                 drawerState = vehicleDrawerState,
-                gesturesEnabled = vehicleDrawerState.isOpen || uiState.interactiveVehiclePortal == null,
+                gesturesEnabled = (vehicleDrawerState.isOpen || uiState.interactiveVehiclePortal == null) && !rightShortcutsDrawerState.isOpen,
                 drawerContent = {
                     VehicleDrawerSheet(
                         userEmail = userEmail,
@@ -662,6 +717,7 @@ private fun AuthenticatedECourtsApp(
                     onOpenInteractivePortal = viewModel::openInteractiveVehiclePortal,
                     appConfig = uiState.appConfig,
                     onOpenDrawer = { scope.launch { vehicleDrawerState.open() } },
+                    onOpenShortcutsDrawer = if (uiState.appConfig.floatingShortcutBubbleEnabled) openRightShortcutsDrawer else null,
                     vehicleAiContent = {
                         VehicleAiChatScreen(
                             messages = uiState.vehicleChatMessages,
@@ -737,22 +793,6 @@ private fun AuthenticatedECourtsApp(
                         onDismiss = viewModel::closeInteractiveVehiclePortal
                     )
                 }
-                if (uiState.appConfig.floatingShortcutBubbleEnabled && uiState.interactiveVehiclePortal == null) {
-                    DraggableFloatingShortcutOverlay(
-                        shortcuts = uiState.shortcuts,
-                        activeWorkspace = uiState.activeWorkspaceMode,
-                        onRightEdge = uiState.appConfig.floatingBubbleOnRightEdge,
-                        verticalFraction = uiState.appConfig.floatingBubbleVerticalFraction,
-                        onPositionCommitted = viewModel::updateFloatingBubblePosition,
-                        onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
-                        onOpenCommandPalette = viewModel::openCommandPalette,
-                        onOpenShortcutManager = {
-                            viewModel.closeVehicleSettings()
-                            viewModel.switchWorkspaceMode(AppWorkspaceMode.ECOURTS)
-                            viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
-                        }
-                    )
-                }
                 SnackbarHost(
                     hostState = snackbarHostState,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp)
@@ -763,8 +803,8 @@ private fun AuthenticatedECourtsApp(
         ModalNavigationDrawer(
             drawerState = drawerState,
             // Disable left-edge swipe gestures while browsing the Live Govt Portal or Case History
-            // so vertical/horizontal scrolling inside WebView never gets hijacked by the drawer.
-            gesturesEnabled = drawerState.isOpen || !isOverlayActive,
+            // or while the Right Shortcuts Drawer is open so gestures never conflict.
+            gesturesEnabled = (drawerState.isOpen || !isOverlayActive) && !rightShortcutsDrawerState.isOpen,
             drawerContent = {
                 ECourtsDrawerSheet(
                     userEmail = userEmail,
@@ -821,7 +861,8 @@ private fun AuthenticatedECourtsApp(
                             showCourtTierSelector = showCourtTierSelector,
                             showBrandBanner = showBrandBanner,
                             brandTitle = headerBrandTitle,
-                            onSwitchToVehicleHub = { viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO) }
+                            onSwitchToVehicleHub = { viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO) },
+                            onOpenShortcutsDrawer = if (uiState.appConfig.floatingShortcutBubbleEnabled) openRightShortcutsDrawer else null
                         )
                     },
                     bottomBar = {
@@ -1034,7 +1075,8 @@ private fun AuthenticatedECourtsApp(
                                         },
                                         onSyncShortcutsCloudNow = { viewModel.syncShortcutsNowWithCloud(silent = false) },
                                         onResetShortcutsDefaults = viewModel::resetShortcutsToDefaults,
-                                        onOpenCommandPalette = viewModel::openCommandPalette
+                                        onOpenCommandPalette = viewModel::openCommandPalette,
+                                        onAssignGestureSign = viewModel::assignGestureSignToShortcut
                                     )
                                 }
 
@@ -1537,22 +1579,11 @@ private fun AuthenticatedECourtsApp(
                         }
                     }
                 }
-                if (uiState.appConfig.floatingShortcutBubbleEnabled && !isOverlayScreen && !isImeVisible) {
-                    DraggableFloatingShortcutOverlay(
-                        shortcuts = uiState.shortcuts,
-                        activeWorkspace = uiState.activeWorkspaceMode,
-                        onRightEdge = uiState.appConfig.floatingBubbleOnRightEdge,
-                        verticalFraction = uiState.appConfig.floatingBubbleVerticalFraction,
-                        onPositionCommitted = viewModel::updateFloatingBubblePosition,
-                        onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
-                        onOpenCommandPalette = viewModel::openCommandPalette,
-                        onOpenShortcutManager = {
-                            viewModel.openDrawerDestination(DrawerDestination.SHORTCUT_MANAGER)
-                        }
-                    )
-                }
             }
         }
+        }
+                }
+            }
         }
 
         if (uiState.showAddCaseDialog) {

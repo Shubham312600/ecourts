@@ -379,6 +379,10 @@
         "drawerToolName": { "type": "string" },
         "vehiclePortalName": { "type": "string" },
         "vehiclePlate": { "type": "string" },
+        "gestureSignature": {
+          "type": "string",
+          "description": "Serialized normalized hand-drawn sign strokes used to trigger this shortcut by drawing."
+        },
         "createdAtMillis": { "type": "integer" },
         "updatedAtMillis": { "type": "integer" }
       },

@@ -444,7 +444,7 @@ private fun SettingsCategoryHubBody(
 
             // Alarms, Shortcuts, Glare, Dev, Drive
             add(SearchableToggleEntry("Automatic Hearing Alarms", "Ring before saved court hearings", SettingsSection.ALARMS_AND_WIDGETS, "alarm reminder hearing ring widget", autoHearingAlarmConfig.enabled) { v -> onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(enabled = v)) })
-            add(SearchableToggleEntry("Floating Shortcut Dock", "Draggable quick-launch speed-dial bubble across workspaces", SettingsSection.SMART_SHORTCUTS, "shortcut floating dock speed dial bubble quick palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
+            add(SearchableToggleEntry("Right-Side Shortcuts Drawer", "Swipe from right edge or tap bolt icon for shortcuts & hand-drawn sign pad", SettingsSection.SMART_SHORTCUTS, "shortcut right drawer gesture hand drawn sign pad quick palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
             add(SearchableToggleEntry("Firebase Shortcut Cloud Sync", "Back up & sync custom shortcuts across devices", SettingsSection.SMART_SHORTCUTS, "shortcut cloud sync firebase backup presets", appConfig.shortcutCloudSyncEnabled) { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } })
             add(SearchableToggleEntry("Android Launcher Top-4 Sync", "Show top 4 active shortcuts on app-icon long-press", SettingsSection.SMART_SHORTCUTS, "shortcut launcher home screen dynamic pin tile", appConfig.launcherShortcutsSyncEnabled) { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } })
             add(SearchableToggleEntry("Courtroom Low-Glare Filter", "Dim bright white PDFs in dark courtrooms", SettingsSection.THEME_AND_DISPLAY, "glare pdf dark theme font reading", courtroomLowGlareMode) { v -> onToggleCourtroomLowGlare(v) })
@@ -862,7 +862,7 @@ private fun SettingsCategoryHubBody(
                 ),
                 Triple(
                     SettingsSection.SMART_SHORTCUTS,
-                    "$activeShortcutsCount active • ${if (appConfig.floatingShortcutBubbleEnabled) "Dock ON" else "Dock OFF"}",
+                    "$activeShortcutsCount active • ${if (appConfig.floatingShortcutBubbleEnabled) "Right Drawer ON" else "Right Drawer OFF"}",
                     false
                 ),
                 Triple(
@@ -1886,10 +1886,10 @@ private fun SettingsSectionDetailBody(
 
             SettingsSection.SMART_SHORTCUTS -> {
                 item(key = "sec_smart_shortcuts_toggles") {
-                    SettingsSectionCard(title = "Smart Shortcuts & Floating Dock ($activeShortcutsCount Active)") {
+                    SettingsSectionCard(title = "Smart Shortcuts & Right Drawer ($activeShortcutsCount Active)") {
                         SettingsSwitchRow(
-                            title = "Draggable Floating Shortcut Bubble",
-                            subtitle = "Show the quick-launch speed-dial bubble across eCourts & eVehicle (long-press for Command Palette)",
+                            title = "Right-Side Shortcuts Drawer",
+                            subtitle = "Swipe inward from the right edge or tap the top-right bolt icon to open shortcuts & draw hand signs across eCourts & eVehicle",
                             checked = appConfig.floatingShortcutBubbleEnabled,
                             onCheckedChange = { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } },
                             testTagName = "settings_floating_bubble_switch"
@@ -1897,7 +1897,7 @@ private fun SettingsSectionDetailBody(
                         HorizontalDivider(color = ecColors.cardBorderSoft)
                         SettingsSwitchRow(
                             title = "Firebase Cloud Shortcut Sync",
-                            subtitle = "Automatically back up and sync custom Court/Judge presets, pinned cases & AI prompts",
+                            subtitle = "Automatically back up and sync custom Court/Judge presets, pinned cases, AI prompts & hand-drawn signs",
                             checked = appConfig.shortcutCloudSyncEnabled,
                             onCheckedChange = { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } },
                             testTagName = "settings_shortcut_cloud_sync_switch"
@@ -1911,33 +1911,14 @@ private fun SettingsSectionDetailBody(
                             testTagName = "settings_launcher_shortcuts_switch"
                         )
                         HorizontalDivider(color = ecColors.cardBorderSoft)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        OutlinedButton(
+                            onClick = onSyncShortcutsCloudNow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    onUpdateAppConfig {
-                                        it.copy(
-                                            floatingBubbleOnRightEdge = true,
-                                            floatingBubbleVerticalFraction = 0.72f
-                                        )
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Reset Dock Position", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            OutlinedButton(
-                                onClick = onSyncShortcutsCloudNow,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Sync Cloud", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sync Shortcuts & Hand Signs to Cloud", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

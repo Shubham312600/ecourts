@@ -828,7 +828,7 @@ private fun VehicleSettingsCategoryHubBody(
             add(VehicleSearchableToggleEntry("Group eVehicle Sidebar into Categories", "Display section headers in left slide-out drawer", VehicleSettingsSection.SIDEBAR_DRAWER, "sidebar group category drawer", appConfig.vehicleDrawerGroupedSections) { v -> onUpdateAppConfig { it.copy(vehicleDrawerGroupedSections = v) } })
 
             // Theme, Alarms, Shortcuts & System
-            add(VehicleSearchableToggleEntry("Floating Shortcut Dock", "Draggable speed-dial bubble across eVehicle & eCourts", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut floating dock speed dial palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
+            add(VehicleSearchableToggleEntry("Right-Side Shortcuts Drawer", "Swipe right edge or tap bolt icon for shortcuts & hand-drawn sign pad", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut right drawer gesture hand drawn sign palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
             add(VehicleSearchableToggleEntry("Firebase Shortcut Cloud Sync", "Sync custom shortcuts across devices", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut cloud sync firebase", appConfig.shortcutCloudSyncEnabled) { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } })
             add(VehicleSearchableToggleEntry("Android Launcher Shortcuts Sync", "Keep top 4 shortcuts on app-icon long-press", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut launcher home screen pin", appConfig.launcherShortcutsSyncEnabled) { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } })
             add(VehicleSearchableToggleEntry("Expiry & Hearing Reminder Alarms", "Ring reminders for Insurance, PUCC & Court dates", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "alarm reminder expiry insurance pucc", autoHearingAlarmConfig.enabled) { v -> onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(enabled = v)) })
@@ -2027,17 +2027,17 @@ private fun VehicleSettingsSectionDetailBody(
                     }
                 }
                 item {
-                    VehicleSectionCard("Smart Shortcuts & Floating Dock") {
+                    VehicleSectionCard("Smart Shortcuts & Right Drawer") {
                         VehicleToggleRow(
-                            title = "Draggable Floating Shortcut Bubble",
-                            subtitle = "Show 1-tap speed-dial dock across eVehicle & eCourts",
+                            title = "Right-Side Shortcuts Drawer",
+                            subtitle = "Swipe from the right edge or tap the top-right bolt icon for shortcuts & hand-drawn sign pad",
                             checked = appConfig.floatingShortcutBubbleEnabled,
                             onCheckedChange = { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } }
                         )
                         HorizontalDivider(color = ecColors.cardBorderSoft)
                         VehicleToggleRow(
                             title = "Firebase Shortcut Cloud Sync",
-                            subtitle = "Keep custom presets & shortcuts backed up in cloud",
+                            subtitle = "Keep custom presets, shortcuts & hand-drawn signs backed up in cloud",
                             checked = appConfig.shortcutCloudSyncEnabled,
                             onCheckedChange = { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } }
                         )

@@ -100,9 +100,13 @@ data class AppShortcut(
     val drawerToolName: String? = null,
     val vehiclePortalName: String? = null,
     val vehiclePlate: String? = null,
+    val gestureSignature: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
+    val hasGestureSign: Boolean
+        get() = !gestureSignature.isNullOrBlank()
+
     val resolvedCourtTier: CourtTier
         get() = parseCourtTier(courtTier)
 
@@ -549,6 +553,25 @@ object ShortcutEngine {
         if (item.id == shortcutId) item.copy(isPinnedToSpeedDial = pinned, updatedAtMillis = nowMillis) else item
     }
 
+    fun setGestureSignature(
+        current: List<AppShortcut>,
+        shortcutId: String,
+        gestureSignature: String?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<AppShortcut> {
+        val cleanSig = gestureSignature?.trim()?.take(ShortcutGestureEngine.MAX_SERIALIZED_LENGTH)?.takeIf { it.isNotBlank() }
+        return current.map { item ->
+            if (item.id == shortcutId) {
+                item.copy(
+                    gestureSignature = cleanSig,
+                    updatedAtMillis = nowMillis
+                )
+            } else {
+                item
+            }
+        }
+    }
+
     fun renameShortcut(
         current: List<AppShortcut>,
         shortcutId: String,
@@ -814,6 +837,7 @@ object ShortcutEngine {
                     sc.drawerToolName?.let { put("drawerToolName", it) }
                     sc.vehiclePortalName?.let { put("vehiclePortalName", it) }
                     sc.vehiclePlate?.let { put("vehiclePlate", it) }
+                    sc.gestureSignature?.let { put("gestureSignature", it) }
                     put("createdAtMillis", sc.createdAtMillis)
                     put("updatedAtMillis", sc.updatedAtMillis)
                 }
@@ -870,6 +894,7 @@ object ShortcutEngine {
                             drawerToolName = o.optString("drawerToolName").takeIf { it.isNotBlank() },
                             vehiclePortalName = o.optString("vehiclePortalName").takeIf { it.isNotBlank() },
                             vehiclePlate = o.optString("vehiclePlate").takeIf { it.isNotBlank() },
+                            gestureSignature = o.optString("gestureSignature").takeIf { it.isNotBlank() },
                             createdAtMillis = o.optLong("createdAtMillis", 1L).coerceAtLeast(1L),
                             updatedAtMillis = o.optLong("updatedAtMillis", 1L).coerceAtLeast(1L)
                         )
@@ -910,6 +935,9 @@ object ShortcutEngine {
             shortcut.drawerToolName?.trim()?.takeIf { it.isNotEmpty() }?.take(64)?.let { put("drawerToolName", it) }
             shortcut.vehiclePortalName?.trim()?.takeIf { it.isNotEmpty() }?.take(64)?.let { put("vehiclePortalName", it) }
             shortcut.vehiclePlate?.trim()?.takeIf { it.isNotEmpty() }?.take(24)?.let { put("vehiclePlate", it) }
+            shortcut.gestureSignature?.trim()?.takeIf { it.isNotEmpty() }?.take(ShortcutGestureEngine.MAX_SERIALIZED_LENGTH)?.let {
+                put("gestureSignature", it)
+            }
             put("createdAtMillis", safeCreated)
             put("updatedAtMillis", safeUpdated)
         }
@@ -960,6 +988,7 @@ object ShortcutEngine {
             drawerToolName = (data["drawerToolName"] as? String)?.takeIf { it.isNotBlank() },
             vehiclePortalName = (data["vehiclePortalName"] as? String)?.takeIf { it.isNotBlank() },
             vehiclePlate = (data["vehiclePlate"] as? String)?.takeIf { it.isNotBlank() },
+            gestureSignature = (data["gestureSignature"] as? String)?.takeIf { it.isNotBlank() },
             createdAtMillis = createdAt,
             updatedAtMillis = updatedAt
         )

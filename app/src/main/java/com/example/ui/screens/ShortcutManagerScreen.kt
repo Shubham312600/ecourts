@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.PlayArrow
@@ -78,6 +79,8 @@ import com.example.shortcuts.ShortcutEngine
 import com.example.shortcuts.ShortcutIconKey
 import com.example.shortcuts.ShortcutWorkspaceScope
 import com.example.shortcuts.generateShortcutId
+import com.example.ui.components.HandDrawnSignPreview
+import com.example.ui.components.ShortcutGestureRecorderDialog
 import com.example.ui.components.shortcutAccentFor
 import com.example.ui.components.shortcutIconFor
 import com.example.ui.theme.CyanHighlight
@@ -113,11 +116,13 @@ fun ShortcutManagerScreen(
     onSyncCloudNow: () -> Unit,
     onResetDefaults: () -> Unit,
     onOpenCommandPalette: () -> Unit,
-    onToggleFloatingBubble: (Boolean) -> Unit
+    onToggleFloatingBubble: (Boolean) -> Unit,
+    onAssignGestureSign: (String, String?) -> Unit = { _, _ -> }
 ) {
     val ecColors = LocalECourtsColors.current
     var selectedCategory by remember { mutableStateOf<ShortcutCategory?>(null) }
     var editingShortcut by remember { mutableStateOf<AppShortcut?>(null) }
+    var gestureTargetShortcut by remember { mutableStateOf<AppShortcut?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
@@ -167,7 +172,7 @@ fun ShortcutManagerScreen(
                                 color = PureWhite
                             )
                             Text(
-                                text = "${orderedShortcuts.count { it.isEnabled }} active · Top 4 sync to App Icon long-press",
+                                text = "${orderedShortcuts.count { it.isEnabled }} active · ${orderedShortcuts.count { it.hasGestureSign }} hand-drawn signs · Top 4 on App Icon",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PureWhite.copy(alpha = 0.85f)
                             )
@@ -243,7 +248,7 @@ fun ShortcutManagerScreen(
                         }
                     }
 
-                    // Quick Floating Bubble Switch + Capture Current Court
+                    // Right-Side Shortcuts Drawer Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -260,7 +265,7 @@ fun ShortcutManagerScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Floating Shortcut Dock",
+                                text = "Right-Side Shortcuts Drawer",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = PureWhite
                             )
@@ -444,6 +449,15 @@ fun ShortcutManagerScreen(
                             )
                         }
 
+                        if (shortcut.hasGestureSign) {
+                            HandDrawnSignPreview(
+                                gestureSignature = shortcut.gestureSignature,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clickable { gestureTargetShortcut = shortcut }
+                            )
+                        }
+
                         Switch(
                             checked = shortcut.isEnabled,
                             onCheckedChange = { onToggleEnabled(shortcut.id, it) }
@@ -452,7 +466,7 @@ fun ShortcutManagerScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                    // Bottom Action Strip: Run, Speed-Dial Star, Home Pin, Up/Down, Edit, Delete
+                    // Bottom Action Strip: Run, Draw Sign, Right Drawer Pin, Home Pin, Up/Down, Edit, Delete
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -466,12 +480,23 @@ fun ShortcutManagerScreen(
                                 Icon(Icons.Filled.PlayArrow, contentDescription = "Run Shortcut", tint = RoyalBlue, modifier = Modifier.size(20.dp))
                             }
                             IconButton(
+                                onClick = { gestureTargetShortcut = shortcut },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Draw,
+                                    contentDescription = if (shortcut.hasGestureSign) "Edit Hand-Drawn Sign" else "Assign Hand-Drawn Sign",
+                                    tint = if (shortcut.hasGestureSign) GoldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(
                                 onClick = { onToggleSpeedDialPin(shortcut.id, !shortcut.isPinnedToSpeedDial) },
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = if (shortcut.isPinnedToSpeedDial) Icons.Filled.Star else Icons.Filled.StarOutline,
-                                    contentDescription = "Pin to Floating Dock",
+                                    contentDescription = "Pin in Right Drawer",
                                     tint = if (shortcut.isPinnedToSpeedDial) GoldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -551,6 +576,18 @@ fun ShortcutManagerScreen(
                 onSaveShortcut(sc)
                 if (pinToHome) onPinToHomeScreen(sc)
                 editingShortcut = null
+            }
+        )
+    }
+
+    gestureTargetShortcut?.let { target ->
+        ShortcutGestureRecorderDialog(
+            shortcut = target,
+            allShortcuts = orderedShortcuts,
+            onDismiss = { gestureTargetShortcut = null },
+            onSaveSignature = { sig ->
+                onAssignGestureSign(target.id, sig)
+                gestureTargetShortcut = null
             }
         )
     }

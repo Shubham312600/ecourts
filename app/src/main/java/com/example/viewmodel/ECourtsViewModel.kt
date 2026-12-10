@@ -176,10 +176,13 @@ import com.example.pdf.CourtOrderPdfExporter
 import com.example.pdf.SavedPdfResult
 import com.example.shortcuts.AndroidShortcutBridge
 import com.example.shortcuts.AppShortcut
+import com.example.shortcuts.GestureMatchResult
+import com.example.shortcuts.GesturePoint
 import com.example.shortcuts.PinShortcutOutcome
 import com.example.shortcuts.QuickSettingsTileMode
 import com.example.shortcuts.ShortcutActionKind
 import com.example.shortcuts.ShortcutEngine
+import com.example.shortcuts.ShortcutGestureEngine
 import com.example.shortcuts.ShortcutWorkspaceScope
 import com.example.widget.TodayDocketWidgetProvider
 import com.example.widget.WidgetDeepLink
@@ -10658,6 +10661,44 @@ class ECourtsViewModel(
         val updated = ShortcutEngine.togglePinnedToSpeedDial(_uiState.value.shortcuts, shortcutId, pinned)
         val target = updated.firstOrNull { it.id == shortcutId }
         persistShortcutsLocallyAndCloud(updated, upserted = target)
+    }
+
+    fun assignGestureSignToShortcut(shortcutId: String, gestureSignature: String?) {
+        val updated = ShortcutEngine.setGestureSignature(_uiState.value.shortcuts, shortcutId, gestureSignature)
+        val target = updated.firstOrNull { it.id == shortcutId }
+        persistShortcutsLocallyAndCloud(updated, upserted = target)
+        if (target != null) {
+            if (gestureSignature.isNullOrBlank()) {
+                showMessage("Cleared hand-drawn sign for \"${target.title}\".")
+            } else {
+                showMessage("Saved hand-drawn sign for \"${target.title}\" — draw it anytime in the Right Shortcuts Drawer!")
+            }
+        }
+    }
+
+    fun createShortcutWithGestureSign(shortcut: AppShortcut, gestureSignature: String) {
+        val cleanSig = gestureSignature.trim().take(ShortcutGestureEngine.MAX_SERIALIZED_LENGTH).takeIf { it.isNotBlank() }
+        val withSign = shortcut.copy(
+            userId = currentUserId,
+            gestureSignature = cleanSig,
+            isEnabled = true
+        )
+        val updated = ShortcutEngine.addOrUpdateShortcut(_uiState.value.shortcuts, withSign)
+        val savedItem = updated.firstOrNull { it.id == withSign.id } ?: withSign
+        persistShortcutsLocallyAndCloud(updated, upserted = savedItem)
+        showMessage("Created shortcut \"${savedItem.title}\" with hand-drawn sign!")
+    }
+
+    fun recognizeAndExecuteGesture(
+        rawStrokes: List<List<GesturePoint>>,
+        context: Context? = appContext
+    ): GestureMatchResult? {
+        val match = ShortcutGestureEngine.matchRawStrokes(
+            rawStrokes = rawStrokes,
+            candidates = _uiState.value.shortcuts
+        ) ?: return null
+        executeShortcut(match.shortcut, context)
+        return match
     }
 
     fun renameShortcut(shortcutId: String, newTitle: String, newSubtitle: String? = null) {
