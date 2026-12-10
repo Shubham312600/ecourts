@@ -99,6 +99,8 @@ import com.example.data.IndianCourtDirectory
 import com.example.data.LivePortalRequest
 import com.example.data.LivePortalSection
 import com.example.data.PreTrialType
+import com.example.data.SyncBadgeTone
+import com.example.data.resolveSyncBadgeState
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.components.ECourtsFieldLabel
 import com.example.ui.components.ECourtsGoResetRow
@@ -116,6 +118,7 @@ import com.example.ui.components.pressSpringScale
 import com.example.ui.theme.BurnishedGold
 import com.example.ui.theme.CyanHighlight
 import com.example.ui.theme.DeepJudicialNavy
+import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
@@ -298,25 +301,41 @@ fun CaseStatusScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
                                 )
+                                val syncBadge = resolveSyncBadgeState(
+                                    isSyncing = isAnySyncing,
+                                    liveSyncError = liveSyncError,
+                                    lastSyncedTime = lastSyncedTime
+                                )
+                                val badgeDotColor = when (syncBadge.tone) {
+                                    SyncBadgeTone.SYNCING -> RoyalBlue
+                                    SyncBadgeTone.SYNCED -> SuccessGreen
+                                    SyncBadgeTone.WARNING -> BurnishedGold
+                                    SyncBadgeTone.ERROR -> ErrorRed
+                                }
+                                val badgeTextColor = when (syncBadge.tone) {
+                                    SyncBadgeTone.SYNCING -> RoyalBlue
+                                    SyncBadgeTone.SYNCED -> ecColors.orderLinkGreen
+                                    SyncBadgeTone.WARNING -> BurnishedGold
+                                    SyncBadgeTone.ERROR -> ErrorRed
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = if (syncBadge.isRetryable) {
+                                        Modifier.clickable(onClick = onRetryDropdownSync)
+                                    } else {
+                                        Modifier
+                                    }
                                 ) {
                                     PulsingLiveDot(
-                                        color = if (isAnySyncing) RoyalBlue else SuccessGreen,
+                                        color = badgeDotColor,
                                         size = 7.dp
                                     )
                                     Text(
-                                        text = if (isAnySyncing) {
-                                            "Syncing live from eCourts India…"
-                                        } else if (!lastSyncedTime.isNullOrBlank()) {
-                                            "Live Govt Sync • $lastSyncedTime"
-                                        } else {
-                                            "Live Govt Sync • Ready"
-                                        },
+                                        text = syncBadge.label,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isAnySyncing) RoyalBlue else ecColors.orderLinkGreen,
+                                        color = badgeTextColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

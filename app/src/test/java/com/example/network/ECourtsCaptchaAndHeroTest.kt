@@ -3,6 +3,8 @@ package com.example.network
 import com.example.data.AppTab
 import com.example.data.CourtTier
 import com.example.data.ECourtsOption
+import com.example.data.SyncBadgeTone
+import com.example.data.resolveSyncBadgeState
 import com.example.ui.components.computeAiJudgeHeroLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,23 +124,23 @@ class ECourtsCaptchaAndHeroTest {
     @Test
     fun buildCauseListEstCodeCandidates_ordersCandidatesByEstFlagAndDomSelection() {
         assertEquals(
-            listOf("null", "", "1,2,3"),
-            ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@1,2,3@N")
+            listOf("", "null", "1", "1,2,3"),
+            ECourtsLiveClient.buildCauseListEstCodeCandidates("1140064@1,2,3@N")
         )
         assertEquals(
-            listOf("2", "1", "1,2,3", "null", ""),
+            listOf("2", "1", "1,2,3", "", "null"),
             ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@1,2,3@Y", domSelectedEstCode = "2")
         )
         assertEquals(
-            listOf("1", "1,2,3", "null", ""),
+            listOf("1", "1,2,3", "", "null"),
             ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@1,2,3@Y", domSelectedEstCode = "0")
         )
         assertEquals(
-            listOf("4", "null", ""),
+            listOf("4", "", "null"),
             ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015@4")
         )
         assertEquals(
-            listOf("null", ""),
+            listOf("", "null"),
             ECourtsLiveClient.buildCauseListEstCodeCandidates("1050015")
         )
     }
@@ -351,6 +353,63 @@ class ECourtsCaptchaAndHeroTest {
         assertFalse(formatted.contains("26000"))
         assertTrue(formatted.contains("police stations"))
         assertTrue(formatted.contains("Retry Live Sync"))
+    }
+
+    @Test
+    fun courtTierSyncPriority_isAlwaysDistrictThenSupremeThenHigh() {
+        assertEquals(
+            listOf(CourtTier.DISTRICT_COURT, CourtTier.SUPREME_COURT, CourtTier.HIGH_COURT),
+            CourtTier.entries.toList()
+        )
+        assertEquals(
+            listOf(CourtTier.DISTRICT_COURT, CourtTier.SUPREME_COURT, CourtTier.HIGH_COURT),
+            CourtTier.SYNC_PRIORITY_ORDER
+        )
+        assertEquals(CourtTier.DISTRICT_COURT, ECourtsLiveClient.resolveStartupSyncTier())
+        assertEquals(
+            listOf(CourtTier.DISTRICT_COURT, CourtTier.SUPREME_COURT, CourtTier.HIGH_COURT),
+            ECourtsLiveClient.sortTiersBySyncPriority(
+                listOf(CourtTier.HIGH_COURT, CourtTier.SUPREME_COURT, CourtTier.DISTRICT_COURT)
+            )
+        )
+    }
+
+    @Test
+    fun resolveSyncBadgeState_neverShowsGreenSyncedWhenCourtRosterFailedOrMissing() {
+        val failedRoster = resolveSyncBadgeState(
+            isSyncing = false,
+            liveSyncError = "Official eCourts server took too long to respond while loading court/judge names.",
+            lastSyncedTime = "12:22 AM",
+            requireCourtRoster = true,
+            hasSelectedComplex = true,
+            selectableCourtCount = 0
+        )
+        assertEquals(SyncBadgeTone.ERROR, failedRoster.tone)
+        assertTrue(failedRoster.isRetryable)
+        assertTrue(failedRoster.label.contains("Not Synced", ignoreCase = true))
+
+        val emptyRosterNoErr = resolveSyncBadgeState(
+            isSyncing = false,
+            liveSyncError = null,
+            lastSyncedTime = "12:22 AM",
+            requireCourtRoster = true,
+            hasSelectedComplex = true,
+            selectableCourtCount = 0
+        )
+        assertEquals(SyncBadgeTone.WARNING, emptyRosterNoErr.tone)
+        assertTrue(emptyRosterNoErr.isRetryable)
+
+        val fullySynced = resolveSyncBadgeState(
+            isSyncing = false,
+            liveSyncError = null,
+            lastSyncedTime = "12:22 AM",
+            requireCourtRoster = true,
+            hasSelectedComplex = true,
+            selectableCourtCount = 8
+        )
+        assertEquals(SyncBadgeTone.SYNCED, fullySynced.tone)
+        assertFalse(fullySynced.isRetryable)
+        assertEquals("Live Govt Sync • 12:22 AM", fullySynced.label)
     }
 }
 

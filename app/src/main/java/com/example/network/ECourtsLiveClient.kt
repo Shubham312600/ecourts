@@ -708,9 +708,26 @@ class ECourtsLiveClient(
                     }.getOrDefault(complexRawCode)
 
                     val (httpComplexCode, _) = parseComplexRawCode(refreshedComplexRaw)
-                    val estCandidates = buildCauseListEstCodeCandidates(refreshedComplexRaw)
+                    val bareComplex = httpComplexCode.ifBlank { complexCode }
+                    val estCandidates = buildCauseListEstCodeCandidates(refreshedComplexRaw).take(3)
                     var parsed: List<ECourtsOption> = emptyList()
                     var lastHttpErr: Exception? = null
+                    runCatching {
+                        postDistrictAjaxHttp(
+                            endpoint = "?p=casestatus/set_data",
+                            params = mapOf(
+                                "complex_code" to refreshedComplexRaw,
+                                "selected_state_code" to stateCode,
+                                "selected_dist_code" to distCode,
+                                "selected_est_code" to (estCandidates.firstOrNull().orEmpty()),
+                                "state_code" to stateCode,
+                                "dist_code" to distCode,
+                                "court_complex_code" to bareComplex,
+                                "est_code" to (estCandidates.firstOrNull().orEmpty())
+                            ),
+                            allowRetryOnSessionError = false
+                        )
+                    }
                     for (estCandidate in estCandidates) {
                         try {
                             val body = postDistrictAjaxHttp(
@@ -718,7 +735,7 @@ class ECourtsLiveClient(
                                 params = mapOf(
                                     "state_code" to stateCode,
                                     "dist_code" to distCode,
-                                    "court_complex_code" to httpComplexCode.ifBlank { complexCode },
+                                    "court_complex_code" to bareComplex,
                                     "est_code" to estCandidate,
                                     "search_act" to ""
                                 ),
@@ -2815,24 +2832,37 @@ class ECourtsLiveClient(
                 }
                 when (estFlag) {
                     "N" -> {
-                        add("null")
+                        // Live services.ecourts.gov.in accepts "" first for @N complexes (e.g. Palwal 1140064@1,2,3@N)
                         add("")
+                        add("null")
+                        if (firstIndividualEst.isNotBlank()) add(firstIndividualEst)
                         if (estPart.isNotBlank()) add(estPart)
                     }
                     "Y" -> {
                         if (firstIndividualEst.isNotBlank()) add(firstIndividualEst)
                         if (estPart.isNotBlank()) add(estPart)
-                        add("null")
                         add("")
+                        add("null")
                     }
                     else -> {
                         if (estPart.isNotBlank()) add(estPart)
-                        add("null")
                         add("")
+                        add("null")
                     }
                 }
             }.toList()
         }
+
+        /**
+         * Enforces the global sync priority:
+         * 1. District Court (max priority — always syncs first on launch)
+         * 2. Supreme Court
+         * 3. High Court
+         */
+        internal fun resolveStartupSyncTier(): CourtTier = CourtTier.DISTRICT_COURT
+
+        internal fun sortTiersBySyncPriority(tiers: Collection<CourtTier>): List<CourtTier> =
+            tiers.distinct().sortedBy { it.syncPriority }
 
         internal fun resolveRefreshedComplexCode(
             requestedRawCode: String,

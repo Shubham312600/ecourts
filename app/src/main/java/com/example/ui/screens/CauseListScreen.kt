@@ -71,6 +71,8 @@ import com.example.data.ECourtsReferenceCatalog
 import com.example.data.GroupedCourtItem
 import com.example.data.LivePortalRequest
 import com.example.data.LivePortalSection
+import com.example.data.SyncBadgeTone
+import com.example.data.resolveSyncBadgeState
 import com.example.ui.components.CourtDropdownSelector
 import com.example.ui.components.ECourtsFieldLabel
 import com.example.ui.components.GroupedCourtDropdownField
@@ -234,27 +236,47 @@ fun CauseListScreen(
                             fontWeight = FontWeight.ExtraBold,
                             color = if (ecColors.isDark) PureWhite else DeepJudicialNavy
                         )
+                        val selectableCourtCount = groupedCourts.count { !it.isHeader }
+                        val syncBadge = resolveSyncBadgeState(
+                            isSyncing = isAnySyncing,
+                            liveSyncError = liveSyncError,
+                            lastSyncedTime = lastSyncedTime,
+                            requireCourtRoster = true,
+                            hasSelectedComplex = selectedComplex.isNotBlank(),
+                            selectableCourtCount = selectableCourtCount
+                        )
+                        val badgeDotColor = when (syncBadge.tone) {
+                            SyncBadgeTone.SYNCING -> RoyalBlue
+                            SyncBadgeTone.SYNCED -> SuccessGreen
+                            SyncBadgeTone.WARNING -> BurnishedGold
+                            SyncBadgeTone.ERROR -> ErrorRed
+                        }
+                        val badgeTextColor = when (syncBadge.tone) {
+                            SyncBadgeTone.SYNCING -> RoyalBlue
+                            SyncBadgeTone.SYNCED -> ecColors.orderLinkGreen
+                            SyncBadgeTone.WARNING -> BurnishedGold
+                            SyncBadgeTone.ERROR -> ErrorRed
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = if (syncBadge.isRetryable) {
+                                Modifier.clickable(onClick = onRetryDropdownSync)
+                            } else {
+                                Modifier
+                            }
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (isAnySyncing) RoyalBlue else SuccessGreen)
+                                    .background(badgeDotColor)
                             )
                             Text(
-                                text = if (isAnySyncing) {
-                                    "Syncing live from eCourts India…"
-                                } else if (!lastSyncedTime.isNullOrBlank()) {
-                                    "Live Govt Sync • $lastSyncedTime"
-                                } else {
-                                    "Live Govt Sync • Ready"
-                                },
+                                text = syncBadge.label,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isAnySyncing) RoyalBlue else ecColors.orderLinkGreen,
+                                color = badgeTextColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -383,6 +405,38 @@ fun CauseListScreen(
                     modifier = Modifier.weight(1f),
                     testTagName = "cause_list_district_dropdown"
                 )
+            }
+        }
+
+        if (!liveSyncError.isNullOrBlank() && !isAnySyncing) {
+            item(key = "cause_list_sync_error_banner") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = liveSyncError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onRetryDropdownSync) {
+                            Text(
+                                text = "Retry",
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
         }
 

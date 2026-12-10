@@ -7,10 +7,72 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-enum class CourtTier(val label: String, val shortLabel: String) {
-    DISTRICT_COURT("DISTRICT COURT", "DISTRICT"),
-    HIGH_COURT("HIGH COURT", "HIGH"),
-    SUPREME_COURT("SUPREME COURT", "SUPREME")
+enum class CourtTier(val label: String, val shortLabel: String, val syncPriority: Int) {
+    DISTRICT_COURT("DISTRICT COURT", "DISTRICT", 1),
+    SUPREME_COURT("SUPREME COURT", "SUPREME", 2),
+    HIGH_COURT("HIGH COURT", "HIGH", 3);
+
+    companion object {
+        val SYNC_PRIORITY_ORDER: List<CourtTier> = listOf(
+            DISTRICT_COURT,
+            SUPREME_COURT,
+            HIGH_COURT
+        )
+    }
+}
+
+enum class SyncBadgeTone {
+    SYNCING,
+    SYNCED,
+    WARNING,
+    ERROR
+}
+
+data class SyncBadgeState(
+    val tone: SyncBadgeTone,
+    val label: String,
+    val isRetryable: Boolean
+)
+
+fun resolveSyncBadgeState(
+    isSyncing: Boolean,
+    liveSyncError: String?,
+    lastSyncedTime: String?,
+    requireCourtRoster: Boolean = false,
+    hasSelectedComplex: Boolean = false,
+    selectableCourtCount: Int = 0
+): SyncBadgeState {
+    if (isSyncing) {
+        return SyncBadgeState(
+            tone = SyncBadgeTone.SYNCING,
+            label = "Syncing live from eCourts India…",
+            isRetryable = false
+        )
+    }
+    if (!liveSyncError.isNullOrBlank()) {
+        val label = if (requireCourtRoster && hasSelectedComplex && selectableCourtCount == 0) {
+            "Court Names Not Synced • Tap Retry"
+        } else {
+            "Sync Incomplete • Tap Retry"
+        }
+        return SyncBadgeState(
+            tone = SyncBadgeTone.ERROR,
+            label = label,
+            isRetryable = true
+        )
+    }
+    if (requireCourtRoster && hasSelectedComplex && selectableCourtCount == 0) {
+        return SyncBadgeState(
+            tone = SyncBadgeTone.WARNING,
+            label = "Court Names Pending • Tap Retry",
+            isRetryable = true
+        )
+    }
+    return SyncBadgeState(
+        tone = SyncBadgeTone.SYNCED,
+        label = if (!lastSyncedTime.isNullOrBlank()) "Live Govt Sync • $lastSyncedTime" else "Live Govt Sync • Ready",
+        isRetryable = false
+    )
 }
 
 enum class CaseStatus(val label: String) {

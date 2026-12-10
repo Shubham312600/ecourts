@@ -1056,7 +1056,9 @@ class ECourtsViewModel(
             }
         }
 
-        val initialTier = localSettings?.getLastCourtTier() ?: CourtTier.DISTRICT_COURT
+        // Sync priority: District Court (max priority) -> Supreme Court -> High Court.
+        // Always bootstrap District Court first on app launch so District rosters sync cleanly without interference.
+        val initialTier = ECourtsLiveClient.resolveStartupSyncTier()
         val savedJurisdiction = localSettings?.getSavedJurisdiction(initialTier)
 
         // Immediately sync live States (and cascade saved State -> District -> Complex -> Judge if remembered)
@@ -1073,9 +1075,13 @@ class ECourtsViewModel(
                 if (!appliedInitialPreferences && prefs.userId.isNotBlank() && prefs.createdAt != null) {
                     appliedInitialPreferences = true
                     val hasLocalState = !localSettings?.getSavedJurisdiction(initialTier)?.state.isNullOrBlank()
-                    if (!hasLocalState && !prefs.defaultState.isNullOrBlank()) {
+                    // Never allow cloud preferences for a lower-priority tier to hijack District Court startup sync
+                    if (!hasLocalState &&
+                        prefs.tierEnum == CourtTier.DISTRICT_COURT &&
+                        !prefs.defaultState.isNullOrBlank()
+                    ) {
                         startLiveBootstrap(
-                            tier = prefs.tierEnum,
+                            tier = CourtTier.DISTRICT_COURT,
                             preferredState = prefs.defaultState,
                             preferredDistrict = prefs.defaultDistrict,
                             preferredComplex = prefs.defaultCourtComplex
@@ -1209,25 +1215,31 @@ class ECourtsViewModel(
             context = appContext
         )
         val st = _uiState.value
-        if (tab == AppTab.CAUSE_LIST && cascadeJob?.isActive != true) {
-            val route = when (st.courtTier) {
-                CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
-                CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
-                CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
-            }
+        if (tab == AppTab.CAUSE_LIST) {
             modePrepJob?.cancel()
             modePrepJob = viewModelScope.launch {
-                val routeChanged = liveClient.alignRoute(route).getOrDefault(false)
+                val runningCascade = cascadeJob
+                if (runningCascade != null && runningCascade.isActive) {
+                    runningCascade.join()
+                }
                 val latest = _uiState.value
-                if (latest.selectedComplexCode.isNotBlank() && latest.liveCauseListCourts.isEmpty()) {
+                if (latest.activeTab != AppTab.CAUSE_LIST) return@launch
+                val route = when (latest.courtTier) {
+                    CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
+                    CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
+                    CourtTier.DISTRICT_COURT -> ECourtsPortalRoute.DISTRICT_CAUSE_LIST
+                }
+                val routeChanged = liveClient.alignRoute(route).getOrDefault(false)
+                val afterAlign = _uiState.value
+                if (afterAlign.selectedComplexCode.isNotBlank() && afterAlign.liveCauseListCourts.isEmpty()) {
                     cascadeFromComplex(
-                        tier = latest.courtTier,
-                        stateCode = latest.selectedStateCode,
-                        distCode = latest.selectedDistrictCode,
-                        complexCode = latest.selectedComplexCode,
-                        preferredCourt = latest.selectedCourtHall.takeIf { it.isNotBlank() }
+                        tier = afterAlign.courtTier,
+                        stateCode = afterAlign.selectedStateCode,
+                        distCode = afterAlign.selectedDistrictCode,
+                        complexCode = afterAlign.selectedComplexCode,
+                        preferredCourt = afterAlign.selectedCourtHall.takeIf { it.isNotBlank() }
                     )
-                } else if (routeChanged || latest.captchaBitmap == null || !liveClient.isCaptchaBoundToRoute(latest.courtTier, route)) {
+                } else if (routeChanged || afterAlign.captchaBitmap == null || !liveClient.isCaptchaBoundToRoute(afterAlign.courtTier, route)) {
                     refreshCaptcha(route)
                 }
             }
