@@ -185,23 +185,90 @@ object ECourtsHtmlParser {
 
     /**
      * Parses High Court `#` / `~` delimited response strings returned by `hcservices/cases_qry/index_qry.php`
-     * (e.g. `0~Select Bench#1~Principal Bench#2~Lucknow Bench`) as well as HTML `<option>` snippets.
+     * (e.g. `0~Select Bench#1~Principal Bench#2~Lucknow Bench`), JSON-wrapped payloads, or HTML `<option>` snippets.
      */
     fun parseHighCourtOptionResponse(raw: String, includeHeaders: Boolean = false): List<ECourtsOption> {
-        val trimmed = raw.trim()
-        if (trimmed.contains("<option", ignoreCase = true)) {
-            return parseSelectOptions(trimmed, includeHeaders = includeHeaders)
+        var payload = raw.trim().removePrefix("\uFEFF").trim()
+        if (payload.isBlank()) return emptyList()
+
+        // Unwrap JSON-quoted string responses (e.g. "\"0~Select Bench#1~Principal Bench\"")
+        if (payload.length >= 2 && payload.startsWith("\"") && payload.endsWith("\"")) {
+            runCatching {
+                val unwrapped = org.json.JSONObject("{\"v\":$payload}").optString("v", "")
+                if (unwrapped.isNotBlank()) payload = unwrapped.trim()
+            }
         }
+
+        // Unwrap JSON object wrappers (e.g. {"bench_list":"0~Select Bench#1~Principal Bench"} or {"data":"<option..."})
+        val jsonStart = payload.indexOf('{')
+        val jsonEnd = payload.lastIndexOf('}')
+        if (jsonStart != -1 && jsonEnd > jsonStart) {
+            runCatching {
+                val obj = org.json.JSONObject(payload.substring(jsonStart, jsonEnd + 1))
+                val preferredKeys = listOf(
+                    "bench_list", "court_list", "data_list", "cause_list",
+                    "court_complex_list", "con", "data", "html", "result"
+                )
+                var extracted: String? = null
+                for (key in preferredKeys) {
+                    val value = obj.optString(key, "").trim()
+                    if (value.isNotEmpty() && !value.equals("null", ignoreCase = true) &&
+                        (value.contains("~") || value.contains("<option", ignoreCase = true))
+                    ) {
+                        extracted = value
+                        break
+                    }
+                }
+                if (extracted == null) {
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val value = obj.optString(k, "").trim()
+                        if (value.isNotEmpty() && !value.equals("null", ignoreCase = true) &&
+                            (value.contains("~") || value.contains("<option", ignoreCase = true))
+                        ) {
+                            extracted = value
+                            break
+                        }
+                    }
+                }
+                if (!extracted.isNullOrBlank()) {
+                    payload = extracted.trim()
+                }
+            }
+        }
+
+        val normalized = payload
+            .replace("\\/", "/")
+            .replace("\\u003c", "<", ignoreCase = true)
+            .replace("\\u003e", ">", ignoreCase = true)
+            .replace("\\\"", "\"")
+            .trim()
+
+        if (normalized.contains("<option", ignoreCase = true)) {
+            return parseSelectOptions(normalized, includeHeaders = includeHeaders)
+        }
+
         val out = mutableListOf<ECourtsOption>()
-        val entries = trimmed.split("#")
+        val seen = LinkedHashSet<String>()
+        val entries = normalized.split("#")
         for (entry in entries) {
-            val parts = entry.split("~")
+            val cleanedEntry = entry.trim().removePrefix("\uFEFF")
+            val parts = cleanedEntry.split("~")
             if (parts.size >= 2) {
-                val code = parts[0].trim()
+                val code = parts[0].trim().replace(Regex("<[^>]+>"), "").trim()
                 val label = unescapeInline(parts.drop(1).joinToString("~"))
                 val lower = label.lowercase()
-                if (code.isBlank() || code == "0" || lower.startsWith("select ") || lower == "select") continue
-                out.add(ECourtsOption(code = code, label = label, isHeader = false))
+                if (code.isBlank() || code == "0" ||
+                    label.isBlank() ||
+                    lower.startsWith("select ") ||
+                    lower == "select" ||
+                    lower.startsWith("---")
+                ) continue
+                val key = "$code|$label"
+                if (seen.add(key)) {
+                    out.add(ECourtsOption(code = code, label = label, isHeader = false))
+                }
             }
         }
         return out

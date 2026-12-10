@@ -132,6 +132,9 @@ data class AppCustomizationConfig(
     val showAiJudgeBanner: Boolean = true,
 
     // 2. Court, Tabs & Smart Automation
+    val syncDistrictCourtEnabled: Boolean = true,
+    val syncSupremeCourtEnabled: Boolean = true,
+    val syncHighCourtEnabled: Boolean = true,
     val hiddenTabs: Set<String> = emptySet(),
     val hiddenCaseSearchModes: Set<String> = emptySet(),
     val showCaseStatusLivePortalButton: Boolean = true,

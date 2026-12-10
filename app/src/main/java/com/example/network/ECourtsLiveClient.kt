@@ -458,7 +458,8 @@ class ECourtsLiveClient(
                         if (payload.options.isNotEmpty()) {
                             return@runCancellableCatching payload.options
                         }
-                        primaryErr = IOException("Official eCourts returned 0 districts.")
+                        val targetNoun = if (tier == CourtTier.HIGH_COURT) "High Court benches" else "districts"
+                        primaryErr = IOException("Official eCourts returned 0 $targetNoun.")
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         primaryErr = e
@@ -480,7 +481,11 @@ class ECourtsLiveClient(
                     ECourtsHtmlParser.parseSelectOptions(html, includeHeaders = false)
                 } else {
                     val body = postHighCourtAjaxHttp(
-                        params = mapOf("action_code" to "fillBench", "state_code" to stateCode)
+                        params = mapOf(
+                            "action_code" to "fillBench",
+                            "state_code" to stateCode,
+                            "appFlag" to "web"
+                        )
                     )
                     ECourtsHtmlParser.parseHighCourtOptionResponse(body, includeHeaders = false)
                 }
@@ -494,7 +499,8 @@ class ECourtsLiveClient(
                 if (primaryErr == null) primaryErr = e
             }
 
-            throw primaryErr ?: IOException("Could not load districts from official eCourts server. Tap Retry Sync.")
+            val targetNoun = if (tier == CourtTier.HIGH_COURT) "High Court benches" else "districts"
+            throw primaryErr ?: IOException("Could not load $targetNoun from official eCourts server. Tap Retry Sync.")
         }
     }
 
@@ -680,6 +686,9 @@ class ECourtsLiveClient(
                     primaryErr = e
                     recordDiagnosticError(tier, "fillCauseList -> ${e.message}")
                     Log.w(TAG, "Primary WebView fetchCauseListCourts failed: ${e.message}")
+                    if (isTimeoutError(e)) {
+                        throw e
+                    }
                 }
             }
 
@@ -2551,7 +2560,8 @@ class ECourtsLiveClient(
         return session.mutex.withLock {
             val fullParams = linkedMapOf<String, String>().apply {
                 putAll(params)
-                put("ajax_req", "true")
+                putIfAbsent("appFlag", "web")
+                putIfAbsent("ajax_req", "true")
             }
             executePostForm(
                 session = session,

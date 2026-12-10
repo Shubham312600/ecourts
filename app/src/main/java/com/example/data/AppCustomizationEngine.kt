@@ -55,6 +55,34 @@ object AppCustomizationEngine {
         )
     }
 
+    // --- Per-Court Live Sync Toggles (Priority: District -> Supreme -> High) ---
+
+    fun isCourtTierSyncEnabled(config: AppCustomizationConfig, tier: CourtTier): Boolean = when (tier) {
+        CourtTier.DISTRICT_COURT -> config.syncDistrictCourtEnabled
+        CourtTier.SUPREME_COURT -> config.syncSupremeCourtEnabled
+        CourtTier.HIGH_COURT -> config.syncHighCourtEnabled
+    }
+
+    fun setCourtTierSyncEnabled(
+        config: AppCustomizationConfig,
+        tier: CourtTier,
+        enabled: Boolean
+    ): AppCustomizationConfig {
+        val now = System.currentTimeMillis()
+        val updated = when (tier) {
+            CourtTier.DISTRICT_COURT -> config.copy(syncDistrictCourtEnabled = enabled, configUpdatedAtMillis = now)
+            CourtTier.SUPREME_COURT -> config.copy(syncSupremeCourtEnabled = enabled, configUpdatedAtMillis = now)
+            CourtTier.HIGH_COURT -> config.copy(syncHighCourtEnabled = enabled, configUpdatedAtMillis = now)
+        }
+        return sanitize(updated)
+    }
+
+    fun enabledCourtSyncTiers(config: AppCustomizationConfig): List<CourtTier> =
+        CourtTier.SYNC_PRIORITY_ORDER.filter { isCourtTierSyncEnabled(config, it) }
+
+    fun preferredStartupSyncTier(config: AppCustomizationConfig): CourtTier? =
+        enabledCourtSyncTiers(config).firstOrNull()
+
     // --- Main Tabs ---
 
     fun isTabEnabled(config: AppCustomizationConfig, tab: AppTab): Boolean =
@@ -304,6 +332,9 @@ object AppCustomizationEngine {
             )
 
             SettingsSection.CASE_STATUS -> config.copy(
+                syncDistrictCourtEnabled = def.syncDistrictCourtEnabled,
+                syncSupremeCourtEnabled = def.syncSupremeCourtEnabled,
+                syncHighCourtEnabled = def.syncHighCourtEnabled,
                 hiddenTabs = config.hiddenTabs - AppTab.CASE_STATUS.name,
                 hiddenCaseSearchModes = emptySet(),
                 showCaseStatusLivePortalButton = def.showCaseStatusLivePortalButton,
@@ -314,6 +345,9 @@ object AppCustomizationEngine {
             )
 
             SettingsSection.CAUSE_LIST -> config.copy(
+                syncDistrictCourtEnabled = def.syncDistrictCourtEnabled,
+                syncSupremeCourtEnabled = def.syncSupremeCourtEnabled,
+                syncHighCourtEnabled = def.syncHighCourtEnabled,
                 hiddenTabs = config.hiddenTabs - AppTab.CAUSE_LIST.name,
                 smartCivilCriminalAutoSwitch = def.smartCivilCriminalAutoSwitch,
                 showCauseListLivePortalButton = def.showCauseListLivePortalButton,
@@ -715,6 +749,9 @@ object AppCustomizationEngine {
             put("showAiAttachmentButton", clean.showAiAttachmentButton)
             put("showAiJudgeBanner", clean.showAiJudgeBanner)
 
+            put("syncDistrictCourtEnabled", clean.syncDistrictCourtEnabled)
+            put("syncSupremeCourtEnabled", clean.syncSupremeCourtEnabled)
+            put("syncHighCourtEnabled", clean.syncHighCourtEnabled)
             put("hiddenTabs", JSONArray(clean.hiddenTabs.toList()))
             put("hiddenCaseSearchModes", JSONArray(clean.hiddenCaseSearchModes.toList()))
             put("showCaseStatusLivePortalButton", clean.showCaseStatusLivePortalButton)
@@ -833,6 +870,9 @@ object AppCustomizationEngine {
                     showAiVoiceButton = obj.optBoolean("showAiVoiceButton", def.showAiVoiceButton),
                     showAiAttachmentButton = obj.optBoolean("showAiAttachmentButton", def.showAiAttachmentButton),
                     showAiJudgeBanner = obj.optBoolean("showAiJudgeBanner", def.showAiJudgeBanner),
+                    syncDistrictCourtEnabled = obj.optBoolean("syncDistrictCourtEnabled", def.syncDistrictCourtEnabled),
+                    syncSupremeCourtEnabled = obj.optBoolean("syncSupremeCourtEnabled", def.syncSupremeCourtEnabled),
+                    syncHighCourtEnabled = obj.optBoolean("syncHighCourtEnabled", def.syncHighCourtEnabled),
                     hiddenTabs = hiddenTabs,
                     hiddenCaseSearchModes = hiddenModes,
                     showCaseStatusLivePortalButton = obj.optBoolean("showCaseStatusLivePortalButton", def.showCaseStatusLivePortalButton),

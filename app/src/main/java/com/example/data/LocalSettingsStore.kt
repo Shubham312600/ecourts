@@ -171,6 +171,9 @@ class LocalSettingsStore(context: Context) {
                 quickActionChipsEnabled = prefs.getBoolean(KEY_CFG_QUICK_CHIPS, true),
                 autoSaveChatHistory = prefs.getBoolean(KEY_CFG_AUTO_SAVE_CHAT, true),
                 aiPersonaStyle = persona,
+                syncDistrictCourtEnabled = prefs.getBoolean(KEY_CFG_SYNC_DISTRICT_COURT, true),
+                syncSupremeCourtEnabled = prefs.getBoolean(KEY_CFG_SYNC_SUPREME_COURT, true),
+                syncHighCourtEnabled = prefs.getBoolean(KEY_CFG_SYNC_HIGH_COURT, true),
                 smartCivilCriminalAutoSwitch = prefs.getBoolean(KEY_CFG_SMART_CIVIL_CRIMINAL, true),
                 smartPartyQueryCleaner = prefs.getBoolean(KEY_CFG_SMART_PARTY_CLEANER, true),
                 checkSavedCasesBeforeLiveLookup = prefs.getBoolean(KEY_CFG_CHECK_SAVED_FIRST, true),
@@ -201,6 +204,9 @@ class LocalSettingsStore(context: Context) {
             .putBoolean(KEY_CFG_QUICK_CHIPS, clean.quickActionChipsEnabled)
             .putBoolean(KEY_CFG_AUTO_SAVE_CHAT, clean.autoSaveChatHistory)
             .putString(KEY_CFG_AI_PERSONA, clean.aiPersonaStyle.name)
+            .putBoolean(KEY_CFG_SYNC_DISTRICT_COURT, clean.syncDistrictCourtEnabled)
+            .putBoolean(KEY_CFG_SYNC_SUPREME_COURT, clean.syncSupremeCourtEnabled)
+            .putBoolean(KEY_CFG_SYNC_HIGH_COURT, clean.syncHighCourtEnabled)
             .putBoolean(KEY_CFG_SMART_CIVIL_CRIMINAL, clean.smartCivilCriminalAutoSwitch)
             .putBoolean(KEY_CFG_SMART_PARTY_CLEANER, clean.smartPartyQueryCleaner)
             .putBoolean(KEY_CFG_CHECK_SAVED_FIRST, clean.checkSavedCasesBeforeLiveLookup)
@@ -336,6 +342,9 @@ class LocalSettingsStore(context: Context) {
         private const val KEY_CFG_QUICK_CHIPS = "cfg_quick_action_chips"
         private const val KEY_CFG_AUTO_SAVE_CHAT = "cfg_auto_save_chat"
         private const val KEY_CFG_AI_PERSONA = "cfg_ai_persona"
+        private const val KEY_CFG_SYNC_DISTRICT_COURT = "cfg_sync_district_court"
+        private const val KEY_CFG_SYNC_SUPREME_COURT = "cfg_sync_supreme_court"
+        private const val KEY_CFG_SYNC_HIGH_COURT = "cfg_sync_high_court"
         private const val KEY_CFG_SMART_CIVIL_CRIMINAL = "cfg_smart_civil_criminal"
         private const val KEY_CFG_SMART_PARTY_CLEANER = "cfg_smart_party_cleaner"
         private const val KEY_CFG_CHECK_SAVED_FIRST = "cfg_check_saved_first"

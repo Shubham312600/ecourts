@@ -1,5 +1,7 @@
 package com.example.network
 
+import com.example.data.AppCustomizationConfig
+import com.example.data.AppCustomizationEngine
 import com.example.data.AppTab
 import com.example.data.CourtTier
 import com.example.data.ECourtsOption
@@ -8,6 +10,7 @@ import com.example.data.resolveSyncBadgeState
 import com.example.ui.components.computeAiJudgeHeroLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -410,6 +413,76 @@ class ECourtsCaptchaAndHeroTest {
         assertEquals(SyncBadgeTone.SYNCED, fullySynced.tone)
         assertFalse(fullySynced.isRetryable)
         assertEquals("Live Govt Sync • 12:22 AM", fullySynced.label)
+
+        val pausedSync = resolveSyncBadgeState(
+            isSyncing = false,
+            liveSyncError = "Previous error",
+            lastSyncedTime = "12:22 AM",
+            requireCourtRoster = true,
+            hasSelectedComplex = true,
+            selectableCourtCount = 0,
+            isSyncPaused = true
+        )
+        assertEquals(SyncBadgeTone.WARNING, pausedSync.tone)
+        assertFalse(pausedSync.isRetryable)
+        assertTrue(pausedSync.label.contains("Sync Paused", ignoreCase = true))
+    }
+
+    @Test
+    fun parseHighCourtOptionResponse_parsesDelimitedBomJsonWrappedAndHtmlOptions() {
+        val standard = "\uFEFF0~Select Bench#1~Calcutta High Court - Original Side#2~Calcutta High Court - Appellate Side#3~Circuit Bench at Jalpaiguri"
+        val parsedStandard = ECourtsHtmlParser.parseHighCourtOptionResponse(standard)
+        assertEquals(3, parsedStandard.size)
+        assertEquals("1", parsedStandard[0].code)
+        assertEquals("Calcutta High Court - Original Side", parsedStandard[0].label)
+        assertEquals("3", parsedStandard[2].code)
+
+        val jsonWrapped = """{"bench_list":"0~Select Bench#1~Principal Bench at Kolkata#2~Port Blair Bench"}"""
+        val parsedJson = ECourtsHtmlParser.parseHighCourtOptionResponse(jsonWrapped)
+        assertEquals(2, parsedJson.size)
+        assertEquals("Principal Bench at Kolkata", parsedJson[0].label)
+        assertEquals("Port Blair Bench", parsedJson[1].label)
+
+        val jsonHtml = """{"data":"\u003coption value='0'\u003eSelect Bench\u003c\/option\u003e\u003coption value='1'\u003ePrincipal Bench\u003c\/option\u003e"}"""
+        val parsedHtml = ECourtsHtmlParser.parseHighCourtOptionResponse(jsonHtml)
+        assertEquals(1, parsedHtml.size)
+        assertEquals("1", parsedHtml[0].code)
+        assertEquals("Principal Bench", parsedHtml[0].label)
+    }
+
+    @Test
+    fun appCustomizationEngine_perCourtSyncTogglesRespectPriorityAndRoundTripJson() {
+        val defaults = AppCustomizationConfig()
+        assertEquals(
+            listOf(CourtTier.DISTRICT_COURT, CourtTier.SUPREME_COURT, CourtTier.HIGH_COURT),
+            AppCustomizationEngine.enabledCourtSyncTiers(defaults)
+        )
+        assertEquals(CourtTier.DISTRICT_COURT, AppCustomizationEngine.preferredStartupSyncTier(defaults))
+
+        // Disable District Court -> priority falls back to Supreme Court next
+        val noDistrict = AppCustomizationEngine.setCourtTierSyncEnabled(defaults, CourtTier.DISTRICT_COURT, false)
+        assertFalse(AppCustomizationEngine.isCourtTierSyncEnabled(noDistrict, CourtTier.DISTRICT_COURT))
+        assertTrue(AppCustomizationEngine.isCourtTierSyncEnabled(noDistrict, CourtTier.SUPREME_COURT))
+        assertTrue(AppCustomizationEngine.isCourtTierSyncEnabled(noDistrict, CourtTier.HIGH_COURT))
+        assertEquals(CourtTier.SUPREME_COURT, AppCustomizationEngine.preferredStartupSyncTier(noDistrict))
+
+        // Disable Supreme Court too -> High Court becomes startup sync tier
+        val onlyHigh = AppCustomizationEngine.setCourtTierSyncEnabled(noDistrict, CourtTier.SUPREME_COURT, false)
+        assertEquals(listOf(CourtTier.HIGH_COURT), AppCustomizationEngine.enabledCourtSyncTiers(onlyHigh))
+        assertEquals(CourtTier.HIGH_COURT, AppCustomizationEngine.preferredStartupSyncTier(onlyHigh))
+
+        // Disable all three -> preferredStartupSyncTier is null (no network sync on launch)
+        val noneEnabled = AppCustomizationEngine.setCourtTierSyncEnabled(onlyHigh, CourtTier.HIGH_COURT, false)
+        assertTrue(AppCustomizationEngine.enabledCourtSyncTiers(noneEnabled).isEmpty())
+        assertNull(AppCustomizationEngine.preferredStartupSyncTier(noneEnabled))
+
+        // JSON serialize / deserialize preserves all 3 toggle values faithfully
+        val onlyDistrictAndHigh = AppCustomizationEngine.setCourtTierSyncEnabled(defaults, CourtTier.SUPREME_COURT, false)
+        val restored = AppCustomizationEngine.deserialize(AppCustomizationEngine.serialize(onlyDistrictAndHigh))
+        assertTrue(restored != null)
+        assertTrue(restored!!.syncDistrictCourtEnabled)
+        assertFalse(restored.syncSupremeCourtEnabled)
+        assertTrue(restored.syncHighCourtEnabled)
     }
 }
 

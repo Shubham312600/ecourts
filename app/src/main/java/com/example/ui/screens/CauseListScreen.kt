@@ -142,7 +142,10 @@ fun CauseListScreen(
     autoSwitchBanner: String? = null,
     smartAutoSwitchEnabled: Boolean = true,
     onDismissAutoSwitchBanner: () -> Unit = {},
-    serverTodayIso: String? = null
+    serverTodayIso: String? = null,
+    isCourtSyncEnabled: Boolean = true,
+    onEnableCourtSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     var showDatePicker by remember { mutableStateOf(false) }
@@ -243,7 +246,8 @@ fun CauseListScreen(
                             lastSyncedTime = lastSyncedTime,
                             requireCourtRoster = true,
                             hasSelectedComplex = selectedComplex.isNotBlank(),
-                            selectableCourtCount = selectableCourtCount
+                            selectableCourtCount = selectableCourtCount,
+                            isSyncPaused = !isCourtSyncEnabled
                         )
                         val badgeDotColor = when (syncBadge.tone) {
                             SyncBadgeTone.SYNCING -> RoyalBlue
@@ -358,11 +362,56 @@ fun CauseListScreen(
             }
         }
 
+        if (!isCourtSyncEnabled) {
+            item(key = "cause_list_sync_paused_banner") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = BurnishedGold.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${courtTier.label} live sync is paused in Settings. Enable it to fetch live Cause Lists and court rosters.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = onEnableCourtSync,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Enable Sync Now", fontWeight = FontWeight.ExtraBold, color = RoyalBlue)
+                            }
+                            TextButton(
+                                onClick = onOpenSyncSettings,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Sync Settings", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // State & District live cascading dropdown row
         if ((isLoadingStates && states.isEmpty()) || (isLoadingDistricts && districts.isEmpty())) {
             item(key = "cause_list_jurisdiction_shimmer") {
                 JurisdictionShimmerSkeleton(
-                    label = if (isLoadingStates) "Syncing official eCourts States…" else "Syncing live Districts for $selectedState…"
+                    label = when {
+                        isLoadingStates && courtTier == CourtTier.HIGH_COURT -> "Syncing official High Courts…"
+                        isLoadingStates -> "Syncing official eCourts States…"
+                        courtTier == CourtTier.HIGH_COURT -> "Syncing live Benches for $selectedState…"
+                        else -> "Syncing live Districts for $selectedState…"
+                    }
                 )
             }
         }
@@ -381,8 +430,13 @@ fun CauseListScreen(
                     options = states,
                     onSelect = onSelectState,
                     isLoading = isLoadingStates,
-                    emptyStatusMessage = liveSyncError ?: "Official eCourts States list has not loaded yet. Tap Retry Live Sync.",
-                    onRetryEmpty = onRefreshLiveJurisdiction,
+                    emptyStatusMessage = when {
+                        !isCourtSyncEnabled -> "${courtTier.label} live sync is paused in Settings. Enable sync to load live lists."
+                        !liveSyncError.isNullOrBlank() -> liveSyncError
+                        courtTier == CourtTier.HIGH_COURT -> "Official High Courts list has not loaded yet. Tap Retry Live Sync."
+                        else -> "Official eCourts States list has not loaded yet. Tap Retry Live Sync."
+                    },
+                    onRetryEmpty = if (isCourtSyncEnabled) onRefreshLiveJurisdiction else onEnableCourtSync,
                     modifier = Modifier.weight(1f),
                     testTagName = "cause_list_state_dropdown"
                 )
@@ -397,11 +451,18 @@ fun CauseListScreen(
                     onSelect = onSelectDistrict,
                     isLoading = isLoadingDistricts,
                     emptyStatusMessage = when {
+                        !isCourtSyncEnabled -> "${courtTier.label} live sync is paused in Settings. Enable sync to load live lists."
+                        selectedState.isBlank() && courtTier == CourtTier.HIGH_COURT -> "Please select a High Court first to load its live Benches."
                         selectedState.isBlank() -> "Please select a State first to load its live Districts from official eCourts."
                         !liveSyncError.isNullOrBlank() -> liveSyncError
+                        courtTier == CourtTier.HIGH_COURT -> "Benches for $selectedState did not load yet. Tap Retry Live Sync."
                         else -> "Districts for $selectedState did not load yet. Tap Retry Live Sync."
                     },
-                    onRetryEmpty = if (selectedState.isNotBlank()) onRetryDropdownSync else null,
+                    onRetryEmpty = when {
+                        !isCourtSyncEnabled -> onEnableCourtSync
+                        selectedState.isNotBlank() -> onRetryDropdownSync
+                        else -> null
+                    },
                     modifier = Modifier.weight(1f),
                     testTagName = "cause_list_district_dropdown"
                 )

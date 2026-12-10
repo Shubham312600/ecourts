@@ -1057,26 +1057,47 @@ class ECourtsViewModel(
         }
 
         // Sync priority: District Court (max priority) -> Supreme Court -> High Court.
-        // Always bootstrap District Court first on app launch so District rosters sync cleanly without interference.
-        val initialTier = ECourtsLiveClient.resolveStartupSyncTier()
+        // Respect per-court sync toggles saved in Settings so disabled tiers never trigger network load at startup.
+        val preferredStartupTier = AppCustomizationEngine.preferredStartupSyncTier(initialAppConfig)
+        val initialTier = preferredStartupTier ?: ECourtsLiveClient.resolveStartupSyncTier()
         val savedJurisdiction = localSettings?.getSavedJurisdiction(initialTier)
 
-        // Immediately sync live States (and cascade saved State -> District -> Complex -> Judge if remembered)
-        startLiveBootstrap(
-            tier = initialTier,
-            preferredState = savedJurisdiction?.state?.takeIf { it.isNotBlank() },
-            preferredDistrict = savedJurisdiction?.district?.takeIf { it.isNotBlank() },
-            preferredComplex = savedJurisdiction?.complex?.takeIf { it.isNotBlank() },
-            preferredCourt = savedJurisdiction?.courtHall?.takeIf { it.isNotBlank() }
-        )
+        if (preferredStartupTier != null) {
+            // Immediately sync live States (and cascade saved State -> District -> Complex -> Judge if remembered)
+            startLiveBootstrap(
+                tier = preferredStartupTier,
+                preferredState = savedJurisdiction?.state?.takeIf { it.isNotBlank() },
+                preferredDistrict = savedJurisdiction?.district?.takeIf { it.isNotBlank() },
+                preferredComplex = savedJurisdiction?.complex?.takeIf { it.isNotBlank() },
+                preferredCourt = savedJurisdiction?.courtHall?.takeIf { it.isNotBlank() }
+            )
+        } else {
+            _uiState.update {
+                it.copy(
+                    courtTier = initialTier,
+                    isLoadingStates = false,
+                    isLoadingDistricts = false,
+                    isLoadingComplexes = false,
+                    isLoadingCourts = false,
+                    isLoadingComplexMetadata = false,
+                    isLoadingCaptcha = false,
+                    liveSyncError = null
+                )
+            }
+        }
 
         viewModelScope.launch {
             preferencesState.collect { prefs ->
                 if (!appliedInitialPreferences && prefs.userId.isNotBlank() && prefs.createdAt != null) {
                     appliedInitialPreferences = true
                     val hasLocalState = !localSettings?.getSavedJurisdiction(initialTier)?.state.isNullOrBlank()
+                    val districtSyncAllowed = AppCustomizationEngine.isCourtTierSyncEnabled(
+                        _uiState.value.appConfig,
+                        CourtTier.DISTRICT_COURT
+                    )
                     // Never allow cloud preferences for a lower-priority tier to hijack District Court startup sync
-                    if (!hasLocalState &&
+                    if (districtSyncAllowed &&
+                        !hasLocalState &&
                         prefs.tierEnum == CourtTier.DISTRICT_COURT &&
                         !prefs.defaultState.isNullOrBlank()
                     ) {
@@ -1215,6 +1236,9 @@ class ECourtsViewModel(
             context = appContext
         )
         val st = _uiState.value
+        if (!isCourtTierSyncEnabled(st.courtTier)) {
+            return
+        }
         if (tab == AppTab.CAUSE_LIST) {
             modePrepJob?.cancel()
             modePrepJob = viewModelScope.launch {
@@ -1223,7 +1247,7 @@ class ECourtsViewModel(
                     runningCascade.join()
                 }
                 val latest = _uiState.value
-                if (latest.activeTab != AppTab.CAUSE_LIST) return@launch
+                if (latest.activeTab != AppTab.CAUSE_LIST || !isCourtTierSyncEnabled(latest.courtTier)) return@launch
                 val route = when (latest.courtTier) {
                     CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
                     CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_CAUSE_LIST
@@ -1249,6 +1273,7 @@ class ECourtsViewModel(
             modePrepJob = viewModelScope.launch {
                 val routeChanged = liveClient.alignRoute(route).getOrDefault(false)
                 val latest = _uiState.value
+                if (!isCourtTierSyncEnabled(latest.courtTier)) return@launch
                 val mode = latest.activeSearchMode
                 if (mode != null && mode != CaseSearchMode.CNR_NUMBER && latest.selectedComplexCode.isNotBlank()) {
                     loadCaseStatusModeDropdownsOnDemand(
@@ -1267,6 +1292,49 @@ class ECourtsViewModel(
         }
     }
 
+    fun isCourtTierSyncEnabled(tier: CourtTier): Boolean =
+        AppCustomizationEngine.isCourtTierSyncEnabled(_uiState.value.appConfig, tier)
+
+    fun toggleCourtTierSync(tier: CourtTier, enabled: Boolean) {
+        updateAppCustomizationConfig { cfg ->
+            AppCustomizationEngine.setCourtTierSyncEnabled(cfg, tier, enabled)
+        }
+        val activeTier = _uiState.value.courtTier
+        if (!enabled) {
+            if (activeTier == tier) {
+                cascadeJob?.cancel()
+                modePrepJob?.cancel()
+                captchaJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        isLoadingStates = false,
+                        isLoadingDistricts = false,
+                        isLoadingComplexes = false,
+                        isLoadingCourts = false,
+                        isLoadingComplexMetadata = false,
+                        isLoadingCaptcha = false,
+                        liveSyncError = null
+                    )
+                }
+            }
+            showMessage("${tier.label} live sync paused. Re-enable anytime in Settings.")
+        } else {
+            if (activeTier == tier) {
+                val saved = localSettings?.getSavedJurisdiction(tier)
+                startLiveBootstrap(
+                    tier = tier,
+                    preferredState = saved?.state?.takeIf { it.isNotBlank() } ?: _uiState.value.selectedState.takeIf { it.isNotBlank() },
+                    preferredDistrict = saved?.district?.takeIf { it.isNotBlank() } ?: _uiState.value.selectedDistrict.takeIf { it.isNotBlank() },
+                    preferredComplex = saved?.complex?.takeIf { it.isNotBlank() } ?: _uiState.value.selectedComplex.takeIf { it.isNotBlank() },
+                    preferredCourt = saved?.courtHall?.takeIf { it.isNotBlank() } ?: _uiState.value.selectedCourtHall.takeIf { it.isNotBlank() }
+                )
+                showMessage("${tier.label} live sync enabled. Syncing live…")
+            } else {
+                showMessage("${tier.label} live sync turned ON.")
+            }
+        }
+    }
+
     fun openLivePortal(request: LivePortalRequest) {
         _uiState.update { it.copy(activeLivePortal = request) }
     }
@@ -1277,6 +1345,46 @@ class ECourtsViewModel(
 
     fun switchCourtTier(tier: CourtTier) {
         localSettings?.saveLastCourtTier(tier)
+        if (!isCourtTierSyncEnabled(tier)) {
+            cascadeJob?.cancel()
+            modePrepJob?.cancel()
+            captchaJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    courtTier = tier,
+                    liveStates = emptyList(),
+                    liveDistricts = emptyList(),
+                    liveComplexes = emptyList(),
+                    liveCauseListCourts = emptyList(),
+                    liveCaseTypes = emptyList(),
+                    livePoliceStations = emptyList(),
+                    liveActs = emptyList(),
+                    selectedState = "",
+                    selectedStateCode = "",
+                    selectedDistrict = "",
+                    selectedDistrictCode = "",
+                    selectedComplex = "",
+                    selectedComplexCode = "",
+                    selectedCourtHall = "",
+                    selectedCourtCode = "",
+                    caseStatusResults = emptyList(),
+                    hasSearchedCaseStatus = false,
+                    causeListResults = emptyList(),
+                    hasFetchedCauseList = false,
+                    captchaBitmap = null,
+                    captchaInput = "",
+                    isLoadingStates = false,
+                    isLoadingDistricts = false,
+                    isLoadingComplexes = false,
+                    isLoadingCourts = false,
+                    isLoadingComplexMetadata = false,
+                    isLoadingCaptcha = false,
+                    liveSyncError = null,
+                    caseStatusValidationError = null
+                )
+            }
+            return
+        }
         val saved = localSettings?.getSavedJurisdiction(tier)
         startLiveBootstrap(
             tier = tier,
@@ -1289,6 +1397,10 @@ class ECourtsViewModel(
 
     fun refreshLiveJurisdiction() {
         val st = _uiState.value
+        if (!isCourtTierSyncEnabled(st.courtTier)) {
+            showMessage("${st.courtTier.label} live sync is paused in Settings.")
+            return
+        }
         startLiveBootstrap(
             tier = st.courtTier,
             preferredState = st.selectedState.takeIf { it.isNotBlank() },
@@ -1301,6 +1413,10 @@ class ECourtsViewModel(
 
     fun retryLiveDropdownSync() {
         val st = _uiState.value
+        if (!isCourtTierSyncEnabled(st.courtTier)) {
+            showMessage("${st.courtTier.label} live sync is paused in Settings.")
+            return
+        }
         _uiState.update { it.copy(liveSyncError = null) }
         when {
             st.liveStates.isEmpty() -> refreshLiveJurisdiction()
@@ -1620,11 +1736,12 @@ class ECourtsViewModel(
                     }
                 }
                 .onFailure { err ->
-                    Log.e(TAG, "Live district sync failed", err)
+                    val targetNoun = if (tier == CourtTier.HIGH_COURT) "High Court benches" else "districts"
+                    Log.e(TAG, "Live $targetNoun sync failed", err)
                     _uiState.update {
                         it.copy(
                             isLoadingDistricts = false,
-                            liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, "districts")
+                            liveSyncError = ECourtsLiveClient.formatDropdownSyncError(err, targetNoun)
                         )
                     }
                 }
@@ -1973,6 +2090,10 @@ class ECourtsViewModel(
     fun refreshCaptcha(routeOverride: ECourtsPortalRoute?, settleDelayMs: Long = 0L) {
         captchaJob?.cancel()
         val tier = _uiState.value.courtTier
+        if (!isCourtTierSyncEnabled(tier)) {
+            _uiState.update { it.copy(isLoadingCaptcha = false) }
+            return
+        }
         val activeSearchMode = _uiState.value.activeSearchMode
         val targetRoute = routeOverride ?: currentPortalRoute()
         captchaJob = viewModelScope.launch {
@@ -2152,6 +2273,10 @@ class ECourtsViewModel(
             )
         }
         val st = _uiState.value
+        if (!isCourtTierSyncEnabled(st.courtTier)) {
+            showMessage("${st.courtTier.label} live sync is paused in Settings.")
+            return
+        }
         val targetRoute = when {
             st.courtTier == CourtTier.HIGH_COURT -> ECourtsPortalRoute.HIGH_COURT_MAIN
             st.courtTier == CourtTier.SUPREME_COURT -> ECourtsPortalRoute.SUPREME_COURT_MAIN
@@ -9237,6 +9362,18 @@ class ECourtsViewModel(
         val k = rawKey.lowercase().replace(Regex("[^a-z0-9]"), "")
         val label: String
         when {
+            k.contains("syncdistrict") || k == "districtsync" -> {
+                toggleCourtTierSync(CourtTier.DISTRICT_COURT, enabled)
+                return "District Courts Live Sync"
+            }
+            k.contains("syncsupreme") || k == "supremesync" -> {
+                toggleCourtTierSync(CourtTier.SUPREME_COURT, enabled)
+                return "Supreme Court Live Sync"
+            }
+            k.contains("synchigh") || k == "highsync" -> {
+                toggleCourtTierSync(CourtTier.HIGH_COURT, enabled)
+                return "High Courts Live Sync"
+            }
             k.contains("geminibrain") || k == "fullbrain" -> {
                 updateAppCustomizationConfig { it.copy(fullGeminiBrainMode = enabled) }
                 label = "Full Gemini Brain Mode"

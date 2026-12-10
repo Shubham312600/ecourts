@@ -200,7 +200,10 @@ fun CaseStatusScreen(
     onOpenCaseHistory: (DirectoryCaseRecord) -> Unit,
     onSaveCase: (DirectoryCaseRecord) -> Unit,
     onOpenLivePortal: (LivePortalRequest) -> Unit,
-    visibleSearchModes: List<CaseSearchMode> = CaseSearchMode.entries
+    visibleSearchModes: List<CaseSearchMode> = CaseSearchMode.entries,
+    isCourtSyncEnabled: Boolean = true,
+    onEnableCourtSync: () -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
     val isAnySyncing = isLoadingStates || isLoadingDistricts || isLoadingComplexes || isLoadingComplexMetadata
@@ -304,7 +307,8 @@ fun CaseStatusScreen(
                                 val syncBadge = resolveSyncBadgeState(
                                     isSyncing = isAnySyncing,
                                     liveSyncError = liveSyncError,
-                                    lastSyncedTime = lastSyncedTime
+                                    lastSyncedTime = lastSyncedTime,
+                                    isSyncPaused = !isCourtSyncEnabled
                                 )
                                 val badgeDotColor = when (syncBadge.tone) {
                                     SyncBadgeTone.SYNCING -> RoyalBlue
@@ -427,9 +431,53 @@ fun CaseStatusScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    if (!isCourtSyncEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = BurnishedGold.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${courtTier.label} live sync is paused in Settings. Enable it to load live dropdowns and run Case Status searches.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = onEnableCourtSync,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Enable Sync Now", fontWeight = FontWeight.ExtraBold, color = RoyalBlue)
+                                    }
+                                    TextButton(
+                                        onClick = onOpenSyncSettings,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Sync Settings", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
                     if ((isLoadingStates && states.isEmpty()) || (isLoadingDistricts && districts.isEmpty())) {
                         JurisdictionShimmerSkeleton(
-                            label = if (isLoadingStates) "Syncing official eCourts States…" else "Syncing live Districts for $selectedState…"
+                            label = when {
+                                isLoadingStates && courtTier == CourtTier.HIGH_COURT -> "Syncing official High Courts…"
+                                isLoadingStates -> "Syncing official eCourts States…"
+                                courtTier == CourtTier.HIGH_COURT -> "Syncing live Benches for $selectedState…"
+                                else -> "Syncing live Districts for $selectedState…"
+                            }
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
@@ -444,8 +492,13 @@ fun CaseStatusScreen(
                             options = states,
                             onSelect = onSelectState,
                             isLoading = isLoadingStates,
-                            emptyStatusMessage = liveSyncError ?: "Official eCourts States list has not loaded yet. Tap Retry Live Sync.",
-                            onRetryEmpty = onRefreshLiveJurisdiction,
+                            emptyStatusMessage = when {
+                                !isCourtSyncEnabled -> "${courtTier.label} live sync is paused in Settings."
+                                !liveSyncError.isNullOrBlank() -> liveSyncError
+                                courtTier == CourtTier.HIGH_COURT -> "Official High Courts list has not loaded yet. Tap Retry Live Sync."
+                                else -> "Official eCourts States list has not loaded yet. Tap Retry Live Sync."
+                            },
+                            onRetryEmpty = if (isCourtSyncEnabled) onRefreshLiveJurisdiction else onEnableCourtSync,
                             modifier = Modifier.weight(1f),
                             testTagName = "case_status_state_dropdown"
                         )

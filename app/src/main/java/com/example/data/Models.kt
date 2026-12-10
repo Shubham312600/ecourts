@@ -40,8 +40,16 @@ fun resolveSyncBadgeState(
     lastSyncedTime: String?,
     requireCourtRoster: Boolean = false,
     hasSelectedComplex: Boolean = false,
-    selectableCourtCount: Int = 0
+    selectableCourtCount: Int = 0,
+    isSyncPaused: Boolean = false
 ): SyncBadgeState {
+    if (isSyncPaused) {
+        return SyncBadgeState(
+            tone = SyncBadgeTone.WARNING,
+            label = "Sync Paused • Enable in Settings",
+            isRetryable = false
+        )
+    }
     if (isSyncing) {
         return SyncBadgeState(
             tone = SyncBadgeTone.SYNCING,

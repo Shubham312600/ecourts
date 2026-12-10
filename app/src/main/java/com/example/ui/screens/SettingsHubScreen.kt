@@ -101,6 +101,7 @@ import com.example.data.AppCustomizationEngine
 import com.example.data.AppTab
 import com.example.data.AutoHearingAlarmConfig
 import com.example.data.CaseSearchMode
+import com.example.data.CourtTier
 import com.example.data.DrawerDestination
 import com.example.data.DrawerPreset
 import com.example.data.DriveConnectionState
@@ -193,6 +194,7 @@ fun SettingsHubScreen(
     activeScriptsCount: Int,
     totalScriptsCount: Int,
     onUpdateAppConfig: ((AppCustomizationConfig) -> AppCustomizationConfig) -> Unit,
+    onToggleCourtTierSync: (CourtTier, Boolean) -> Unit = { _, _ -> },
     onToggleMainTab: (AppTab, Boolean) -> Unit,
     onToggleSearchMode: (CaseSearchMode, Boolean) -> Unit,
     onToggleDrawerItem: (DrawerDestination, Boolean) -> Unit,
@@ -231,6 +233,7 @@ fun SettingsHubScreen(
             totalScriptsCount = totalScriptsCount,
             onSelectSection = onSelectSection,
             onUpdateAppConfig = onUpdateAppConfig,
+            onToggleCourtTierSync = onToggleCourtTierSync,
             onToggleMainTab = onToggleMainTab,
             onToggleSearchMode = onToggleSearchMode,
             onToggleDrawerItem = onToggleDrawerItem,
@@ -261,6 +264,7 @@ fun SettingsHubScreen(
             activeScriptsCount = activeScriptsCount,
             totalScriptsCount = totalScriptsCount,
             onUpdateAppConfig = onUpdateAppConfig,
+            onToggleCourtTierSync = onToggleCourtTierSync,
             onToggleMainTab = onToggleMainTab,
             onToggleSearchMode = onToggleSearchMode,
             onToggleDrawerItem = onToggleDrawerItem,
@@ -298,6 +302,7 @@ private fun SettingsCategoryHubBody(
     totalScriptsCount: Int,
     onSelectSection: (SettingsSection) -> Unit,
     onUpdateAppConfig: ((AppCustomizationConfig) -> AppCustomizationConfig) -> Unit,
+    onToggleCourtTierSync: (CourtTier, Boolean) -> Unit,
     onToggleMainTab: (AppTab, Boolean) -> Unit,
     onToggleSearchMode: (CaseSearchMode, Boolean) -> Unit,
     onToggleDrawerItem: (DrawerDestination, Boolean) -> Unit,
@@ -316,6 +321,37 @@ private fun SettingsCategoryHubBody(
 
     val searchableEntries = remember(appConfig, preferences, autoHearingAlarmConfig, courtroomLowGlareMode) {
         buildList {
+            // Per-Court Live Sync Toggles (Priority: District -> Supreme -> High)
+            add(
+                SearchableToggleEntry(
+                    title = "District Courts Live Sync",
+                    subtitle = "Enable or pause live eCourts sync for District Courts (Priority 1)",
+                    section = SettingsSection.CAUSE_LIST,
+                    keywords = "sync district court live ecourts toggle disable pause timeout",
+                    checked = appConfig.syncDistrictCourtEnabled,
+                    onToggle = { onToggleCourtTierSync(CourtTier.DISTRICT_COURT, it) }
+                )
+            )
+            add(
+                SearchableToggleEntry(
+                    title = "Supreme Court Live Sync",
+                    subtitle = "Enable or pause live sci.gov.in sync for Supreme Court (Priority 2)",
+                    section = SettingsSection.CAUSE_LIST,
+                    keywords = "sync supreme court sci live toggle disable pause timeout",
+                    checked = appConfig.syncSupremeCourtEnabled,
+                    onToggle = { onToggleCourtTierSync(CourtTier.SUPREME_COURT, it) }
+                )
+            )
+            add(
+                SearchableToggleEntry(
+                    title = "High Courts Live Sync",
+                    subtitle = "Enable or pause live hcservices sync for High Courts (Priority 3)",
+                    section = SettingsSection.CAUSE_LIST,
+                    keywords = "sync high court bench hcservices live toggle disable pause timeout",
+                    checked = appConfig.syncHighCourtEnabled,
+                    onToggle = { onToggleCourtTierSync(CourtTier.HIGH_COURT, it) }
+                )
+            )
             // Main Tabs
             AppTab.entries.forEach { tab ->
                 val sec = when (tab) {
@@ -679,6 +715,44 @@ private fun SettingsCategoryHubBody(
                             modifier = Modifier.testTag("settings_minimal_mode_switch")
                         )
                     }
+                }
+            }
+
+            // Per-Court Live Sync Controls Card (District -> Supreme -> High)
+            item(key = "settings_court_sync_controls_card") {
+                val enabledCount = AppCustomizationEngine.enabledCourtSyncTiers(appConfig).size
+                SettingsSectionCard(
+                    title = "Court Live Sync Controls ($enabledCount/3 Active)"
+                ) {
+                    Text(
+                        text = "Turn OFF live sync for any court tier you don't need right now to reduce server load and prevent timeouts. Sync priority: District -> Supreme -> High.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(color = ecColors.cardBorderSoft)
+                    SettingsSwitchRow(
+                        title = "District Courts Live Sync",
+                        subtitle = "Priority 1 • services.ecourts.gov.in (States, Districts, Complexes & Cause Lists)",
+                        checked = appConfig.syncDistrictCourtEnabled,
+                        onCheckedChange = { onToggleCourtTierSync(CourtTier.DISTRICT_COURT, it) },
+                        testTagName = "settings_sync_district_switch"
+                    )
+                    HorizontalDivider(color = ecColors.cardBorderSoft)
+                    SettingsSwitchRow(
+                        title = "Supreme Court Live Sync",
+                        subtitle = "Priority 2 • sci.gov.in (Diary/Case Status & Supreme Court Cause Lists)",
+                        checked = appConfig.syncSupremeCourtEnabled,
+                        onCheckedChange = { onToggleCourtTierSync(CourtTier.SUPREME_COURT, it) },
+                        testTagName = "settings_sync_supreme_switch"
+                    )
+                    HorizontalDivider(color = ecColors.cardBorderSoft)
+                    SettingsSwitchRow(
+                        title = "High Courts Live Sync",
+                        subtitle = "Priority 3 • hcservices.ecourts.gov.in (High Courts, Benches & Cause Lists)",
+                        checked = appConfig.syncHighCourtEnabled,
+                        onCheckedChange = { onToggleCourtTierSync(CourtTier.HIGH_COURT, it) },
+                        testTagName = "settings_sync_high_switch"
+                    )
                 }
             }
 
@@ -1089,6 +1163,7 @@ private fun SettingsSectionDetailBody(
     activeScriptsCount: Int,
     totalScriptsCount: Int,
     onUpdateAppConfig: ((AppCustomizationConfig) -> AppCustomizationConfig) -> Unit,
+    onToggleCourtTierSync: (CourtTier, Boolean) -> Unit,
     onToggleMainTab: (AppTab, Boolean) -> Unit,
     onToggleSearchMode: (CaseSearchMode, Boolean) -> Unit,
     onToggleDrawerItem: (DrawerDestination, Boolean) -> Unit,
@@ -1243,6 +1318,15 @@ private fun SettingsSectionDetailBody(
             }
 
             SettingsSection.CASE_STATUS -> {
+                item(key = "sec_cs_court_sync") {
+                    SettingsSectionCard(title = "Court Live Sync Toggles (Priority Order)") {
+                        SettingsSwitchRow("District Courts Live Sync", "Enable live District Court sync (Priority 1)", appConfig.syncDistrictCourtEnabled) { onToggleCourtTierSync(CourtTier.DISTRICT_COURT, it) }
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        SettingsSwitchRow("Supreme Court Live Sync", "Enable live Supreme Court sync (Priority 2)", appConfig.syncSupremeCourtEnabled) { onToggleCourtTierSync(CourtTier.SUPREME_COURT, it) }
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        SettingsSwitchRow("High Courts Live Sync", "Enable live High Court & Bench sync (Priority 3)", appConfig.syncHighCourtEnabled) { onToggleCourtTierSync(CourtTier.HIGH_COURT, it) }
+                    }
+                }
                 item(key = "sec_cs_tab") {
                     SettingsSectionCard(title = "Tab & Controls Visibility") {
                         SettingsSwitchRow(
@@ -1284,6 +1368,15 @@ private fun SettingsSectionDetailBody(
             }
 
             SettingsSection.CAUSE_LIST -> {
+                item(key = "sec_cl_court_sync") {
+                    SettingsSectionCard(title = "Court Live Sync Toggles (Priority Order)") {
+                        SettingsSwitchRow("District Courts Live Sync", "Enable live District Court sync (Priority 1)", appConfig.syncDistrictCourtEnabled) { onToggleCourtTierSync(CourtTier.DISTRICT_COURT, it) }
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        SettingsSwitchRow("Supreme Court Live Sync", "Enable live Supreme Court sync (Priority 2)", appConfig.syncSupremeCourtEnabled) { onToggleCourtTierSync(CourtTier.SUPREME_COURT, it) }
+                        HorizontalDivider(color = ecColors.cardBorderSoft)
+                        SettingsSwitchRow("High Courts Live Sync", "Enable live High Court & Bench sync (Priority 3)", appConfig.syncHighCourtEnabled) { onToggleCourtTierSync(CourtTier.HIGH_COURT, it) }
+                    }
+                }
                 item(key = "sec_cl_all") {
                     SettingsSectionCard(title = "Cause List Tab & Visibility Controls") {
                         SettingsSwitchRow(
@@ -1947,6 +2040,7 @@ private fun SettingsSwitchRow(
     subtitle: String,
     checked: Boolean,
     enabled: Boolean = true,
+    testTagName: String? = null,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -1973,7 +2067,8 @@ private fun SettingsSwitchRow(
         Switch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = onCheckedChange,
+            modifier = if (testTagName != null) Modifier.testTag(testTagName) else Modifier
         )
     }
 }

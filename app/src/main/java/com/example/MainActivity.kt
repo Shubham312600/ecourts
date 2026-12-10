@@ -975,6 +975,7 @@ private fun AuthenticatedECourtsApp(
                                         activeSettingsSection = uiState.activeSettingsSection,
                                         onSelectSettingsSection = viewModel::selectSettingsSection,
                                         onToggleMainTab = viewModel::toggleMainTabEnabled,
+                                        onToggleCourtTierSync = viewModel::toggleCourtTierSync,
                                         onToggleSearchMode = viewModel::toggleCaseSearchModeEnabled,
                                         onToggleDrawerItem = viewModel::toggleDrawerDestinationVisible,
                                         onMoveDrawerItem = viewModel::moveDrawerDestination,
@@ -1201,7 +1202,10 @@ private fun AuthenticatedECourtsApp(
                                             onOpenCaseHistory = viewModel::openCaseHistory,
                                             onSaveCase = viewModel::saveDirectoryCaseToMyCases,
                                             onOpenLivePortal = viewModel::openLivePortal,
-                                            visibleSearchModes = visibleSearchModes
+                                            visibleSearchModes = visibleSearchModes,
+                                            isCourtSyncEnabled = AppCustomizationEngine.isCourtTierSyncEnabled(uiState.appConfig, uiState.courtTier),
+                                            onEnableCourtSync = { viewModel.toggleCourtTierSync(uiState.courtTier, true) },
+                                            onOpenSyncSettings = { viewModel.openDrawerDestination(DrawerDestination.SETTINGS) }
                                         )
 
                                         AppTab.CAUSE_LIST -> CauseListScreen(
@@ -1247,7 +1251,10 @@ private fun AuthenticatedECourtsApp(
                                             autoSwitchBanner = uiState.causeListAutoSwitchBanner,
                                             smartAutoSwitchEnabled = uiState.appConfig.smartCivilCriminalAutoSwitch,
                                             onDismissAutoSwitchBanner = viewModel::dismissCauseListAutoSwitchBanner,
-                                            serverTodayIso = uiState.sessionDiagnostics.serverTodayIso
+                                            serverTodayIso = uiState.sessionDiagnostics.serverTodayIso,
+                                            isCourtSyncEnabled = AppCustomizationEngine.isCourtTierSyncEnabled(uiState.appConfig, uiState.courtTier),
+                                            onEnableCourtSync = { viewModel.toggleCourtTierSync(uiState.courtTier, true) },
+                                            onOpenSyncSettings = { viewModel.openDrawerDestination(DrawerDestination.SETTINGS) }
                                         )
 
                                         AppTab.MY_CASES -> MyCasesScreen(

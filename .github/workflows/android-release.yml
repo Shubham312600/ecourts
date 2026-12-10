@@ -188,10 +188,10 @@ jobs:
             ## eCourts AI v${{ steps.release_meta.outputs.version }}
 
             ### Highlights
-            - **eVehicle Left Navigation Drawer & 8-Section Toggleable Settings Hub**: Full slide-out drawer with workspace switcher, category grouping, item reordering/presets, 1-Tap eVehicle Minimal Mode, cross-section search, and granular ON/OFF toggles for every Home, Insurance, My Garage, Services, AI, and Live Portal block.
-            - **Unified eCourts AI UI for eVehicle AI + Persistent Cloud Chat History**: Upgraded eVehicle AI to the exact eCourts AI Command Center design with real-time Firebase Firestore chat sync across logins and reinstalls for both eCourts AI and eVehicle AI.
-            - **App-Wide 1-Tap CAPTCHA Paste Button & Hardened eCourts/eVehicle Live Sync**: Added a side Paste button beside every CAPTCHA field app-wide, fixed eCourts HTTP 405 CAPTCHA & WAF district timeout errors with native canvas fallback and live DOM readiness racing.
-            - **5 Home Screen Widgets & Full Advocate Suite**: Today's Docket, AI Command Bar, Reminders Checklist, Pinned Case, and Scripts Dock widgets alongside Case Status, Cause List, My Cases, and My Garage.
+            - **Per-Court Live Sync Toggles in Settings (District, Supreme & High Courts)**: Independently enable or pause live government sync for District Courts, Supreme Court, and High Courts right from Settings Hub (with District -> Supreme -> High priority order) to prevent simultaneous sync overload.
+            - **High Court Bench Live Sync Fix (`fillBench`)**: Fixed High Court `Select Bench` returning 0 benches by driving the official High Court `#sess_state_code` -> `#court_complex_code` live DOM flow with `appFlag=web`, hardened bench response parsing, and clear High Court bench error messaging.
+            - **District Court Cause List Court/Judge Timeout Fix**: Eliminated in-flight XHR token races and duplicate AJAX parameters during `Select Court / Judge` syncing so District Court rosters load reliably without timing out.
+            - **eVehicle Workspace, Unified AI Command Center & 1-Tap CAPTCHA Paste**: Full eCourts AI + eVehicle suite with real-time Firestore chat sync, 5 home screen widgets, and app-wide CAPTCHA Paste support.
 
             ---
             - Download `eCourts-AI-v${{ steps.release_meta.outputs.version }}-release.apk` (or `eCourts-AI-release.apk`) to install directly on your Android device.
