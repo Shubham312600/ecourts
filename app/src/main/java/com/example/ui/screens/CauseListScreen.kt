@@ -28,7 +28,7 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
@@ -367,7 +367,7 @@ fun CauseListScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = "Open Official Govt Cause List",
                                 tint = RoyalBlue,
                                 modifier = Modifier.size(16.dp)
@@ -714,7 +714,7 @@ fun CauseListScreen(
                                 Icon(
                                     imageVector = Icons.Filled.AutoAwesome,
                                     contentDescription = null,
-                                    tint = SuccessGreen,
+                                    tint = ecColors.orderLinkGreen,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
@@ -726,13 +726,13 @@ fun CauseListScreen(
                                 )
                                 IconButton(
                                     onClick = onDismissAutoSwitchBanner,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Dismiss auto-switch notice",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }

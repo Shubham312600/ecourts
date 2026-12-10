@@ -497,8 +497,8 @@ fun VehicleRcDossierDialog(
                                 ?: garageVehicle?.rtoOfficeName?.takeIf { it.isNotBlank() }
                                 ?: listOf(decoded.rtoCode, decoded.rtoOfficeName).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Unknown RTO" }
                         )
-                        if (!liveRc?.financer.isNullOrBlank()) {
-                            DossierInfoRow("Financer / Hypothecation", liveRc!!.financer)
+                        liveRc?.financer?.takeIf { it.isNotBlank() }?.let { financer ->
+                            DossierInfoRow("Financer / Hypothecation", financer)
                         }
                     }
 
@@ -592,11 +592,11 @@ fun VehicleRcDossierDialog(
                     ) {
                         DossierInfoRow("Maker / Model", titleModel)
                         DossierInfoRow("Vehicle Class", liveRc?.vehicleClass?.ifBlank { garageVehicle?.vehicleType?.label ?: "Not synced" } ?: (garageVehicle?.vehicleType?.label ?: "Not synced"))
-                        if (!liveRc?.ownershipSerial.isNullOrBlank()) DossierInfoRow("Ownership", liveRc?.ownershipSerial.orEmpty())
-                        if (!liveRc?.colour.isNullOrBlank()) DossierInfoRow("Colour", liveRc?.colour.orEmpty())
-                        if (!liveRc?.vehicleAge.isNullOrBlank()) DossierInfoRow("Vehicle Age", liveRc?.vehicleAge.orEmpty())
-                        if (!liveRc?.financer.isNullOrBlank()) DossierInfoRow("Financer / Hypoth.", liveRc?.financer.orEmpty())
-                        if (!liveRc?.blacklistStatus.isNullOrBlank()) DossierInfoRow("Blacklist Status", liveRc?.blacklistStatus.orEmpty())
+                        liveRc?.ownershipSerial?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Ownership", it) }
+                        liveRc?.colour?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Colour", it) }
+                        liveRc?.vehicleAge?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Vehicle Age", it) }
+                        liveRc?.financer?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Financer / Hypoth.", it) }
+                        liveRc?.blacklistStatus?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Blacklist Status", it) }
                         DossierInfoRow("State", decoded.stateName.ifBlank { "India" })
                         DossierInfoRow("Registration No.", formatIndianPlate(cleanPlate).ifBlank { cleanPlate })
                     }
@@ -608,7 +608,7 @@ fun VehicleRcDossierDialog(
                         onToggle = { underHoodExpanded = !underHoodExpanded }
                     ) {
                         DossierInfoRow("Fuel Type", liveRc?.fuelType?.ifBlank { garageVehicle?.fuelType ?: "Not synced" } ?: (garageVehicle?.fuelType ?: "Not synced"))
-                        if (!liveRc?.cubicCapacity.isNullOrBlank()) DossierInfoRow("Engine Capacity", liveRc?.cubicCapacity.orEmpty())
+                        liveRc?.cubicCapacity?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Engine Capacity", it) }
                         DossierInfoRow("Emission Norms", liveRc?.emissionNorms?.ifBlank { livePucc?.emissionNorms ?: "Not synced" } ?: "Not synced")
                         DossierInfoRow("Chassis (Masked)", liveRc?.chassisMasked?.ifBlank { "Verify via Vahan" } ?: "Verify via Vahan")
                         DossierInfoRow("Engine (Masked)", liveRc?.engineMasked?.ifBlank { "Verify via Vahan" } ?: "Verify via Vahan")
@@ -623,8 +623,8 @@ fun VehicleRcDossierDialog(
                         DossierInfoRow("Registration Date", formatReadableIndianDate(liveRc?.registrationDate ?: garageVehicle?.registrationDate))
                         DossierInfoRow("Fitness Valid Upto", formatReadableIndianDate(liveRc?.fitnessValidUpto ?: garageVehicle?.fitnessValidUpto))
                         DossierInfoRow("MV Tax Valid Upto", formatReadableIndianDate(liveRc?.mvTaxValidUpto))
-                        if (!liveRc?.insuranceCompany.isNullOrBlank()) DossierInfoRow("Insurer", liveRc?.insuranceCompany.orEmpty())
-                        if (!liveRc?.insurancePolicyNo.isNullOrBlank()) DossierInfoRow("Policy No.", liveRc?.insurancePolicyNo.orEmpty())
+                        liveRc?.insuranceCompany?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Insurer", it) }
+                        liveRc?.insurancePolicyNo?.takeIf { it.isNotBlank() }?.let { DossierInfoRow("Policy No.", it) }
                         DossierInfoRow("Insurance Valid Upto", formatReadableIndianDate(insuranceDateRaw))
                         DossierInfoRow("PUCC Valid Upto", formatReadableIndianDate(puccDateRaw))
                     }

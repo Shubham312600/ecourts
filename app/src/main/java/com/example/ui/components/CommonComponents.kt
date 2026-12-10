@@ -47,12 +47,13 @@ import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AlarmAdd
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -63,7 +64,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Balance
 import androidx.compose.material.icons.outlined.BusinessCenter
-import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -82,7 +83,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -172,7 +173,8 @@ fun ECourtsTopBar(
     showBrandBanner: Boolean = true,
     brandTitle: String = "eCourts",
     brandSubtitle: String = "Justice For All",
-    onSwitchToVehicleHub: (() -> Unit)? = null
+    onSwitchToVehicleHub: (() -> Unit)? = null,
+    onOpenShortcutsDrawer: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -312,7 +314,8 @@ fun ECourtsTopBar(
                         onAddReminderClick = onAddReminderClick,
                         onSyncClick = onSyncClick,
                         onSignOutClick = onSignOutClick,
-                        onSwitchToVehicleHub = onSwitchToVehicleHub
+                        onSwitchToVehicleHub = onSwitchToVehicleHub,
+                        onOpenShortcutsDrawer = onOpenShortcutsDrawer
                     )
                 }
 
@@ -411,7 +414,8 @@ fun ECourtsTopBar(
                         onAddReminderClick = onAddReminderClick,
                         onSyncClick = onSyncClick,
                         onSignOutClick = onSignOutClick,
-                        onSwitchToVehicleHub = onSwitchToVehicleHub
+                        onSwitchToVehicleHub = onSwitchToVehicleHub,
+                        onOpenShortcutsDrawer = onOpenShortcutsDrawer
                     )
                 }
             }
@@ -427,7 +431,8 @@ private fun TopBarOverflowMenu(
     onAddReminderClick: () -> Unit,
     onSyncClick: () -> Unit,
     onSignOutClick: () -> Unit,
-    onSwitchToVehicleHub: (() -> Unit)? = null
+    onSwitchToVehicleHub: (() -> Unit)? = null,
+    onOpenShortcutsDrawer: (() -> Unit)? = null
 ) {
     Box {
         IconButton(
@@ -447,6 +452,23 @@ private fun TopBarOverflowMenu(
             expanded = menuExpanded,
             onDismissRequest = { onExpandChange(false) }
         ) {
+            if (onOpenShortcutsDrawer != null) {
+                DropdownMenuItem(
+                    text = { Text("Smart Shortcuts Drawer") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    },
+                    onClick = {
+                        onExpandChange(false)
+                        onOpenShortcutsDrawer()
+                    },
+                    modifier = Modifier.testTag("topbar_open_shortcuts_drawer_item")
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Add New Case") },
                 leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
@@ -457,7 +479,7 @@ private fun TopBarOverflowMenu(
             )
             DropdownMenuItem(
                 text = { Text("Add Reminder") },
-                leadingIcon = { Icon(Icons.Filled.AlarmAdd, contentDescription = null, tint = RoyalBlue) },
+                leadingIcon = { Icon(Icons.Filled.AlarmAdd, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 onClick = {
                     onExpandChange(false)
                     onAddReminderClick()
@@ -467,7 +489,7 @@ private fun TopBarOverflowMenu(
             if (onSwitchToVehicleHub != null) {
                 DropdownMenuItem(
                     text = { Text("Switch to eVehicle Hub") },
-                    leadingIcon = { Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = RoyalBlue) },
+                    leadingIcon = { Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                     onClick = {
                         onExpandChange(false)
                         onSwitchToVehicleHub()
@@ -484,7 +506,7 @@ private fun TopBarOverflowMenu(
             )
             DropdownMenuItem(
                 text = { Text("Sign Out") },
-                leadingIcon = { Icon(Icons.Filled.Logout, contentDescription = null) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null) },
                 onClick = {
                     onExpandChange(false)
                     onSignOutClick()
@@ -525,7 +547,7 @@ fun ECourtsBottomBar(
                 val icon = when (tab) {
                     AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
                     AppTab.CASE_STATUS -> if (selected) Icons.Filled.Balance else Icons.Outlined.Balance
-                    AppTab.CAUSE_LIST -> if (selected) Icons.Filled.FactCheck else Icons.Outlined.FactCheck
+                    AppTab.CAUSE_LIST -> if (selected) Icons.AutoMirrored.Filled.FactCheck else Icons.AutoMirrored.Outlined.FactCheck
                     AppTab.MY_CASES -> if (selected) Icons.Filled.BusinessCenter else Icons.Outlined.BusinessCenter
                 }
                 val activeColor = if (ecColors.isDark) CyanHighlight else RoyalBlue
@@ -687,7 +709,7 @@ fun ECourtsNavigationRail(
             val icon = when (tab) {
                 AppTab.AI -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
                 AppTab.CASE_STATUS -> if (selected) Icons.Filled.Balance else Icons.Outlined.Balance
-                AppTab.CAUSE_LIST -> if (selected) Icons.Filled.FactCheck else Icons.Outlined.FactCheck
+                AppTab.CAUSE_LIST -> if (selected) Icons.AutoMirrored.Filled.FactCheck else Icons.AutoMirrored.Outlined.FactCheck
                 AppTab.MY_CASES -> if (selected) Icons.Filled.BusinessCenter else Icons.Outlined.BusinessCenter
             }
             NavigationRailItem(
@@ -2334,7 +2356,7 @@ fun AddReminderDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.VolumeUp,
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = null,
                                 tint = RoyalBlue,
                                 modifier = Modifier.size(18.dp)
@@ -2358,35 +2380,39 @@ fun AddReminderDialog(
                                     )
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.NotificationsActive,
                                     contentDescription = null,
-                                    tint = RoyalBlue,
-                                    modifier = Modifier.size(15.dp)
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "Test Alarm Sound",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = RoyalBlue
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             if (!exactAllowed) {
                                 OutlinedButton(
                                     onClick = { ReminderAlarmScheduler.openExactAlarmSettings(context) },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(34.dp)
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp)
                                 ) {
                                     Text(
                                         text = "Enable Exact Alarm",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = DeepJudicialNavy
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

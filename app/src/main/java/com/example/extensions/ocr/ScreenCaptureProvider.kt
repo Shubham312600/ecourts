@@ -121,38 +121,27 @@ object ScreenCaptureProvider {
             if (width <= 0 || height <= 0) return@withContext null
 
             val targetBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val copied = suspendCancellableCoroutine<Boolean> { cont ->
-                    runCatching {
-                        PixelCopy.request(
-                            window,
-                            Rect(0, 0, width, height),
-                            targetBitmap,
-                            { resultCode ->
-                                if (cont.isActive) {
-                                    cont.resume(resultCode == PixelCopy.SUCCESS)
-                                }
-                            },
-                            Handler(Looper.getMainLooper())
-                        )
-                    }.onFailure {
-                        if (cont.isActive) cont.resume(false)
-                    }
+            val copied = suspendCancellableCoroutine<Boolean> { cont ->
+                runCatching {
+                    PixelCopy.request(
+                        window,
+                        Rect(0, 0, width, height),
+                        targetBitmap,
+                        { resultCode ->
+                            if (cont.isActive) {
+                                cont.resume(resultCode == PixelCopy.SUCCESS)
+                            }
+                        },
+                        Handler(Looper.getMainLooper())
+                    )
+                }.onFailure {
+                    if (cont.isActive) cont.resume(false)
                 }
-                if (copied) {
-                    targetBitmap
-                } else {
-                    // Fallback to software view draw if PixelCopy was unavailable
-                    runCatching {
-                        val canvas = Canvas(targetBitmap)
-                        decor.draw(canvas)
-                        targetBitmap
-                    }.getOrElse {
-                        if (!targetBitmap.isRecycled) targetBitmap.recycle()
-                        null
-                    }
-                }
+            }
+            if (copied) {
+                targetBitmap
             } else {
+                // Fallback to software view draw if PixelCopy was unavailable
                 runCatching {
                     val canvas = Canvas(targetBitmap)
                     decor.draw(canvas)

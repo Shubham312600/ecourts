@@ -74,6 +74,10 @@ import com.example.ui.theme.SuccessGreen
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.ui.theme.BurnishedGoldDark
+import com.example.ui.theme.GoldAccentRich
 
 @Composable
 fun AdvocateCaseToolsSection(
@@ -294,24 +298,25 @@ fun AdvocateCaseToolsSection(
                     Button(
                         onClick = { showAddFeeDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = DeepJudicialNavy, contentColor = CyanHighlight),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(34.dp)
+                        modifier = Modifier.heightIn(min = 40.dp)
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Add Entry", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("Add Entry", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
+                val readableGold = if (ecColors.isDark) GoldAccentRich else BurnishedGoldDark
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FeeMetricPill("Billed", "₹${extras.totalBilledInr.toLong()}", RoyalBlue, Modifier.weight(1f))
-                    FeeMetricPill("Paid", "₹${extras.totalReceivedInr.toLong()}", SuccessGreen, Modifier.weight(1f))
-                    FeeMetricPill("Expense", "₹${extras.totalExpensesInr.toLong()}", GoldAccent, Modifier.weight(1f))
-                    FeeMetricPill("Due", "₹${extras.balanceDueInr.toLong()}", ErrorRed, Modifier.weight(1f))
+                    FeeMetricPill("Billed", "₹${extras.totalBilledInr.toLong()}", ecColors.caseLinkBlue, Modifier.weight(1f))
+                    FeeMetricPill("Paid", "₹${extras.totalReceivedInr.toLong()}", ecColors.orderLinkGreen, Modifier.weight(1f))
+                    FeeMetricPill("Expense", "₹${extras.totalExpensesInr.toLong()}", readableGold, Modifier.weight(1f))
+                    FeeMetricPill("Due", "₹${extras.balanceDueInr.toLong()}", ecColors.requiredAsterisk, Modifier.weight(1f))
                 }
 
                 if (extras.feeEntries.isEmpty()) {
@@ -350,18 +355,18 @@ fun AdvocateCaseToolsSection(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = when (entry.type) {
-                                            FeeEntryType.PAYMENT_RECEIVED -> SuccessGreen
-                                            FeeEntryType.COURT_EXPENSE -> GoldAccent
-                                            FeeEntryType.FEE_BILLED -> RoyalBlue
+                                            FeeEntryType.PAYMENT_RECEIVED -> ecColors.orderLinkGreen
+                                            FeeEntryType.COURT_EXPENSE -> readableGold
+                                            FeeEntryType.FEE_BILLED -> ecColors.caseLinkBlue
                                         }
                                     )
                                     IconButton(
                                         onClick = {
                                             onSaveExtras(extras.copy(feeEntries = extras.feeEntries.filterNot { it.id == entry.id }))
                                         },
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
-                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = ErrorRed, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = ecColors.requiredAsterisk, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -470,15 +475,15 @@ fun AdvocateCaseToolsSection(
                                     text = "Hearing Note • ${note.hearingDateIso}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = RoyalBlue
+                                    color = ecColors.caseLinkBlue
                                 )
                                 IconButton(
                                     onClick = {
                                         onSaveExtras(extras.copy(voiceNotes = extras.voiceNotes.filterNot { it.id == note.id }))
                                     },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
-                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete note", tint = ErrorRed, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete note", tint = ecColors.requiredAsterisk, modifier = Modifier.size(18.dp))
                                 }
                             }
                             Text(

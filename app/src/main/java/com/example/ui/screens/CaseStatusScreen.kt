@@ -38,7 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -47,7 +47,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Shield
@@ -413,7 +413,7 @@ fun CaseStatusScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.OpenInNew,
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                         contentDescription = "Open Official eCourts Portal",
                                         tint = RoyalBlue,
                                         modifier = Modifier.size(16.dp)
@@ -633,7 +633,7 @@ fun CaseStatusScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = "Official Portal",
                                 tint = RoyalBlue,
                                 modifier = Modifier.size(14.dp)
@@ -1278,7 +1278,7 @@ fun CaseStatusScreen(
                                             .testTag("search_live_govt_portal_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.OpenInNew,
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -1344,7 +1344,7 @@ fun CaseStatusScreen(
                                         .testTag("presearch_live_govt_portal_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.OpenInNew,
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -1441,7 +1441,7 @@ private fun SearchModeCard(
         CaseSearchMode.ACT -> Icons.Filled.Description
         CaseSearchMode.CASE_TYPE -> Icons.Filled.Category
         CaseSearchMode.CAVEAT -> Icons.Filled.VerifiedUser
-        CaseSearchMode.PRE_TRIAL_APPLICATION -> Icons.Filled.Assignment
+        CaseSearchMode.PRE_TRIAL_APPLICATION -> Icons.AutoMirrored.Filled.Assignment
         CaseSearchMode.CNR_NUMBER -> Icons.Filled.QrCode2
     }
 

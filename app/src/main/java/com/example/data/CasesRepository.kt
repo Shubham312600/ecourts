@@ -376,31 +376,31 @@ class CasesRepository(
             var imported = 0
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
-                val caseNumber = obj.optString("caseNumber").trim()
-                val title = obj.optString("title").trim()
+                val caseNumber = obj.optCleanString("caseNumber").orEmpty()
+                val title = obj.optCleanString("title").orEmpty()
                 if (caseNumber.isBlank() || title.isBlank()) continue
                 val savedCase = SavedCase(
                     userId = uid,
                     caseNumber = caseNumber,
                     title = title,
-                    courtTier = parseCourtTier(obj.optString("courtTier")).name,
-                    state = obj.optString("state", "Delhi").ifBlank { "Delhi" },
-                    district = obj.optString("district", "Central").ifBlank { "Central" },
-                    status = parseCaseStatus(obj.optString("status")).name,
-                    cnrNumber = obj.optString("cnrNumber").takeIf { it.isNotBlank() },
-                    filingNumber = obj.optString("filingNumber").takeIf { it.isNotBlank() },
-                    firNumber = obj.optString("firNumber").takeIf { it.isNotBlank() },
-                    caseType = obj.optString("caseType").takeIf { it.isNotBlank() },
-                    petitioner = obj.optString("petitioner").takeIf { it.isNotBlank() },
-                    respondent = obj.optString("respondent").takeIf { it.isNotBlank() },
-                    advocate = obj.optString("advocate").takeIf { it.isNotBlank() },
-                    actSection = obj.optString("actSection").takeIf { it.isNotBlank() },
-                    courtComplex = obj.optString("courtComplex").takeIf { it.isNotBlank() },
-                    courtHall = obj.optString("courtHall").takeIf { it.isNotBlank() },
-                    judgeName = obj.optString("judgeName").takeIf { it.isNotBlank() },
-                    nextHearingDate = obj.optString("nextHearingDate").takeIf { it.isNotBlank() },
-                    stage = obj.optString("stage").takeIf { it.isNotBlank() },
-                    notes = obj.optString("notes").takeIf { it.isNotBlank() }
+                    courtTier = parseCourtTier(obj.optCleanString("courtTier").orEmpty()).name,
+                    state = obj.optCleanString("state") ?: "Delhi",
+                    district = obj.optCleanString("district") ?: "Central",
+                    status = parseCaseStatus(obj.optCleanString("status").orEmpty()).name,
+                    cnrNumber = obj.optCleanString("cnrNumber"),
+                    filingNumber = obj.optCleanString("filingNumber"),
+                    firNumber = obj.optCleanString("firNumber"),
+                    caseType = obj.optCleanString("caseType"),
+                    petitioner = obj.optCleanString("petitioner"),
+                    respondent = obj.optCleanString("respondent"),
+                    advocate = obj.optCleanString("advocate"),
+                    actSection = obj.optCleanString("actSection"),
+                    courtComplex = obj.optCleanString("courtComplex"),
+                    courtHall = obj.optCleanString("courtHall"),
+                    judgeName = obj.optCleanString("judgeName"),
+                    nextHearingDate = obj.optCleanString("nextHearingDate"),
+                    stage = obj.optCleanString("stage"),
+                    notes = obj.optCleanString("notes")
                 )
                 val res = addCase(uid, savedCase)
                 if (res.isSuccess) imported++
@@ -809,6 +809,12 @@ class CasesRepository(
             return json
         }
 
+        internal fun JSONObject.optCleanString(key: String): String? {
+            if (!has(key) || isNull(key)) return null
+            val raw = optString(key, "").trim()
+            return raw.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+        }
+
         internal fun parseSerializedMessagesJson(raw: String, fallbackTime: Long): List<AiChatMessage> {
             if (raw.isBlank()) return emptyList()
             return runCatching {
@@ -816,22 +822,22 @@ class CasesRepository(
                 buildList {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
-                        val id = obj.optString("id").trim()
+                        val id = obj.optCleanString("id").orEmpty()
                         if (id.isBlank()) continue
                         val actionsArr = obj.optJSONArray("actions")
                         val actions = buildList {
                             if (actionsArr != null) {
                                 for (aIdx in 0 until actionsArr.length()) {
                                     val aObj = actionsArr.optJSONObject(aIdx) ?: continue
-                                    val targetTabRaw = aObj.optString("targetTab").takeIf { it.isNotBlank() }
+                                    val targetTabRaw = aObj.optCleanString("targetTab")
                                     val targetTab = targetTabRaw?.let { rawTab ->
                                         AppTab.entries.firstOrNull { it.name == rawTab }
                                     }
                                     add(
                                         ExecutedAction(
-                                            toolName = aObj.optString("toolName"),
-                                            label = aObj.optString("label"),
-                                            detail = aObj.optString("detail"),
+                                            toolName = aObj.optCleanString("toolName").orEmpty(),
+                                            label = aObj.optCleanString("label").orEmpty(),
+                                            detail = aObj.optCleanString("detail").orEmpty(),
                                             targetTab = targetTab
                                         )
                                     )
@@ -842,7 +848,7 @@ class CasesRepository(
                             AiChatMessage(
                                 id = id,
                                 isUser = obj.optBoolean("isUser", false),
-                                text = obj.optString("text"),
+                                text = obj.optCleanString("text").orEmpty(),
                                 actions = actions,
                                 isStreaming = false,
                                 isError = obj.optBoolean("isError", false),

@@ -923,7 +923,13 @@ object AppCustomizationEngine {
                     verboseSyncDiagnostics = obj.optBoolean("verboseSyncDiagnostics", def.verboseSyncDiagnostics),
                     appScriptsEngineEnabled = obj.optBoolean("appScriptsEngineEnabled", def.appScriptsEngineEnabled),
                     minimalModeEnabled = obj.optBoolean("minimalModeEnabled", false),
-                    preMinimalSnapshotJson = obj.optString("preMinimalSnapshotJson", "").takeIf { it.isNotBlank() },
+                    preMinimalSnapshotJson = if (obj.isNull("preMinimalSnapshotJson")) {
+                        null
+                    } else {
+                        obj.optString("preMinimalSnapshotJson", "").trim().takeIf {
+                            it.isNotBlank() && !it.equals("null", ignoreCase = true)
+                        }
+                    },
                     hiddenVehicleTabs = hiddenVehicleTabs,
                     showVehicleHomeCarousel = obj.optBoolean("showVehicleHomeCarousel", def.showVehicleHomeCarousel),
                     showVehicleHomePlateSearch = obj.optBoolean("showVehicleHomePlateSearch", def.showVehicleHomePlateSearch),
@@ -961,14 +967,27 @@ object AppCustomizationEngine {
                     vehicleDrawerOrder = vehicleDrawerOrder,
                     vehicleDrawerGroupedSections = obj.optBoolean("vehicleDrawerGroupedSections", def.vehicleDrawerGroupedSections),
                     vehicleMinimalModeEnabled = obj.optBoolean("vehicleMinimalModeEnabled", false),
-                    preVehicleMinimalSnapshotJson = obj.optString("preVehicleMinimalSnapshotJson", "").takeIf { it.isNotBlank() },
+                    preVehicleMinimalSnapshotJson = if (obj.isNull("preVehicleMinimalSnapshotJson")) {
+                        null
+                    } else {
+                        obj.optString("preVehicleMinimalSnapshotJson", "").trim().takeIf {
+                            it.isNotBlank() && !it.equals("null", ignoreCase = true)
+                        }
+                    },
                     floatingShortcutBubbleEnabled = obj.optBoolean("floatingShortcutBubbleEnabled", def.floatingShortcutBubbleEnabled),
                     floatingBubbleOnRightEdge = obj.optBoolean("floatingBubbleOnRightEdge", def.floatingBubbleOnRightEdge),
                     floatingBubbleVerticalFraction = obj.optDouble("floatingBubbleVerticalFraction", def.floatingBubbleVerticalFraction.toDouble()).toFloat().coerceIn(0.12f, 0.88f),
                     rightDrawerSignPadAtBottom = obj.optBoolean("rightDrawerSignPadAtBottom", def.rightDrawerSignPadAtBottom),
                     shortcutCloudSyncEnabled = obj.optBoolean("shortcutCloudSyncEnabled", def.shortcutCloudSyncEnabled),
                     launcherShortcutsSyncEnabled = obj.optBoolean("launcherShortcutsSyncEnabled", def.launcherShortcutsSyncEnabled),
-                    quickSettingsTileMode = obj.optString("quickSettingsTileMode", def.quickSettingsTileMode).ifBlank { def.quickSettingsTileMode },
+                    quickSettingsTileMode = if (obj.isNull("quickSettingsTileMode")) {
+                        def.quickSettingsTileMode
+                    } else {
+                        obj.optString("quickSettingsTileMode", def.quickSettingsTileMode)
+                            .trim()
+                            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                            ?: def.quickSettingsTileMode
+                    },
                     configUpdatedAtMillis = obj.optLong("configUpdatedAtMillis", 0L)
                 )
             )

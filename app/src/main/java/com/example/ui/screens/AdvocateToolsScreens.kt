@@ -310,8 +310,8 @@ private fun LawMappingCard(
                         )
                     }
                 }
-                IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = RoyalBlue, modifier = Modifier.size(17.dp))
+                IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
                 }
             }
 
@@ -325,7 +325,7 @@ private fun LawMappingCard(
                 text = "Punishment / Effect: ${mapping.punishmentOrEffect}",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
-                color = RoyalBlue
+                color = MaterialTheme.colorScheme.primary
             )
             Text(
                 text = "Key Change: ${mapping.keyChanges}",

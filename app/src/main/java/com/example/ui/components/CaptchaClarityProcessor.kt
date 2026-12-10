@@ -78,6 +78,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import com.example.ui.theme.GoldAccentRich
+import com.example.ui.theme.PrimaryInk
+import com.example.ui.theme.SecondaryInk
 
 /**
  * Visual clarity modes for displaying live government CAPTCHA images cleanly
@@ -2763,7 +2766,7 @@ fun ClearCaptchaDisplaySection(
                                 Text(
                                     text = loadingMessage,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF344054),
+                                    color = PrimaryInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -2785,7 +2788,7 @@ fun ClearCaptchaDisplaySection(
                             Text(
                                 text = emptyMessage,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF475467),
+                                color = SecondaryInk,
                                 textAlign = TextAlign.Center,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -2798,8 +2801,8 @@ fun ClearCaptchaDisplaySection(
 
             Surface(
                 shape = CircleShape,
-                color = Color(0xFFFAF6E8),
-                border = BorderStroke(1.dp, ecColors.cardBorder),
+                color = ecColors.amberAlertFill,
+                border = BorderStroke(1.dp, ecColors.amberAlertBorder),
                 shadowElevation = 1.dp,
                 modifier = Modifier
                     .size(48.dp)
@@ -2810,7 +2813,7 @@ fun ClearCaptchaDisplaySection(
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = "Refresh CAPTCHA",
-                        tint = DeepJudicialNavy,
+                        tint = if (ecColors.isDark) GoldAccentRich else DeepJudicialNavy,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -3018,12 +3021,12 @@ private fun CaptchaMagnifierDialog(
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Close viewer",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -3097,7 +3100,7 @@ private fun CaptchaMagnifierDialog(
                                             fontSize = 9.sp,
                                             lineHeight = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF64748B)
+                                            color = SecondaryInk
                                         )
                                     }
                                 }

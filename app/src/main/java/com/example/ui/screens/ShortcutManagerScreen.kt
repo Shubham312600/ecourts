@@ -24,7 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddToHomeScreen
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bolt
@@ -476,37 +476,37 @@ fun ShortcutManagerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            IconButton(onClick = { onExecuteShortcut(shortcut) }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = "Run Shortcut", tint = RoyalBlue, modifier = Modifier.size(20.dp))
+                            IconButton(onClick = { onExecuteShortcut(shortcut) }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "Run Shortcut", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
                             }
                             IconButton(
                                 onClick = { gestureTargetShortcut = shortcut },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Draw,
                                     contentDescription = if (shortcut.hasGestureSign) "Edit Hand-Drawn Sign" else "Assign Hand-Drawn Sign",
-                                    tint = if (shortcut.hasGestureSign) GoldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = if (shortcut.hasGestureSign) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             IconButton(
                                 onClick = { onToggleSpeedDialPin(shortcut.id, !shortcut.isPinnedToSpeedDial) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = if (shortcut.isPinnedToSpeedDial) Icons.Filled.Star else Icons.Filled.StarOutline,
                                     contentDescription = "Pin in Right Drawer",
-                                    tint = if (shortcut.isPinnedToSpeedDial) GoldAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (shortcut.isPinnedToSpeedDial) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            IconButton(onClick = { onPinToHomeScreen(shortcut) }, modifier = Modifier.size(36.dp)) {
+                            IconButton(onClick = { onPinToHomeScreen(shortcut) }, modifier = Modifier.size(40.dp)) {
                                 Icon(
-                                    imageVector = Icons.Filled.AddToHomeScreen,
+                                    imageVector = Icons.AutoMirrored.Filled.AddToHomeScreen,
                                     contentDescription = "Pin to Home Screen",
-                                    tint = CyanHighlight,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -518,22 +518,22 @@ fun ShortcutManagerScreen(
                             IconButton(
                                 onClick = { onMoveOrder(shortcut.id, -1) },
                                 enabled = globalIdx > 0,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                Icon(Icons.Filled.ArrowUpward, contentDescription = "Move Up", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.ArrowUpward, contentDescription = "Move Up", modifier = Modifier.size(19.dp))
                             }
                             IconButton(
                                 onClick = { onMoveOrder(shortcut.id, 1) },
                                 enabled = globalIdx in 0 until orderedShortcuts.lastIndex,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                Icon(Icons.Filled.ArrowDownward, contentDescription = "Move Down", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.ArrowDownward, contentDescription = "Move Down", modifier = Modifier.size(19.dp))
                             }
-                            IconButton(onClick = { editingShortcut = shortcut }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Edit", modifier = Modifier.size(18.dp))
+                            IconButton(onClick = { editingShortcut = shortcut }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Edit", modifier = Modifier.size(19.dp))
                             }
-                            IconButton(onClick = { onDeleteShortcut(shortcut.id) }, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = ErrorRed, modifier = Modifier.size(18.dp))
+                            IconButton(onClick = { onDeleteShortcut(shortcut.id) }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(19.dp))
                             }
                         }
                     }

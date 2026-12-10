@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.example.R
 
@@ -105,7 +106,42 @@ val AppTypography = Typography(
         fontFamily = BodySansFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
+        lineHeight = 15.sp,
         letterSpacing = 0.15.sp
     )
 )
+
+private fun TextStyle.scaleBy(factor: Float): TextStyle {
+    val scaledSize = if (fontSize != TextUnit.Unspecified) fontSize * factor else fontSize
+    val scaledLine = if (lineHeight != TextUnit.Unspecified) lineHeight * factor else lineHeight
+    return copy(fontSize = scaledSize, lineHeight = scaledLine)
+}
+
+/**
+ * Pure typography scaler so the user's Reading Font Scale setting actually scales
+ * all MaterialTheme typography slots proportionally across every screen.
+ */
+fun scaledTypography(
+    base: Typography = AppTypography,
+    scale: Float = 1.0f
+): Typography {
+    val clamped = scale.coerceIn(0.85f, 1.40f)
+    if (clamped == 1.0f) return base
+    return Typography(
+        displayLarge = base.displayLarge.scaleBy(clamped),
+        displayMedium = base.displayMedium.scaleBy(clamped),
+        displaySmall = base.displaySmall.scaleBy(clamped),
+        headlineLarge = base.headlineLarge.scaleBy(clamped),
+        headlineMedium = base.headlineMedium.scaleBy(clamped),
+        headlineSmall = base.headlineSmall.scaleBy(clamped),
+        titleLarge = base.titleLarge.scaleBy(clamped),
+        titleMedium = base.titleMedium.scaleBy(clamped),
+        titleSmall = base.titleSmall.scaleBy(clamped),
+        bodyLarge = base.bodyLarge.scaleBy(clamped),
+        bodyMedium = base.bodyMedium.scaleBy(clamped),
+        bodySmall = base.bodySmall.scaleBy(clamped),
+        labelLarge = base.labelLarge.scaleBy(clamped),
+        labelMedium = base.labelMedium.scaleBy(clamped),
+        labelSmall = base.labelSmall.scaleBy(clamped)
+    )
+}

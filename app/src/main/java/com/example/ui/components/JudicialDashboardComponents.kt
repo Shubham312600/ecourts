@@ -81,6 +81,7 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalBlue
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.layout.heightIn
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // FEATURE 9 — TODAY'S COMMAND STRIP (AT-A-GLANCE ADVOCATE DOCKET HERO)
@@ -405,24 +406,25 @@ fun SmartClipboardCnrBanner(
                         contentColor = DeepJudicialNavy
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.height(36.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 40.dp)
                 ) {
                     Text(
                         text = "Search",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
                     )
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Dismiss",
-                        tint = PureWhite.copy(alpha = 0.8f),
-                        modifier = Modifier.size(18.dp)
+                        tint = PureWhite.copy(alpha = 0.88f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

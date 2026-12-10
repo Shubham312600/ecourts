@@ -34,7 +34,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -297,7 +297,7 @@ fun AuthScreen(
                         },
                         enabled = !isBusy,
                         isLoading = isBusy,
-                        leadingIcon = Icons.Filled.Login,
+                        leadingIcon = Icons.AutoMirrored.Filled.Login,
                         showDividerAfterLeading = true,
                         showTrailingChevron = true,
                         height = 54.dp,

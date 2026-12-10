@@ -63,7 +63,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -141,7 +141,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SuccessGreen
 
 internal fun vehicleDrawerIconFor(dest: VehicleDrawerDestination): ImageVector = when (dest) {
-    VehicleDrawerDestination.LIVE_CHALLAN -> Icons.Filled.ReceiptLong
+    VehicleDrawerDestination.LIVE_CHALLAN -> Icons.AutoMirrored.Filled.ReceiptLong
     VehicleDrawerDestination.VAHAN_RC -> Icons.Filled.DirectionsCar
     VehicleDrawerDestination.PUCC_CHECK -> Icons.Filled.VerifiedUser
     VehicleDrawerDestination.VIRTUAL_COURT -> Icons.Filled.Gavel
@@ -214,6 +214,7 @@ fun VehicleDrawerSheet(
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
         drawerShape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp),
+        windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         modifier = Modifier.width(314.dp)
     ) {
         Column(modifier = Modifier.fillMaxHeight()) {
@@ -1933,16 +1934,16 @@ private fun VehicleSettingsSectionDetailBody(
                                     IconButton(
                                         onClick = { onMoveVehicleDrawerItem(dest, -1) },
                                         enabled = idx > 0,
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
-                                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Move Up", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Filled.ArrowUpward, contentDescription = "Move Up", modifier = Modifier.size(19.dp))
                                     }
                                     IconButton(
                                         onClick = { onMoveVehicleDrawerItem(dest, 1) },
                                         enabled = idx < ordered.lastIndex,
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
-                                        Icon(Icons.Filled.ArrowDownward, contentDescription = "Move Down", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Filled.ArrowDownward, contentDescription = "Move Down", modifier = Modifier.size(19.dp))
                                     }
                                     if (isPinned) {
                                         Icon(

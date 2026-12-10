@@ -138,6 +138,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import com.example.ui.theme.BurnishedGoldDark
+import com.example.ui.theme.GoldAccentRich
+import com.example.ui.theme.OnBurnishedGoldContainer
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // 1. MASTER APP CUSTOMIZATION, DEVELOPER & DEBUG TOGGLE CENTER (INSIDE SETTINGS)
@@ -1624,27 +1627,27 @@ fun AppScriptsStudioContent(
                         if (missingPerms.isNotEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFFFF3CD),
-                                border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.7f)),
+                                color = ecColors.amberAlertFill,
+                                border = BorderStroke(1.dp, ecColors.amberAlertBorder),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { permissionScriptId = script.id }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
                                         Icons.Filled.WarningAmber,
                                         contentDescription = null,
-                                        tint = Color(0xFF8A5A00),
+                                        tint = if (ecColors.isDark) GoldAccentRich else BurnishedGoldDark,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "${missingPerms.size} permission(s) not granted: ${missingPerms.joinToString { it.label }}. Tap to review.",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF6B4500),
+                                        color = if (ecColors.isDark) Color(0xFFFDEBC0) else OnBurnishedGoldContainer,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -2887,14 +2890,14 @@ private fun ScriptEditorDialog(
                                             text = "Step ${idx + 1}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = RoyalBlue
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                         if (steps.size > 1) {
                                             IconButton(
                                                 onClick = { steps.removeAt(idx) },
-                                                modifier = Modifier.size(28.dp)
+                                                modifier = Modifier.size(40.dp)
                                             ) {
-                                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove step", tint = ErrorRed, modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove step", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }

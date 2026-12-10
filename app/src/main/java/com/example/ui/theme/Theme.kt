@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -9,9 +10,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.example.data.ThemeMode
 
 @Immutable
@@ -69,12 +74,12 @@ internal val LightExtendedColors = ECourtsExtendedColors(
     cardBorderSoft = CardBorderSoft,
     iceSurface = IceBlue,
     fieldFill = FieldFillIce,
-    iconBadgeFill = Color(0xFFD6EEFF),
+    iconBadgeFill = Color(0xFFD6ECFF),
     iconBadgeTint = RoyalBlue,
     amberAlertFill = AmberAlertFill,
     amberAlertBorder = AmberAlertBorder,
     bottomBarSurface = PureWhite,
-    bottomBarActivePill = Color(0xFFE3F2FF),
+    bottomBarActivePill = Color(0xFFE0F0FF),
     primaryText = PrimaryInk,
     secondaryText = SecondaryInk,
     cardSurface = PureWhite,
@@ -86,27 +91,27 @@ internal val LightExtendedColors = ECourtsExtendedColors(
 internal val DarkExtendedColors = ECourtsExtendedColors(
     cyanAccent = ECourtsCyanDarkTheme,
     onCyanAccent = OnECourtsCyanDark,
-    cyanBannerContainer = Color(0xFF0A47A6),
+    cyanBannerContainer = Color(0xFF0B4DB3),
     onCyanBanner = PureWhite,
-    caseLinkBlue = Color(0xFF56CCF2),
+    caseLinkBlue = Color(0xFF63D2FF),
     orderLinkGreen = ECourtsLinkGreenDark,
     resetButtonContainer = ECourtsResetSurfaceDark,
     resetButtonContent = ECourtsResetContentDark,
     sectionPillBackground = ECourtsSectionPillDark,
-    sectionPillContent = Color(0xFFCBD9ED),
-    tableHeaderBackground = Color(0xFF132C57),
-    tableHeaderContent = Color(0xFFE0F2FE),
+    sectionPillContent = Color(0xFFD2E1F5),
+    tableHeaderBackground = Color(0xFF142D5C),
+    tableHeaderContent = Color(0xFFE6F4FF),
     requiredAsterisk = ECourtsRequiredRedDark,
-    cardBorder = Color(0xFF233C6B),
-    cardBorderSoft = Color(0xFF1B3058),
-    iceSurface = Color(0xFF122850),
-    fieldFill = Color(0xFF112347),
-    iconBadgeFill = Color(0xFF153466),
-    iconBadgeTint = Color(0xFF38C6FF),
-    amberAlertFill = Color(0xFF2E2614),
-    amberAlertBorder = Color(0xFF6B5320),
-    bottomBarSurface = Color(0xFF0A1836),
-    bottomBarActivePill = Color(0xFF142E5E),
+    cardBorder = DarkOutline,
+    cardBorderSoft = Color(0xFF1C325C),
+    iceSurface = Color(0xFF132952),
+    fieldFill = Color(0xFF102244),
+    iconBadgeFill = Color(0xFF16356A),
+    iconBadgeTint = Color(0xFF4CC9FF),
+    amberAlertFill = Color(0xFF2B2312),
+    amberAlertBorder = Color(0xFF755A22),
+    bottomBarSurface = Color(0xFF0A1630),
+    bottomBarActivePill = Color(0xFF163163),
     primaryText = SoftIceText,
     secondaryText = MutedSteelText,
     cardSurface = DeepSlateSurface,
@@ -120,8 +125,8 @@ private val LightColorScheme = lightColorScheme(
     onPrimary = PureWhite,
     primaryContainer = IceBlue,
     onPrimaryContainer = DeepJudicialNavy,
-    secondary = GoldAccent,
-    onSecondary = Color(0xFF1F1602),
+    secondary = BurnishedGoldDark,
+    onSecondary = PureWhite,
     secondaryContainer = BurnishedGoldContainer,
     onSecondaryContainer = OnBurnishedGoldContainer,
     tertiary = ErrorRed,
@@ -136,8 +141,8 @@ private val LightColorScheme = lightColorScheme(
     onSurfaceVariant = SecondaryInk,
     surfaceContainerLowest = PureWhite,
     surfaceContainerLow = Color(0xFFFAFCFF),
-    surfaceContainer = Color(0xFFF0F6FF),
-    surfaceContainerHigh = Color(0xFFE4F0FF),
+    surfaceContainer = Color(0xFFEFF6FF),
+    surfaceContainerHigh = Color(0xFFE2EFFF),
     outline = HairlineOutline,
     outlineVariant = CardBorderIce,
     error = ErrorRed,
@@ -163,12 +168,12 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = SoftIceText,
     surfaceVariant = DeepSlateContainer,
     onSurfaceVariant = MutedSteelText,
-    surfaceContainerLowest = Color(0xFF050E22),
-    surfaceContainerLow = Color(0xFF0A1734),
+    surfaceContainerLowest = Color(0xFF050D1E),
+    surfaceContainerLow = Color(0xFF0B1730),
     surfaceContainer = DeepSlateSurface,
     surfaceContainerHigh = DeepSlateContainer,
     outline = DarkOutline,
-    outlineVariant = Color(0xFF1D335E),
+    outlineVariant = Color(0xFF1D3461),
     error = Color(0xFFFF8A98),
     onError = Color(0xFF4D0A14)
 )
@@ -194,15 +199,31 @@ fun ECourtsAiTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
+    val clampedScale = readingFontScale.coerceIn(0.85f, 1.40f)
     val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    val scaledAppTypography = remember(clampedScale) {
+        scaledTypography(AppTypography, clampedScale)
+    }
+
+    // Keep status bar icons crisp white over the dark Deep Judicial Navy top header,
+    // and adapt Android bottom navigation bar icon contrast to Light vs Dark theme.
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
 
     CompositionLocalProvider(
         LocalECourtsColors provides extendedColors,
-        LocalReadingFontScale provides readingFontScale.coerceIn(0.85f, 1.40f)
+        LocalReadingFontScale provides clampedScale
     ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
-            typography = AppTypography,
+            typography = scaledAppTypography,
             shapes = AppShapes,
             content = content
         )

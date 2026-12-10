@@ -51,17 +51,17 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -876,7 +876,7 @@ private fun VehicleHomeTabContent(
 
         val topFeatures = listOf(
             FeatureTileSpec("RC Details", Icons.Filled.DirectionsCar, Color(0xFF2563EB)) { onOpenPortal(VehiclePortalKind.VAHAN_RC) },
-            FeatureTileSpec("Pay Challan", Icons.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
+            FeatureTileSpec("Pay Challan", Icons.AutoMirrored.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
             FeatureTileSpec("Car Insurance", Icons.Filled.Shield, Color(0xFF0D9488)) { onOpenTab(VehicleTab.INSURANCE) },
             FeatureTileSpec("Bike Insurance", Icons.Filled.TwoWheeler, Color(0xFF7C3AED)) { onOpenTab(VehicleTab.INSURANCE) },
             FeatureTileSpec("RTO Lookup", Icons.Filled.LocationOn, Color(0xFFD97706)) { onOpenTool(ActiveVehicleToolModal.RTO_DIRECTORY) },
@@ -1761,13 +1761,13 @@ private fun VehicleServicesTabContent(
             FeatureTileGrid(
                 items = listOf(
                     FeatureTileSpec("Car Insurance", Icons.Filled.Shield, Color(0xFF2563EB)) { onOpenTab(VehicleTab.INSURANCE) },
-                    FeatureTileSpec("e-Challan", Icons.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
+                    FeatureTileSpec("e-Challan", Icons.AutoMirrored.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
                     FeatureTileSpec("Resale Price", Icons.Filled.Calculate, Color(0xFF0D9488)) { onOpenTool(ActiveVehicleToolModal.RESALE_ESTIMATOR) },
                     FeatureTileSpec("FASTag Hub", Icons.Filled.CreditCard, Color(0xFF0284C7)) { onOpenPortal(VehiclePortalKind.FASTAG_NHAI) },
                     FeatureTileSpec("Vahan RC", Icons.Filled.DirectionsCar, Color(0xFF1D4ED8)) { onOpenPortal(VehiclePortalKind.VAHAN_RC) },
                     FeatureTileSpec("PUCC Status", Icons.Filled.VerifiedUser, Color(0xFF15803D)) { onOpenPortal(VehiclePortalKind.PUCC) },
                     FeatureTileSpec("My Garage", Icons.Filled.Build, Color(0xFF7C3AED)) { onOpenTab(VehicleTab.MY_GARAGE) },
-                    FeatureTileSpec("Fuel Rates", Icons.Filled.FactCheck, Color(0xFFEA580C)) { onOpenTool(ActiveVehicleToolModal.FUEL_PRICES) }
+                    FeatureTileSpec("Fuel Rates", Icons.AutoMirrored.Filled.FactCheck, Color(0xFFEA580C)) { onOpenTool(ActiveVehicleToolModal.FUEL_PRICES) }
                 ),
                 columns = 4
             )
@@ -1778,9 +1778,9 @@ private fun VehicleServicesTabContent(
             FeatureTileGrid(
                 items = listOf(
                     FeatureTileSpec("Bike Insurance", Icons.Filled.TwoWheeler, Color(0xFF7C3AED)) { onOpenTab(VehicleTab.INSURANCE) },
-                    FeatureTileSpec("Bike Challan", Icons.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
+                    FeatureTileSpec("Bike Challan", Icons.AutoMirrored.Filled.ReceiptLong, Color(0xFFDC2626)) { onOpenPortal(VehiclePortalKind.ECHALLAN) },
                     FeatureTileSpec("Bike Value", Icons.Filled.Calculate, Color(0xFF0D9488)) { onOpenTool(ActiveVehicleToolModal.RESALE_ESTIMATOR) },
-                    FeatureTileSpec("DL Practice", Icons.Filled.MenuBook, Color(0xFF2563EB)) { onOpenTool(ActiveVehicleToolModal.DRIVING_EXAM) }
+                    FeatureTileSpec("DL Practice", Icons.AutoMirrored.Filled.MenuBook, Color(0xFF2563EB)) { onOpenTool(ActiveVehicleToolModal.DRIVING_EXAM) }
                 ),
                 columns = 4
             )

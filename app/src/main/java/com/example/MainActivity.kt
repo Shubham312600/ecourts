@@ -863,7 +863,8 @@ private fun AuthenticatedECourtsApp(
                             showCourtTierSelector = showCourtTierSelector,
                             showBrandBanner = showBrandBanner,
                             brandTitle = headerBrandTitle,
-                            onSwitchToVehicleHub = { viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO) }
+                            onSwitchToVehicleHub = { viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO) },
+                            onOpenShortcutsDrawer = { scope.launch { rightShortcutsDrawerState.open() } }
                         )
                     },
                     bottomBar = {

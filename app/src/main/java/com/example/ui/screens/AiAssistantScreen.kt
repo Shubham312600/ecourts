@@ -82,7 +82,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
@@ -226,6 +226,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import androidx.compose.foundation.layout.heightIn
 
 private data class QuickCommand(
     val label: String,
@@ -739,13 +740,13 @@ fun AiAssistantScreen(
                     center = Offset(w * 0.80f, h * 0.45f)
                 )
                 drawCourtDomeArchitecture(
-                    originX = w * 0.56f,
+                    originX = w * 0.58f,
                     baseY = h - 10.dp.toPx(),
-                    archWidth = w * 0.46f,
-                    archHeight = h * 0.84f,
-                    primaryColor = Color(0xFF42A5F5).copy(alpha = 0.30f),
-                    accentColor = Color(0xFFB5E4FF).copy(alpha = 0.48f),
-                    windowColor = DeepJudicialNavy.copy(alpha = 0.60f)
+                    archWidth = w * 0.44f,
+                    archHeight = h * 0.78f,
+                    primaryColor = Color(0xFF42A5F5).copy(alpha = 0.16f),
+                    accentColor = Color(0xFFB5E4FF).copy(alpha = 0.26f),
+                    windowColor = DeepJudicialNavy.copy(alpha = 0.48f)
                 )
                 drawHeaderCyanWave(w, h)
             }
@@ -802,21 +803,26 @@ fun AiAssistantScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val hasDiagError = lastAiErrorRaw != null || AppCheckDiagnostics.lastInitError != null
-                        Box(
+                        Surface(
+                            shape = CircleShape,
+                            color = if (hasDiagError) ErrorRed.copy(alpha = 0.28f) else Color(0xFF0A2454).copy(alpha = 0.86f),
+                            border = BorderStroke(
+                                1.1.dp,
+                                if (hasDiagError) Color(0xFFFFB4AB).copy(alpha = 0.8f) else PureWhite.copy(alpha = 0.32f)
+                            ),
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(if (hasDiagError) ErrorRed.copy(alpha = 0.25f) else PureWhite)
+                                .size(40.dp)
                                 .clickable { showDiagnosticsDialog = true }
-                                .testTag("ai_diagnostics_button"),
-                            contentAlignment = Alignment.Center
+                                .testTag("ai_diagnostics_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Info,
-                                contentDescription = "AI & App Check Diagnostics",
-                                tint = if (hasDiagError) Color(0xFFFFB4AB) else DeepJudicialNavy,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Info,
+                                    contentDescription = "AI & App Check Diagnostics",
+                                    tint = if (hasDiagError) Color(0xFFFFB4AB) else PureWhite,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         Surface(
@@ -2169,25 +2175,26 @@ private fun ChatBubbleItem(
                                 OutlinedButton(
                                     onClick = { onOpenDocumentStudio(message.id, message.text, false) },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.45f)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                                     modifier = Modifier
-                                        .height(36.dp)
+                                        .heightIn(min = 40.dp)
                                         .pressSpringScale(0.95f)
                                         .testTag("ai_view_full_document_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Visibility,
                                         contentDescription = "Open DOCX & PDF Studio",
-                                        tint = RoyalBlue,
-                                        modifier = Modifier.size(15.dp)
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = "View / Edit",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = RoyalBlue
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
                                     )
                                 }
                                 TextButton(
@@ -2196,16 +2203,16 @@ private fun ChatBubbleItem(
                                         cm?.setPrimaryClip(ClipData.newPlainText("eCourts AI Draft", message.text))
                                         onNotify("Copied full text to clipboard.")
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
                                         contentDescription = "Copy text",
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy", style = MaterialTheme.typography.labelSmall)
+                                    Text("Copy", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
                                 TextButton(
                                     onClick = {
@@ -2508,7 +2515,7 @@ private fun AiDriveUploadCardView(
                             .height(48.dp)
                             .testTag("ai_fix_403_audience_button")
                     ) {
-                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Add Test User", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -2526,7 +2533,7 @@ private fun AiDriveUploadCardView(
                             .height(48.dp)
                             .testTag("ai_enable_drive_api_button")
                     ) {
-                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Drive API", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -2674,7 +2681,7 @@ private fun AiDriveUploadCardView(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Icon(
-                                    imageVector = Icons.Filled.OpenInNew,
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                     contentDescription = "Open ${file.fileName}",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
@@ -2746,7 +2753,7 @@ private fun AiDriveUploadCardView(
                         .height(48.dp)
                         .testTag("ai_open_drive_folder_button")
                 ) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Open Folder in Google Drive", style = MaterialTheme.typography.labelLarge)
                 }
@@ -3366,47 +3373,48 @@ private fun AiChatHistoryDialog(
                                         OutlinedButton(
                                             onClick = { onOpenSession(session.id) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                             border = BorderStroke(1.dp, ecColors.cardBorder),
-                                            modifier = Modifier.height(34.dp)
+                                            modifier = Modifier.heightIn(min = 40.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Filled.OpenInNew,
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                                 contentDescription = null,
-                                                tint = RoyalBlue,
-                                                modifier = Modifier.size(14.dp)
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = if (isActive) "Viewing" else "Open",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = RoyalBlue
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1
                                             )
                                         }
 
                                         Button(
                                             onClick = { onAskAiAboutSession(session) },
                                             shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = DeepJudicialNavy,
                                                 contentColor = PureWhite
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(34.dp)
+                                                .heightIn(min = 40.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.AutoAwesome,
                                                 contentDescription = null,
                                                 tint = CyanHighlight,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                             Spacer(modifier = Modifier.width(5.dp))
                                             Text(
                                                 text = "Ask AI About Chat",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -3416,14 +3424,14 @@ private fun AiChatHistoryDialog(
                                         IconButton(
                                             onClick = { onDeleteSession(session.id) },
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(40.dp)
                                                 .testTag("delete_chat_session_${session.id}")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.DeleteOutline,
                                                 contentDescription = "Delete chat session",
-                                                tint = ErrorRed,
-                                                modifier = Modifier.size(19.dp)
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }

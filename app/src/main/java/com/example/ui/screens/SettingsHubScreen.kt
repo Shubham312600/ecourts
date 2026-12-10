@@ -44,7 +44,7 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContactMail
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Gavel
@@ -53,7 +53,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NewReleases
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Psychology
@@ -146,7 +146,7 @@ internal fun drawerIconFor(dest: DrawerDestination): ImageVector = when (dest) {
 private fun sectionIconFor(section: SettingsSection): ImageVector = when (section) {
     SettingsSection.AI_CHAT -> Icons.Filled.AutoAwesome
     SettingsSection.CASE_STATUS -> Icons.Filled.Balance
-    SettingsSection.CAUSE_LIST -> Icons.Filled.EventNote
+    SettingsSection.CAUSE_LIST -> Icons.AutoMirrored.Filled.EventNote
     SettingsSection.MY_CASES -> Icons.Filled.BusinessCenter
     SettingsSection.SIDEBAR_DRAWER -> Icons.Filled.Menu
     SettingsSection.DRIVE_AND_VAULT -> Icons.Filled.CloudDone
@@ -1554,25 +1554,25 @@ private fun SettingsSectionDetailBody(
                                 IconButton(
                                     onClick = { onMoveDrawerItem(dest, -1) },
                                     enabled = idx > 0,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ArrowUpward,
                                         contentDescription = "Move Up",
-                                        tint = if (idx > 0) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(16.dp)
+                                        tint = if (idx > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 IconButton(
                                     onClick = { onMoveDrawerItem(dest, 1) },
                                     enabled = idx < ordered.lastIndex,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ArrowDownward,
                                         contentDescription = "Move Down",
-                                        tint = if (idx < ordered.lastIndex) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(16.dp)
+                                        tint = if (idx < ordered.lastIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 if (isLocked) {
@@ -1705,7 +1705,7 @@ private fun SettingsSectionDetailBody(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Open Google Cloud OAuth Consent", fontWeight = FontWeight.Bold)
                                 }
@@ -1725,7 +1725,7 @@ private fun SettingsSectionDetailBody(
                                                 )
                                             }
                                         },
-                                        leadingIcon = Icons.Filled.OpenInNew,
+                                        leadingIcon = Icons.AutoMirrored.Filled.OpenInNew,
                                         showDividerAfterLeading = false,
                                         showTrailingChevron = false,
                                         height = 44.dp,

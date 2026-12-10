@@ -427,13 +427,13 @@ fun LiveScreenInspectorPanel(
                                     )
                                     IconButton(
                                         onClick = { onCopyText(el.label, el.value) },
-                                        modifier = Modifier.size(30.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.ContentCopy,
                                             contentDescription = "Copy value",
-                                            tint = RoyalBlue,
-                                            modifier = Modifier.size(15.dp)
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }

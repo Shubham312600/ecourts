@@ -48,12 +48,12 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NewReleases
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Policy
@@ -186,6 +186,7 @@ fun ECourtsDrawerSheet(
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
         drawerShape = RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp),
+        windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         modifier = Modifier.width(314.dp)
     ) {
         Column(modifier = Modifier.fillMaxHeight()) {
@@ -1292,7 +1293,7 @@ private fun SettingsToolContent(
                                         )
                                     }
                                 },
-                                leadingIcon = Icons.Filled.OpenInNew,
+                                leadingIcon = Icons.AutoMirrored.Filled.OpenInNew,
                                 showDividerAfterLeading = false,
                                 showTrailingChevron = false,
                                 height = 46.dp,
@@ -1409,7 +1410,7 @@ private fun SettingsToolContent(
                                         .height(44.dp)
                                         .testTag("settings_fix_403_audience_button")
                                 ) {
-                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Add Test User", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -1428,7 +1429,7 @@ private fun SettingsToolContent(
                                         .height(44.dp)
                                         .testTag("settings_enable_drive_api_button")
                                 ) {
-                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Drive API", color = RoyalBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -1879,7 +1880,7 @@ internal fun AiEngineSettingsCard(
                         .weight(1f)
                         .height(44.dp)
                 ) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Get Free Key", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
@@ -2087,7 +2088,7 @@ private fun AiVoiceInterfaceAndAccountSection(
                     .height(46.dp)
                     .testTag("settings_sign_out_button")
             ) {
-                Icon(Icons.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Sign Out", fontWeight = FontWeight.Bold)
             }
@@ -2672,7 +2673,7 @@ private fun MoreLinksContent() {
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                 contentDescription = "Open $label",
                                 tint = RoyalBlue,
                                 modifier = Modifier.size(18.dp)

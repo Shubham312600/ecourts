@@ -32,7 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddToHomeScreen
+import androidx.compose.material.icons.automirrored.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -1454,24 +1454,24 @@ private fun CalendarReminderItemRow(
             }
             IconButton(
                 onClick = onEdit,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.Edit,
                     contentDescription = "Edit Reminder",
-                    tint = RoyalBlue,
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.Delete,
                     contentDescription = "Delete Reminder",
-                    tint = CrimsonDocket,
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
@@ -2226,7 +2226,7 @@ private fun CaseDetailView(
                         modifier = Modifier.weight(1f).testTag("pin_case_home_screen_shortcut_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.AddToHomeScreen,
+                            imageVector = Icons.AutoMirrored.Filled.AddToHomeScreen,
                             contentDescription = null,
                             tint = RoyalBlue,
                             modifier = Modifier.size(16.dp)

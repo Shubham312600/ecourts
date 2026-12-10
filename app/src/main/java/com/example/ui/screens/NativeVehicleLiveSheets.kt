@@ -42,7 +42,7 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
@@ -65,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -487,11 +488,15 @@ private fun EChallanNativeSection(
     val isPlateOnlyEngine = state.challanEngine == ChallanPortalEngine.VIRTUAL_COURT_PLATE_ONLY
     val verifiedNote = if (normalizedPlate.isNotBlank()) state.lastChallanCheckByPlate[normalizedPlate] else null
     val liveRcForPlate = if (normalizedPlate.isNotBlank()) state.fetchedRcByPlate[normalizedPlate] else null
-    var userExpandedFallback by remember { mutableStateOf(false) }
-    val fallbackExpanded = userExpandedFallback ||
+    var userExpandedFallback by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(state.errorMessage) {
+        if (!state.errorMessage.isNullOrBlank()) userExpandedFallback = true
+    }
+    val fallbackExpanded = userExpandedFallback ?: (
         state.captchaBitmap != null ||
-        state.isCaptchaLoading ||
-        !state.errorMessage.isNullOrBlank()
+            state.isCaptchaLoading ||
+            !state.errorMessage.isNullOrBlank()
+    )
 
     // Primary No-CAPTCHA-First Card (just like Play Store "Vehicle Info")
     Surface(
@@ -1040,11 +1045,15 @@ private fun VahanRcNativeSection(
 ) {
     val ecColors = LocalECourtsColors.current
     val liveRc = state.fetchedRcByPlate[normalizedPlate]
-    var userExpandedFallback by remember { mutableStateOf(false) }
-    val fallbackExpanded = userExpandedFallback ||
+    var userExpandedFallback by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(state.errorMessage) {
+        if (!state.errorMessage.isNullOrBlank()) userExpandedFallback = true
+    }
+    val fallbackExpanded = userExpandedFallback ?: (
         state.captchaBitmap != null ||
-        state.isCaptchaLoading ||
-        !state.errorMessage.isNullOrBlank()
+            state.isCaptchaLoading ||
+            !state.errorMessage.isNullOrBlank()
+    )
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1121,7 +1130,7 @@ private fun VahanRcNativeSection(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onSwitchToChallan, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Check e-Challan", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
@@ -1296,11 +1305,15 @@ private fun PuccNativeSection(
 ) {
     val ecColors = LocalECourtsColors.current
     val livePucc = state.fetchedPuccByPlate[normalizedPlate]
-    var userExpandedFallback by remember { mutableStateOf(false) }
-    val fallbackExpanded = userExpandedFallback ||
+    var userExpandedFallback by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(state.errorMessage) {
+        if (!state.errorMessage.isNullOrBlank()) userExpandedFallback = true
+    }
+    val fallbackExpanded = userExpandedFallback ?: (
         state.captchaBitmap != null ||
-        state.isCaptchaLoading ||
-        !state.errorMessage.isNullOrBlank()
+            state.isCaptchaLoading ||
+            !state.errorMessage.isNullOrBlank()
+    )
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1761,11 +1774,15 @@ private fun SarathiDlNativeSection(
     onAskAi: (String) -> Unit
 ) {
     val ecColors = LocalECourtsColors.current
-    var userExpandedFallback by remember { mutableStateOf(false) }
-    val fallbackExpanded = userExpandedFallback ||
+    var userExpandedFallback by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(state.errorMessage) {
+        if (!state.errorMessage.isNullOrBlank()) userExpandedFallback = true
+    }
+    val fallbackExpanded = userExpandedFallback ?: (
         state.captchaBitmap != null ||
-        state.isCaptchaLoading ||
-        !state.errorMessage.isNullOrBlank()
+            state.isCaptchaLoading ||
+            !state.errorMessage.isNullOrBlank()
+    )
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -2218,9 +2235,9 @@ fun NativeFuelPricesDialog(
                     // 3-Column Live Fuel Price Cards
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(
-                            Triple("Petrol", activeRate.petrolInr?.let { "₹${String.format(java.util.Locale.US, "%.2f", it)}/L" } ?: "N/A", Color(0xFFDC2626)),
-                            Triple("Diesel", activeRate.dieselInr?.let { "₹${String.format(java.util.Locale.US, "%.2f", it)}/L" } ?: "N/A", Color(0xFF2563EB)),
-                            Triple("CNG", activeRate.cngInr?.let { "₹${String.format(java.util.Locale.US, "%.2f", it)}/kg" } ?: "N/A", Color(0xFF15803D))
+                            Triple("Petrol", "₹${String.format(java.util.Locale.US, "%.2f", activeRate.petrolInr)}/L", Color(0xFFDC2626)),
+                            Triple("Diesel", "₹${String.format(java.util.Locale.US, "%.2f", activeRate.dieselInr)}/L", Color(0xFF2563EB)),
+                            Triple("CNG", activeRate.cngInr?.let { "₹${String.format(java.util.Locale.US, "%.2f", it)}/kg" } ?: "N/A", if (ecColors.isDark) Color(0xFF4ADE80) else Color(0xFF15803D))
                         ).forEach { (label, price, accent) ->
                             val active = fuelChoice == label
                             Surface(

@@ -40,11 +40,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -329,7 +329,7 @@ fun VehicleLookupResultDialog(
                     )
 
                     val nativeActions = listOf(
-                        Triple(VehiclePortalKind.ECHALLAN, "Fetch Live Traffic e-Challans In-App", Icons.Filled.ReceiptLong),
+                        Triple(VehiclePortalKind.ECHALLAN, "Fetch Live Traffic e-Challans In-App", Icons.AutoMirrored.Filled.ReceiptLong),
                         Triple(VehiclePortalKind.VAHAN_RC, "Fetch Live Vahan RC Details In-App", Icons.Filled.DirectionsCar),
                         Triple(VehiclePortalKind.PUCC, "Fetch Live PUCC Certificate In-App", Icons.Filled.VerifiedUser),
                         Triple(VehiclePortalKind.VIRTUAL_COURT, "Check Virtual Traffic Court In-App", Icons.Filled.Gavel)
@@ -1560,7 +1560,7 @@ fun VehicleProfileDialog(
                     Text("Explore & Resources", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = ecColors.secondaryText)
                     ProfileMenuRow(Icons.Filled.TwoWheeler, "Practice Driving Exam", "15-question Sarathi LL mock test") { onDismiss(); onOpenDrivingExam() }
                     ProfileMenuRow(Icons.Filled.Security, "MV Act Traffic Penalties", "Official sections & Lok Adalat tips") { onDismiss(); onOpenPenalties() }
-                    ProfileMenuRow(Icons.Filled.HelpOutline, "RTO Office Directory", "Search any Indian RTO code") { onDismiss(); onOpenRtoDirectory() }
+                    ProfileMenuRow(Icons.AutoMirrored.Filled.HelpOutline, "RTO Office Directory", "Search any Indian RTO code") { onDismiss(); onOpenRtoDirectory() }
 
                     Spacer(Modifier.height(4.dp))
                     OutlinedButton(

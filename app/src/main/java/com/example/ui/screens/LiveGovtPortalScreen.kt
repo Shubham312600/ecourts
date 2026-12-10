@@ -43,7 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -84,6 +84,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.compose.foundation.layout.heightIn
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -276,7 +277,7 @@ fun LiveGovtPortalScreen(
                             .testTag("live_portal_external_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.OpenInNew,
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = "Open in External Browser",
                             modifier = Modifier.size(18.dp)
                         )
@@ -345,16 +346,16 @@ fun LiveGovtPortalScreen(
                                     cm?.setPrimaryClip(ClipData.newPlainText("eCourts Search Query", hint))
                                     onShowMessage("Copied \"$hint\" for pasting into eCourts portal.")
                                 },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
                                     contentDescription = "Copy Query",
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy", style = MaterialTheme.typography.labelSmall)
+                                Text("Copy", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
                     }
@@ -421,24 +422,24 @@ fun LiveGovtPortalScreen(
                                     onShowMessage("No PDF viewer app found on this device.")
                                 }
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ecColors.cyanAccent,
                                 contentColor = ecColors.onCyanAccent
                             ),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.heightIn(min = 40.dp)
                         ) {
-                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Open", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text("Open", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                         IconButton(
                             onClick = {
                                 CourtOrderPdfExporter.sharePdf(context, pdf.shareUri, pdf.fileName)
                             },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share PDF", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Share, contentDescription = "Share PDF", modifier = Modifier.size(19.dp))
                         }
                     }
                 }

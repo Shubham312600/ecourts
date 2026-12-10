@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -136,6 +137,7 @@ import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SuccessGreen
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import com.example.ui.theme.GoldAccentRich
 
 fun shortcutIconFor(iconKey: ShortcutIconKey): ImageVector = when (iconKey) {
     ShortcutIconKey.EVENT_NOTE -> Icons.AutoMirrored.Filled.EventNote
@@ -601,8 +603,8 @@ fun InteractiveShortcutSignPadCard(
                                 OutlinedButton(
                                     onClick = { assignSignPayload = pendingSig },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.weight(1f).height(34.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp)
                                 ) {
                                     Text(
                                         "Assign Existing",
@@ -619,8 +621,8 @@ fun InteractiveShortcutSignPadCard(
                                         containerColor = DeepJudicialNavy,
                                         contentColor = PureWhite
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.weight(1f).height(34.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 40.dp)
                                 ) {
                                     Text(
                                         "+ Create New",
@@ -796,6 +798,7 @@ fun RightShortcutsDrawerSheet(
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
         drawerShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier
             .width(326.dp)
             .testTag("right_shortcuts_drawer_sheet")
@@ -834,13 +837,13 @@ fun RightShortcutsDrawerSheet(
                         center = Offset(w * 0.22f, h * 0.50f)
                     )
                     drawCourtDomeArchitecture(
-                        originX = w * 0.56f,
+                        originX = w * 0.60f,
                         baseY = h - 10.dp.toPx(),
-                        archWidth = w * 0.44f,
-                        archHeight = h * 0.52f,
-                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.20f),
-                        accentColor = Color(0xFFC2EBFF).copy(alpha = 0.34f),
-                        windowColor = DeepJudicialNavy.copy(alpha = 0.55f)
+                        archWidth = w * 0.40f,
+                        archHeight = h * 0.46f,
+                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.14f),
+                        accentColor = Color(0xFFC2EBFF).copy(alpha = 0.22f),
+                        windowColor = DeepJudicialNavy.copy(alpha = 0.45f)
                     )
                     drawHeaderCyanWave(w, h)
                 }
@@ -904,13 +907,13 @@ fun RightShortcutsDrawerSheet(
                                     onCloseDrawer()
                                     onOpenCommandPalette()
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(42.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Search,
                                     contentDescription = "Quick Command Palette",
                                     tint = PureWhite,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                             IconButton(
@@ -918,13 +921,13 @@ fun RightShortcutsDrawerSheet(
                                     onCloseDrawer()
                                     onOpenShortcutManager()
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(42.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Tune,
                                     contentDescription = "Manage All Shortcuts",
-                                    tint = GoldAccent,
-                                    modifier = Modifier.size(20.dp)
+                                    tint = GoldAccentRich,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
@@ -2307,13 +2310,13 @@ fun QuickCommandPaletteDialog(
                                     }
                                     IconButton(
                                         onClick = { onPinToHomeScreen(entry.shortcut) },
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.AddToHomeScreen,
                                             contentDescription = "Pin to Home Screen",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }

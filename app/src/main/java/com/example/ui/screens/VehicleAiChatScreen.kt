@@ -80,7 +80,7 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -521,7 +521,7 @@ fun VehicleAiChatScreen(
             VehicleQuickCommand(
                 label = "Check Challans",
                 prompt = "Check pending traffic e-challans for my garage vehicles and explain how to settle or contest them",
-                icon = Icons.Filled.ReceiptLong,
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
                 iconTint = Color(0xFFF5A623)
             ),
             VehicleQuickCommand(
@@ -636,24 +636,24 @@ fun VehicleAiChatScreen(
                     ) {
                         IconButton(
                             onClick = onOpenDrawer,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Menu,
                                 contentDescription = "Open eVehicle Menu",
                                 tint = PureWhite,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         IconButton(
                             onClick = onBackToVehicleHome,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back to eVehicle",
                                 tint = PureWhite,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         JudicialGoldenCrest(size = 40.dp)
@@ -1873,24 +1873,25 @@ private fun VehicleChatBubbleItem(
                                 OutlinedButton(
                                     onClick = { onOpenDocumentStudio(message.id, message.text, false) },
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.45f)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                                     modifier = Modifier
-                                        .height(36.dp)
+                                        .heightIn(min = 40.dp)
                                         .pressSpringScale(0.95f)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Visibility,
                                         contentDescription = "Open DOCX & PDF Studio",
-                                        tint = RoyalBlue,
-                                        modifier = Modifier.size(15.dp)
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = "View / Edit",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = RoyalBlue
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
                                     )
                                 }
                                 TextButton(
@@ -1899,16 +1900,16 @@ private fun VehicleChatBubbleItem(
                                         cm?.setPrimaryClip(ClipData.newPlainText("eVehicle AI Reply", message.text))
                                         onNotify("Copied full text to clipboard.")
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(36.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
                                         contentDescription = "Copy text",
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy", style = MaterialTheme.typography.labelSmall)
+                                    Text("Copy", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
                                 TextButton(
                                     onClick = {
@@ -2070,13 +2071,13 @@ private fun VehicleAiChatHistoryDialog(
                             }
                             IconButton(
                                 onClick = onDismiss,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Close,
                                     contentDescription = "Close Chat History",
                                     tint = PureWhite,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
@@ -2244,26 +2245,27 @@ private fun VehicleAiChatHistoryDialog(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             TextButton(
                                                 onClick = { onAskAiAboutSession(session) },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.heightIn(min = 40.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.AutoAwesome,
                                                     contentDescription = null,
-                                                    tint = RoyalBlue,
-                                                    modifier = Modifier.size(14.dp)
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(15.dp)
                                                 )
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Recap", fontSize = 11.sp, color = RoyalBlue)
+                                                Text("Recap", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                             }
                                             IconButton(
                                                 onClick = { onDeleteSession(session.id) },
-                                                modifier = Modifier.size(30.dp)
+                                                modifier = Modifier.size(40.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.DeleteOutline,
                                                     contentDescription = "Delete chat",
                                                     tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(18.dp)
+                                                    modifier = Modifier.size(19.dp)
                                                 )
                                             }
                                         }
@@ -2380,7 +2382,7 @@ private fun InlineVehicleAiCard(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, Color(0xFF15803D).copy(alpha = 0.25f)),
+                    border = BorderStroke(1.dp, ecColors.orderLinkGreen.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2388,7 +2390,7 @@ private fun InlineVehicleAiCard(
                             text = "RTO Verified RC • ${rc.makerModel.ifBlank { rc.vehicleClass }}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF15803D)
+                            color = ecColors.orderLinkGreen
                         )
                         Text(
                             text = listOfNotNull(
@@ -2410,7 +2412,7 @@ private fun InlineVehicleAiCard(
                     text = "RTO Verified PUCC: ${pucc.certificateNumber.ifBlank { "Active" }} • Valid upto ${pucc.validUpto.ifBlank { "Verified" }} (${pucc.status})",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF15803D)
+                    color = ecColors.orderLinkGreen
                 )
             }
 
@@ -2420,7 +2422,7 @@ private fun InlineVehicleAiCard(
                     text = "RTO Verified Pending Challans: ${pendingChallans.size} (₹$totalPendingFine)",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFFDC2626)
+                    color = ecColors.requiredAsterisk
                 )
             } else if (!verifiedNote.isNullOrBlank()) {
                 Surface(

@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableRows
@@ -1148,14 +1148,14 @@ fun CaseHistoryScreen(
                                         IconButton(
                                             onClick = { onExplainOrderWithAi(record, order) },
                                             modifier = Modifier
-                                                .size(36.dp)
+                                                .size(40.dp)
                                                 .testTag("interim_order_ai_${order.orderNumber}")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.AutoAwesome,
                                                 contentDescription = "Explain Order #${order.orderNumber} with AI",
-                                                tint = BurnishedGold,
-                                                modifier = Modifier.size(18.dp)
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         }
                                     }
@@ -1187,7 +1187,7 @@ fun CaseHistoryScreen(
                                 modifier = Modifier.testTag("interim_orders_live_portal_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.OpenInNew,
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -1736,7 +1736,7 @@ fun CaseHistoryScreen(
                                     .weight(1f)
                                     .testTag("order_sheet_govt_portal_button")
                             ) {
-                                Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text("Official Portal", style = MaterialTheme.typography.labelSmall)
                             }
