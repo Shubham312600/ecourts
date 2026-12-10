@@ -323,7 +323,7 @@ data class AppUiState(
         AiChatMessage(
             id = "welcome",
             isUser = false,
-            text = "Welcome to eCourts AI v3.0 — now powered by a full Gemini Brain with persistent Adaptive Memory, Smart Civil/Criminal Court Auto-Switch, Master Customization & Developer Toggles, and Chrome-extension-style App Scripts. Ask me anything (legal, general, or automation), tell me preferences to remember, or build custom app scripts in seconds."
+            text = "Welcome to eCourts AI. Draw a hand-drawn sign to launch shortcuts or ask anything below."
         )
     ),
     val pendingAiLookup: AiPendingCaseLookup? = null,

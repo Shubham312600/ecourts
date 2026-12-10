@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CreditCard
@@ -124,7 +123,6 @@ import com.example.data.VehicleType
 import com.example.data.evaluateComplianceDate
 import com.example.data.formatIndianPlate
 import com.example.data.normalizeIndianPlate
-import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.LocalECourtsColors
 import java.time.LocalDate
 
@@ -181,7 +179,6 @@ fun VehicleInfoHubScreen(
     onOpenInteractivePortal: (NativeVehicleServiceTab, String) -> Unit = { _, _ -> },
     appConfig: AppCustomizationConfig = AppCustomizationConfig(),
     onOpenDrawer: () -> Unit = {},
-    onOpenShortcutsDrawer: (() -> Unit)? = null,
     vehicleAiContent: @Composable () -> Unit = {}
 ) {
     val ecColors = LocalECourtsColors.current
@@ -224,8 +221,7 @@ fun VehicleInfoHubScreen(
                 onOpenDrawer = onOpenDrawer,
                 onClickCity = { onOpenToolModal(ActiveVehicleToolModal.CITY_PICKER) },
                 onClickGarage = { onSelectTab(VehicleTab.MY_GARAGE) },
-                onClickProfile = { onOpenToolModal(ActiveVehicleToolModal.PROFILE) },
-                onOpenShortcutsDrawer = onOpenShortcutsDrawer
+                onClickProfile = { onOpenToolModal(ActiveVehicleToolModal.PROFILE) }
             )
         }
 
@@ -589,8 +585,7 @@ private fun VehicleTopBar(
     onOpenDrawer: () -> Unit = {},
     onClickCity: () -> Unit,
     onClickGarage: () -> Unit,
-    onClickProfile: () -> Unit,
-    onOpenShortcutsDrawer: (() -> Unit)? = null
+    onClickProfile: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -682,17 +677,6 @@ private fun VehicleTopBar(
                                 color = Color.White
                             )
                         }
-                    }
-                }
-
-                if (onOpenShortcutsDrawer != null) {
-                    IconButton(onClick = onOpenShortcutsDrawer, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            Icons.Filled.Bolt,
-                            contentDescription = "Open Shortcuts & Hand-Drawn Sign Drawer",
-                            tint = GoldAccent,
-                            modifier = Modifier.size(24.dp)
-                        )
                     }
                 }
 

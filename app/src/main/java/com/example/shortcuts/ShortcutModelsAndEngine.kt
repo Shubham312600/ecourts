@@ -105,7 +105,7 @@ data class AppShortcut(
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val hasGestureSign: Boolean
-        get() = !gestureSignature.isNullOrBlank()
+        get() = !gestureSignature.isNullOrBlank() && gestureSignature != "null" && ShortcutGestureEngine.deserialize(gestureSignature) != null
 
     val resolvedCourtTier: CourtTier
         get() = parseCourtTier(courtTier)
@@ -553,13 +553,24 @@ object ShortcutEngine {
         if (item.id == shortcutId) item.copy(isPinnedToSpeedDial = pinned, updatedAtMillis = nowMillis) else item
     }
 
+    const val RIGHT_DRAWER_DEFAULT_VISIBLE_LIMIT = 6
+
+    fun rightDrawerVisibleShortcuts(
+        filtered: List<AppShortcut>,
+        expanded: Boolean,
+        collapsedLimit: Int = RIGHT_DRAWER_DEFAULT_VISIBLE_LIMIT
+    ): List<AppShortcut> {
+        val safeLimit = collapsedLimit.coerceAtLeast(1)
+        return if (expanded || filtered.size <= safeLimit) filtered else filtered.take(safeLimit)
+    }
+
     fun setGestureSignature(
         current: List<AppShortcut>,
         shortcutId: String,
         gestureSignature: String?,
         nowMillis: Long = System.currentTimeMillis()
     ): List<AppShortcut> {
-        val cleanSig = gestureSignature?.trim()?.take(ShortcutGestureEngine.MAX_SERIALIZED_LENGTH)?.takeIf { it.isNotBlank() }
+        val cleanSig = gestureSignature?.trim()?.take(ShortcutGestureEngine.MAX_SERIALIZED_LENGTH)?.takeIf { it.isNotBlank() && it != "null" }
         return current.map { item ->
             if (item.id == shortcutId) {
                 item.copy(
@@ -894,7 +905,7 @@ object ShortcutEngine {
                             drawerToolName = o.optString("drawerToolName").takeIf { it.isNotBlank() },
                             vehiclePortalName = o.optString("vehiclePortalName").takeIf { it.isNotBlank() },
                             vehiclePlate = o.optString("vehiclePlate").takeIf { it.isNotBlank() },
-                            gestureSignature = o.optString("gestureSignature").takeIf { it.isNotBlank() },
+                            gestureSignature = if (o.isNull("gestureSignature")) null else o.optString("gestureSignature").takeIf { it.isNotBlank() && it != "null" },
                             createdAtMillis = o.optLong("createdAtMillis", 1L).coerceAtLeast(1L),
                             updatedAtMillis = o.optLong("updatedAtMillis", 1L).coerceAtLeast(1L)
                         )
@@ -988,7 +999,7 @@ object ShortcutEngine {
             drawerToolName = (data["drawerToolName"] as? String)?.takeIf { it.isNotBlank() },
             vehiclePortalName = (data["vehiclePortalName"] as? String)?.takeIf { it.isNotBlank() },
             vehiclePlate = (data["vehiclePlate"] as? String)?.takeIf { it.isNotBlank() },
-            gestureSignature = (data["gestureSignature"] as? String)?.takeIf { it.isNotBlank() },
+            gestureSignature = (data["gestureSignature"] as? String)?.takeIf { it.isNotBlank() && it != "null" },
             createdAtMillis = createdAt,
             updatedAtMillis = updatedAt
         )

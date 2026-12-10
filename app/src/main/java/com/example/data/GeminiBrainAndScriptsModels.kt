@@ -216,10 +216,11 @@ data class AppCustomizationConfig(
     val vehicleMinimalModeEnabled: Boolean = false,
     val preVehicleMinimalSnapshotJson: String? = null,
 
-    // 7. Smart Shortcuts Suite (v4.2.0) — Floating Bubble, Launcher Sync, Cloud Sync & Quick Tile
+    // 7. Smart Shortcuts Suite (v4.2.0) — Right Drawer, Hand-Drawn Signs, Launcher Sync, Cloud Sync & Quick Tile
     val floatingShortcutBubbleEnabled: Boolean = true,
     val floatingBubbleOnRightEdge: Boolean = true,
     val floatingBubbleVerticalFraction: Float = 0.72f,
+    val rightDrawerSignPadAtBottom: Boolean = false,
     val shortcutCloudSyncEnabled: Boolean = true,
     val launcherShortcutsSyncEnabled: Boolean = true,
     val quickSettingsTileMode: String = "COMMAND_PALETTE"

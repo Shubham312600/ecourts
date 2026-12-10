@@ -396,6 +396,7 @@ object AppCustomizationEngine {
                 floatingShortcutBubbleEnabled = def.floatingShortcutBubbleEnabled,
                 floatingBubbleOnRightEdge = def.floatingBubbleOnRightEdge,
                 floatingBubbleVerticalFraction = def.floatingBubbleVerticalFraction,
+                rightDrawerSignPadAtBottom = def.rightDrawerSignPadAtBottom,
                 shortcutCloudSyncEnabled = def.shortcutCloudSyncEnabled,
                 launcherShortcutsSyncEnabled = def.launcherShortcutsSyncEnabled,
                 quickSettingsTileMode = def.quickSettingsTileMode,
@@ -846,6 +847,7 @@ object AppCustomizationEngine {
             put("floatingShortcutBubbleEnabled", clean.floatingShortcutBubbleEnabled)
             put("floatingBubbleOnRightEdge", clean.floatingBubbleOnRightEdge)
             put("floatingBubbleVerticalFraction", clean.floatingBubbleVerticalFraction.toDouble())
+            put("rightDrawerSignPadAtBottom", clean.rightDrawerSignPadAtBottom)
             put("shortcutCloudSyncEnabled", clean.shortcutCloudSyncEnabled)
             put("launcherShortcutsSyncEnabled", clean.launcherShortcutsSyncEnabled)
             put("quickSettingsTileMode", clean.quickSettingsTileMode)
@@ -963,6 +965,7 @@ object AppCustomizationEngine {
                     floatingShortcutBubbleEnabled = obj.optBoolean("floatingShortcutBubbleEnabled", def.floatingShortcutBubbleEnabled),
                     floatingBubbleOnRightEdge = obj.optBoolean("floatingBubbleOnRightEdge", def.floatingBubbleOnRightEdge),
                     floatingBubbleVerticalFraction = obj.optDouble("floatingBubbleVerticalFraction", def.floatingBubbleVerticalFraction.toDouble()).toFloat().coerceIn(0.12f, 0.88f),
+                    rightDrawerSignPadAtBottom = obj.optBoolean("rightDrawerSignPadAtBottom", def.rightDrawerSignPadAtBottom),
                     shortcutCloudSyncEnabled = obj.optBoolean("shortcutCloudSyncEnabled", def.shortcutCloudSyncEnabled),
                     launcherShortcutsSyncEnabled = obj.optBoolean("launcherShortcutsSyncEnabled", def.launcherShortcutsSyncEnabled),
                     quickSettingsTileMode = obj.optString("quickSettingsTileMode", def.quickSettingsTileMode).ifBlank { def.quickSettingsTileMode },

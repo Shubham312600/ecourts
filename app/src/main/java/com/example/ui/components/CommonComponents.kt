@@ -43,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Balance
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -128,7 +127,6 @@ import com.example.data.SavedCase
 import com.example.data.formatReminderTime12h
 import com.example.data.normalizeReminderTime24h
 import com.example.ui.theme.BurnishedGold
-import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.JudicialNavy
 import com.example.ui.theme.LocalECourtsColors
 import com.example.ui.theme.OnJudicialNavy
@@ -174,8 +172,7 @@ fun ECourtsTopBar(
     showBrandBanner: Boolean = true,
     brandTitle: String = "eCourts",
     brandSubtitle: String = "Justice For All",
-    onSwitchToVehicleHub: (() -> Unit)? = null,
-    onOpenShortcutsDrawer: (() -> Unit)? = null
+    onSwitchToVehicleHub: (() -> Unit)? = null
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -308,31 +305,15 @@ fun ECourtsTopBar(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (onOpenShortcutsDrawer != null) {
-                            IconButton(
-                                onClick = onOpenShortcutsDrawer,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("right_shortcuts_drawer_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Bolt,
-                                    contentDescription = "Open Shortcuts & Hand-Drawn Sign Drawer",
-                                    tint = GoldAccent
-                                )
-                            }
-                        }
-                        TopBarOverflowMenu(
-                            menuExpanded = menuExpanded,
-                            onExpandChange = { menuExpanded = it },
-                            onAddCaseClick = onAddCaseClick,
-                            onAddReminderClick = onAddReminderClick,
-                            onSyncClick = onSyncClick,
-                            onSignOutClick = onSignOutClick,
-                            onSwitchToVehicleHub = onSwitchToVehicleHub
-                        )
-                    }
+                    TopBarOverflowMenu(
+                        menuExpanded = menuExpanded,
+                        onExpandChange = { menuExpanded = it },
+                        onAddCaseClick = onAddCaseClick,
+                        onAddReminderClick = onAddReminderClick,
+                        onSyncClick = onSyncClick,
+                        onSignOutClick = onSignOutClick,
+                        onSwitchToVehicleHub = onSwitchToVehicleHub
+                    )
                 }
 
                 if (showBrandBanner) {
@@ -423,31 +404,15 @@ fun ECourtsTopBar(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (onOpenShortcutsDrawer != null) {
-                            IconButton(
-                                onClick = onOpenShortcutsDrawer,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("right_shortcuts_drawer_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Bolt,
-                                    contentDescription = "Open Shortcuts & Hand-Drawn Sign Drawer",
-                                    tint = GoldAccent
-                                )
-                            }
-                        }
-                        TopBarOverflowMenu(
-                            menuExpanded = menuExpanded,
-                            onExpandChange = { menuExpanded = it },
-                            onAddCaseClick = onAddCaseClick,
-                            onAddReminderClick = onAddReminderClick,
-                            onSyncClick = onSyncClick,
-                            onSignOutClick = onSignOutClick,
-                            onSwitchToVehicleHub = onSwitchToVehicleHub
-                        )
-                    }
+                    TopBarOverflowMenu(
+                        menuExpanded = menuExpanded,
+                        onExpandChange = { menuExpanded = it },
+                        onAddCaseClick = onAddCaseClick,
+                        onAddReminderClick = onAddReminderClick,
+                        onSyncClick = onSyncClick,
+                        onSignOutClick = onSignOutClick,
+                        onSwitchToVehicleHub = onSwitchToVehicleHub
+                    )
                 }
             }
         }

@@ -295,9 +295,6 @@ private fun AuthenticatedECourtsApp(
     val vehicleDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val rightShortcutsDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
-    val openRightShortcutsDrawer: () -> Unit = {
-        scope.launch { rightShortcutsDrawerState.open() }
-    }
 
     val stateLabels = remember(uiState.liveStates) { uiState.liveStates.map { it.label }.distinct() }
     val districtLabels = remember(uiState.liveDistricts) { uiState.liveDistricts.map { it.label }.distinct() }
@@ -466,6 +463,12 @@ private fun AuthenticatedECourtsApp(
                             currentDistrict = uiState.selectedDistrict,
                             currentComplex = uiState.selectedComplex,
                             currentCourtHall = uiState.selectedCourtHall,
+                            signPadAtBottom = uiState.appConfig.rightDrawerSignPadAtBottom,
+                            onToggleSignPadPosition = {
+                                viewModel.updateAppCustomizationConfig { cfg ->
+                                    cfg.copy(rightDrawerSignPadAtBottom = !cfg.rightDrawerSignPadAtBottom)
+                                }
+                            },
                             onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
                             onAssignGestureSign = viewModel::assignGestureSignToShortcut,
                             onCreateShortcutWithSign = viewModel::createShortcutWithGestureSign,
@@ -717,7 +720,6 @@ private fun AuthenticatedECourtsApp(
                     onOpenInteractivePortal = viewModel::openInteractiveVehiclePortal,
                     appConfig = uiState.appConfig,
                     onOpenDrawer = { scope.launch { vehicleDrawerState.open() } },
-                    onOpenShortcutsDrawer = if (uiState.appConfig.floatingShortcutBubbleEnabled) openRightShortcutsDrawer else null,
                     vehicleAiContent = {
                         VehicleAiChatScreen(
                             messages = uiState.vehicleChatMessages,
@@ -861,8 +863,7 @@ private fun AuthenticatedECourtsApp(
                             showCourtTierSelector = showCourtTierSelector,
                             showBrandBanner = showBrandBanner,
                             brandTitle = headerBrandTitle,
-                            onSwitchToVehicleHub = { viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO) },
-                            onOpenShortcutsDrawer = if (uiState.appConfig.floatingShortcutBubbleEnabled) openRightShortcutsDrawer else null
+                            onSwitchToVehicleHub = { viewModel.switchWorkspaceMode(AppWorkspaceMode.VEHICLE_INFO) }
                         )
                     },
                     bottomBar = {
@@ -1227,7 +1228,12 @@ private fun AuthenticatedECourtsApp(
                                             onAudioSpeechRateChange = viewModel::updateAudioSpeechRate,
                                             onVoiceLanguageTagChange = viewModel::updateVoiceLanguageTag,
                                             voiceAutoLaunchToken = uiState.voiceAutoLaunchToken,
-                                            onConsumeVoiceAutoLaunchToken = viewModel::consumeVoiceAutoLaunchToken
+                                            onConsumeVoiceAutoLaunchToken = viewModel::consumeVoiceAutoLaunchToken,
+                                            shortcuts = uiState.shortcuts,
+                                            currentCourtHall = uiState.selectedCourtHall,
+                                            onExecuteShortcut = { sc -> viewModel.executeShortcut(sc, context) },
+                                            onAssignGestureSign = viewModel::assignGestureSignToShortcut,
+                                            onCreateShortcutWithSign = viewModel::createShortcutWithGestureSign
                                         )
 
                                         AppTab.CASE_STATUS -> CaseStatusScreen(

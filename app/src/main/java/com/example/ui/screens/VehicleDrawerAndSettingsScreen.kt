@@ -828,7 +828,7 @@ private fun VehicleSettingsCategoryHubBody(
             add(VehicleSearchableToggleEntry("Group eVehicle Sidebar into Categories", "Display section headers in left slide-out drawer", VehicleSettingsSection.SIDEBAR_DRAWER, "sidebar group category drawer", appConfig.vehicleDrawerGroupedSections) { v -> onUpdateAppConfig { it.copy(vehicleDrawerGroupedSections = v) } })
 
             // Theme, Alarms, Shortcuts & System
-            add(VehicleSearchableToggleEntry("Right-Side Shortcuts Drawer", "Swipe right edge or tap bolt icon for shortcuts & hand-drawn sign pad", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut right drawer gesture hand drawn sign palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
+            add(VehicleSearchableToggleEntry("Right-Side Shortcuts Drawer", "Swipe right-to-left from right edge for shortcuts & hand-drawn sign pad", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut right drawer gesture hand drawn sign palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
             add(VehicleSearchableToggleEntry("Firebase Shortcut Cloud Sync", "Sync custom shortcuts across devices", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut cloud sync firebase", appConfig.shortcutCloudSyncEnabled) { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } })
             add(VehicleSearchableToggleEntry("Android Launcher Shortcuts Sync", "Keep top 4 shortcuts on app-icon long-press", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "shortcut launcher home screen pin", appConfig.launcherShortcutsSyncEnabled) { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } })
             add(VehicleSearchableToggleEntry("Expiry & Hearing Reminder Alarms", "Ring reminders for Insurance, PUCC & Court dates", VehicleSettingsSection.DISPLAY_ALERTS_SYSTEM, "alarm reminder expiry insurance pucc", autoHearingAlarmConfig.enabled) { v -> onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(enabled = v)) })
@@ -2030,7 +2030,7 @@ private fun VehicleSettingsSectionDetailBody(
                     VehicleSectionCard("Smart Shortcuts & Right Drawer") {
                         VehicleToggleRow(
                             title = "Right-Side Shortcuts Drawer",
-                            subtitle = "Swipe from the right edge or tap the top-right bolt icon for shortcuts & hand-drawn sign pad",
+                            subtitle = "Swipe inward from the right edge (right-to-left) for shortcuts & hand-drawn sign pad",
                             checked = appConfig.floatingShortcutBubbleEnabled,
                             onCheckedChange = { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } }
                         )

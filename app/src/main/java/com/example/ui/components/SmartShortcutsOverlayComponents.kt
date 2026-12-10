@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -58,6 +60,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -98,6 +102,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -343,6 +348,375 @@ fun HandDrawnSignCanvas(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// REUSABLE INTERACTIVE HAND-DRAWN SIGN PAD (Used in AI Welcome Card & Right Drawer)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+@Composable
+fun InteractiveShortcutSignPadCard(
+    shortcuts: List<AppShortcut>,
+    currentCourtTier: CourtTier,
+    currentState: String,
+    currentDistrict: String,
+    currentComplex: String,
+    currentCourtHall: String,
+    onExecuteShortcut: (AppShortcut) -> Unit,
+    onAssignGestureSign: (shortcutId: String, gestureSignature: String?) -> Unit,
+    onCreateShortcutWithSign: (AppShortcut, String) -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "Hand-Drawn Sign Pad",
+    canvasHeight: Dp = 142.dp,
+    canvasTestTag: String = "gesture_sign_pad_canvas",
+    showCardChrome: Boolean = true,
+    isAtBottom: Boolean = false,
+    onTogglePosition: (() -> Unit)? = null,
+    onBeforeExecute: () -> Unit = {}
+) {
+    val ecColors = LocalECourtsColors.current
+    var completedStrokes by remember { mutableStateOf<List<List<GesturePoint>>>(emptyList()) }
+    var activeStroke by remember { mutableStateOf<List<GesturePoint>>(emptyList()) }
+    var strokeEndCounter by remember { mutableIntStateOf(0) }
+    var matchedBanner by remember { mutableStateOf<GestureMatchResult?>(null) }
+    var unrecognizedSignature by remember { mutableStateOf<String?>(null) }
+
+    var assignSignPayload by remember { mutableStateOf<String?>(null) }
+    var createWithSignPayload by remember { mutableStateOf<String?>(null) }
+
+    val signedCount = remember(shortcuts) { shortcuts.count { it.isEnabled && it.hasGestureSign } }
+
+    fun clearSignPad() {
+        completedStrokes = emptyList()
+        activeStroke = emptyList()
+        matchedBanner = null
+        unrecognizedSignature = null
+    }
+
+    fun evaluateDrawnSignNow() {
+        val allStrokes = if (activeStroke.size >= 2) completedStrokes + listOf(activeStroke) else completedStrokes
+        val normalized = ShortcutGestureEngine.normalizeRawStrokes(allStrokes) ?: return
+        val match = ShortcutGestureEngine.matchSignature(normalized, shortcuts)
+        if (match != null) {
+            matchedBanner = match
+            unrecognizedSignature = null
+            completedStrokes = emptyList()
+            activeStroke = emptyList()
+            onBeforeExecute()
+            onExecuteShortcut(match.shortcut)
+        } else {
+            matchedBanner = null
+            unrecognizedSignature = ShortcutGestureEngine.serialize(normalized)
+        }
+    }
+
+    // Smooth auto-recognition after lifting finger (650ms window lets multi-stroke signs like X, T, + finish!)
+    LaunchedEffect(strokeEndCounter) {
+        if (strokeEndCounter == 0 || completedStrokes.isEmpty()) return@LaunchedEffect
+        delay(650L)
+        if (activeStroke.isEmpty() && completedStrokes.isNotEmpty()) {
+            evaluateDrawnSignNow()
+        }
+    }
+
+    val content: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.padding(if (showCardChrome) 10.dp else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Draw,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (completedStrokes.isNotEmpty() || unrecognizedSignature != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = RoyalBlue.copy(alpha = 0.14f),
+                            modifier = Modifier.clickable { evaluateDrawnSignNow() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Run Sign",
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Run",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RoyalBlue
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.clickable { clearSignPad() }
+                        ) {
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else if (onTogglePosition == null) {
+                        Text(
+                            text = if (signedCount > 0) "$signedCount sign${if (signedCount == 1) "" else "s"} ready" else "Draw to create",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (onTogglePosition != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isAtBottom) CyanHighlight.copy(alpha = 0.16f) else GoldAccent.copy(alpha = 0.16f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isAtBottom) CyanHighlight.copy(alpha = 0.55f) else GoldAccent.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .clickable(onClick = onTogglePosition)
+                                .testTag("toggle_sign_pad_position_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isAtBottom) Icons.Filled.VerticalAlignTop else Icons.Filled.VerticalAlignBottom,
+                                    contentDescription = if (isAtBottom) "Move Sign Pad to Top" else "Move Sign Pad to Bottom",
+                                    tint = if (isAtBottom) RoyalBlue else GoldAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isAtBottom) "Top" else "Bottom",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isAtBottom) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HandDrawnSignCanvas(
+                strokes = completedStrokes,
+                activeStroke = activeStroke,
+                onStrokeStart = { pt ->
+                    unrecognizedSignature = null
+                    matchedBanner = null
+                    activeStroke = listOf(pt)
+                },
+                onStrokePoint = { pt ->
+                    activeStroke = activeStroke + pt
+                },
+                onStrokeEnd = {
+                    if (activeStroke.size >= 2) {
+                        completedStrokes = (completedStrokes + listOf(activeStroke)).takeLast(6)
+                        strokeEndCounter++
+                    }
+                    activeStroke = emptyList()
+                },
+                placeholderText = if (signedCount > 0) {
+                    "Draw any saved sign to launch instantly"
+                } else {
+                    "Draw a sign (e.g. C, V, Z, X) to create or bind a shortcut"
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(canvasHeight)
+                    .testTag(canvasTestTag)
+            )
+
+            // Feedback strip when a drawn sign is unrecognized -> offer 1-tap Assign or Create New!
+            AnimatedVisibility(
+                visible = unrecognizedSignature != null,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                val pendingSig = unrecognizedSignature
+                if (pendingSig != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = GoldAccent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(9.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HandDrawnSignPreview(
+                                    gestureSignature = pendingSig,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Text(
+                                    text = "New sign drawn! Assign it to any shortcut or create a new one:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { assignSignPayload = pendingSig },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f).height(34.dp)
+                                ) {
+                                    Text(
+                                        "Assign Existing",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = { createWithSignPayload = pendingSig },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DeepJudicialNavy,
+                                        contentColor = PureWhite
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f).height(34.dp)
+                                ) {
+                                    Text(
+                                        "+ Create New",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Last matched flash pill
+            matchedBanner?.let { hit ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SuccessGreen.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Triggered: ${hit.shortcut.title} (${(hit.confidence * 100).roundToInt()}%)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SuccessGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCardChrome) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = ecColors.cardSurface,
+            border = BorderStroke(1.dp, ecColors.cardBorder),
+            modifier = modifier.fillMaxWidth()
+        ) {
+            content()
+        }
+    } else {
+        Box(modifier = modifier.fillMaxWidth()) {
+            content()
+        }
+    }
+
+    assignSignPayload?.let { drawnSig ->
+        AssignDrawnSignToShortcutDialog(
+            drawnSignature = drawnSig,
+            shortcuts = shortcuts,
+            onDismiss = { assignSignPayload = null },
+            onAssignToShortcut = { target ->
+                onAssignGestureSign(target.id, drawnSig)
+                assignSignPayload = null
+                clearSignPad()
+            }
+        )
+    }
+
+    createWithSignPayload?.let { preDrawnSig ->
+        CreateShortcutFromSignDialog(
+            initialGestureSignature = preDrawnSig,
+            allShortcuts = shortcuts,
+            currentCourtTier = currentCourtTier,
+            currentState = currentState,
+            currentDistrict = currentDistrict,
+            currentComplex = currentComplex,
+            currentCourtHall = currentCourtHall,
+            onDismiss = { createWithSignPayload = null },
+            onCreateShortcut = { newShortcut, sig ->
+                onCreateShortcutWithSign(newShortcut, sig)
+                createWithSignPayload = null
+                clearSignPad()
+            }
+        )
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // RIGHT-SIDE DEDICATED SHORTCUTS DRAWER (Mirrors Left Navigation Drawer)
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -364,6 +738,8 @@ fun RightShortcutsDrawerSheet(
     currentDistrict: String,
     currentComplex: String,
     currentCourtHall: String,
+    signPadAtBottom: Boolean = false,
+    onToggleSignPadPosition: () -> Unit = {},
     onExecuteShortcut: (AppShortcut) -> Unit,
     onAssignGestureSign: (shortcutId: String, gestureSignature: String?) -> Unit,
     onCreateShortcutWithSign: (AppShortcut, String) -> Unit,
@@ -375,57 +751,13 @@ fun RightShortcutsDrawerSheet(
 ) {
     val ecColors = LocalECourtsColors.current
     var selectedFilter by remember { mutableStateOf(RightDrawerShortcutFilter.ALL) }
-
-    // Interactive Hand-Drawn Sign Pad state
-    var completedStrokes by remember { mutableStateOf<List<List<GesturePoint>>>(emptyList()) }
-    var activeStroke by remember { mutableStateOf<List<GesturePoint>>(emptyList()) }
-    var strokeEndCounter by remember { mutableIntStateOf(0) }
-    var matchedBanner by remember { mutableStateOf<GestureMatchResult?>(null) }
-    var unrecognizedSignature by remember { mutableStateOf<String?>(null) }
+    var isShortcutsExpanded by remember(selectedFilter) { mutableStateOf(false) }
 
     // Dialog states launched right from the Right Drawer
     var recordingTargetShortcut by remember { mutableStateOf<AppShortcut?>(null) }
-    var assignSignPayload by remember { mutableStateOf<String?>(null) }
-    var createWithSignPayload by remember { mutableStateOf<String?>(null) }
     var showCreateBlankDialog by remember { mutableStateOf(false) }
 
     val signedCount = remember(shortcuts) { shortcuts.count { it.isEnabled && it.hasGestureSign } }
-
-    fun clearSignPad() {
-        completedStrokes = emptyList()
-        activeStroke = emptyList()
-        matchedBanner = null
-        unrecognizedSignature = null
-    }
-
-    fun evaluateDrawnSignNow() {
-        val allStrokes = if (activeStroke.size >= 2) completedStrokes + listOf(activeStroke) else completedStrokes
-        val normalized = ShortcutGestureEngine.normalizeRawStrokes(allStrokes)
-        if (normalized == null) {
-            return
-        }
-        val match = ShortcutGestureEngine.matchSignature(normalized, shortcuts)
-        if (match != null) {
-            matchedBanner = match
-            unrecognizedSignature = null
-            completedStrokes = emptyList()
-            activeStroke = emptyList()
-            onCloseDrawer()
-            onExecuteShortcut(match.shortcut)
-        } else {
-            matchedBanner = null
-            unrecognizedSignature = ShortcutGestureEngine.serialize(normalized)
-        }
-    }
-
-    // Smooth auto-recognition after lifting finger (650ms window lets multi-stroke signs like X, T, + finish!)
-    LaunchedEffect(strokeEndCounter) {
-        if (strokeEndCounter == 0 || completedStrokes.isEmpty()) return@LaunchedEffect
-        delay(650L)
-        if (activeStroke.isEmpty() && completedStrokes.isNotEmpty()) {
-            evaluateDrawnSignNow()
-        }
-    }
 
     val filteredShortcuts = remember(shortcuts, selectedFilter, activeWorkspace) {
         val enabled = ShortcutEngine.normalizeSortOrder(shortcuts).filter { it.isEnabled }
@@ -502,13 +834,13 @@ fun RightShortcutsDrawerSheet(
                         center = Offset(w * 0.22f, h * 0.50f)
                     )
                     drawCourtDomeArchitecture(
-                        originX = w * 0.52f,
+                        originX = w * 0.56f,
                         baseY = h - 10.dp.toPx(),
-                        archWidth = w * 0.48f,
-                        archHeight = h * 0.56f,
-                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.30f),
-                        accentColor = Color(0xFFC2EBFF).copy(alpha = 0.48f),
-                        windowColor = DeepJudicialNavy.copy(alpha = 0.65f)
+                        archWidth = w * 0.44f,
+                        archHeight = h * 0.52f,
+                        primaryColor = Color(0xFF42A5F5).copy(alpha = 0.20f),
+                        accentColor = Color(0xFFC2EBFF).copy(alpha = 0.34f),
+                        windowColor = DeepJudicialNavy.copy(alpha = 0.55f)
                     )
                     drawHeaderCyanWave(w, h)
                 }
@@ -557,9 +889,11 @@ fun RightShortcutsDrawerSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "$signedCount hand-drawn sign${if (signedCount == 1) "" else "s"} · ${shortcuts.count { it.isEnabled }} active",
+                                    text = "$signedCount sign${if (signedCount == 1) "" else "s"} · ${shortcuts.count { it.isEnabled }} active",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CyanHighlight
+                                    color = CyanHighlight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -598,229 +932,27 @@ fun RightShortcutsDrawerSheet(
                 }
             }
 
-            // ─── HAND-DRAWN SIGN TRIGGER & CREATOR PAD ───
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = ecColors.cardSurface,
-                border = BorderStroke(1.dp, ecColors.cardBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Draw,
-                                contentDescription = null,
-                                tint = GoldAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Hand-Drawn Sign Pad",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (completedStrokes.isNotEmpty() || unrecognizedSignature != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = RoyalBlue.copy(alpha = 0.14f),
-                                    modifier = Modifier.clickable { evaluateDrawnSignNow() }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.PlayArrow,
-                                            contentDescription = "Run Sign",
-                                            tint = RoyalBlue,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Run",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = RoyalBlue
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.clickable { clearSignPad() }
-                                ) {
-                                    Text(
-                                        text = "Clear",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = if (signedCount > 0) "Draw to trigger" else "Draw to create",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    HandDrawnSignCanvas(
-                        strokes = completedStrokes,
-                        activeStroke = activeStroke,
-                        onStrokeStart = { pt ->
-                            unrecognizedSignature = null
-                            matchedBanner = null
-                            activeStroke = listOf(pt)
-                        },
-                        onStrokePoint = { pt ->
-                            activeStroke = activeStroke + pt
-                        },
-                        onStrokeEnd = {
-                            if (activeStroke.size >= 2) {
-                                completedStrokes = (completedStrokes + listOf(activeStroke)).takeLast(6)
-                                strokeEndCounter++
-                            }
-                            activeStroke = emptyList()
-                        },
-                        placeholderText = if (signedCount > 0) {
-                            "Draw any saved sign to launch instantly"
-                        } else {
-                            "Draw a sign (e.g. C, V, Z, X) to create or bind a shortcut"
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(142.dp)
-                            .testTag("right_drawer_gesture_canvas")
-                    )
-
-                    // Feedback strip when a drawn sign is unrecognized -> offer 1-tap Assign or Create New!
-                    AnimatedVisibility(
-                        visible = unrecognizedSignature != null,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        val pendingSig = unrecognizedSignature
-                        if (pendingSig != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = GoldAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.55f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(9.dp),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        HandDrawnSignPreview(
-                                            gestureSignature = pendingSig,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                        Text(
-                                            text = "New sign drawn! Assign it to any shortcut or create a new one:",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { assignSignPayload = pendingSig },
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                            modifier = Modifier.weight(1f).height(34.dp)
-                                        ) {
-                                            Text(
-                                                "Assign Existing",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Button(
-                                            onClick = { createWithSignPayload = pendingSig },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = DeepJudicialNavy,
-                                                contentColor = PureWhite
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                            modifier = Modifier.weight(1f).height(34.dp)
-                                        ) {
-                                            Text(
-                                                "+ Create New",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Last matched flash pill
-                    matchedBanner?.let { hit ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = SuccessGreen.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = SuccessGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Triggered: ${hit.shortcut.title} (${(hit.confidence * 100).roundToInt()}%)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SuccessGreen,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
+            // ─── HAND-DRAWN SIGN PAD AT TOP (default when !signPadAtBottom) ───
+            if (!signPadAtBottom) {
+                InteractiveShortcutSignPadCard(
+                    shortcuts = shortcuts,
+                    currentCourtTier = currentCourtTier,
+                    currentState = currentState,
+                    currentDistrict = currentDistrict,
+                    currentComplex = currentComplex,
+                    currentCourtHall = currentCourtHall,
+                    onExecuteShortcut = onExecuteShortcut,
+                    onAssignGestureSign = onAssignGestureSign,
+                    onCreateShortcutWithSign = onCreateShortcutWithSign,
+                    canvasHeight = 142.dp,
+                    canvasTestTag = "right_drawer_gesture_canvas",
+                    isAtBottom = false,
+                    onTogglePosition = onToggleSignPadPosition,
+                    onBeforeExecute = onCloseDrawer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            } else {
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
             // ─── FILTER CHIPS ───
@@ -860,7 +992,16 @@ fun RightShortcutsDrawerSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // ─── SHORTCUTS LIST (ONLY SHORTCUTS!) ───
+            // ─── SHORTCUTS LIST (MAX 6 BY DEFAULT + SHOW MORE DROPDOWN) ───
+            val visibleShortcuts = remember(filteredShortcuts, isShortcutsExpanded) {
+                ShortcutEngine.rightDrawerVisibleShortcuts(
+                    filtered = filteredShortcuts,
+                    expanded = isShortcutsExpanded,
+                    collapsedLimit = ShortcutEngine.RIGHT_DRAWER_DEFAULT_VISIBLE_LIMIT
+                )
+            }
+            val hiddenCount = (filteredShortcuts.size - ShortcutEngine.RIGHT_DRAWER_DEFAULT_VISIBLE_LIMIT).coerceAtLeast(0)
+
             if (filteredShortcuts.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -891,9 +1032,9 @@ fun RightShortcutsDrawerSheet(
                         )
                         Text(
                             text = if (selectedFilter == RightDrawerShortcutFilter.SIGNED) {
-                                "Tap the draw icon next to any shortcut or draw directly on the pad above to bind a sign."
+                                "Tap the draw icon next to any shortcut or draw directly on the sign pad to bind a sign."
                             } else {
-                                "Tap + New Shortcut below to add custom presets, cases, or AI prompts."
+                                "Tap + New + Sign below to add custom presets, cases, or AI prompts."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -909,7 +1050,7 @@ fun RightShortcutsDrawerSheet(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filteredShortcuts, key = { it.id }) { sc ->
+                    items(visibleShortcuts, key = { it.id }) { sc ->
                         val accent = shortcutAccentFor(sc)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -994,7 +1135,68 @@ fun RightShortcutsDrawerSheet(
                             }
                         }
                     }
+
+                    if (hiddenCount > 0) {
+                        item(key = "right_drawer_show_more_toggle") {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = RoyalBlue.copy(alpha = 0.10f),
+                                border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { isShortcutsExpanded = !isShortcutsExpanded }
+                                    .testTag("right_drawer_show_more_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isShortcutsExpanded) {
+                                            "Show Less (Top ${ShortcutEngine.RIGHT_DRAWER_DEFAULT_VISIBLE_LIMIT})"
+                                        } else {
+                                            "Show More ($hiddenCount more shortcut${if (hiddenCount == 1) "" else "s"})"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = RoyalBlue
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = if (isShortcutsExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = if (isShortcutsExpanded) "Show Less" else "Show More",
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+
+            // ─── HAND-DRAWN SIGN PAD AT BOTTOM (when signPadAtBottom == true) ───
+            if (signPadAtBottom) {
+                InteractiveShortcutSignPadCard(
+                    shortcuts = shortcuts,
+                    currentCourtTier = currentCourtTier,
+                    currentState = currentState,
+                    currentDistrict = currentDistrict,
+                    currentComplex = currentComplex,
+                    currentCourtHall = currentCourtHall,
+                    onExecuteShortcut = onExecuteShortcut,
+                    onAssignGestureSign = onAssignGestureSign,
+                    onCreateShortcutWithSign = onCreateShortcutWithSign,
+                    canvasHeight = 142.dp,
+                    canvasTestTag = "right_drawer_gesture_canvas",
+                    isAtBottom = true,
+                    onTogglePosition = onToggleSignPadPosition,
+                    onBeforeExecute = onCloseDrawer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
 
             HorizontalDivider(color = ecColors.cardBorderSoft)
@@ -1046,40 +1248,20 @@ fun RightShortcutsDrawerSheet(
         )
     }
 
-    // Dialog 2: Assign a freshly drawn unrecognized sign to any existing shortcut
-    assignSignPayload?.let { drawnSig ->
-        AssignDrawnSignToShortcutDialog(
-            drawnSignature = drawnSig,
-            shortcuts = shortcuts,
-            onDismiss = { assignSignPayload = null },
-            onAssignToShortcut = { target ->
-                onAssignGestureSign(target.id, drawnSig)
-                assignSignPayload = null
-                clearSignPad()
-            }
-        )
-    }
-
-    // Dialog 3: Create a brand-new shortcut from a freshly drawn sign (or blank)
-    val creationPreDrawnSig = createWithSignPayload
-    if (creationPreDrawnSig != null || showCreateBlankDialog) {
+    // Dialog 2: Create a brand-new shortcut from the footer "+ New + Sign" button
+    if (showCreateBlankDialog) {
         CreateShortcutFromSignDialog(
-            initialGestureSignature = creationPreDrawnSig,
+            initialGestureSignature = null,
             allShortcuts = shortcuts,
             currentCourtTier = currentCourtTier,
             currentState = currentState,
             currentDistrict = currentDistrict,
             currentComplex = currentComplex,
             currentCourtHall = currentCourtHall,
-            onDismiss = {
-                createWithSignPayload = null
-                showCreateBlankDialog = false
-            },
+            onDismiss = { showCreateBlankDialog = false },
             onCreateShortcut = { newShortcut, sig ->
                 onCreateShortcutWithSign(newShortcut, sig)
-                createWithSignPayload = null
                 showCreateBlankDialog = false
-                clearSignPad()
             }
         )
     }

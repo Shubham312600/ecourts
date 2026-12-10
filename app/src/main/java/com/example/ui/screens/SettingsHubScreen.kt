@@ -444,7 +444,7 @@ private fun SettingsCategoryHubBody(
 
             // Alarms, Shortcuts, Glare, Dev, Drive
             add(SearchableToggleEntry("Automatic Hearing Alarms", "Ring before saved court hearings", SettingsSection.ALARMS_AND_WIDGETS, "alarm reminder hearing ring widget", autoHearingAlarmConfig.enabled) { v -> onUpdateAutoHearingAlarmConfig(autoHearingAlarmConfig.copy(enabled = v)) })
-            add(SearchableToggleEntry("Right-Side Shortcuts Drawer", "Swipe from right edge or tap bolt icon for shortcuts & hand-drawn sign pad", SettingsSection.SMART_SHORTCUTS, "shortcut right drawer gesture hand drawn sign pad quick palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
+            add(SearchableToggleEntry("Right-Side Shortcuts Drawer", "Swipe right-to-left from right edge for shortcuts & hand-drawn sign pad", SettingsSection.SMART_SHORTCUTS, "shortcut right drawer gesture hand drawn sign pad quick palette", appConfig.floatingShortcutBubbleEnabled) { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } })
             add(SearchableToggleEntry("Firebase Shortcut Cloud Sync", "Back up & sync custom shortcuts across devices", SettingsSection.SMART_SHORTCUTS, "shortcut cloud sync firebase backup presets", appConfig.shortcutCloudSyncEnabled) { v -> onUpdateAppConfig { it.copy(shortcutCloudSyncEnabled = v) } })
             add(SearchableToggleEntry("Android Launcher Top-4 Sync", "Show top 4 active shortcuts on app-icon long-press", SettingsSection.SMART_SHORTCUTS, "shortcut launcher home screen dynamic pin tile", appConfig.launcherShortcutsSyncEnabled) { v -> onUpdateAppConfig { it.copy(launcherShortcutsSyncEnabled = v) } })
             add(SearchableToggleEntry("Courtroom Low-Glare Filter", "Dim bright white PDFs in dark courtrooms", SettingsSection.THEME_AND_DISPLAY, "glare pdf dark theme font reading", courtroomLowGlareMode) { v -> onToggleCourtroomLowGlare(v) })
@@ -1889,7 +1889,7 @@ private fun SettingsSectionDetailBody(
                     SettingsSectionCard(title = "Smart Shortcuts & Right Drawer ($activeShortcutsCount Active)") {
                         SettingsSwitchRow(
                             title = "Right-Side Shortcuts Drawer",
-                            subtitle = "Swipe inward from the right edge or tap the top-right bolt icon to open shortcuts & draw hand signs across eCourts & eVehicle",
+                            subtitle = "Swipe inward from the right edge (right-to-left) to open shortcuts & draw hand signs across eCourts & eVehicle",
                             checked = appConfig.floatingShortcutBubbleEnabled,
                             onCheckedChange = { v -> onUpdateAppConfig { it.copy(floatingShortcutBubbleEnabled = v) } },
                             testTagName = "settings_floating_bubble_switch"

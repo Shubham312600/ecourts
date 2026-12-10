@@ -1,5 +1,8 @@
 package com.example.shortcuts
 
+import com.example.data.AppCustomizationConfig
+import com.example.data.AppCustomizationEngine
+import com.example.data.SettingsSection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -215,5 +218,47 @@ class ShortcutGestureEngineTest {
         val cleared = ShortcutEngine.setGestureSignature(updated, "sc_1", null)
         assertFalse(cleared.first().hasGestureSign)
         assertNull(cleared.first().gestureSignature)
+    }
+
+    @Test
+    fun rightDrawerVisibleShortcutsCapsAtSixUntilExpanded() {
+        val twelve = (1..12).map { i -> AppShortcut(id = "sc_$i", title = "Shortcut $i") }
+
+        val collapsed = ShortcutEngine.rightDrawerVisibleShortcuts(twelve, expanded = false)
+        assertEquals(6, collapsed.size)
+        assertEquals("sc_1", collapsed.first().id)
+        assertEquals("sc_6", collapsed.last().id)
+
+        val expanded = ShortcutEngine.rightDrawerVisibleShortcuts(twelve, expanded = true)
+        assertEquals(12, expanded.size)
+
+        val four = twelve.take(4)
+        assertEquals(4, ShortcutEngine.rightDrawerVisibleShortcuts(four, expanded = false).size)
+    }
+
+    @Test
+    fun literalNullAndInvalidGestureSignaturesAreRejected() {
+        val literalNull = AppShortcut(id = "sc_null", title = "Null Sign", gestureSignature = "null")
+        val garbage = AppShortcut(id = "sc_bad", title = "Bad Sign", gestureSignature = "not_a_signature")
+        assertFalse(literalNull.hasGestureSign)
+        assertFalse(garbage.hasGestureSign)
+
+        val rawJson = """[{"id":"sc_1","title":"Cause List","gestureSignature":null}]"""
+        val parsed = ShortcutEngine.deserializeShortcuts(rawJson)
+        assertEquals(1, parsed.size)
+        assertNull(parsed.first().gestureSignature)
+        assertFalse(parsed.first().hasGestureSign)
+    }
+
+    @Test
+    fun rightDrawerSignPadBottomPositionPersistsAndResets() {
+        val bottomConfig = AppCustomizationConfig(rightDrawerSignPadAtBottom = true)
+        val serialized = AppCustomizationEngine.serialize(bottomConfig)
+        val restored = AppCustomizationEngine.deserialize(serialized)
+        assertNotNull(restored)
+        assertTrue(restored!!.rightDrawerSignPadAtBottom)
+
+        val reset = AppCustomizationEngine.resetSection(restored, SettingsSection.SMART_SHORTCUTS)
+        assertFalse(reset.rightDrawerSignPadAtBottom)
     }
 }

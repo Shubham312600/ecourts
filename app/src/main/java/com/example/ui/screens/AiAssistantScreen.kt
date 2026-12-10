@@ -172,6 +172,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.sp
+import com.example.shortcuts.AppShortcut
 import com.example.ui.components.AdaptiveQuickActionManager
 import com.example.ui.components.AiJudgeCommandCenterHero
 import com.example.ui.components.AnimatedAiRespondingHeader
@@ -181,6 +182,7 @@ import com.example.ui.components.AppSelectionDialog
 import com.example.ui.components.AudioOptionsDialog
 import com.example.ui.components.CompactAiJudgeCompanionBar
 import com.example.ui.components.InlineLegalDocumentPreviewCard
+import com.example.ui.components.InteractiveShortcutSignPadCard
 import com.example.ui.components.JudicialAiAvatarBadge
 import com.example.ui.components.JudicialAiThinkingVisualizer
 import com.example.ui.components.JudicialGoldenCrest
@@ -326,7 +328,12 @@ fun AiAssistantScreen(
     onAudioSpeechRateChange: (Float) -> Unit = {},
     onVoiceLanguageTagChange: (String) -> Unit = {},
     voiceAutoLaunchToken: Long = 0L,
-    onConsumeVoiceAutoLaunchToken: () -> Unit = {}
+    onConsumeVoiceAutoLaunchToken: () -> Unit = {},
+    shortcuts: List<AppShortcut> = emptyList(),
+    currentCourtHall: String = "",
+    onExecuteShortcut: (AppShortcut) -> Unit = {},
+    onAssignGestureSign: (String, String?) -> Unit = { _, _ -> },
+    onCreateShortcutWithSign: (AppShortcut, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf(aiPromptDraft) }
@@ -1250,7 +1257,13 @@ fun AiAssistantScreen(
                                     studioDocumentState = Triple(msgId, fullText, startEdit)
                                 },
                                 onNotify = onVoiceError,
-                                appConfig = appConfig
+                                appConfig = appConfig,
+                                courtTier = courtTier,
+                                currentCourtHall = currentCourtHall,
+                                shortcuts = shortcuts,
+                                onExecuteShortcut = onExecuteShortcut,
+                                onAssignGestureSign = onAssignGestureSign,
+                                onCreateShortcutWithSign = onCreateShortcutWithSign
                             )
                         }
                     }
@@ -1811,9 +1824,16 @@ private fun ChatBubbleItem(
     onRetryPendingDriveUpload: (String) -> Unit,
     onOpenDocumentStudio: (messageId: String, fullText: String, startInEditMode: Boolean) -> Unit,
     onNotify: (String) -> Unit,
-    appConfig: AppCustomizationConfig = AppCustomizationConfig()
+    appConfig: AppCustomizationConfig = AppCustomizationConfig(),
+    courtTier: CourtTier = CourtTier.DISTRICT_COURT,
+    currentCourtHall: String = "",
+    shortcuts: List<AppShortcut> = emptyList(),
+    onExecuteShortcut: (AppShortcut) -> Unit = {},
+    onAssignGestureSign: (String, String?) -> Unit = { _, _ -> },
+    onCreateShortcutWithSign: (AppShortcut, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val isWelcomeCard = message.id == "welcome" && !message.isUser && !message.isError
     val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
 
     Box(
@@ -1821,7 +1841,7 @@ private fun ChatBubbleItem(
         contentAlignment = alignment
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 350.dp),
+            modifier = if (isWelcomeCard) Modifier.fillMaxWidth() else Modifier.widthIn(max = 350.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Executed App Function Cards (respects Settings toggle)
@@ -1878,12 +1898,7 @@ private fun ChatBubbleItem(
 
             // Message Bubble (special floating hero Welcome Card for initial welcome message)
             val ecColorsBubble = LocalECourtsColors.current
-            if (message.id == "welcome" && !message.isUser && !message.isError) {
-                val welcomeBody = message.text
-                    .removePrefix("Welcome to eCourts AI.")
-                    .removePrefix("Welcome to eCourts AI")
-                    .trim()
-                    .ifBlank { message.text }
+            if (isWelcomeCard) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -1902,8 +1917,8 @@ private fun ChatBubbleItem(
                             val h = size.height
                             if (w <= 2f || h <= 2f) return@Canvas
                             val lightWave = Path().apply {
-                                moveTo(0f, h * 0.72f)
-                                cubicTo(w * 0.28f, h * 0.96f, w * 0.72f, h * 0.92f, w, h * 0.68f)
+                                moveTo(0f, h * 0.80f)
+                                cubicTo(w * 0.28f, h * 0.96f, w * 0.72f, h * 0.94f, w, h * 0.78f)
                                 lineTo(w, h)
                                 lineTo(0f, h)
                                 close()
@@ -1912,15 +1927,15 @@ private fun ChatBubbleItem(
                                 path = lightWave,
                                 brush = Brush.horizontalGradient(
                                     colors = listOf(
-                                        ElectricBlue.copy(alpha = 0.22f),
-                                        CyanHighlight.copy(alpha = 0.16f),
-                                        ElectricBlue.copy(alpha = 0.28f)
+                                        ElectricBlue.copy(alpha = 0.20f),
+                                        CyanHighlight.copy(alpha = 0.14f),
+                                        ElectricBlue.copy(alpha = 0.24f)
                                     )
                                 )
                             )
                             val deepWave = Path().apply {
-                                moveTo(0f, h * 0.84f)
-                                cubicTo(w * 0.26f, h * 1.04f, w * 0.70f, h * 0.94f, w, h * 0.80f)
+                                moveTo(0f, h * 0.90f)
+                                cubicTo(w * 0.26f, h * 1.02f, w * 0.70f, h * 0.95f, w, h * 0.86f)
                                 lineTo(w, h)
                                 lineTo(0f, h)
                                 close()
@@ -1937,34 +1952,54 @@ private fun ChatBubbleItem(
                         JudicialScalesCornerAccent(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(end = 6.dp, bottom = 14.dp)
-                                .size(66.dp)
+                                .padding(end = 6.dp, bottom = 10.dp)
+                                .size(58.dp)
                         )
 
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 28.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.Top
+                                .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            JudicialAiAvatarBadge(size = 62.dp)
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Welcome to eCourts AI",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (ecColorsBubble.isDark) PureWhite else DeepJudicialNavy
-                                )
-                                Text(
-                                    text = welcomeBody,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                JudicialAiAvatarBadge(size = 52.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Welcome to eCourts AI",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (ecColorsBubble.isDark) PureWhite else DeepJudicialNavy
+                                    )
+                                    Text(
+                                        text = "Draw a hand-drawn sign to launch shortcuts or ask below",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
+
+                            InteractiveShortcutSignPadCard(
+                                shortcuts = shortcuts,
+                                currentCourtTier = courtTier,
+                                currentState = currentState,
+                                currentDistrict = currentDistrict,
+                                currentComplex = currentComplex,
+                                currentCourtHall = currentCourtHall,
+                                onExecuteShortcut = onExecuteShortcut,
+                                onAssignGestureSign = onAssignGestureSign,
+                                onCreateShortcutWithSign = onCreateShortcutWithSign,
+                                canvasHeight = 164.dp,
+                                canvasTestTag = "ai_welcome_gesture_canvas",
+                                showCardChrome = false
+                            )
                         }
                     }
                 }
